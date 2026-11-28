@@ -64,32 +64,27 @@ export function PermissionTray(props: {
   return (
     <If when={first() != null}>
       <View
+        class="border-b border-b-border"
         style={{
           width: "100%",
           paddingHorizontal: 18,
           paddingTop: 14,
           paddingBottom: 12,
           gap: 10,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View class="rounded-full" style={{ width: 7, height: 7, backgroundColor: look().palette.need }} />
+          <View class="rounded-full bg-need" style={{ width: 7, height: 7 }} />
           <Text
-            style={{
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-              color: look().palette.text,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {title()}
           </Text>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted, flex: 1 }}>
+          <Text class="flex-1 text-(length:--type-text-xsmall) text-muted-foreground">
             {ct("approval.waiting")}
           </Text>
           <If when={remaining() > 0}>
-            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
               {ct("approval.remaining", { count: remaining() })}
             </Text>
           </If>
@@ -100,52 +95,43 @@ export function PermissionTray(props: {
             <If when={details()?.kind === "command"}>
               <View class="px-3 py-2 rounded-lg border border-border bg-sidebar">
                 <Text
-                  class="font-mono text-foreground"
-                  style={{ fontSize: look().type.text_xsmall.size }}
+                  class="font-mono text-foreground text-(length:--type-text-xsmall)"
                 >
                   {details()?.command ?? ""}
                 </Text>
               </View>
               <If when={Boolean(details()?.reason)}>
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                   {details()?.reason ?? ""}
                 </Text>
               </If>
               <If when={Boolean(details()?.cwd)}>
                 <Text
-                  style={{
-                    fontFamily: look().fonts?.mono,
-                    fontSize: look().type.text_xsmall.size,
-                    color: look().palette.faint,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-mono text-faint"
                 >
                   {ct("approval.cwd", { path: details()?.cwd ?? "" })}
                 </Text>
               </If>
             </If>
             <If when={details()?.kind === "file_change"}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {details()?.reason ?? first()?.question ?? ""}
               </Text>
               <If when={Boolean(details()?.grant_root)}>
                 <Text
-                  style={{
-                    fontFamily: look().fonts?.mono,
-                    fontSize: look().type.text_xsmall.size,
-                    color: look().palette.faint,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-mono text-faint"
                 >
                   {ct("approval.root", { path: details()?.grant_root ?? "" })}
                 </Text>
               </If>
             </If>
             <If when={details()?.kind === "permissions"}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {details()?.summary ?? ""}
               </Text>
             </If>
             <If when={!details() || details()?.kind === "generic" || !details()?.kind}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {first()?.question ?? ""}
               </Text>
             </If>
@@ -156,7 +142,7 @@ export function PermissionTray(props: {
           when={!props.submitting()}
           else={
             <View style={{ paddingLeft: 16, paddingVertical: 4 }}>
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {ct("status.working")}
               </Text>
             </View>
@@ -176,19 +162,18 @@ export function PermissionTray(props: {
                     style={{ height: 32, paddingHorizontal: 10, gap: 8 }}
                   >
                     <Text
+                      class="text-(length:--type-ui) text-foreground"
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        fontSize: look().type.ui.size,
                         fontWeight: isPrimary() ? 530 : 440,
-                        color: look().palette.text,
                         numberOfLines: 1,
                       }}
                     >
                       {opt().name}
                     </Text>
                     <If when={isPrimary()}>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                      <Text class="text-(length:--type-text-xsmall) text-faint">
                         ⌘⏎
                       </Text>
                     </If>
@@ -219,25 +204,19 @@ export function ElicitationCard(props: {
     <Each of={item() ? [String(item()?.id ?? "")] : []}>
       {() => (
       <View
+        class="border-b border-b-border"
         style={{
           width: "100%",
           paddingHorizontal: 14,
           paddingTop: 12,
           paddingBottom: 10,
           gap: 10,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View class="rounded-full" style={{ width: 7, height: 7, backgroundColor: look().palette.need }} />
+          <View class="rounded-full bg-need" style={{ width: 7, height: 7 }} />
           <Text
-            style={{
-              flex: 1,
-              fontSize: look().type.small_medium.size,
-              fontWeight: look().type.small_medium.weight,
-              color: look().palette.text,
-            }}
+            class="flex-1 text-(length:--type-small) font-[530] text-foreground"
           >
             {item()?.message || ct("elicit.title")}
           </Text>
@@ -265,7 +244,7 @@ export function ElicitationCard(props: {
                 return (
                   <View style={{ gap: 6 }}>
                     <If when={Boolean(field().title || field().key)}>
-                      <Text style={{ fontSize: look().type.small.size, color: look().palette.text }}>
+                      <Text class="text-(length:--type-small) text-foreground">
                         {field().title || field().key}
                       </Text>
                     </If>
@@ -298,11 +277,11 @@ export function ElicitationCard(props: {
                                   gap: 2,
                                 }}
                               >
-                                <Text style={{ fontSize: look().type.small.size, color: look().palette.text }}>
+                                <Text class="text-(length:--type-small) text-foreground">
                                   {elicitOptionDisplayLabel(opt())}
                                 </Text>
                                 <If when={Boolean(opt().description)}>
-                                  <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                                  <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                                     {opt().description}
                                   </Text>
                                 </If>
@@ -399,7 +378,7 @@ export function MemoryChangesCard(props: {
             }}
           >
             <SmeltIcon path="icons/brain.svg" size={14} color={look().palette.muted} />
-            <Text style={{ flex: 1, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="flex-1 text-(length:--type-text-xsmall) text-muted-foreground">
               {ct("memory.summary", { count: visible()?.entries.length ?? 0 })}
             </Text>
             <If when={Boolean(props.onOpenAgentMemory)}>
@@ -439,11 +418,7 @@ export function MemoryChangesCard(props: {
                         <View style={{ paddingBottom: 6 }}>
                           <Scroll style={{ maxHeight: 140, paddingLeft: 26, paddingRight: 8 }}>
                             <Text
-                              style={{
-                                fontSize: look().type.text_xsmall.size,
-                                color: look().palette.muted,
-                                fontFamily: look().fonts?.mono,
-                              }}
+                              class="text-(length:--type-text-xsmall) font-mono text-muted-foreground"
                             >
                               {entry().body ?? entry().content ?? ""}
                             </Text>
@@ -463,15 +438,14 @@ export function MemoryChangesCard(props: {
                           />
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text
+                              class="text-(length:--type-small) text-foreground"
                               style={{
-                                fontSize: look().type.small.size,
-                                color: look().palette.text,
                                 numberOfLines: 1,
                               }}
                             >
                               {entry().description || entry().name}
                             </Text>
-                            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                            <Text class="text-(length:--type-text-xsmall) text-faint">
                               {[
                                 entry().description ? entry().name : null,
                                 entry().created ? ct("memory.created") : ct("memory.changed"),
@@ -513,7 +487,7 @@ export function MemoryChangesCard(props: {
           </Scroll>
 
           <If when={Boolean(errorMsg())}>
-            <Text style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+            <Text class="text-(length:--type-text-xsmall) text-bad" style={{ paddingHorizontal: 12, paddingBottom: 8 }}>
               {errorMsg() ?? ""}
             </Text>
           </If>

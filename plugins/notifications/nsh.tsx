@@ -382,11 +382,7 @@ function PermissionCardContent() {
         when={line() !== null}
         else={
           <Text
-            style={{
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {perm().kind === "unsupported" ? t("permission.unsupported") : t("permission.checking")}
           </Text>
@@ -411,11 +407,10 @@ function PermissionCardContent() {
             }}
           />
           <Text
+            class="text-(length:--type-ui) leading-(--leading-ui)"
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
               color: severityColor(),
             }}
           >

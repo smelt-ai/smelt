@@ -454,10 +454,8 @@ export function Composer(props: {
                         style={{ height: 30, paddingHorizontal: 10, gap: 8 }}
                       >
                         <Text
+                          class="text-(length:--type-text-xsmall) font-mono text-foreground"
                           style={{
-                            fontFamily: look().fonts?.mono,
-                            fontSize: look().type.text_xsmall.size,
-                            color: look().palette.text,
                             numberOfLines: 1,
                           }}
                         >
@@ -465,11 +463,10 @@ export function Composer(props: {
                         </Text>
                         <If when={Boolean(item().hint)}>
                           <Text
+                            class="text-(length:--type-text-xsmall) text-faint"
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              fontSize: look().type.text_xsmall.size,
-                              color: look().palette.faint,
                               numberOfLines: 1,
                             }}
                           >
@@ -543,9 +540,9 @@ export function Composer(props: {
                           }
                         />
                         <Text
+                          class="text-(length:--type-text-xsmall)"
                           style={{
                             flex: 1,
-                            fontSize: look().type.text_xsmall.size,
                             color:
                               step().status === "Completed"
                                 ? look().palette.faint
@@ -571,21 +568,16 @@ export function Composer(props: {
                   color={look().palette.faint}
                 />
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {ct("plan.title")} ({planSummary()?.done ?? 0}/{planSummary()?.total ?? 0})
                 </Text>
                 <If when={Boolean(planSummary()?.active)}>
                   <Text
+                    class="text-(length:--type-text-xsmall) text-foreground"
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      fontSize: look().type.text_xsmall.size,
-                      color: look().palette.text,
                       numberOfLines: 1,
                     }}
                   >
@@ -599,9 +591,8 @@ export function Composer(props: {
           {/* 4. 排队中消息条 */}
           <If when={hasQueue()}>
             <View
+              class="border-b border-b-border"
               style={{
-                borderBottomWidth: 1,
-                borderBottomColor: look().palette.hair,
                 paddingHorizontal: 16,
                 paddingVertical: 8,
                 gap: 6,
@@ -609,11 +600,7 @@ export function Composer(props: {
             >
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {ct("queue.title")}
                 </Text>
@@ -625,11 +612,10 @@ export function Composer(props: {
                 {(p) => (
                   <View class="flex-row items-center gap-2 px-2.5 py-1 rounded-lg bg-foreground/[0.08]">
                     <Text
+                      class="text-(length:--type-text-xsmall) text-foreground"
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.text,
                         numberOfLines: 1,
                       }}
                     >
@@ -649,15 +635,14 @@ export function Composer(props: {
               <Each of={props.queuedSteering()}>
                 {(txt) => (
                   <View class="flex-row items-center gap-2 px-2.5 py-1 rounded-lg bg-foreground/[0.08]">
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                    <Text class="text-(length:--type-text-xsmall) text-faint">
                       {ct("queue.current_turn")} ·
                     </Text>
                     <Text
+                      class="text-(length:--type-text-xsmall) text-foreground"
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.text,
                         numberOfLines: 1,
                       }}
                     >
@@ -669,15 +654,14 @@ export function Composer(props: {
               <Each of={props.queuedFollowUp()}>
                 {(txt) => (
                   <View class="flex-row items-center gap-2 px-2.5 py-1 rounded-lg bg-foreground/[0.08]">
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                    <Text class="text-(length:--type-text-xsmall) text-faint">
                       {ct("queue.next_turn")} ·
                     </Text>
                     <Text
+                      class="text-(length:--type-text-xsmall) text-foreground"
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.text,
                         numberOfLines: 1,
                       }}
                     >
@@ -701,13 +685,10 @@ export function Composer(props: {
               <Each of={attachments()}>
                 {(att, idx) => (
                   <View
+                    class="bg-background rounded-(--radius-xl) border border-border"
                     style={{
                       position: "relative",
-                      borderRadius: look().radius.xl,
-                      borderWidth: 1,
-                      borderColor: look().palette.hair,
                       overflow: "hidden",
-                      backgroundColor: look().palette.bg,
                     }}
                   >
                     <SmeltRow rounded={false} onPress={() => props.onPreviewAttachment(att())}>
@@ -797,8 +778,7 @@ export function Composer(props: {
               flexDirection: "row",
               alignItems: "center",
               gap: 2,
-              paddingLeft: 10,
-              paddingRight: 10,
+              paddingHorizontal: 10,
               paddingTop: 2,
               paddingBottom: 10,
             }}

@@ -1586,21 +1586,15 @@ function Placeholder(props: { text: string; subtext?: string }) {
         flex: 1,
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
         gap: 4,
-        paddingLeft: 16,
-        paddingRight: 16,
+        paddingHorizontal: 16,
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground"
         style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.muted,
           textAlign: "center",
         }}
       >
@@ -1608,10 +1602,8 @@ function Placeholder(props: { text: string; subtext?: string }) {
       </Text>
       <If when={Boolean(props.subtext)}>
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
           style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.faint,
             textAlign: "center",
           }}
         >
@@ -1704,29 +1696,22 @@ function OpsMenu(props: {
 
 /** 没放进汇总补丁的一个文件：路径和原因。能单独打开的（`separate`）是可点的行，其余只是说明。 */
 function LeftOutEntry(props: { entry: any; onOpen: () => void }) {
-  const look = currentTheme;
   const reason = computed(() => diffLeftOutReason(props.entry));
-  const rowStyle = { height: 22, paddingLeft: 12, paddingRight: 12, gap: 8 };
+  const rowStyle = { height: 22, paddingHorizontal: 12, gap: 8 };
   const content = () => (
     <>
       <Text
+        class="text-(length:--type-text-xsmall) font-mono text-foreground"
         style={{
           flex: 1,
           minWidth: 0,
-          fontFamily: look().fonts?.mono,
-          fontSize: look().type.text_xsmall.size,
-          color: look().palette.text,
           numberOfLines: 1,
         }}
       >
         {props.entry.path}
       </Text>
       <Text
-        style={{
-          flexShrink: 0,
-          fontSize: look().type.small.size,
-          color: look().palette.muted,
-        }}
+        class="shrink-0 text-(length:--type-small) text-muted-foreground"
       >
         {reason() === "directory"
           ? t("diff.left_out_directory")
@@ -1785,12 +1770,11 @@ function RepoHeaderRow(props: { row: any }) {
         color={props.row.active ? look().palette.text : look().palette.faint}
       />
       <Text
+        class="text-(length:--type-text-xsmall) text-foreground"
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: look().type.text_xsmall.size,
           fontWeight: 600,
-          color: look().palette.text,
           numberOfLines: 1,
         }}
       >
@@ -1809,10 +1793,9 @@ function RepoHeaderRow(props: { row: any }) {
             </Text>
           </SmeltTooltip>
         }
+        class="text-(length:--type-text-xsmall) text-faint"
         style={{
           maxWidth: 80,
-          fontSize: look().type.text_xsmall.size,
-          color: look().palette.faint,
           numberOfLines: 1,
         }}
       >
@@ -1862,7 +1845,7 @@ function CommitBoxRow(props: { row: any }) {
         }}
         class="min-h-13 max-h-30"
       />
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <SmeltButton
           variant="primary"
           size="sm"
@@ -1897,28 +1880,20 @@ function CommitBoxRow(props: { row: any }) {
       </View>
       <If when={message().trim().length > 0 && !props.row.hasStaged}>
         <Text
-          style={{
-            fontSize: look().type.text_xsmall.size,
-            color: look().palette.faint,
-          }}
+          class="text-(length:--type-text-xsmall) text-faint"
         >
           {t("commit.stage_first")}
         </Text>
       </If>
       <If when={Boolean(props.row.error)}>
         <View
+          class="bg-card rounded-(--radius-sm)"
           style={{
             padding: 6,
-            borderRadius: look().radius.sm,
-            backgroundColor: look().palette.surface,
           }}
         >
           <Text
-            style={{
-              fontFamily: look().fonts?.mono,
-              fontSize: look().type.text_xsmall.size,
-              color: look().palette.bad,
-            }}
+            class="text-(length:--type-text-xsmall) font-mono text-bad"
           >
             {props.row.error ?? ""}
           </Text>
@@ -1942,12 +1917,10 @@ function GroupHeaderRow(props: { row: any }) {
       }}
     >
       <Text
+        class="text-(length:--type-ui) font-[530] text-faint"
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: look().type.ui_medium.size,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.faint,
           numberOfLines: 1,
         }}
       >
@@ -1983,11 +1956,10 @@ function TreeDirRow(props: { row: any }) {
     >
       <SmeltDisclosureChevron open={!props.row.collapsed} size={10} color={look().palette.muted} />
       <Text
+        class="text-(length:--type-ui) text-muted-foreground"
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: look().type.ui.size,
-          color: look().palette.muted,
           numberOfLines: 1,
         }}
       >
@@ -2032,12 +2004,10 @@ function TreeFileRow(props: { row: any }) {
             <SmeltIcon path={REPO_KIND_ICON.submodule} size={12} color={look().palette.faint} />
           </If>
           <Text
+            class="text-(length:--type-text-xsmall) font-mono text-foreground"
             style={{
               flex: 1,
               minWidth: 0,
-              fontFamily: look().fonts?.mono,
-              fontSize: look().type.text_xsmall.size,
-              color: look().palette.text,
               numberOfLines: 1,
             }}
           >
@@ -2045,10 +2015,7 @@ function TreeFileRow(props: { row: any }) {
           </Text>
           <If when={Boolean(props.row.gitlink)}>
             <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                color: look().palette.faint,
-              }}
+              class="text-(length:--type-text-xsmall) text-faint"
             >
               {t("file.submodule")}
             </Text>
@@ -2062,9 +2029,8 @@ function TreeFileRow(props: { row: any }) {
             onPress={() => stageFile(props.row.repo, props.row.path, !props.row.isStaged)}
           />
           <Text
+            class="text-(length:--type-text-xsmall) font-mono"
             style={{
-              fontFamily: look().fonts?.mono,
-              fontSize: look().type.text_xsmall.size,
               flexShrink: 0,
               color: letterColor(),
             }}
@@ -2362,8 +2328,6 @@ export function Main() {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
         overflow: "hidden",
       }}
     >
@@ -2373,18 +2337,14 @@ export function Main() {
       >
         {/* 顶栏：更改 / 历史 分段切换 + 作用范围 / 仓库选择 / 同步菜单 */}
         <View
+          class="border-b border-b-border"
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
             gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-            paddingTop: 6,
-            paddingBottom: 6,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
+            paddingHorizontal: 12,
+            paddingVertical: 6,
             flexShrink: 0,
           }}
         >
@@ -2402,7 +2362,7 @@ export function Main() {
             }}
           />
 
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <If when={gitTab() === "changes"}>
               <SmeltMenu
                 placement="bottom"
@@ -2478,7 +2438,7 @@ export function Main() {
           when={gitTab() === "changes"}
           else={
             /* ---- 历史页（三栏 ResizablePanelGroup） ---- */
-            <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "row" }}>
+            <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "row" }}>
               <ResizablePanelGroup
                 axis="horizontal"
                 handleClass="bg-border group-hover:bg-muted-foreground/50 group-active:bg-muted-foreground/70"
@@ -2492,16 +2452,15 @@ export function Main() {
                     style={{ flex: 1, width: "100%", height: "100%" }}
                     contentStyle={{ padding: 6, gap: 2 }}
                     header={
-                      <View style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <View style={{ gap: 2 }}>
                         <SmeltRow
                           selected={logScope() === "head"}
                           onPress={() => activeRepo() && setLogScope(activeRepo()!, "head")}
-                          style={{ paddingLeft: 8, paddingRight: 8, height: 24 }}
+                          style={{ paddingHorizontal: 8, height: 24 }}
                         >
                           <Text
+                            class="text-(length:--type-small) text-foreground"
                             style={{
-                              fontSize: look().type.small.size,
-                              color: look().palette.text,
                               numberOfLines: 1,
                             }}
                           >
@@ -2513,12 +2472,11 @@ export function Main() {
                         <SmeltRow
                           selected={logScope() === "all"}
                           onPress={() => activeRepo() && setLogScope(activeRepo()!, "all")}
-                          style={{ paddingLeft: 8, paddingRight: 8, height: 24 }}
+                          style={{ paddingHorizontal: 8, height: 24 }}
                         >
                           <Text
+                            class="text-(length:--type-small) text-foreground"
                             style={{
-                              fontSize: look().type.small.size,
-                              color: look().palette.text,
                               numberOfLines: 1,
                             }}
                           >
@@ -2540,12 +2498,11 @@ export function Main() {
                           else={
                             /* 分组名（本地 / 远程） */
                             <Text
+                              class="text-(length:--type-text-xsmall) text-muted-foreground"
                               style={{
                                 paddingLeft: 8,
                                 paddingTop: 6,
                                 paddingBottom: 2,
-                                fontSize: look().type.text_xsmall.size,
-                                color: look().palette.muted,
                               }}
                             >
                               {row().text}
@@ -2573,7 +2530,6 @@ export function Main() {
                                 <View
                                   style={{
                                     width: 10,
-                                    display: "flex",
                                     alignItems: "center",
                                     justifyContent: "center",
                                   }}
@@ -2583,10 +2539,10 @@ export function Main() {
                                   </If>
                                 </View>
                                 <Text
+                                  class="text-(length:--type-small)"
                                   style={{
                                     flex: 1,
                                     minWidth: 0,
-                                    fontSize: look().type.small.size,
                                     color: row().remote ? look().palette.muted : look().palette.text,
                                     numberOfLines: 1,
                                   }}
@@ -2640,32 +2596,25 @@ export function Main() {
                       height: "100%",
                       minWidth: 0,
                       minHeight: 0,
-                      display: "flex",
-                      flexDirection: "column",
                     }}
                   >
                     <View
+                      class="border-b border-b-border"
                       style={{
-                        display: "flex",
                         flexDirection: "row",
                         alignItems: "center",
                         justifyContent: "space-between",
                         gap: 8,
-                        paddingLeft: 12,
-                        paddingRight: 12,
-                        paddingTop: 4,
-                        paddingBottom: 4,
-                        borderBottomWidth: 1,
-                        borderBottomColor: look().palette.hair,
+                        paddingHorizontal: 12,
+                        paddingVertical: 4,
                         flexShrink: 0,
                       }}
                     >
                       <Text
+                        class="text-(length:--type-small) text-muted-foreground"
                         style={{
                           flex: 1,
                           minWidth: 0,
-                          fontSize: look().type.small.size,
-                          color: look().palette.muted,
                           numberOfLines: 1,
                         }}
                       >
@@ -2723,13 +2672,10 @@ export function Main() {
                               >
                                 {(r: () => string) => (
                                   <View
+                                    class="bg-soft rounded-(--radius-sm)"
                                     style={{
-                                      paddingLeft: 5,
-                                      paddingRight: 5,
+                                      paddingHorizontal: 5,
                                       height: 18,
-                                      borderRadius: look().radius.sm,
-                                      backgroundColor: look().palette.soft,
-                                      display: "flex",
                                       alignItems: "center",
                                       justifyContent: "center",
                                       maxWidth: 110,
@@ -2738,9 +2684,8 @@ export function Main() {
                                     }}
                                   >
                                     <Text
+                                      class="text-(length:--type-text-xsmall) text-foreground"
                                       style={{
-                                        fontSize: look().type.text_xsmall.size,
-                                        color: look().palette.text,
                                         numberOfLines: 1,
                                       }}
                                     >
@@ -2750,34 +2695,31 @@ export function Main() {
                                 )}
                               </Each>
                               <Text
+                                class="text-(length:--type-ui) text-foreground"
                                 style={{
                                   flex: 1,
                                   minWidth: 0,
-                                  fontSize: look().type.ui.size,
-                                  color: look().palette.text,
                                   numberOfLines: 1,
                                 }}
                               >
                                 {item().commit.subject}
                               </Text>
                               <Text
+                                class="text-(length:--type-text-xsmall) text-muted-foreground"
                                 style={{
                                   width: 96,
                                   flexShrink: 0,
-                                  fontSize: look().type.text_xsmall.size,
-                                  color: look().palette.muted,
                                   numberOfLines: 1,
                                 }}
                               >
                                 {item().commit.author}
                               </Text>
                               <Text
+                                class="text-(length:--type-text-xsmall) text-muted-foreground"
                                 style={{
                                   width: 88,
                                   flexShrink: 0,
                                   textAlign: "right",
-                                  fontSize: look().type.text_xsmall.size,
-                                  color: look().palette.muted,
                                   numberOfLines: 1,
                                 }}
                               >
@@ -2800,8 +2742,6 @@ export function Main() {
                       height: "100%",
                       minWidth: 0,
                       minHeight: 0,
-                      display: "flex",
-                      flexDirection: "column",
                     }}
                   >
                     <If
@@ -2809,47 +2749,38 @@ export function Main() {
                       else={<Placeholder text={t("log.pick_commit")} />}
                     >
                       <View
+                        class="border-b border-b-border"
                         style={{
-                          paddingLeft: 12,
-                          paddingRight: 12,
-                          paddingTop: 8,
-                          paddingBottom: 8,
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
                           gap: 4,
-                          borderBottomWidth: 1,
-                          borderBottomColor: look().palette.hair,
                           flexShrink: 0,
                         }}
                       >
                         <Text
+                          class="text-(length:--type-ui) text-foreground"
                           style={{
-                            fontSize: look().type.ui.size,
-                            color: look().palette.text,
                             numberOfLines: 1,
                           }}
                         >
                           {selectedCommitObj()?.subject ?? ""}
                         </Text>
-                        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                           <Text
+                            class="text-(length:--type-text-xsmall) text-muted-foreground"
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              fontSize: look().type.text_xsmall.size,
-                              color: look().palette.muted,
                               numberOfLines: 1,
                             }}
                           >
                             {selectedCommitObj()?.author ?? ""}
                           </Text>
-                          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                             {formatCommitTime(selectedCommitObj()?.time ?? 0)}
                           </Text>
                           <Text
-                            style={{
-                              fontFamily: look().fonts?.mono,
-                              fontSize: look().type.text_xsmall.size,
-                              color: look().palette.muted,
-                            }}
+                            class="text-(length:--type-text-xsmall) font-mono text-muted-foreground"
                           >
                             {selectedCommitObj()?.short ?? ""}
                           </Text>
@@ -2872,7 +2803,7 @@ export function Main() {
                               borderBottomColor: look().palette.hair,
                             }}
                           >
-                            <View style={{ padding: 4, display: "flex", flexDirection: "column" }}>
+                            <View style={{ padding: 4 }}>
                               <Each of={logDetailFiles()} key={(f: [string, string]) => f[1]}>
                                 {(f: () => [string, string]) => (
                                   <SmeltRow
@@ -2880,23 +2811,21 @@ export function Main() {
                                     onPress={() =>
                                       activeRepo() && selectCommitFile(activeRepo()!, f()[1])
                                     }
-                                    style={{ gap: 8, paddingLeft: 8, paddingRight: 8, height: 22 }}
+                                    style={{ gap: 8, paddingHorizontal: 8, height: 22 }}
                                   >
                                     <Text
+                                      class="text-(length:--type-text-xsmall) text-muted-foreground"
                                       style={{
                                         width: 14,
-                                        fontSize: look().type.text_xsmall.size,
-                                        color: look().palette.muted,
                                       }}
                                     >
                                       {f()[0]}
                                     </Text>
                                     <Text
+                                      class="text-(length:--type-ui) text-foreground"
                                       style={{
                                         flex: 1,
                                         minWidth: 0,
-                                        fontSize: look().type.ui.size,
-                                        color: look().palette.text,
                                         numberOfLines: 1,
                                       }}
                                     >
@@ -2908,7 +2837,7 @@ export function Main() {
                             </View>
                           </Scroll>
 
-                          <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+                          <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
                             <If
                               when={logDetailFile() != null}
                               else={<Placeholder text={t("log.pick_file")} />}
@@ -2933,7 +2862,7 @@ export function Main() {
           }
         >
           {/* ---- 更改页（左 Diff + 右改动树与提交框） ---- */}
-          <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "row" }}>
+          <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "row" }}>
             <ResizablePanelGroup
               axis="horizontal"
               handleClass="bg-border group-hover:bg-muted-foreground/50 group-active:bg-muted-foreground/70"
@@ -2947,8 +2876,6 @@ export function Main() {
                     height: "100%",
                     minWidth: 0,
                     minHeight: 0,
-                    display: "flex",
-                    flexDirection: "column",
                     overflow: "hidden",
                   }}
                 >
@@ -2973,11 +2900,7 @@ export function Main() {
                         else={
                           <View style={{ flex: 1, padding: 16 }}>
                             <Text
-                              style={{
-                                fontSize: look().type.ui.size,
-                                lineHeight: look().type.ui.line_height,
-                                color: look().palette.muted,
-                              }}
+                              class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
                             >
                               {gitDiff()?.message ?? ""}
                             </Text>
@@ -2986,27 +2909,22 @@ export function Main() {
                       >
                         {/* Diff 工具栏 */}
                         <View
+                          class="border-b border-b-border"
                           style={{
-                            display: "flex",
                             flexDirection: "row",
                             alignItems: "center",
                             justifyContent: "space-between",
                             gap: 8,
-                            paddingLeft: 12,
-                            paddingRight: 12,
-                            paddingTop: 4,
-                            paddingBottom: 4,
-                            borderBottomWidth: 1,
-                            borderBottomColor: look().palette.hair,
+                            paddingHorizontal: 12,
+                            paddingVertical: 4,
                             flexShrink: 0,
                           }}
                         >
                           <Text
+                            class="text-(length:--type-small) text-muted-foreground"
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              fontSize: look().type.small.size,
-                              color: look().palette.muted,
                               numberOfLines: 1,
                             }}
                           >
@@ -3014,7 +2932,7 @@ export function Main() {
                               ? t("diff.all_changes")
                               : (gitDiff()?.path.split("/").pop() ?? gitDiff()?.path ?? "")}
                           </Text>
-                          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                             <If when={Boolean(gitDiff()?.worktreeFile)}>
                               <SmeltButton
                                 variant="quiet"
@@ -3064,14 +2982,12 @@ export function Main() {
                               borderBottomColor: look().palette.hair,
                             }}
                           >
-                            <View style={{ display: "flex", flexDirection: "column", paddingTop: 4, paddingBottom: 4 }}>
+                            <View style={{ paddingVertical: 4 }}>
                               <Text
+                                class="text-(length:--type-small) text-muted-foreground"
                                 style={{
-                                  paddingLeft: 12,
-                                  paddingRight: 12,
+                                  paddingHorizontal: 12,
                                   height: 22,
-                                  fontSize: look().type.small.size,
-                                  color: look().palette.muted,
                                 }}
                               >
                                 {t("diff.left_out", { count: diffLeftOut().length })}
@@ -3125,17 +3041,14 @@ export function Main() {
                             });
                             return (
                               <View
+                                class="bg-card border-b border-b-border"
                                 style={{
                                   flex: 1,
                                   height: "100%",
                                   paddingRight: 10,
-                                  display: "flex",
                                   flexDirection: "row",
                                   alignItems: "center",
                                   gap: 6,
-                                  backgroundColor: look().palette.surface,
-                                  borderBottomWidth: 1,
-                                  borderBottomColor: look().palette.hair,
                                 }}
                               >
                                 {/* 折叠头：箭头、路径、增删数，点了收起 / 展开这个文件 */}
@@ -3156,12 +3069,10 @@ export function Main() {
                                     color={look().palette.muted}
                                   />
                                   <Text
+                                    class="text-(length:--type-text-xsmall) font-mono text-foreground"
                                     style={{
                                       flex: 1,
                                       minWidth: 0,
-                                      fontFamily: look().fonts?.mono,
-                                      fontSize: look().type.text_xsmall.size,
-                                      color: look().palette.text,
                                       numberOfLines: 1,
                                     }}
                                   >
@@ -3169,22 +3080,14 @@ export function Main() {
                                   </Text>
                                   <If when={Number(file.added ?? 0) > 0}>
                                     <Text
-                                      style={{
-                                        fontFamily: look().fonts?.mono,
-                                        fontSize: look().type.text_xsmall.size,
-                                        color: look().palette.ok,
-                                      }}
+                                      class="text-(length:--type-text-xsmall) font-mono text-ok"
                                     >
                                       {`+${file.added}`}
                                     </Text>
                                   </If>
                                   <If when={Number(file.deleted ?? 0) > 0}>
                                     <Text
-                                      style={{
-                                        fontFamily: look().fonts?.mono,
-                                        fontSize: look().type.text_xsmall.size,
-                                        color: look().palette.bad,
-                                      }}
+                                      class="text-(length:--type-text-xsmall) font-mono text-bad"
                                     >
                                       {`-${file.deleted}`}
                                     </Text>
@@ -3229,33 +3132,30 @@ export function Main() {
                             const hunkIx = Number(sep?.gap ?? 0);
                             return (
                               <View
+                                class="bg-card"
                                 style={{
                                   flex: 1,
                                   height: "100%",
                                   paddingLeft: 12,
                                   paddingRight: 8,
-                                  display: "flex",
                                   flexDirection: "row",
                                   alignItems: "center",
                                   justifyContent: "space-between",
                                   gap: 8,
-                                  backgroundColor: look().palette.surface,
                                 }}
                               >
                                 <Text
+                                  class="text-(length:--type-text-xsmall) font-mono text-muted-foreground"
                                   style={{
                                     flex: 1,
                                     minWidth: 0,
-                                    fontFamily: look().fonts?.mono,
-                                    fontSize: look().type.text_xsmall.size,
-                                    color: look().palette.muted,
                                     numberOfLines: 1,
                                   }}
                                 >
                                   {sep?.header ? `@@ ${sep.header}` : "@@"}
                                 </Text>
                                 <If when={!gitDiff()?.aggregate && ops() === "stage_discard"}>
-                                  <View style={{ display: "flex", flexDirection: "row", gap: 4 }}>
+                                  <View style={{ flexDirection: "row", gap: 4 }}>
                                     <SmeltButton
                                       variant="quiet"
                                       size="sm"
@@ -3303,44 +3203,31 @@ export function Main() {
                           )}
                           renderAnnotation={() => (
                             <View
+                              class="bg-card rounded-(--radius-md) border border-border"
                               style={{
                                 margin: 8,
                                 padding: 10,
                                 gap: 8,
-                                borderRadius: look().radius.md,
-                                borderWidth: 1,
-                                borderColor: look().palette.hair,
-                                backgroundColor: look().palette.surface,
-                                display: "flex",
-                                flexDirection: "column",
                               }}
                             >
                               <View
                                 style={{
-                                  display: "flex",
                                   flexDirection: "row",
                                   alignItems: "center",
                                   justifyContent: "space-between",
                                   gap: 8,
                                 }}
                               >
-                                <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                                   <SmeltIcon path="icons/bot.svg" size={14} color={look().palette.text} />
                                   <Text
-                                    style={{
-                                      fontSize: look().type.small_medium.size,
-                                      fontWeight: look().type.small_medium.weight,
-                                      color: look().palette.text,
-                                    }}
+                                    class="text-(length:--type-small) font-[530] text-foreground"
                                   >
                                     {t("comment.title")}
                                   </Text>
                                 </View>
                                 <Text
-                                  style={{
-                                    fontSize: look().type.text_xsmall.size,
-                                    color: look().palette.muted,
-                                  }}
+                                  class="text-(length:--type-text-xsmall) text-muted-foreground"
                                 >
                                   {commentRangeTitle()}
                                 </Text>
@@ -3364,7 +3251,7 @@ export function Main() {
                                 onCancel={clearComment}
                                 style={{ width: 0, height: 0, pointerEvents: "none" }}
                               />
-                              <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 6 }}>
+                              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 6 }}>
                                 <SmeltButton
                                   variant="quiet"
                                   size="sm"
@@ -3405,15 +3292,12 @@ export function Main() {
                     height: "100%",
                     minWidth: 0,
                     minHeight: 0,
-                    display: "flex",
-                    flexDirection: "column",
                     paddingTop: 8,
                     overflow: "hidden",
                   }}
                 >
                   <View
                     style={{
-                      display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
                       justifyContent: "space-between",
@@ -3424,11 +3308,7 @@ export function Main() {
                     }}
                   >
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall_medium.size,
-                        fontWeight: look().type.text_xsmall_medium.weight,
-                        color: look().palette.faint,
-                      }}
+                      class="text-(length:--type-text-xsmall) font-medium text-faint"
                     >
                       {t("title")}
                     </Text>
@@ -3503,8 +3383,8 @@ export function Main() {
                   </If>
 
                   <If when={reposTruncated()}>
-                    <View style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 4, paddingBottom: 4, flexShrink: 0 }}>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                    <View style={{ paddingHorizontal: 12, paddingVertical: 4, flexShrink: 0 }}>
+                      <Text class="text-(length:--type-text-xsmall) text-faint">
                         {t("changes.repos_truncated")}
                       </Text>
                     </View>
@@ -3534,11 +3414,7 @@ export function Main() {
       >
         <If when={Boolean(dangerDialog()?.warning)}>
           <Text
-            style={{
-              color: look().palette.bad,
-              fontSize: look().type.small.size,
-              lineHeight: look().type.small.line_height,
-            }}
+            class="text-(length:--type-small) leading-(--leading-small) text-bad"
           >
             {dangerDialog()?.warning ?? ""}
           </Text>

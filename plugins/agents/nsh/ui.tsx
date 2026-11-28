@@ -11,11 +11,7 @@ export function Tip(props: { text: string }) {
   return (
     <SmeltTooltip>
       <Text
-        style={{
-          color: look().palette.text,
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
-        }}
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
       >
         {props.text}
       </Text>
@@ -29,13 +25,10 @@ export function PageToolbar(props: { children?: any; style?: any }) {
     <View
       style={{
         minHeight: 48,
-        paddingLeft: 20,
-        paddingRight: 20,
-        paddingTop: 8,
-        paddingBottom: 8,
+        paddingHorizontal: 20,
+        paddingVertical: 8,
         borderBottomWidth: 1,
         borderBottomColor: look().palette.hair,
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
@@ -57,8 +50,6 @@ export function SurfaceCard(props: { children?: any; style?: any }) {
         borderWidth: 1,
         borderColor: look().palette.hair,
         backgroundColor: look().palette.surface,
-        display: "flex",
-        flexDirection: "column",
         ...(props.style ?? {}),
       }}
     >
@@ -71,16 +62,10 @@ export function ErrorAlert(props: { message: string }) {
   const look = currentTheme;
   return (
     <View
+      class="bg-card rounded-(--radius-md) border border-bad"
       style={{
-        paddingLeft: 12,
-        paddingRight: 12,
-        paddingTop: 10,
-        paddingBottom: 10,
-        borderRadius: look().radius.md,
-        borderWidth: 1,
-        borderColor: look().palette.bad,
-        backgroundColor: look().palette.surface,
-        display: "flex",
+        paddingHorizontal: 12,
+        paddingVertical: 10,
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
@@ -88,13 +73,7 @@ export function ErrorAlert(props: { message: string }) {
     >
       <SmeltIcon path="icons/circle-alert.svg" size={14} color={look().palette.bad} />
       <Text
-        style={{
-          flex: 1,
-          minWidth: 0,
-          color: look().palette.bad,
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
-        }}
+        class="min-w-0 flex-1 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
       >
         {props.message}
       </Text>
@@ -115,13 +94,10 @@ export function EngineChip(props: { label: string; engineId?: string | null }) {
   const look = currentTheme;
   return (
     <View
+      class="bg-soft rounded-(--radius-sm)"
       style={{
         height: 20,
-        paddingLeft: 6,
-        paddingRight: 6,
-        borderRadius: look().radius.sm,
-        backgroundColor: look().palette.soft,
-        display: "flex",
+        paddingHorizontal: 6,
         flexDirection: "row",
         alignItems: "center",
         gap: 5,
@@ -130,11 +106,8 @@ export function EngineChip(props: { label: string; engineId?: string | null }) {
     >
       <EngineMark engineId={props.engineId} size={12} />
       <Text
+        class="text-(length:--type-small) leading-(--leading-small) font-[530] text-muted-foreground"
         style={{
-          color: look().palette.muted,
-          fontSize: look().type.small.size,
-          lineHeight: look().type.small.line_height,
-          fontWeight: look().type.small_medium.weight,
           numberOfLines: 1,
         }}
       >
@@ -148,24 +121,19 @@ export function QuietBadge(props: { label: string; onBg?: boolean }) {
   const look = currentTheme;
   return (
     <View
+      class="rounded-(--radius-sm)"
       style={{
         height: 18,
-        paddingLeft: 6,
-        paddingRight: 6,
-        borderRadius: look().radius.sm,
+        paddingHorizontal: 6,
         backgroundColor: props.onBg ? look().palette.bg : look().palette.soft,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
       }}
     >
       <Text
+        class="text-(length:--type-small) leading-(--leading-small) font-[530] text-faint"
         style={{
-          color: look().palette.faint,
-          fontSize: look().type.small.size,
-          lineHeight: look().type.small.line_height,
-          fontWeight: look().type.small_medium.weight,
           numberOfLines: 1,
         }}
       >
@@ -181,20 +149,19 @@ export function AgentMonogram(props: { name: string; size: number; onCard?: bool
   const compact = () => [...monogram()].length > 1;
   return (
     <View
+      class="rounded-(--radius-xl)"
       style={{
         width: props.size,
         height: props.size,
-        borderRadius: look().radius.xl,
         flexShrink: 0,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: props.onCard ? look().palette.bg : look().palette.surface,
       }}
     >
       <Text
+        class="text-foreground"
         style={{
-          color: look().palette.text,
           fontSize: compact() ? props.size * 0.34 : props.size * 0.42,
           fontWeight: 500,
           numberOfLines: 1,
@@ -264,7 +231,6 @@ export function DropdownButton(props: {
             paddingRight: props.small ? 6 : 8,
             gap: 6,
             borderRadius: look().radius.md,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             backgroundColor: bg(),

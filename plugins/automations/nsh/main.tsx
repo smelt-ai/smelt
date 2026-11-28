@@ -45,11 +45,7 @@ function DrillView() {
   const loadingPlaceholder = () => (
     <View style={{ flex: 1, padding: 20 }}>
       <Text
-        style={{
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-          color: look().palette.muted,
-        }}
+        class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
       >
         {t("catalog.loading")}
       </Text>
@@ -57,12 +53,12 @@ function DrillView() {
   );
 
   return (
-    <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       <DrillHeader />
       <If
         when={runs().length === 0}
         else={
-          <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "row" }}>
+          <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "row" }}>
             <RunHistoryColumn
               machine={curRoute()?.machine ?? null}
               runs={runs()}
@@ -103,8 +99,6 @@ export function main() {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       <If when={route() == null} else={<DrillView />}>

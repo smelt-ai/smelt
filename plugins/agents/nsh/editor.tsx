@@ -224,11 +224,8 @@ function ModelControl(props: {
               trigger={
                 <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: 8 }}>
                   <Text
-                    class="flex-1 min-w-0"
+                    class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                     style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui.size,
-                      lineHeight: look().type.ui.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -320,33 +317,22 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
     <SurfaceCard>
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingTop: 16,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 8,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {t("context.title")}
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {t("context.description")}
           </Text>
@@ -367,13 +353,9 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
       <If
         when={rows().length > 0}
         else={
-          <View style={{ paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 12 }}>
+          <View style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
             <Text
-              style={{
-                color: look().palette.faint,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             >
               {t("context.empty")}
             </Text>
@@ -382,44 +364,31 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
       >
         <View
           style={{
-            paddingLeft: 8,
-            paddingRight: 8,
+            paddingHorizontal: 8,
             paddingBottom: 4,
-            display: "flex",
-            flexDirection: "column",
           }}
         >
           <Each of={rows()} key={(r: any) => r.key}>
             {(row: () => { value: string; isFolder: boolean; kindLabel: string }) => (
               <View
                 style={{
-                  paddingLeft: 12,
-                  paddingRight: 12,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  display: "flex",
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 12,
                 }}
               >
                 <Text
-                  style={{
-                    flexShrink: 0,
-                    color: look().palette.faint,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                  }}
+                  class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                 >
                   {row().kindLabel}
                 </Text>
                 <Text
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    color: look().palette.text,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
                     numberOfLines: 1,
                   }}
                 >
@@ -451,11 +420,9 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
       {/* 内联链接输入框 + 添加按钮（空时禁用，回车也可添加） */}
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingTop: 4,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
@@ -484,13 +451,9 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
         />
       </View>
 
-      <View style={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 12 }}>
+      <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
         <Text
-          style={{
-            color: look().palette.faint,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
         >
           {workspaceText()}
         </Text>
@@ -513,23 +476,15 @@ function MemorySummaryCard(props: { agent: () => any | null }) {
   return (
     <SurfaceCard
       style={{
-        paddingLeft: 20,
-        paddingRight: 20,
-        paddingTop: 12,
-        paddingBottom: 12,
+        paddingHorizontal: 20,
+        paddingVertical: 12,
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
       }}
     >
       <Text
-        style={{
-          flexShrink: 0,
-          color: look().palette.text,
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-        }}
+        class="shrink-0 text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
       >
         {t("memory.title")}
       </Text>
@@ -550,18 +505,15 @@ function MemorySummaryCard(props: { agent: () => any | null }) {
         style={{
           flex: 1,
           minWidth: 0,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
         }}
       >
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           style={{
             minWidth: 0,
-            color: look().palette.muted,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
             numberOfLines: 1,
           }}
         >
@@ -569,12 +521,7 @@ function MemorySummaryCard(props: { agent: () => any | null }) {
         </Text>
         <If when={pending() > 0}>
           <Text
-            style={{
-              flexShrink: 0,
-              color: look().palette.bad,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
           >
             {t("memory.pending_count", { count: pending() })}
           </Text>
@@ -624,38 +571,27 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
     <SurfaceCard>
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingTop: 16,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 8,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {t("capabilities.title")}
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {t("capabilities.selected", { count: selectedCount() })}
           </Text>
         </View>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <SmeltButton
             variant="quiet"
             size="sm"
@@ -680,10 +616,8 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
       <If when={allRows().length > 8}>
         <View
           style={{
-            paddingLeft: 20,
-            paddingRight: 20,
+            paddingHorizontal: 20,
             paddingBottom: 8,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
@@ -717,11 +651,8 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
             else={
               <View
                 style={{
-                  paddingLeft: 8,
-                  paddingRight: 8,
+                  paddingHorizontal: 8,
                   paddingBottom: 8,
-                  display: "flex",
-                  flexDirection: "column",
                 }}
               >
                 <Each of={filteredRows()} key={(r: any) => r.key}>
@@ -732,11 +663,8 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
                     return (
                       <View
                         style={{
-                          paddingLeft: 12,
-                          paddingRight: 12,
-                          paddingTop: 8,
-                          paddingBottom: 8,
-                          display: "flex",
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 12,
@@ -760,24 +688,19 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
                           style={{
                             flex: 1,
                             minWidth: 0,
-                            display: "flex",
-                            flexDirection: "column",
                             gap: 2,
                           }}
                         >
                           <View
                             style={{
-                              display: "flex",
                               flexDirection: "row",
                               alignItems: "center",
                               gap: 8,
                             }}
                           >
                             <Text
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
                               style={{
-                                color: look().palette.text,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
                                 numberOfLines: 1,
                               }}
                             >
@@ -787,10 +710,9 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
                           </View>
                           <If when={Boolean(subtitle())}>
                             <Text
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                               style={{
                                 color: usable() ? look().palette.faint : look().palette.bad,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
                                 numberOfLines: 1,
                               }}
                             >
@@ -805,13 +727,9 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
               </View>
             }
           >
-            <View style={{ paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 16 }}>
+            <View style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
               <Text
-                style={{
-                  color: look().palette.faint,
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
-                }}
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
               >
                 {t("capabilities.no_match")}
               </Text>
@@ -819,13 +737,9 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
           </If>
         }
       >
-        <View style={{ paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 16 }}>
+        <View style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
           <Text
-            style={{
-              color: look().palette.faint,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
           >
             {pendingText() ?? t("capabilities.empty")}
           </Text>
@@ -858,32 +772,21 @@ function DeleteAgentRow(props: { ref: () => AgentRef | null }) {
   return (
     <SurfaceCard
       style={{
-        paddingLeft: 20,
-        paddingRight: 20,
-        paddingTop: 12,
-        paddingBottom: 12,
+        paddingHorizontal: 20,
+        paddingVertical: 12,
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
       }}
     >
-      <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text
-          style={{
-            color: look().palette.text,
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
         >
           {t("delete.title")}
         </Text>
         <Text
-          style={{
-            color: look().palette.muted,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
         >
           {description()}
         </Text>
@@ -929,34 +832,21 @@ function MemorySection(props: {
   return (
     <View
       style={{
-        paddingLeft: 8,
-        paddingRight: 8,
+        paddingHorizontal: 8,
         paddingBottom: 12,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       <View
         style={{
-          paddingLeft: 12,
-          paddingRight: 12,
-          paddingTop: 4,
-          paddingBottom: 4,
-          display: "flex",
+          paddingHorizontal: 12,
+          paddingVertical: 4,
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
         }}
       >
         <Text
-          style={{
-            flex: 1,
-            minWidth: 0,
-            color: look().palette.muted,
-            fontSize: look().type.text_xsmall_medium.size,
-            lineHeight: look().type.text_xsmall_medium.line_height,
-            fontWeight: look().type.text_xsmall_medium.weight,
-          }}
+          class="min-w-0 flex-1 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
         >
           {headerTitle()}
         </Text>
@@ -976,13 +866,9 @@ function MemorySection(props: {
       </View>
 
       <If when={props.listing().core_over_budget}>
-        <View style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 4, paddingBottom: 4 }}>
+        <View style={{ paddingHorizontal: 12, paddingVertical: 4 }}>
           <Text
-            style={{
-              color: look().palette.bad,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
           >
             {t("memory.over_budget", { kb: Math.floor(CORE_MEMORY_MAX_BYTES / 1000) })}
           </Text>
@@ -992,13 +878,9 @@ function MemorySection(props: {
       <If
         when={rows().length > 0}
         else={
-          <View style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}>
+          <View style={{ paddingHorizontal: 12, paddingVertical: 6 }}>
             <Text
-              style={{
-                color: look().palette.faint,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             >
               {props.narrowed() && props.listing().entries.length > 0
                 ? t("memory.no_match")
@@ -1007,7 +889,7 @@ function MemorySection(props: {
           </View>
         }
       >
-        <View style={{ display: "flex", flexDirection: "column" }}>
+        <View>
           <Each of={rows()} key={(e: any) => `${props.layer}:${e.file_name}`}>
             {(entry: () => any) => {
               const isExpanded = () => {
@@ -1037,19 +919,17 @@ function MemorySection(props: {
                   content={
                     <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>
                       <View
+                        class="bg-sidebar rounded-(--radius-md)"
                         style={{
-                          borderRadius: look().radius.md,
-                          backgroundColor: look().palette.side,
                           paddingHorizontal: 12,
                           paddingVertical: 8,
                         }}
                       >
                         <Scroll style={{ maxHeight: 224 }}>
                           <Text
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                             style={{
                               color: bodyText() ? look().palette.muted : look().palette.faint,
-                              fontSize: look().type.text_xsmall.size,
-                              lineHeight: look().type.text_xsmall.line_height,
                             }}
                           >
                             {bodyText() || t("memory.empty_body")}
@@ -1061,23 +941,18 @@ function MemorySection(props: {
                 >
                   <View
                     style={{
-                      paddingLeft: 12,
-                      paddingRight: 12,
-                      paddingTop: 6,
-                      paddingBottom: 6,
-                      display: "flex",
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 12,
                     }}
                   >
                     <Text
+                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                       style={{
                         width: 48,
                         flexShrink: 0,
-                        color: look().palette.faint,
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
                         numberOfLines: 1,
                       }}
                     >
@@ -1088,20 +963,17 @@ function MemorySection(props: {
                       accessibilityLabel={entry().name}
                       onPress={() => toggleMemoryExpanded(props.layer, entry().file_name)}
                       class="flex-1 min-w-0"
-                      style={{ paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2 }}
+                      style={{ paddingHorizontal: 4, paddingVertical: 2 }}
                     >
                       <View
                         style={{
                           flex: 1,
                           minWidth: 0,
-                          display: "flex",
-                          flexDirection: "column",
                           gap: 2,
                         }}
                       >
                         <View
                           style={{
-                            display: "flex",
                             flexDirection: "row",
                             alignItems: "center",
                             gap: 4,
@@ -1113,12 +985,10 @@ function MemorySection(props: {
                             color={look().palette.faint}
                           />
                           <Text
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              color: look().palette.text,
-                              fontSize: look().type.text_xsmall.size,
-                              lineHeight: look().type.text_xsmall.line_height,
                               numberOfLines: 1,
                             }}
                           >
@@ -1126,10 +996,8 @@ function MemorySection(props: {
                           </Text>
                         </View>
                         <Text
+                          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                           style={{
-                            color: look().palette.faint,
-                            fontSize: look().type.text_xsmall.size,
-                            lineHeight: look().type.text_xsmall.line_height,
                             numberOfLines: 2,
                           }}
                         >
@@ -1140,11 +1008,10 @@ function MemorySection(props: {
 
                     <If when={usage() != null}>
                       <Text
+                        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                         style={{
                           flexShrink: 0,
                           color: usage()?.alert ? look().palette.bad : look().palette.faint,
-                          fontSize: look().type.text_xsmall.size,
-                          lineHeight: look().type.text_xsmall.line_height,
                         }}
                       >
                         {usage()?.label ?? ""}
@@ -1227,38 +1094,27 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
     <SurfaceCard>
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingTop: 16,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 8,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {t("memory.title")}
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {props.agent()?.memory_enabled ? t("memory.description") : t("memory.description_off")}
           </Text>
         </View>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <SmeltButton
             variant="quiet"
             size="sm"
@@ -1284,10 +1140,8 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
 
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",
@@ -1298,7 +1152,6 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
           style={{
             flex: 1,
             minWidth: 200,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 4,
@@ -1425,8 +1278,6 @@ export function AgentEditorView() {
           height: "100%",
           minWidth: 0,
           minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
         }}
       >
         <PageToolbar>
@@ -1441,19 +1292,15 @@ export function AgentEditorView() {
             style={{
               flex: 1,
               minWidth: 0,
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 8,
             }}
           >
             <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
               style={{
                 minWidth: 0,
-                color: look().palette.text,
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
                 numberOfLines: 1,
               }}
             >
@@ -1461,11 +1308,9 @@ export function AgentEditorView() {
             </Text>
             <If when={editingConversationDraft()}>
               <Text
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                 style={{
                   minWidth: 0,
-                  color: look().palette.muted,
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
                   numberOfLines: 1,
                 }}
               >
@@ -1511,14 +1356,10 @@ export function AgentEditorView() {
               style={{
                 width: "100%",
                 maxWidth: 720,
-                marginLeft: "auto",
-                marginRight: "auto",
-                paddingLeft: 32,
-                paddingRight: 32,
+                marginHorizontal: "auto",
+                paddingHorizontal: 32,
                 paddingTop: 20,
                 paddingBottom: 24,
-                display: "flex",
-                flexDirection: "column",
                 gap: 16,
               }}
             >
@@ -1529,10 +1370,8 @@ export function AgentEditorView() {
               {/* 身份卡片：名称框占满整行，不重复引擎图标；引擎图标仅在下方芯片/下拉中出现 */}
               <SurfaceCard
                 style={{
-                  paddingLeft: 20,
-                  paddingRight: 20,
-                  paddingTop: 16,
-                  paddingBottom: 16,
+                  paddingHorizontal: 20,
+                  paddingVertical: 16,
                   gap: 10,
                 }}
               >
@@ -1550,7 +1389,6 @@ export function AgentEditorView() {
                 />
                 <View
                   style={{
-                    display: "flex",
                     flexDirection: "row",
                     flexWrap: "wrap",
                     alignItems: "center",
@@ -1567,11 +1405,7 @@ export function AgentEditorView() {
                     modelId={() => agent()?.model_id ?? ""}
                   />
                   <Text
-                    style={{
-                      color: look().palette.faint,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                   >
                     {usageText()}
                   </Text>
@@ -1582,36 +1416,24 @@ export function AgentEditorView() {
               <SurfaceCard>
                 <View
                   style={{
-                    paddingLeft: 20,
-                    paddingRight: 20,
+                    paddingHorizontal: 20,
                     paddingTop: 16,
                     paddingBottom: 8,
-                    display: "flex",
-                    flexDirection: "column",
                     gap: 4,
                   }}
                 >
                   <Text
-                    style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui_medium.size,
-                      lineHeight: look().type.ui_medium.line_height,
-                      fontWeight: look().type.ui_medium.weight,
-                    }}
+                    class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
                   >
                     {t("instructions.title")}
                   </Text>
                   <Text
-                    style={{
-                      color: look().palette.muted,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                   >
                     {t("instructions.description")}
                   </Text>
                 </View>
-                <View style={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 12 }}>
+                <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
                   <SmeltInput
                     multiline={true}
                     value={editorPrompt()}
@@ -1624,13 +1446,9 @@ export function AgentEditorView() {
                     class="min-h-40 max-h-90"
                   />
                 </View>
-                <View style={{ paddingLeft: 20, paddingRight: 20, paddingTop: 2, paddingBottom: 12 }}>
+                <View style={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 12 }}>
                   <Text
-                    style={{
-                      color: look().palette.faint,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                   >
                     {agentInstructionsFooter(editorPrompt(), t)}
                   </Text>
@@ -1657,14 +1475,10 @@ export function AgentEditorView() {
               style={{
                 width: "100%",
                 maxWidth: 720,
-                marginLeft: "auto",
-                marginRight: "auto",
-                paddingLeft: 32,
-                paddingRight: 32,
+                marginHorizontal: "auto",
+                paddingHorizontal: 32,
                 paddingTop: 20,
                 paddingBottom: 24,
-                display: "flex",
-                flexDirection: "column",
                 gap: 16,
               }}
             >

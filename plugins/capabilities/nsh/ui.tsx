@@ -53,9 +53,8 @@ export function StatusLine(props: { text: string; error?: boolean; tone?: "muted
   };
   return (
     <Text
+      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
       style={{
-        fontSize: look().type.text_xsmall.size,
-        lineHeight: look().type.text_xsmall.line_height,
         color: color(),
       }}
     >
@@ -75,24 +74,21 @@ export function BadgePill(props: { label: string; tone?: "neutral" | "ok" | "nee
   });
   return (
     <View
+      class="rounded-(--radius-sm)"
       style={{
-        paddingLeft: 6,
-        paddingRight: 6,
+        paddingHorizontal: 6,
         height: 18,
-        borderRadius: look().radius.sm,
         backgroundColor: colors().bg,
         borderWidth: 1,
         borderColor: colors().border,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
       }}
     >
       <Text
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
         style={{
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
           color: colors().fg,
           numberOfLines: 1,
         }}
@@ -108,11 +104,7 @@ export function PageIntro(props: { text: string }) {
   return (
     <View style={{ paddingHorizontal: 16 }}>
       <Text
-        style={{
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-          color: look().palette.muted,
-        }}
+        class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
       >
         {props.text}
       </Text>
@@ -131,15 +123,10 @@ export function TextField(props: {
 }) {
   const look = currentTheme;
   return (
-    <View style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, gap: 4 }}>
+    <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
       <If when={Boolean(props.label)}>
         <Text
-          style={{
-            fontSize: look().type.text_xsmall_medium.size,
-            lineHeight: look().type.text_xsmall_medium.line_height,
-            fontWeight: look().type.text_xsmall_medium.weight,
-            color: look().palette.text,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
         >
           {props.label ?? ""}
         </Text>
@@ -189,11 +176,8 @@ export function MenuSub(props: {
       trigger={
         <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: 8 }}>
           <Text
-            class="flex-1 min-w-0"
+            class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
             style={{
-              color: look().palette.text,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
               numberOfLines: 1,
             }}
           >
@@ -250,15 +234,13 @@ export function DropdownMenuButton(props: {
       <View
         role="button"
         accessibilityLabel={props.accessibilityLabel || props.label}
-        class="hover:bg-accent"
+        class="hover:bg-accent rounded-(--radius-md)"
         style={{
           height: 24,
           paddingLeft: 10,
           paddingRight: 8,
-          borderRadius: look().radius.md,
           backgroundColor: bg(),
           opacity: props.disabled ? 0.45 : 1,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 6,
@@ -267,9 +249,8 @@ export function DropdownMenuButton(props: {
         }}
       >
         <Text
+          class="text-(length:--type-small) leading-(--leading-small)"
           style={{
-            fontSize: look().type.small_medium.size,
-            lineHeight: look().type.small_medium.line_height,
             fontWeight: props.quiet
               ? look().type.small.weight
               : look().type.small_medium.weight,
@@ -322,16 +303,14 @@ export function UsesPopover(props: {
           <View
             role="button"
             accessibilityLabel={t("uses.button")}
-            class="hover:bg-accent"
+            class="hover:bg-accent rounded-(--radius-md)"
             style={{
               height: 24,
               paddingLeft: 10,
               paddingRight: 8,
-              borderRadius: look().radius.md,
               backgroundColor: open()
                 ? look().palette.soft_hover
                 : look().palette.button_secondary[0],
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 6,
@@ -340,10 +319,8 @@ export function UsesPopover(props: {
             }}
           >
             <Text
+              class="text-(length:--type-small) leading-(--leading-small) font-[530]"
               style={{
-                fontSize: look().type.small_medium.size,
-                lineHeight: look().type.small_medium.line_height,
-                fontWeight: look().type.small_medium.weight,
                 color: look().palette.button_secondary_foreground,
                 numberOfLines: 1,
               }}
@@ -354,13 +331,12 @@ export function UsesPopover(props: {
           </View>
         }
       >
-        <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 4 }}>
+        <View style={{ width: "100%", gap: 4 }}>
           <Text
+            class="text-(length:--type-text-xsmall) text-muted-foreground"
             style={{
               paddingHorizontal: 6,
               paddingVertical: 2,
-              fontSize: look().type.text_xsmall.size,
-              color: look().palette.muted,
             }}
           >
             {t("uses.title")}
@@ -369,11 +345,10 @@ export function UsesPopover(props: {
             when={agents().length > 0}
             else={
               <Text
+                class="text-(length:--type-text-xsmall) text-muted-foreground"
                 style={{
                   paddingHorizontal: 6,
                   paddingBottom: 4,
-                  fontSize: look().type.text_xsmall.size,
-                  color: look().palette.muted,
                 }}
               >
                 {t("uses.no_agents")}
@@ -394,9 +369,8 @@ export function UsesPopover(props: {
                       onChange={(next) => props.page.setAgentUse(props.usable, agent().id, next)}
                     >
                       <Text
+                        class="text-(length:--type-small) leading-(--leading-small)"
                         style={{
-                          fontSize: look().type.small.size,
-                          lineHeight: look().type.small.line_height,
                           color: p().text,
                           numberOfLines: 1,
                         }}
@@ -444,16 +418,12 @@ export function PageToolbar(props: { page: PageController }) {
   return (
     <If when={showBar()}>
       <View
+        class="border-b border-b-border"
         style={{
           width: "100%",
           minHeight: 48,
-          paddingLeft: 20,
-          paddingRight: 20,
-          paddingTop: 8,
-          paddingBottom: 8,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
-          display: "flex",
+          paddingHorizontal: 20,
+          paddingVertical: 8,
           flexDirection: "row",
           alignItems: "center",
           gap: 12,

@@ -547,24 +547,21 @@ function BadgePill(props: { label: string; tone?: "neutral" | "ok" | "need" | "b
   });
   return (
     <View
+      class="rounded-(--radius-sm)"
       style={{
-        paddingLeft: 6,
-        paddingRight: 6,
+        paddingHorizontal: 6,
         height: 18,
-        borderRadius: look().radius.sm,
         backgroundColor: colors().bg,
         borderWidth: 1,
         borderColor: colors().border,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
       }}
     >
       <Text
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
         style={{
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
           color: colors().fg,
           numberOfLines: 1,
         }}
@@ -580,10 +577,8 @@ function OptionLabel(props: { label: string }) {
   const look = currentTheme;
   return (
     <Text
+      class="text-(length:--type-small) leading-(--leading-small) text-foreground"
       style={{
-        fontSize: look().type.small.size,
-        lineHeight: look().type.small.line_height,
-        color: look().palette.text,
         numberOfLines: 1,
       }}
     >
@@ -595,35 +590,30 @@ function OptionLabel(props: { label: string }) {
 function PlanBlock(props: { plan: PlanState; idleText?: string }) {
   const look = currentTheme;
   return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+    <View style={{ gap: 4 }}>
       <If when={props.plan.status === "loading"}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
           {t("plan.computing")}
         </Text>
       </If>
       <If when={props.plan.status === "error"}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+        <Text class="text-(length:--type-text-xsmall) text-bad">
           {props.plan.error ?? ""}
         </Text>
       </If>
       <If when={props.plan.status === "ok" && props.plan.steps.length === 0 && Boolean(props.idleText)}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
           {props.idleText ?? ""}
         </Text>
       </If>
       <If when={props.plan.status === "ok" && props.plan.steps.length > 0}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
           {t("plan.title")}
         </Text>
         <Each of={props.plan.steps} key={(step: string) => step}>
           {(step: () => string) => (
             <Text
-              style={{
-                fontFamily: look().fonts?.mono,
-                fontSize: 11,
-                lineHeight: 16,
-                color: look().palette.text,
-              }}
+              class="font-mono text-(length:--type-small) leading-(--leading-small) text-foreground"
             >
               {step()}
             </Text>
@@ -651,16 +641,16 @@ function ScopeForm(props: { kind: "scope" | "import" }) {
       : t("scope.project_none");
 
   return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ width: 56, flexShrink: 0 }}>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {t("scope.for")}
           </Text>
         </View>
         <RadioGroup
           accessibilityLabel={t("scope.for")}
-          style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 12, flex: 1 }}
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, flex: 1 }}
         >
           <SmeltRadio
             checked={req().universal}
@@ -682,7 +672,6 @@ function ScopeForm(props: { kind: "scope" | "import" }) {
       <If when={!req().universal}>
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             flexWrap: "wrap",
             gap: 8,
@@ -709,15 +698,15 @@ function ScopeForm(props: { kind: "scope" | "import" }) {
         </View>
       </If>
 
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ width: 56, flexShrink: 0 }}>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {t("scope.level")}
           </Text>
         </View>
         <RadioGroup
           accessibilityLabel={t("scope.level")}
-          style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 12, flex: 1 }}
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, flex: 1 }}
         >
           <SmeltRadio
             checked={!req().project_scope}
@@ -764,15 +753,15 @@ function ImportDialog() {
       style={{ width: 520, gap: 14 }}
     >
       <If when={importing()}>
-        <View style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%" }}>
+        <View style={{ gap: 14, width: "100%" }}>
           {/* 标题栏 */}
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text
+              class="text-foreground"
               style={{
                 flex: 1,
                 fontSize: look().type.ui_medium.size + 1,
                 fontWeight: 600,
-                color: look().palette.text,
               }}
             >
               {t("import.title")}
@@ -788,15 +777,11 @@ function ImportDialog() {
           </View>
 
           <Scroll style={{ maxHeight: 460, width: "100%" }}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%" }}>
+            <View style={{ gap: 14, width: "100%" }}>
               {/* 来源 */}
-              <View style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <View style={{ gap: 6 }}>
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {t("import.source")}
                 </Text>
@@ -804,18 +789,14 @@ function ImportDialog() {
                   when={Boolean(source() && info())}
                   else={
                     <View
+                      class="rounded-(--radius-md) border border-border"
                       style={{
-                        display: "flex",
-                        flexDirection: "column",
                         gap: 8,
                         alignItems: "flex-start",
                         padding: 10,
-                        borderWidth: 1,
-                        borderColor: look().palette.hair,
-                        borderRadius: look().radius.md,
                       }}
                     >
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                      <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                         {t("import.source_hint")}
                       </Text>
                       <SmeltButton
@@ -830,35 +811,25 @@ function ImportDialog() {
                   }
                 >
                   <View
+                    class="rounded-(--radius-md) border border-border"
                     style={{
-                      display: "flex",
-                      flexDirection: "column",
                       gap: 4,
                       padding: 10,
-                      borderWidth: 1,
-                      borderColor: look().palette.hair,
-                      borderRadius: look().radius.md,
                     }}
                   >
-                    <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                         <Text
+                          class="text-(length:--type-ui) font-[530] text-foreground"
                           style={{
-                            fontSize: look().type.ui_medium.size,
-                            fontWeight: look().type.ui_medium.weight,
-                            color: look().palette.text,
                             numberOfLines: 1,
                           }}
                         >
                           {info()?.name ?? ""}
                         </Text>
                         <Text
-                          style={{
-                            fontFamily: look().fonts?.mono,
-                            fontSize: 11,
-                            color: look().palette.muted,
-                            numberOfLines: 1,
-                          }}
+                          class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+                          style={{ numberOfLines: 1 }}
                         >
                           {prettyPath(scanData().home, source() ?? "")}
                         </Text>
@@ -872,7 +843,7 @@ function ImportDialog() {
                       />
                     </View>
                     <If when={Boolean(info()?.description)}>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                      <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                         {info()?.description ?? ""}
                       </Text>
                     </If>
@@ -881,13 +852,9 @@ function ImportDialog() {
               </View>
 
               {/* 装到哪里 */}
-              <View style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <View style={{ gap: 6 }}>
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {t("import.destination")}
                 </Text>
@@ -895,11 +862,11 @@ function ImportDialog() {
               </View>
 
               {/* 计划与提示 */}
-              <View style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <View style={{ gap: 6 }}>
                 <If
                   when={Boolean(source())}
                   else={
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                    <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                       {t("import.plan_pending")}
                     </Text>
                   }
@@ -908,42 +875,36 @@ function ImportDialog() {
                 </If>
                 <If when={plan().status === "ok" && plan().replaces}>
                   <View
+                    class="rounded-(--radius-md) border border-need"
                     style={{
                       padding: 8,
-                      borderRadius: look().radius.md,
-                      borderWidth: 1,
-                      borderColor: look().palette.need,
                     }}
                   >
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.need }}>
+                    <Text class="text-(length:--type-text-xsmall) text-need">
                       {t("import.replaces", { trash: prettyPath(scanData().home, scanData().trash) })}
                     </Text>
                   </View>
                 </If>
                 <If when={shadowsUser()}>
                   <View
+                    class="rounded-(--radius-md) border border-need"
                     style={{
                       padding: 8,
-                      borderRadius: look().radius.md,
-                      borderWidth: 1,
-                      borderColor: look().palette.need,
                     }}
                   >
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.need }}>
+                    <Text class="text-(length:--type-text-xsmall) text-need">
                       {t("import.shadows_user", { name: info()?.name ?? "" })}
                     </Text>
                   </View>
                 </If>
                 <If when={importError() != null}>
                   <View
+                    class="rounded-(--radius-md) border border-bad"
                     style={{
                       padding: 8,
-                      borderRadius: look().radius.md,
-                      borderWidth: 1,
-                      borderColor: look().palette.bad,
                     }}
                   >
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+                    <Text class="text-(length:--type-text-xsmall) text-bad">
                       {importError() ?? ""}
                     </Text>
                   </View>
@@ -953,7 +914,7 @@ function ImportDialog() {
           </Scroll>
 
           {/* 底部按钮行 */}
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
               variant="quiet"
               size="sm"
@@ -1015,25 +976,17 @@ function SkillRow(props: { skill: any }) {
       open={open()}
       content={
         <View
+          class="border-b border-b-border"
           style={{
-            display: "flex",
-            flexDirection: "column",
             gap: 12,
-            paddingLeft: 16,
-            paddingRight: 16,
+            paddingHorizontal: 16,
             paddingTop: 6,
             paddingBottom: 12,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
           }}
         >
           <If when={Boolean(s().description)}>
             <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.text,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
             >
               {s().description}
             </Text>
@@ -1041,15 +994,10 @@ function SkillRow(props: { skill: any }) {
 
           {/* 同名冲突 */}
           <If when={conflicted()}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text
-                  style={{
-                    flex: 1,
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="flex-1 text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {t("conflict.title", { name: s().name })}
                 </Text>
@@ -1060,7 +1008,7 @@ function SkillRow(props: { skill: any }) {
                   onPress={() => void resolveSkillConflict(s())}
                 />
               </View>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("conflict.hint", {
                   count: copies().length,
                   trash: prettyPath(scanData().home, scanData().trash),
@@ -1069,8 +1017,6 @@ function SkillRow(props: { skill: any }) {
               <RadioGroup
                 accessibilityLabel={t("conflict.title", { name: s().name })}
                 style={{
-                  display: "flex",
-                  flexDirection: "column",
                   gap: 8,
                   padding: 10,
                   borderWidth: 1,
@@ -1083,7 +1029,7 @@ function SkillRow(props: { skill: any }) {
                     const label = () =>
                       `${placeLabel(copy().placement, t)} · ${formatModified(copy().modified_ms, t)}`;
                     return (
-                      <View style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                      <View style={{ gap: 2 }}>
                         <SmeltRadio
                           checked={selectedKeep() === copy().dir}
                           accessibilityLabel={label()}
@@ -1097,11 +1043,9 @@ function SkillRow(props: { skill: any }) {
                           style={{
                             // 和单选的标签字对齐：16 的圈 + 8 的间距。
                             paddingLeft: 24,
-                            fontFamily: look().fonts?.mono,
-                            fontSize: 11,
-                            color: look().palette.muted,
                             numberOfLines: 1,
                           }}
+                          class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
                         >
                           {prettyPath(scanData().home, copy().dir)}
                         </Text>
@@ -1114,15 +1058,10 @@ function SkillRow(props: { skill: any }) {
           </If>
 
           {/* 可用 agent */}
-          <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text
-                style={{
-                  flex: 1,
-                  fontSize: look().type.text_xsmall_medium.size,
-                  fontWeight: look().type.text_xsmall_medium.weight,
-                  color: look().palette.muted,
-                }}
+                class="flex-1 text-(length:--type-text-xsmall) font-medium text-muted-foreground"
               >
                 {t("coverage.title")}
               </Text>
@@ -1150,7 +1089,7 @@ function SkillRow(props: { skill: any }) {
             <If
               when={s().placement?.kind !== "legacy"}
               else={
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                   {t("coverage.legacy")}
                 </Text>
               }
@@ -1158,12 +1097,12 @@ function SkillRow(props: { skill: any }) {
               <If
                 when={(s().coverage?.length ?? 0) > 0}
                 else={
-                  <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                  <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                     {t("coverage.none")}
                   </Text>
                 }
               >
-                <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
                   <Each of={s().coverage ?? []} key={(row: any) => row.agent}>
                     {(row: () => { agent: string; access: string }) => (
                       <BadgePill
@@ -1183,24 +1122,18 @@ function SkillRow(props: { skill: any }) {
 
           {/* 作用范围 */}
           <If when={!conflicted()}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                    flexShrink: 0,
-                  }}
+                  class="shrink-0 text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {t("scope.title")}
                 </Text>
                 <Text
+                  class="text-(length:--type-text-xsmall) text-foreground"
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    fontSize: look().type.text_xsmall.size,
-                    color: look().palette.text,
                     numberOfLines: 1,
                   }}
                 >
@@ -1215,19 +1148,15 @@ function SkillRow(props: { skill: any }) {
 
               <If when={editingScope()}>
                 <View
+                  class="rounded-(--radius-lg) border border-border"
                   style={{
-                    display: "flex",
-                    flexDirection: "column",
                     gap: 10,
                     padding: 12,
-                    borderWidth: 1,
-                    borderColor: look().palette.hair,
-                    borderRadius: look().radius.lg,
                   }}
                 >
                   <ScopeForm kind="scope" />
                   <PlanBlock plan={scopePlan()} idleText={t("scope.unchanged")} />
-                  <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
                     <SmeltButton size="sm" label={t("cancel")} onPress={() => toggleScope()} />
                     <SmeltButton
                       variant="primary"
@@ -1244,14 +1173,12 @@ function SkillRow(props: { skill: any }) {
 
           {/* 底部路径与删除 */}
           <View
+            class="border-t border-t-border"
             style={{
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 8,
               paddingTop: 8,
-              borderTopWidth: 1,
-              borderTopColor: look().palette.hair,
             }}
           >
             <BaseButton
@@ -1262,12 +1189,8 @@ function SkillRow(props: { skill: any }) {
               style={{ flex: 1, minWidth: 0 }}
             >
               <Text
-                style={{
-                  fontFamily: look().fonts?.mono,
-                  fontSize: 11,
-                  color: look().palette.muted,
-                  numberOfLines: 1,
-                }}
+                class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+                style={{ numberOfLines: 1 }}
               >
                 {`${prettyPath(scanData().home, s().dir)} · ${formatModified(s().modified_ms, t)}`}
               </Text>
@@ -1288,20 +1211,15 @@ function SkillRow(props: { skill: any }) {
         onPress={() => toggleRow(s().dir)}
         style={{
           gap: 12,
-          paddingLeft: 16,
-          paddingRight: 16,
-          paddingTop: 8,
-          paddingBottom: 8,
+          paddingHorizontal: 16,
+          paddingVertical: 8,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
               style={{
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
-                color: look().palette.text,
                 numberOfLines: 1,
                 flexShrink: 1,
               }}
@@ -1312,10 +1230,8 @@ function SkillRow(props: { skill: any }) {
           </View>
           <If when={!open()}>
             <Text
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
               style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.muted,
                 numberOfLines: 1,
               }}
             >
@@ -1327,8 +1243,8 @@ function SkillRow(props: { skill: any }) {
           when={summary().badge}
           else={
             <Text
+              class="text-(length:--type-text-xsmall)"
               style={{
-                fontSize: look().type.text_xsmall.size,
                 color:
                   summary().tone === "bad" ? look().palette.bad : look().palette.muted,
                 flexShrink: 0,
@@ -1386,8 +1302,6 @@ export function main() {
   return (
     <View
       style={{
-        display: "flex",
-        flexDirection: "column",
         flex: 1,
         width: "100%",
         height: "100%",
@@ -1397,17 +1311,13 @@ export function main() {
     >
       {/* 顶栏：搜索、导入、更多 */}
       <View
+        class="border-b border-b-border"
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          paddingLeft: 16,
-          paddingRight: 16,
-          paddingTop: 8,
-          paddingBottom: 8,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
+          paddingHorizontal: 16,
+          paddingVertical: 8,
           flexShrink: 0,
         }}
       >
@@ -1438,39 +1348,32 @@ export function main() {
       <If when={notice() != null}>
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            paddingLeft: 16,
-            paddingRight: 16,
+            paddingHorizontal: 16,
             paddingTop: 8,
             flexShrink: 0,
           }}
         >
           <View
-            style={{
-              flex: 1,
-              minWidth: 0,
-              ...(notice()?.error
-                ? {
-                    paddingLeft: 10,
-                    paddingRight: 10,
-                    paddingTop: 6,
-                    paddingBottom: 6,
-                    borderRadius: look().radius.md,
-                    borderWidth: 1,
-                    borderColor: look().palette.bad,
-                  }
-                : {}),
-            }}
+            class={
+              notice()?.error
+                ? "flex-1 min-w-0 rounded-(--radius-md) border border-bad"
+                : "flex-1 min-w-0"
+            }
+            style={
+              notice()?.error
+                ? { paddingHorizontal: 10, paddingVertical: 6 }
+                : undefined
+            }
           >
             <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: notice()?.error ? look().palette.bad : look().palette.muted,
-              }}
+              class={
+                notice()?.error
+                  ? "text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
+                  : "text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
+              }
             >
               {notice()?.text ?? ""}
             </Text>
@@ -1485,44 +1388,36 @@ export function main() {
       </If>
 
       <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
-        <View style={{ display: "flex", flexDirection: "column", paddingBottom: 16 }}>
+        <View style={{ paddingBottom: 16 }}>
           <If when={offline()}>
             <View style={{ padding: 16 }}>
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {t("offline")}
               </Text>
             </View>
           </If>
 
           <If when={!offline() && !loading() && scanData().skills.length === 0}>
-            <View style={{ padding: 16, display: "flex", flexDirection: "column", gap: 4 }}>
+            <View style={{ padding: 16, gap: 4 }}>
               <Text
-                style={{
-                  fontSize: look().type.ui_medium.size,
-                  fontWeight: look().type.ui_medium.weight,
-                  color: look().palette.text,
-                }}
+                class="text-(length:--type-ui) font-[530] text-foreground"
               >
                 {t("empty.none_title")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("empty.none_body")}
               </Text>
             </View>
           </If>
 
           <If when={!offline() && scanData().skills.length > 0 && shown().length === 0}>
-            <View style={{ padding: 16, display: "flex", flexDirection: "column", gap: 4 }}>
+            <View style={{ padding: 16, gap: 4 }}>
               <Text
-                style={{
-                  fontSize: look().type.ui_medium.size,
-                  fontWeight: look().type.ui_medium.weight,
-                  color: look().palette.text,
-                }}
+                class="text-(length:--type-ui) font-[530] text-foreground"
               >
                 {t("empty.no_match_title")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("empty.no_match_body", { query: query().trim() })}
               </Text>
             </View>
@@ -1532,17 +1427,15 @@ export function main() {
           <If when={projectSkills().length > 0}>
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 6,
-                paddingLeft: 16,
-                paddingRight: 16,
+                paddingHorizontal: 16,
                 paddingTop: 12,
                 paddingBottom: 4,
               }}
             >
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {`${t("scope.project")} ${projectSkills().length}${
                   scanData().project ? ` · ${prettyPath(scanData().home, scanData().project!)}` : ""
                 }`}
@@ -1557,17 +1450,15 @@ export function main() {
           <If when={userSkills().length > 0}>
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 6,
-                paddingLeft: 16,
-                paddingRight: 16,
+                paddingHorizontal: 16,
                 paddingTop: 12,
                 paddingBottom: 4,
               }}
             >
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {`${t("scope.user")} ${userSkills().length}`}
               </Text>
             </View>
@@ -1589,11 +1480,7 @@ export function main() {
               }}
             >
               <Text
-                style={{
-                  flex: 1,
-                  fontSize: look().type.small.size,
-                  color: look().palette.muted,
-                }}
+                class="flex-1 text-(length:--type-small) text-muted-foreground"
               >
                 {`${t("broken.title")} ${scanData().broken.length}`}
               </Text>
@@ -1607,13 +1494,10 @@ export function main() {
             <Each of={scanData().broken} key={(b: any) => b.path}>
               {(b: () => { path: string }) => (
                 <Text
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-mono text-muted-foreground"
                   style={{
                     paddingHorizontal: 16,
                     paddingVertical: 2,
-                    fontFamily: look().fonts?.mono,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                    color: look().palette.muted,
                     numberOfLines: 1,
                   }}
                 >

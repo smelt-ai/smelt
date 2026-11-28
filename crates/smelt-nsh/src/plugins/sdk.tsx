@@ -1525,22 +1525,13 @@ export function ViewInstance(props: {
     ...(props.reuseKey ? { reuseKey: props.reuseKey } : {}),
   }));
   return (
-    <View
-      class={props.class}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        minWidth: 0,
-        minHeight: 0,
-        ...(props.style ?? {}),
-      }}
-    >
+    <View class={props.class} style={props.style}>
       <SmeltNativeView
         spec={nativeSpec()}
         safeArea={props.safeArea}
         focusSeq={props.focusSeq}
         onFocusIn={props.onFocusIn}
-        style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+        style={{ flex: 1 }}
       />
     </View>
   );
@@ -1782,9 +1773,36 @@ export type SmeltControlSize = "xs" | "sm" | "md";
  * 场合定档：行里的就地操作 `xs`，面板顶栏、工具条 `sm`，标题栏、表单、对话框 `md`。
  */
 const CONTROL = {
-  xs: { height: 20, icon: 14, px: 6, gap: 4, radius: "sm", text: "small", textMedium: "small_medium" },
-  sm: { height: 24, icon: 14, px: 8, gap: 4, radius: "md", text: "text_xsmall", textMedium: "text_xsmall_medium" },
-  md: { height: 28, icon: 16, px: 12, gap: 6, radius: "md", text: "ui", textMedium: "ui_medium" },
+  xs: {
+    height: 20,
+    icon: 14,
+    px: 6,
+    gap: 4,
+    radius: "sm",
+    text: "small",
+    textMedium: "small_medium",
+    inputTypeClass: "text-(length:--type-small) leading-(--leading-small)",
+  },
+  sm: {
+    height: 24,
+    icon: 14,
+    px: 8,
+    gap: 4,
+    radius: "md",
+    text: "text_xsmall",
+    textMedium: "text_xsmall_medium",
+    inputTypeClass: "text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)",
+  },
+  md: {
+    height: 28,
+    icon: 16,
+    px: 12,
+    gap: 6,
+    radius: "md",
+    text: "ui",
+    textMedium: "ui_medium",
+    inputTypeClass: "text-(length:--type-ui) leading-(--leading-ui)",
+  },
 } as const;
 /** 按钮外形：`rounded` 走主题圆角，`pill` 两端全圆，`circle` 只用在纯图标按钮上。 */
 export type SmeltButtonShape = "rounded" | "pill" | "circle";
@@ -2045,7 +2063,7 @@ export function SmeltButton(props: SmeltButtonProps) {
 
   const a11yLabel = () => props.accessibilityLabel || props.label || props.tooltip || undefined;
   const buttonClass = () => {
-    const parts: string[] = [];
+    const parts: string[] = ["relative flex-row items-center justify-center cursor-default"];
     if (interactive() && colors().surfaceClass) parts.push(colors().surfaceClass);
     parts.push(FOCUS_RING);
     if (props.class) parts.push(props.class);
@@ -2078,22 +2096,15 @@ export function SmeltButton(props: SmeltButtonProps) {
         ) : undefined
       }
       style={{
-        position: "relative",
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
         flexShrink: props.fill ? 1 : 0,
-        ...(props.fill ? { width: "100%", minWidth: 0 } : {}),
+        ...(props.fill ? { width: "100%" } : {}),
         ...(metrics().width != null ? { width: metrics().width } : {}),
         minHeight: metrics().height,
         height: iconOnly() ? metrics().height : undefined,
-        paddingLeft: metrics().px,
-        paddingRight: metrics().px,
+        paddingHorizontal: metrics().px,
         borderRadius: metrics().radius,
         backgroundColor: props.loading ? look().palette.soft_hover : colors().bg,
         color: props.loading ? look().palette.text : colors().fg,
-        cursor: "default",
       }}
       hoverStyle={{
         backgroundColor: colors().hoverBg,
@@ -2108,16 +2119,10 @@ export function SmeltButton(props: SmeltButtonProps) {
       }}
     >
       <View
+        class="flex-row items-center justify-center shrink overflow-hidden"
         style={{
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "center",
           gap: metrics().gap,
           // NSH 按 RN 默认不收缩：按钮被 maxWidth / 父级压窄时，内容行和文字都得能缩，文字才截断，不撑出底色。
-          flexShrink: 1,
-          minWidth: 0,
-          overflow: "hidden",
           opacity: props.loading ? 0 : 1,
           pointerEvents: "none",
         }}
@@ -2144,19 +2149,7 @@ export function SmeltButton(props: SmeltButtonProps) {
         </If>
       </View>
       <If when={Boolean(props.loading)}>
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            pointerEvents: "none",
-          }}
-        >
+        <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
           <SmeltIcon spin={true} size={12} color={look().palette.text} />
         </View>
       </If>
@@ -2189,13 +2182,14 @@ export function SmeltRow(props: {
   ref?: any;
   children?: any;
 }) {
-  const look = theme;
   return (
     <BaseButton
       ref={props.ref}
       onMouseEnter={props.onMouseEnter}
       onMouseLeave={props.onMouseLeave}
-      class={`flex-row items-center ${ROW_FOCUS_RING} ${props.class ?? ""}`}
+      class={`flex-row items-center cursor-default disabled:opacity-50 bg-transparent hover:bg-accent active:bg-row-selected selected:bg-row-selected selected:hover:bg-row-selected ${
+        props.rounded === false ? "" : "rounded-(--radius-row)"
+      } ${ROW_FOCUS_RING} ${props.class ?? ""}`}
       testID={props.testID}
       disabled={Boolean(props.disabled)}
       selected={Boolean(props.selected)}
@@ -2205,17 +2199,7 @@ export function SmeltRow(props: {
       tooltip={props.tooltip}
       onPress={props.onPress}
       onPressDown={props.onPressDown}
-      style={{
-        ...(props.style ?? {}),
-        borderRadius: props.rounded === false ? 0 : look().radius.row,
-        backgroundColor: props.selected ? look().palette.row_selected : "transparent",
-        cursor: "default",
-      }}
-      hoverStyle={{
-        backgroundColor: props.selected ? look().palette.row_selected : look().palette.row_hover,
-      }}
-      activeStyle={{ backgroundColor: look().palette.row_selected }}
-      disabledStyle={{ opacity: 0.5 }}
+      style={props.style}
     >
       {props.children}
     </BaseButton>
@@ -2254,9 +2238,7 @@ export function SmeltInput(props: {
   onBlur?: () => void;
   onLayout?: (e: any) => void;
 }) {
-  const look = theme;
   const control = () => CONTROL[props.size ?? "md"];
-  const text = () => look().type[control().text];
   return (
     <BaseInput
       ref={props.ref}
@@ -2278,14 +2260,10 @@ export function SmeltInput(props: {
       onFocus={props.onFocus}
       onBlur={props.onBlur}
       onLayout={props.onLayout}
-      class={`${props.bare ? "text-foreground" : props.multiline ? INPUT_MULTILINE_CLASS : INPUT_CLASS} ${props.class ?? ""}`}
+      class={`${props.bare ? "text-foreground" : props.multiline ? INPUT_MULTILINE_CLASS : INPUT_CLASS} ${control().inputTypeClass} ${props.mono ? "font-mono" : ""} ${props.invalid && !props.bare ? "border-bad" : ""} ${props.class ?? ""}`}
       style={{
         ...(props.multiline ? {} : { height: control().height }),
-        ...(props.size === "xs" ? { paddingLeft: control().px, paddingRight: control().px } : {}),
-        fontSize: text().size,
-        lineHeight: text().line_height,
-        ...(props.mono ? { fontFamily: look().fonts?.mono } : {}),
-        ...(props.invalid && !props.bare ? { borderColor: look().palette.bad } : {}),
+        ...(props.size === "xs" ? { paddingHorizontal: control().px } : {}),
       }}
     />
   );
@@ -2309,7 +2287,6 @@ export function SmeltSegmented<T extends string>(props: {
   /** 只放布局。 */
   class?: string;
 }) {
-  const look = theme;
   const isOn = (v: T) =>
     props.multiple ? (props.value as ReadonlyArray<T>).includes(v) : props.value === v;
   return (
@@ -2317,15 +2294,7 @@ export function SmeltSegmented<T extends string>(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
-      class={`flex-row items-center shrink-0 ${props.class ?? ""}`}
-      style={{
-        padding: 2,
-        gap: 2,
-        borderRadius: look().radius.md,
-        backgroundColor: look().palette.soft,
-        borderWidth: 1,
-        borderColor: look().palette.hair,
-      }}
+      class={`flex-row items-center shrink-0 p-0.5 gap-0.5 rounded-(--radius-md) bg-soft border border-border ${props.class ?? ""}`}
     >
       <Each of={props.options} key={(o: { value: T }) => o.value}>
         {(opt: () => { value: T; label: string; disabled?: boolean; tooltip?: string }) => {
@@ -2343,28 +2312,19 @@ export function SmeltSegmented<T extends string>(props: {
                 ) : undefined
               }
               onChange={() => props.onChange(opt().value)}
-              class={`items-center justify-center ${FOCUS_RING}`}
-              style={{
-                height: 24,
-                paddingLeft: 10,
-                paddingRight: 10,
-                borderRadius: look().radius.sm,
-                borderWidth: 1,
-                borderColor: on() ? look().palette.hair_strong : "transparent",
-                backgroundColor: on() ? look().palette.bg : "transparent",
-                cursor: "default",
-              }}
-              hoverStyle={{ backgroundColor: on() ? look().palette.bg : look().palette.row_hover }}
-              disabledStyle={{ opacity: 0.5 }}
+              class={`h-6 px-2.5 items-center justify-center rounded-(--radius-sm) border cursor-default disabled:opacity-50 ${FOCUS_RING} ${
+                on()
+                  ? "border-input bg-background"
+                  : "border-transparent bg-transparent hover:bg-accent"
+              }`}
             >
               <Text
-                style={{
-                  fontSize: look().type.small.size,
-                  lineHeight: look().type.small.line_height,
-                  fontWeight: on() ? look().type.small_medium.weight : look().type.small.weight,
-                  color: on() ? look().palette.text : look().palette.muted,
-                  numberOfLines: 1,
-                }}
+                class={
+                  on()
+                    ? "text-(length:--type-small) leading-(--leading-small) font-[530] text-foreground"
+                    : "text-(length:--type-small) leading-(--leading-small) font-[440] text-muted-foreground"
+                }
+                style={{ numberOfLines: 1 }}
               >
                 {opt().label}
               </Text>
@@ -2392,7 +2352,6 @@ export function SmeltMenuItem(props: {
   onSelect: () => void;
 }) {
   const look = theme;
-  const fg = () => (props.danger ? look().palette.bad : look().palette.text);
   const iconFg = () => props.iconColor ?? (props.danger ? look().palette.bad : look().palette.muted);
   return (
     <BaseMenuItem
@@ -2412,13 +2371,12 @@ export function SmeltMenuItem(props: {
         <SmeltIcon path={props.icon ?? ""} size={14} color={iconFg()} style={{ flexShrink: 0 }} />
       </If>
       <Text
-        class="flex-1 min-w-0"
-        style={{
-          color: fg(),
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-          numberOfLines: 1,
-        }}
+        class={
+          props.danger
+            ? "flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-bad"
+            : "flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
+        }
+        style={{ numberOfLines: 1 }}
       >
         {props.label}
       </Text>
@@ -2440,17 +2398,11 @@ export function SmeltMenuSeparator() {
 
 /** 菜单分组名：`small_medium`、`faint`，不可点。 */
 export function SmeltMenuLabel(props: { label: string }) {
-  const look = theme;
   return (
     <View class="px-2 py-1">
       <Text
-        style={{
-          color: look().palette.faint,
-          fontSize: look().type.small_medium.size,
-          lineHeight: look().type.small_medium.line_height,
-          fontWeight: look().type.small_medium.weight,
-          numberOfLines: 1,
-        }}
+        class="text-(length:--type-small) leading-(--leading-small) font-[530] text-faint"
+        style={{ numberOfLines: 1 }}
       >
         {props.label}
       </Text>
@@ -2474,7 +2426,6 @@ export function SmeltConfirmDialog(props: {
   onCancel: () => void;
   children?: any;
 }) {
-  const look = theme;
   return (
     <SmeltDialog
       open={props.open}
@@ -2489,24 +2440,11 @@ export function SmeltConfirmDialog(props: {
       class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
       style={{ width: 440, gap: 12 }}
     >
-      <Text
-        style={{
-          color: look().palette.text,
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-        }}
-      >
+      <Text class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground">
         {props.title}
       </Text>
       <If when={Boolean(props.description)}>
-        <Text
-          style={{
-            color: look().palette.muted,
-            fontSize: look().type.ui.size,
-            lineHeight: look().type.ui.line_height,
-          }}
-        >
+        <Text class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground">
           {props.description ?? ""}
         </Text>
       </If>
@@ -2580,32 +2518,18 @@ export function SmeltSection(props: {
   cardStyle?: any;
   children?: any;
 }) {
-  const look = theme;
   const hasHeader = () => Boolean(props.title || props.description);
   return (
     <View class="w-full gap-2">
       <If when={hasHeader()}>
         <View class="px-4 gap-0.5">
           <If when={Boolean(props.title)}>
-            <Text
-              class="text-muted-foreground"
-              style={{
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
-              }}
-            >
+            <Text class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground">
               {props.title ?? ""}
             </Text>
           </If>
           <If when={Boolean(props.description)}>
-            <Text
-              class="text-muted-foreground"
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
-            >
+            <Text class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground">
               {props.description ?? ""}
             </Text>
           </If>
@@ -2653,68 +2577,43 @@ export function SmeltSettingRow(props: {
   error?: string | null;
   children?: any;
 }) {
-  const look = theme;
   return (
     <View class="w-full flex-row items-center justify-between gap-4" style={{ minHeight: 28 }}>
       <View class="flex-1 min-w-0 gap-0.5">
-        <Text
-          class="text-foreground"
-          style={{
-            fontSize: look().type.ui.size,
-            lineHeight: look().type.ui.line_height,
-          }}
-        >
+        <Text class="text-(length:--type-ui) leading-(--leading-ui) text-foreground">
           {props.title}
         </Text>
         <If when={Boolean(props.description)}>
           <Text
-            class="text-muted-foreground"
+            class="text-(length:--type-text-small) leading-(--leading-text-small) text-muted-foreground"
             tooltip={
               props.clampDescription != null && props.description ? (
                 <SmeltTooltip>
                   <Text
-                    style={{
-                      color: look().palette.text,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                      maxWidth: 440,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
+                    style={{ maxWidth: 440 }}
                   >
                     {props.description}
                   </Text>
                 </SmeltTooltip>
               ) : undefined
             }
-            style={{
-              fontSize: look().type.text_small.size,
-              lineHeight: look().type.text_small.line_height,
-              ...(props.clampDescription != null
+            style={
+              props.clampDescription != null
                 ? { numberOfLines: props.clampDescription }
-                : {}),
-            }}
+                : undefined
+            }
           >
             {props.description ?? ""}
           </Text>
         </If>
         <If when={Boolean(props.note)}>
-          <Text
-            class="text-faint"
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
-          >
+          <Text class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint">
             {props.note ?? ""}
           </Text>
         </If>
         <If when={Boolean(props.error)}>
-          <Text
-            class="text-bad"
-            style={{
-              fontSize: look().type.text_small.size,
-              lineHeight: look().type.text_small.line_height,
-            }}
-          >
+          <Text class="text-(length:--type-text-small) leading-(--leading-text-small) text-bad">
             {props.error ?? ""}
           </Text>
         </If>

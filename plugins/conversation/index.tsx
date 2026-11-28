@@ -919,7 +919,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
         flexDirection: "row",
         overflow: "hidden",
         ...(props.style ?? {}),
@@ -932,8 +931,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
           flex: 1,
           minWidth: 0,
           minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
         }}
       >
         {/* 顶栏窗口拖曳带（非嵌入且占顶栏时） */}
@@ -1001,13 +998,13 @@ export function SmeltConversation(props: SmeltConversationProps) {
                 <SmeltIcon path={currentAgentMeta().icon!} size={26} color={look().palette.text} />
               </If>
               <Text
+                class="text-foreground"
                 style={{
                   numberOfLines: 1,
                   flexShrink: 1,
                   fontSize: 26,
                   lineHeight: 34,
                   fontWeight: 500,
-                  color: look().palette.text,
                 }}
               >
                 {projectName()
@@ -1038,9 +1035,8 @@ export function SmeltConversation(props: SmeltConversationProps) {
                             <SmeltIcon path="icons/circle-x.svg" size={20} color={look().palette.bad} />
                           </View>
                           <Text
+                            class="text-(length:--type-ui) text-muted-foreground"
                             style={{
-                              fontSize: look().type.ui.size,
-                              color: look().palette.muted,
                               textAlign: "center",
                             }}
                           >
@@ -1056,7 +1052,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
                       }
                     >
                       <SmeltIcon spin={visible()} size={16} color={look().palette.muted} />
-                      <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+                      <Text class="text-(length:--type-ui) text-muted-foreground">
                         {reconnecting()
                           ? ct("status.reconnecting")
                           : props.placeholder || ct("status.opening")}
@@ -1069,19 +1065,18 @@ export function SmeltConversation(props: SmeltConversationProps) {
                       <SmeltIcon path="icons/circle-x.svg" size={22} color={look().palette.bad} />
                     </View>
                     <Text
+                      class="text-foreground"
                       style={{
                         fontSize: 18,
                         fontWeight: 600,
-                        color: look().palette.text,
                         textAlign: "center",
                       }}
                     >
                       {ct("ended.title")}
                     </Text>
                     <Text
+                      class="text-(length:--type-ui) text-muted-foreground"
                       style={{
-                        fontSize: look().type.ui.size,
-                        color: look().palette.muted,
                         textAlign: "center",
                       }}
                     >
@@ -1206,7 +1201,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
             }}
           >
             <SmeltIcon spin={visible()} size={12} color={look().palette.muted} />
-            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
               {snapshot()?.status_line ?? ""}
             </Text>
           </View>
@@ -1219,7 +1214,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
               style={{ maxWidth: 768 }}
             >
               <SmeltIcon spin={visible()} size={12} color={look().palette.muted} />
-              <Text style={{ flex: 1, fontSize: look().type.text_xsmall.size, color: look().palette.text }}>
+              <Text class="flex-1 text-(length:--type-text-xsmall) text-foreground">
                 {ct("status.retrying", {
                   attempt: retryInfo()?.attempt ?? 1,
                   max: retryInfo()?.max_attempts ?? 1,
@@ -1236,7 +1231,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
               class="w-full px-3 py-1.5 rounded-xl bg-need/12 border border-border flex-row items-center gap-2"
               style={{ maxWidth: 768 }}
             >
-              <Text style={{ flex: 1, fontSize: look().type.text_xsmall.size, color: look().palette.need }}>
+              <Text class="flex-1 text-(length:--type-text-xsmall) text-need">
                 {visibleNotice()?.text ?? ""}
               </Text>
               <SmeltButton
@@ -1259,7 +1254,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
               else={
                 <View class="w-full px-3.5 py-2 flex-row items-center gap-2.5" style={{ maxWidth: 768 }}>
                   <SmeltIcon spin={visible()} size={14} color={look().palette.muted} />
-                  <Text style={{ flex: 1, fontSize: look().type.ui.size, color: look().palette.muted }}>
+                  <Text class="flex-1 text-(length:--type-ui) text-muted-foreground">
                     {ct("status.reconnecting")}
                   </Text>
                 </View>
@@ -1270,7 +1265,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
                 style={{ maxWidth: 768 }}
               >
                 <SmeltIcon path="icons/circle-x.svg" size={14} color={look().palette.bad} />
-                <Text style={{ flex: 1, fontSize: look().type.ui.size, color: look().palette.text }}>
+                <Text class="flex-1 text-(length:--type-ui) text-foreground">
                   {snapshot()?.end_reason || ct("status.disconnected")}
                 </Text>
                 <SmeltButton
@@ -1411,7 +1406,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
             }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {ct("image.preview")}
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

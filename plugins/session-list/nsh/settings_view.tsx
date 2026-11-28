@@ -58,14 +58,11 @@ export function SessionListSettings() {
               trigger={
                 // 下拉列表和触发器一样宽，按最长的选项（「不要头像（显示图标）」）定宽，免得列表里被截断。
                 <View
+                  class="bg-soft rounded-(--radius-sm) border border-input"
                   style={{
                     minWidth: 180,
                     height: 28,
                     paddingHorizontal: 10,
-                    borderRadius: look().radius.sm,
-                    borderWidth: 1,
-                    borderColor: look().palette.hair_strong,
-                    backgroundColor: look().palette.soft,
                     flexDirection: "row",
                     alignItems: "center",
                     justifyContent: "space-between",
@@ -73,7 +70,8 @@ export function SessionListSettings() {
                   }}
                 >
                   <Text
-                    style={{ fontSize: look().type.ui.size, color: look().palette.text, numberOfLines: 1 }}
+                    class="text-(length:--type-ui) text-foreground"
+                    style={{ numberOfLines: 1 }}
                   >
                     {currentTitle()}
                   </Text>

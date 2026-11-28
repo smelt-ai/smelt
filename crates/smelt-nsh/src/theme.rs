@@ -123,7 +123,64 @@ pub(crate) fn appearance() -> Appearance {
     }
 }
 
-pub(crate) fn nsh_theme() -> Theme {
+/// 字阶的 NSH 数值令牌：字号与行高按 `rem`（16pt = 1rem）缩放，供 Tailwind
+/// `text-(length:--type-*)` 与 `leading-(--leading-*)` 直接引用，走引擎原生类缓存。
+/// 整个解构不留 `..`：`smelt_ui::kit::TYPE` 加一档这里编译不过，防止漏曝。
+fn type_tokens(t: &Type, rem: f32) -> [(&'static str, f32); 14] {
+    let Type {
+        ui,
+        ui_medium,
+        ui_compact,
+        small,
+        small_medium,
+        body,
+        body_medium,
+        text_small,
+        text_small_medium,
+        text_xsmall,
+        text_xsmall_medium,
+        mono,
+    } = t;
+    debug_assert_eq!(
+        (ui.size, ui.line_height),
+        (ui_medium.size, ui_medium.line_height)
+    );
+    debug_assert_eq!(
+        (small.size, small.line_height),
+        (small_medium.size, small_medium.line_height)
+    );
+    debug_assert_eq!(
+        (body.size, body.line_height),
+        (body_medium.size, body_medium.line_height)
+    );
+    debug_assert_eq!(
+        (text_small.size, text_small.line_height),
+        (text_small_medium.size, text_small_medium.line_height)
+    );
+    debug_assert_eq!(
+        (text_xsmall.size, text_xsmall.line_height),
+        (text_xsmall_medium.size, text_xsmall_medium.line_height)
+    );
+    let scale = rem / 16.;
+    [
+        ("type-ui", ui.size * scale),
+        ("leading-ui", ui.line_height * scale),
+        ("type-ui-compact", ui_compact.size * scale),
+        ("leading-ui-compact", ui_compact.line_height * scale),
+        ("type-small", small.size * scale),
+        ("leading-small", small.line_height * scale),
+        ("type-body", body.size * scale),
+        ("leading-body", body.line_height * scale),
+        ("type-text-small", text_small.size * scale),
+        ("leading-text-small", text_small.line_height * scale),
+        ("type-text-xsmall", text_xsmall.size * scale),
+        ("leading-text-xsmall", text_xsmall.line_height * scale),
+        ("type-mono", mono.size * scale),
+        ("leading-mono", mono.line_height * scale),
+    ]
+}
+
+pub(crate) fn nsh_theme(rem: f32) -> Theme {
     let p = ui_theme::palette();
     let mut theme = Theme::default();
     for (name, color) in [
@@ -184,6 +241,9 @@ pub(crate) fn nsh_theme() -> Theme {
         ("radius-xl", RADIUS.xl),
         ("radius-row", f32::from(ui_theme::row_radius())),
     ] {
+        theme.set_number(name, value);
+    }
+    for (name, value) in type_tokens(&TYPE, rem) {
         theme.set_number(name, value);
     }
     theme.set_font(
@@ -544,7 +604,7 @@ fn radius_json(r: &Radius) -> Value {
 /// `shadow-floating`），免得构建时报未知类名。值不会被用到——宿主给每个视图 `set_theme`
 /// 整份换上 [`nsh_theme`]——所以色填透明、投影填不画，构建产物和预编译指纹也就不随用户主题变。
 pub(crate) fn build_theme_config() -> serde_json::Value {
-    let tokens = nsh_theme().into_tokens();
+    let tokens = nsh_theme(16.0).into_tokens();
     let mut names: Vec<(&str, &str)> = tokens
         .colors()
         .map(|(name, _)| (name, "#00000000"))
@@ -608,6 +668,20 @@ mod tests {
             "radius-lg",
             "radius-xl",
             "radius-row",
+            "type-ui",
+            "leading-ui",
+            "type-ui-compact",
+            "leading-ui-compact",
+            "type-small",
+            "leading-small",
+            "type-body",
+            "leading-body",
+            "type-text-small",
+            "leading-text-small",
+            "type-text-xsmall",
+            "leading-text-xsmall",
+            "type-mono",
+            "leading-mono",
         ] {
             assert_eq!(light[name], "0px", "{name}");
         }
@@ -622,6 +696,20 @@ mod tests {
             "radius-lg",
             "radius-xl",
             "radius-row",
+            "type-ui",
+            "leading-ui",
+            "type-ui-compact",
+            "leading-ui-compact",
+            "type-small",
+            "leading-small",
+            "type-body",
+            "leading-body",
+            "type-text-small",
+            "leading-text-small",
+            "type-text-xsmall",
+            "leading-text-xsmall",
+            "type-mono",
+            "leading-mono",
         ] {
             assert!(parsed.number(name).is_some(), "missing parsed {name}");
         }
@@ -651,7 +739,7 @@ mod tests {
             "0px 4px 12px -1.5px #00000040, inset 0px 4px 12px -1.5px #00000040"
         );
         assert_eq!(shadow_css(&[]), NO_SHADOW);
-        let theme = nsh_theme();
+        let theme = nsh_theme(16.0);
         for (name, _) in shadows() {
             assert!(theme.tokens().shadow(&name).is_some(), "{name}");
         }
@@ -777,7 +865,10 @@ mod tests {
     /// 1. 禁止同一 `style` 对象里同时写 `width: "100%"` 与水平 `margin`（必然溢出父容器）；
     /// 2. 禁止在 `<Scroll>` 自身写 `borderRadius` / `rounded-*`（触发圆角裁剪，整棵滚动子树失活 GPU 图块缓存）；
     /// 3. 禁止在 `SmeltDisclosure` 的 `content` 根节点写 `margin*`（`Collapsible` 高度弹簧不计外边距，改用 `padding`）；
-    /// 4. 禁止圆角 + `overflow: "hidden"` / `overflow-hidden` 容器直接包裹 `<Scroll>` / `<List>` / `<SmeltDiffView>` / `<SmeltEditor>`。
+    /// 4. 禁止圆角 + `overflow: "hidden"` / `overflow-hidden` 容器直接包裹 `<Scroll>` / `<List>` / `<SmeltDiffView>` / `<SmeltEditor>`；
+    /// 5. 禁止在 `style` 里写冗余的 `display: "flex"`（NSH `<View>` 默认即列向 flex，行向用 `flexDirection: "row"` 或 `class="flex-row"`）；
+    /// 6. 禁止同一 `style` 对象里写相等的 `paddingLeft`/`paddingRight`、`paddingTop`/`paddingBottom`、`marginLeft`/`marginRight` 或 `marginTop`/`marginBottom`（改用 `*Horizontal`/`*Vertical` 或 Tailwind `px-*`/`py-*`）；
+    /// 7. 禁止遗留空的 `style={{}}`。
     #[test]
     fn builtin_sources_follow_layout_and_cache_rules() {
         let files: Vec<_> = builtin_script_files()
@@ -922,6 +1013,62 @@ mod tests {
                     pos = at + tag_prefix.len();
                 }
             }
+
+            // 规则 5：禁止字面量 `display: "flex"` / `display: 'flex'`（不含条件显示 `isSelected() ? "flex" : "none"`）。
+            for needle in ["display: \"flex\"", "display: 'flex'"] {
+                let mut pos = 0;
+                while let Some(rel) = text[pos..].find(needle) {
+                    let at = pos + rel;
+                    violations.push(format!(
+                        "{}:{}: 禁止冗余的 {needle}（NSH 默认即列向 flex，行向用 flex-row / flexDirection: \"row\"）",
+                        file.display(),
+                        line_of(&text, at)
+                    ));
+                    pos = at + needle.len();
+                }
+            }
+
+            // 规则 6 & 7：扫描每个 `style={{ ... }}`（含 `*Style={{ ... }}`）对象，禁止空对象与对称分写内/外边距。
+            let mut pos = 0;
+            while let Some(rel) = text[pos..].find("={{") {
+                let at = pos + rel;
+                let before = &text[..at];
+                let is_style_attr = before.ends_with("style") || before.ends_with("Style");
+                if is_style_attr && let Some(block) = scan_balanced(&text, at + 2, '{', '}') {
+                    let inner = &block[1..block.len() - 1];
+                    if inner.trim().is_empty() {
+                        violations.push(format!(
+                            "{}:{}: 禁止空的 style={{{{}}}}",
+                            file.display(),
+                            line_of(&text, at)
+                        ));
+                    }
+                    for (k1, k2, shorthand) in [
+                        ("paddingLeft:", "paddingRight:", "paddingHorizontal"),
+                        ("paddingTop:", "paddingBottom:", "paddingVertical"),
+                        ("marginLeft:", "marginRight:", "marginHorizontal"),
+                        ("marginTop:", "marginBottom:", "marginVertical"),
+                    ] {
+                        let extract = |key: &str| -> Option<&str> {
+                            let idx = inner.find(key)?;
+                            let after = inner[idx + key.len()..].trim_start();
+                            let end = after.find([',', '\n', '}']).unwrap_or(after.len());
+                            let val = after[..end].trim();
+                            (!val.is_empty()).then_some(val)
+                        };
+                        if let (Some(v1), Some(v2)) = (extract(k1), extract(k2))
+                            && v1 == v2
+                        {
+                            violations.push(format!(
+                                "{}:{}: {k1} 与 {k2} 值相同（{v1}），改用 {shorthand} 或 Tailwind 类",
+                                file.display(),
+                                line_of(&text, at)
+                            ));
+                        }
+                    }
+                }
+                pos = at + 3;
+            }
         }
 
         assert!(
@@ -933,7 +1080,7 @@ mod tests {
 
     #[test]
     fn nsh_theme_exposes_smelt_semantic_tokens() {
-        let theme = nsh_theme();
+        let theme = nsh_theme(16.0);
         for name in [
             "faint",
             "link",
@@ -961,11 +1108,83 @@ mod tests {
             "radius-lg",
             "radius-xl",
             "radius-row",
+            "type-ui",
+            "leading-ui",
+            "type-ui-compact",
+            "leading-ui-compact",
+            "type-small",
+            "leading-small",
+            "type-body",
+            "leading-body",
+            "type-text-small",
+            "leading-text-small",
+            "type-text-xsmall",
+            "leading-text-xsmall",
+            "type-mono",
+            "leading-mono",
         ] {
             assert!(
                 theme.number(name).is_some(),
-                "missing NSH theme radius token {name}"
+                "missing NSH theme number token {name}"
             );
         }
+
+        // 字号/行高令牌随 rem 等比缩放，且 NSH Tailwind 解析器原生认得并产出精确点数与字重。
+        let large = nsh_theme(20.0);
+        assert_eq!(large.number("type-ui"), Some(TYPE.ui.size * 20.0 / 16.0));
+        assert_eq!(
+            large.number("leading-ui"),
+            Some(TYPE.ui.line_height * 20.0 / 16.0)
+        );
+
+        let mut tw = nsh_core::tailwind::Theme::default();
+        tw.set_tokens(large.tokens());
+        let classes = "text-(length:--type-ui) leading-(--leading-ui) font-[530] rounded-(--radius-row) hover:bg-accent selected:bg-row-selected selected:hover:bg-row-selected cursor-default";
+        let list = nsh_core::tailwind::parse(&tw, classes);
+        assert!(
+            list.unknown().is_empty(),
+            "unexpected unknown classes: {:?}",
+            list.unknown()
+        );
+        let group = |_: &str| 0;
+        let apply = |states: u16| {
+            let mut style = nsh_core::Style::default();
+            let mut props = nsh_core::tailwind::ClassProps::default();
+            let ctx = nsh_core::tailwind::Context {
+                env: nsh_core::tailwind::ClassEnvironment::default(),
+                window: nsh_core::geometry::Size {
+                    width: nsh_core::geometry::px(1200.0),
+                    height: nsh_core::geometry::px(800.0),
+                },
+                rtl: false,
+                states,
+                position: 0,
+                group: &group,
+            };
+            list.apply(&ctx, &tw, &mut style, &mut props, |_| {});
+            style
+        };
+        let base = apply(0);
+        assert_eq!(
+            base.text.font_size,
+            Some(nsh_core::geometry::px(TYPE.ui.size * 20.0 / 16.0))
+        );
+        assert_eq!(
+            base.text.line_height,
+            Some(nsh_core::geometry::px(TYPE.ui.line_height * 20.0 / 16.0))
+        );
+        assert_eq!(base.text.font_weight, Some(530));
+        // 选中且悬停时必须保持 row-selected，不被 hover:bg-accent 盖掉。
+        let selected_hovered =
+            apply(nsh_core::tailwind::state::SELECTED | nsh_core::tailwind::state::HOVERED);
+        let selected_only = apply(nsh_core::tailwind::state::SELECTED);
+        assert_eq!(
+            selected_hovered.view.background_color,
+            selected_only.view.background_color
+        );
+        assert_ne!(
+            selected_only.view.background_color,
+            nsh_core::Color::TRANSPARENT
+        );
     }
 }

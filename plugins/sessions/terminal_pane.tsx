@@ -97,11 +97,8 @@ function ContributedEntries(props: {
                       </View>
                     ) : null}
                     <Text
-                      class="flex-1 min-w-0"
+                      class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                       style={{
-                        color: look().palette.text,
-                        fontSize: look().type.ui.size,
-                        lineHeight: look().type.ui.line_height,
                         numberOfLines: 1,
                       }}
                     >
@@ -358,25 +355,18 @@ function TerminalSession(props: {
       {/* Cmd+F 终端内搜索条：叠在右上角，不抢网格布局 */}
       <If when={searchOpen()}>
         <View
-          class="shadow-floating"
+          class="shadow-floating bg-card rounded-(--radius-md) border border-border"
           onPressDown={(e: any) => e?.stopPropagation?.()}
           style={{
             position: "absolute",
             top: 8,
             right: 8,
             width: 300,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
-            paddingLeft: 8,
-            paddingRight: 8,
-            paddingTop: 4,
-            paddingBottom: 4,
-            borderRadius: look().radius.md,
-            backgroundColor: look().palette.surface,
-            borderWidth: 1,
-            borderColor: look().palette.hair,
+            paddingHorizontal: 8,
+            paddingVertical: 4,
           }}
         >
           <Input
@@ -417,12 +407,7 @@ function TerminalSession(props: {
             />
           </If>
           <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
-              flexShrink: 0,
-            }}
+            class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {searchStatus().total === 0
               ? t("terminal.search_none")
@@ -439,18 +424,13 @@ function TerminalSession(props: {
             left: 0,
             right: 0,
             bottom: 0,
-            display: "flex",
             alignItems: "center",
             justifyContent: "center",
             pointerEvents: "none",
           }}
         >
           <Text
-            style={{
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {t("terminal.connecting")}
           </Text>
@@ -465,8 +445,6 @@ function TerminalSession(props: {
             left: 0,
             right: 0,
             bottom: 0,
-            display: "flex",
-            flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
             gap: 12,
@@ -474,11 +452,7 @@ function TerminalSession(props: {
           }}
         >
           <Text
-            style={{
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {t("terminal.connect_error", { error: connectError() ?? "" })}
           </Text>
@@ -492,27 +466,18 @@ function TerminalSession(props: {
 
       <If when={reconnecting()}>
         <View
+          class="bg-card rounded-(--radius-md) border border-border"
           style={{
             position: "absolute",
             top: 8,
             left: 8,
-            paddingLeft: 8,
-            paddingRight: 8,
-            paddingTop: 4,
-            paddingBottom: 4,
-            borderRadius: look().radius.md,
-            backgroundColor: look().palette.surface,
-            borderWidth: 1,
-            borderColor: look().palette.hair,
+            paddingHorizontal: 8,
+            paddingVertical: 4,
             pointerEvents: "none",
           }}
         >
           <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {t("terminal.reconnecting", { runtime: runtimeName() })}
           </Text>
@@ -522,7 +487,7 @@ function TerminalSession(props: {
       {/* 右键菜单命令失败提示：挂在右下角，悬停看原因，点一下收起 */}
       <If when={menuFailure() != null}>
         <View
-          class="shadow-floating"
+          class="shadow-floating bg-card rounded-(--radius-md) border border-border"
           onPressDown={(e: any) => e?.stopPropagation?.()}
           tooltip={
             <SmeltTooltip>
@@ -541,10 +506,6 @@ function TerminalSession(props: {
             position: "absolute",
             bottom: 8,
             right: 16,
-            borderRadius: look().radius.md,
-            backgroundColor: look().palette.surface,
-            borderWidth: 1,
-            borderColor: look().palette.hair,
           }}
         >
           <SmeltButton

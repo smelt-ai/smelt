@@ -1412,19 +1412,14 @@ function Placeholder(props: { text: string }) {
         flex: 1,
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        paddingLeft: 16,
-        paddingRight: 16,
+        paddingHorizontal: 16,
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground"
         style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.muted,
           textAlign: "center",
         }}
       >
@@ -1534,22 +1529,16 @@ function UnreadableBody() {
         flex: 1,
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
         gap: 12,
-        paddingLeft: 16,
-        paddingRight: 16,
+        paddingHorizontal: 16,
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground"
         style={{
           maxWidth: 420,
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.muted,
           textAlign: "center",
         }}
       >
@@ -1702,32 +1691,25 @@ export function Main() {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
         overflow: "hidden",
       }}
     >
       {/* 路径面包屑栏（仅在打开文件时显示） */}
       <If when={openFile() != null}>
         <View
+          class="border-b border-b-border"
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
             gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-            paddingTop: 6,
-            paddingBottom: 6,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
+            paddingHorizontal: 12,
+            paddingVertical: 6,
             flexShrink: 0,
           }}
         >
           <View
             style={{
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 4,
@@ -1743,7 +1725,6 @@ export function Main() {
                 return (
                   <View
                     style={{
-                      display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 4,
@@ -1760,10 +1741,7 @@ export function Main() {
                         isLast() && showFullPathTip() ? (
                           <SmeltTooltip>
                             <Text
-                              style={{
-                                fontSize: look().type.text_xsmall.size,
-                                color: look().palette.text,
-                              }}
+                              class="text-(length:--type-text-xsmall) text-foreground"
                             >
                               {openFile()?.path ?? ""}
                             </Text>
@@ -1771,17 +1749,14 @@ export function Main() {
                         ) : undefined
                       }
                       style={{
-                        paddingLeft: 6,
-                        paddingRight: 6,
-                        paddingTop: 4,
-                        paddingBottom: 4,
+                        paddingHorizontal: 6,
+                        paddingVertical: 4,
                         minHeight: 26,
                       }}
                     >
                       <Text
+                        class="text-(length:--type-ui) leading-(--leading-ui)"
                         style={{
-                          fontSize: look().type.ui.size,
-                          lineHeight: look().type.ui.line_height,
                           fontWeight: isLast()
                             ? look().type.ui_medium.weight
                             : look().type.ui.weight,
@@ -1801,21 +1776,18 @@ export function Main() {
             </Each>
             <If when={openFileDirty()}>
               <View
-                class="rounded-full"
+                class="rounded-full bg-need"
                 style={{
                   width: 6,
                   height: 6,
-                  backgroundColor: look().palette.need,
                   flexShrink: 0,
                 }}
               />
             </If>
             <If when={Boolean(openFile()?.saveError)}>
               <Text
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
                 style={{
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
-                  color: look().palette.bad,
                   flexShrink: 1,
                   numberOfLines: 1,
                 }}
@@ -1825,7 +1797,7 @@ export function Main() {
             </If>
           </View>
 
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
             <If when={canOpenInBrowser()}>
               <SmeltButton
                 variant="quiet"
@@ -1868,7 +1840,7 @@ export function Main() {
       </If>
 
       {/* 主体：左内容 + 右文件树（Rust 一等 ResizablePanelGroup，拖动零 JS 往返） */}
-      <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "row" }}>
+      <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "row" }}>
         <ResizablePanelGroup
           axis="horizontal"
           handleClass="bg-border group-hover:bg-muted-foreground/50 group-active:bg-muted-foreground/70"
@@ -1882,8 +1854,6 @@ export function Main() {
                 height: "100%",
                 minWidth: 0,
                 minHeight: 0,
-                display: "flex",
-                flexDirection: "column",
                 overflow: "hidden",
               }}
             >
@@ -1917,7 +1887,6 @@ export function Main() {
                           width: "100%",
                           height: "100%",
                           padding: 16,
-                          display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
                           overflow: "hidden",
@@ -1952,24 +1921,18 @@ export function Main() {
                 height: "100%",
                 minWidth: 0,
                 minHeight: 0,
-                display: "flex",
-                flexDirection: "column",
                 overflow: "hidden",
               }}
             >
               {/* 搜索框 + 钉住目录按钮 */}
               <View
+                class="border-b border-b-border"
                 style={{
-                  display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 4,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  borderBottomWidth: 1,
-                  borderBottomColor: look().palette.hair,
+                  paddingHorizontal: 8,
+                  paddingVertical: 6,
                   flexShrink: 0,
                 }}
               >
@@ -2016,7 +1979,7 @@ export function Main() {
                       <View
                         focusable={true}
                         onKeyDown={handleTreeKeyDown}
-                        style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}
+                        style={{ flex: 1, minWidth: 0, minHeight: 0 }}
                       >
                         <List
                           each={rows()}
@@ -2066,10 +2029,7 @@ export function Main() {
                                                   nameLikelyTruncated(row().name, row().depth, treeWidth()) ? (
                                                     <SmeltTooltip>
                                                       <Text
-                                                        style={{
-                                                          fontSize: look().type.text_xsmall.size,
-                                                          color: look().palette.text,
-                                                        }}
+                                                        class="text-(length:--type-text-xsmall) text-foreground"
                                                       >
                                                         {row().name}
                                                       </Text>
@@ -2111,11 +2071,10 @@ export function Main() {
                                                   }
                                                 />
                                                 <Text
+                                                  class="text-(length:--type-ui) leading-(--leading-ui)"
                                                   style={{
                                                     flex: 1,
                                                     minWidth: 0,
-                                                    fontSize: look().type.ui.size,
-                                                    lineHeight: look().type.ui.line_height,
                                                     fontWeight: isOpen()
                                                       ? look().type.ui_medium.weight
                                                       : look().type.ui.weight,
@@ -2130,9 +2089,9 @@ export function Main() {
                                                 </Text>
                                                 <If when={Boolean(row().gitMark)}>
                                                   <Text
+                                                    class="text-(length:--type-text-xsmall)"
                                                     style={{
                                                       flexShrink: 0,
-                                                      fontSize: look().type.text_xsmall.size,
                                                       fontWeight: 600,
                                                       color: gitMarkColor(
                                                         row().gitMark ?? "M",
@@ -2189,8 +2148,7 @@ export function Main() {
                                                 width: "100%",
                                                 gap: 4,
                                                 height: 24,
-                                                paddingLeft: 8,
-                                                paddingRight: 8,
+                                                paddingHorizontal: 8,
                                                 overflow: "hidden",
                                               }}
                                             >
@@ -2205,12 +2163,10 @@ export function Main() {
                                                 color={look().palette.text}
                                               />
                                               <Text
+                                                class="text-(length:--type-ui) font-[530] text-foreground"
                                                 style={{
                                                   flex: 1,
                                                   minWidth: 0,
-                                                  fontSize: look().type.ui_medium.size,
-                                                  fontWeight: look().type.ui_medium.weight,
-                                                  color: look().palette.text,
                                                   numberOfLines: 1,
                                                 }}
                                               >
@@ -2234,8 +2190,7 @@ export function Main() {
                                                   width: "100%",
                                                   gap: 4,
                                                   height: 24,
-                                                  paddingLeft: 8,
-                                                  paddingRight: 8,
+                                                  paddingHorizontal: 8,
                                                   overflow: "hidden",
                                                 }}
                                               >
@@ -2250,12 +2205,10 @@ export function Main() {
                                                   color={look().palette.text}
                                                 />
                                                 <Text
+                                                  class="text-(length:--type-ui) font-[530] text-foreground"
                                                   style={{
                                                     flex: 1,
                                                     minWidth: 0,
-                                                    fontSize: look().type.ui_medium.size,
-                                                    fontWeight: look().type.ui_medium.weight,
-                                                    color: look().palette.text,
                                                     numberOfLines: 1,
                                                   }}
                                                 >
@@ -2280,16 +2233,12 @@ export function Main() {
                                         height: 24,
                                         paddingLeft: 8 + row().depth * 14,
                                         paddingRight: 8,
-                                        display: "flex",
                                         flexDirection: "row",
                                         alignItems: "center",
                                       }}
                                     >
                                       <Text
-                                        style={{
-                                          fontSize: look().type.text_xsmall.size,
-                                          color: look().palette.muted,
-                                        }}
+                                        class="text-(length:--type-text-xsmall) text-muted-foreground"
                                       >
                                         {t("loading")}
                                       </Text>
@@ -2304,14 +2253,10 @@ export function Main() {
                 }
               >
                 {/* 搜索结果视图 */}
-                <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
-                  <View style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4, flexShrink: 0 }}>
+                <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+                  <View style={{ paddingHorizontal: 8, paddingVertical: 4, flexShrink: 0 }}>
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
-                        color: look().palette.muted,
-                      }}
+                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                     >
                       {searchStatusText()}
                     </Text>
@@ -2342,19 +2287,16 @@ export function Main() {
                                   alignItems: "stretch",
                                   paddingLeft: 8 + row().depth * 12,
                                   paddingRight: 8,
-                                  paddingTop: 3,
-                                  paddingBottom: 3,
+                                  paddingVertical: 3,
                                 }}
                               >
-                                <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                                   <SmeltIcon path="icons/file.svg" size={13} color={look().palette.muted} />
                                   <Text
+                                    class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                                     style={{
                                       flex: 1,
                                       minWidth: 0,
-                                      fontSize: look().type.ui.size,
-                                      lineHeight: look().type.ui.line_height,
-                                      color: look().palette.text,
                                       numberOfLines: 1,
                                     }}
                                   >
@@ -2362,11 +2304,7 @@ export function Main() {
                                   </Text>
                                   <If when={row().line != null}>
                                     <Text
-                                      style={{
-                                        fontSize: look().type.text_xsmall.size,
-                                        color: look().palette.faint,
-                                        flexShrink: 0,
-                                      }}
+                                      class="shrink-0 text-(length:--type-text-xsmall) text-faint"
                                     >
                                       {`:${row().line}`}
                                     </Text>
@@ -2374,11 +2312,9 @@ export function Main() {
                                 </View>
                                 <If when={Boolean(row().snippet)}>
                                   <Text
+                                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                                     style={{
                                       paddingLeft: 17,
-                                      fontSize: look().type.text_xsmall.size,
-                                      lineHeight: look().type.text_xsmall.line_height,
-                                      color: look().palette.muted,
                                       numberOfLines: 1,
                                     }}
                                   >
@@ -2391,7 +2327,6 @@ export function Main() {
                             <View
                               style={{
                                 width: "100%",
-                                display: "flex",
                                 flexDirection: "row",
                                 alignItems: "center",
                                 gap: 4,
@@ -2402,11 +2337,10 @@ export function Main() {
                             >
                               <SmeltIcon path="icons/folder-open.svg" size={13} color={look().palette.muted} />
                               <Text
+                                class="text-(length:--type-ui) text-muted-foreground"
                                 style={{
                                   flex: 1,
                                   minWidth: 0,
-                                  fontSize: look().type.ui.size,
-                                  color: look().palette.muted,
                                   numberOfLines: 1,
                                 }}
                               >
@@ -2436,24 +2370,16 @@ export function Main() {
       >
         <If when={unsavedDialog() != null}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {t("switch.title", { name: unsavedDialog()?.currentName ?? "" })}
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {t("switch.description", { name: unsavedDialog()?.targetName ?? "" })}
           </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
               variant="quiet"
               size="sm"

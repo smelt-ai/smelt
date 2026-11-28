@@ -200,8 +200,6 @@ function CapabilitiesShell(props: { page: PageController; initialArgs?: any }) {
   return (
     <View
       style={{
-        display: "flex",
-        flexDirection: "column",
         width: "100%",
         height: "100%",
         flex: 1,
@@ -215,8 +213,6 @@ function CapabilitiesShell(props: { page: PageController; initialArgs?: any }) {
           flex: 1,
           minWidth: 0,
           minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
         }}
       >
         <If when={props.page.tab() === "models"}>

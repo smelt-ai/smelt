@@ -81,9 +81,8 @@ export function ModelConfigPopover(props: {
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
             <Text
+              class="text-(length:--type-text-xsmall) font-medium"
               style={{
-                fontSize: look().type.text_xsmall_medium.size,
-                fontWeight: look().type.text_xsmall_medium.weight,
                 // 改了模型要等下一轮才生效：字提亮一档，不用要你的橙。
                 color: pendingNotice() || open() ? look().palette.text : look().palette.muted,
                 numberOfLines: 1,
@@ -93,8 +92,8 @@ export function ModelConfigPopover(props: {
             </Text>
             <If when={thinkingMeta() != null && Boolean(thinkingMeta()?.currentName)}>
               <Text
+                class="text-(length:--type-text-xsmall)"
                 style={{
-                  fontSize: look().type.text_xsmall.size,
                   color: pendingNotice() ? look().palette.muted : look().palette.faint,
                   numberOfLines: 1,
                 }}
@@ -111,14 +110,13 @@ export function ModelConfigPopover(props: {
         <If when={props.model() != null}>
           <View>
             <View
+              class="border-b border-b-border"
               style={{
                 height: 38,
                 paddingHorizontal: 12,
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 8,
-                borderBottomWidth: 1,
-                borderBottomColor: look().palette.hair,
               }}
             >
               <SmeltIcon path="icons/search.svg" size={14} color={look().palette.faint} />
@@ -187,11 +185,10 @@ export function ModelConfigPopover(props: {
                   when={visibleModels().length > 0}
                   else={
                     <Text
+                      class="text-(length:--type-text-xsmall) text-faint"
                       style={{
                         paddingHorizontal: 10,
                         paddingVertical: 14,
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.faint,
                         textAlign: "center",
                       }}
                     >
@@ -214,14 +211,13 @@ export function ModelConfigPopover(props: {
                           style={{ height: 30, paddingHorizontal: 10, gap: 8 }}
                         >
                           <Text
+                            class="text-(length:--type-ui) text-foreground"
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              fontSize: look().type.ui.size,
                               fontWeight: selected()
                                 ? look().type.ui_medium.weight
                                 : look().type.ui.weight,
-                              color: look().palette.text,
                               numberOfLines: 1,
                             }}
                           >
@@ -229,10 +225,7 @@ export function ModelConfigPopover(props: {
                           </Text>
                           <If when={Boolean(item().providerTag)}>
                             <Text
-                              style={{
-                                fontSize: look().type.text_xsmall.size,
-                                color: look().palette.faint,
-                              }}
+                              class="text-(length:--type-text-xsmall) text-faint"
                             >
                               {item().providerTag ?? ""}
                             </Text>
@@ -253,11 +246,11 @@ export function ModelConfigPopover(props: {
         {/* 4. 会话设置：按智能体给的顺序一行一项，名字在左、控件在右；放不下时控件折到下一行。 */}
         <If when={(props.configs() ?? []).length > 0}>
           <View
+            class="border-t-border"
             style={{
               paddingHorizontal: 6,
               paddingVertical: 4,
               borderTopWidth: props.model() != null ? 1 : 0,
-              borderTopColor: look().palette.hair,
             }}
           >
             <Each of={props.configs() ?? []}>
@@ -307,16 +300,15 @@ function ConfigRow(props: {
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, minWidth: 0 }}>
         <Text
+          class="text-(length:--type-text-xsmall) text-muted-foreground"
           style={{
-            fontSize: look().type.text_xsmall.size,
-            color: look().palette.muted,
             numberOfLines: 1,
           }}
         >
           {name()}
         </Text>
         <If when={props.pending()}>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint, numberOfLines: 1 }}>
+          <Text class="text-(length:--type-text-xsmall) text-faint" style={{ numberOfLines: 1 }}>
             · {ct("model.next_turn")}
           </Text>
         </If>
@@ -328,10 +320,9 @@ function ConfigRow(props: {
             when={options().length > 1}
             else={
               <Text
+                class="text-(length:--type-text-xsmall) text-faint"
                 style={{
                   paddingRight: 6,
-                  fontSize: look().type.text_xsmall.size,
-                  color: look().palette.faint,
                   numberOfLines: 1,
                 }}
               >
@@ -417,14 +408,13 @@ export function CapabilitiesPopover(props: {
                       style={{ gap: 10, paddingHorizontal: 8, paddingVertical: 6 }}
                     >
                       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <Text style={{ fontSize: look().type.ui.size, color: look().palette.text, numberOfLines: 1 }}>
+                        <Text class="text-(length:--type-ui) text-foreground" style={{ numberOfLines: 1 }}>
                           {skill().name}
                         </Text>
                         <If when={Boolean(skill().description)}>
                           <Text
+                            class="text-(length:--type-text-xsmall) text-faint"
                             style={{
-                              fontSize: look().type.text_xsmall.size,
-                              color: look().palette.faint,
                               numberOfLines: 1,
                             }}
                           >
@@ -433,8 +423,8 @@ export function CapabilitiesPopover(props: {
                         </If>
                       </View>
                       <Text
-                        class="opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100"
-                        style={{ fontSize: look().type.small.size, color: look().palette.muted, numberOfLines: 1 }}
+                        class="opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 text-(length:--type-small) text-muted-foreground"
+                        style={{ numberOfLines: 1 }}
                       >
                         {ct("capabilities.insert")}
                       </Text>
@@ -444,7 +434,7 @@ export function CapabilitiesPopover(props: {
               </If>
 
               <If when={props.skills().length > 0 && props.mcpServers().length > 0}>
-                <View style={{ height: 1, backgroundColor: look().palette.hair, marginVertical: 6, marginHorizontal: 2 }} />
+                <View class="bg-border" style={{ height: 1, marginVertical: 6, marginHorizontal: 2 }} />
               </If>
 
               {/* MCP：只列出来、点不了，所以不给悬停底色 */}
@@ -454,12 +444,11 @@ export function CapabilitiesPopover(props: {
                   <Each of={props.mcpServers()}>
                     {(srv) => (
                       <Text
+                        class="text-(length:--type-ui) text-foreground"
                         style={{
                           height: 26,
                           paddingHorizontal: 8,
-                          fontSize: look().type.ui.size,
                           lineHeight: 26,
-                          color: look().palette.text,
                           numberOfLines: 1,
                         }}
                       >
@@ -474,9 +463,8 @@ export function CapabilitiesPopover(props: {
 
           <If when={Boolean(props.onManage)}>
             <View
+              class="border-t border-t-border"
               style={{
-                borderTopWidth: 1,
-                borderTopColor: look().palette.hair,
                 paddingLeft: 14,
                 paddingRight: 6,
                 paddingVertical: 6,
@@ -486,7 +474,7 @@ export function CapabilitiesPopover(props: {
                 gap: 8,
               }}
             >
-              <Text style={{ flex: 1, fontSize: look().type.text_xsmall.size, color: look().palette.faint, numberOfLines: 1 }}>
+              <Text class="text-(length:--type-text-xsmall) text-faint" style={{ flex: 1, numberOfLines: 1 }}>
                 {props.byAgent() ? ct("capabilities.by_agent") : ct("capabilities.by_pi")}
               </Text>
               <SmeltButton
@@ -514,16 +502,11 @@ function CapabilityHeader(props: { icon: string; label: string; count: number })
     <View style={{ height: 26, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 6 }}>
       <SmeltIcon path={props.icon} size={12} color={look().palette.faint} />
       <Text
-        style={{
-          flex: 1,
-          fontSize: look().type.small_medium.size,
-          fontWeight: look().type.small_medium.weight,
-          color: look().palette.faint,
-        }}
+        class="flex-1 text-(length:--type-small) font-[530] text-faint"
       >
         {props.label}
       </Text>
-      <Text style={{ fontSize: look().type.small.size, color: look().palette.faint }}>{props.count}</Text>
+      <Text class="text-(length:--type-small) text-faint">{props.count}</Text>
     </View>
   );
 }
@@ -630,8 +613,8 @@ export function UsagePopover(props: {
               {/* 快满了才把百分比写出来；压缩中写「压缩中」 */}
               <If when={props.compacting() || pct() >= USAGE_WARN_PCT}>
                 <Text
+                  class="text-(length:--type-text-xsmall)"
                   style={{
-                    fontSize: look().type.text_xsmall.size,
                     color: props.compacting() ? look().palette.muted : meterColor(),
                   }}
                 >
@@ -645,16 +628,12 @@ export function UsagePopover(props: {
         <View style={{ gap: 10 }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
             <Text
-              style={{
-                fontSize: look().type.ui_medium.size,
-                fontWeight: look().type.ui_medium.weight,
-                color: look().palette.text,
-              }}
+              class="text-(length:--type-ui) font-[530] text-foreground"
             >
               {ct("usage.title")}
             </Text>
             <If when={props.usage() != null}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {`${compactTokenCount(props.usage()![0])} / ${compactTokenCount(props.usage()![1])}`}
               </Text>
             </If>
@@ -662,11 +641,10 @@ export function UsagePopover(props: {
 
           {/* 分类占比进度条 */}
           <View
-            class="rounded-full"
+            class="rounded-full bg-soft"
             style={{
               width: "100%",
               height: 6,
-              backgroundColor: look().palette.soft,
               flexDirection: "row",
               overflow: "hidden",
               gap: 1,
@@ -705,16 +683,12 @@ export function UsagePopover(props: {
                         class={`rounded-full ${row().colorClass}`}
                         style={{ width: 6, height: 6 }}
                       />
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                      <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                         {row().label}
                       </Text>
                     </View>
                     <Text
-                      style={{
-                        fontFamily: look().fonts?.mono,
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.text,
-                      }}
+                      class="text-(length:--type-text-xsmall) font-mono text-foreground"
                     >
                       {compactTokenCount(row().tokens)}
                     </Text>
@@ -725,7 +699,7 @@ export function UsagePopover(props: {
           </If>
 
           <If when={props.supportsCompaction()}>
-            <View style={{ borderTopWidth: 1, borderTopColor: look().palette.hair, paddingTop: 8 }}>
+            <View class="border-t border-t-border" style={{ paddingTop: 8 }}>
               <SmeltButton
                 fill
                 size="sm"

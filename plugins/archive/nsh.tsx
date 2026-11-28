@@ -195,7 +195,6 @@ export function button() {
         height: "100%",
         paddingLeft: list().length > 0 ? insets().left : 0,
         paddingRight: list().length > 0 ? insets().right : 0,
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
       }}
@@ -219,68 +218,55 @@ export function button() {
             />
           }
         >
-          <View style={{ display: "flex", flexDirection: "column", width: "100%" }}>
+          <View style={{ width: "100%" }}>
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 8,
-                paddingLeft: 8,
-                paddingRight: 8,
+                paddingHorizontal: 8,
                 paddingTop: 4,
                 paddingBottom: 6,
               }}
             >
               <Text
-                style={{
-                  fontSize: look().type.ui_medium.size,
-                  lineHeight: look().type.ui_medium.line_height,
-                  fontWeight: look().type.ui_medium.weight,
-                  color: look().palette.text,
-                }}
+                class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
               >
                 {t("title")}
               </Text>
               <Text
-                style={{
-                  fontSize: look().type.text_xsmall.size,
-                  color: look().palette.muted,
-                }}
+                class="text-(length:--type-text-xsmall) text-muted-foreground"
               >
                 {String(totalCount())}
               </Text>
             </View>
             <Scroll style={{ maxHeight: LIST_MAX_HEIGHT, width: "100%" }}>
-              <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 8 }}>
+              <View style={{ width: "100%", gap: 8 }}>
                 <Each of={list()} key={(m: any) => m.machine ?? "local"}>
                   {(machine: () => any) => {
                     const p = () => look().palette;
                     const byMachine = () => list().length > 1;
                     return (
-                      <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 6 }}>
+                      <View style={{ width: "100%", gap: 6 }}>
                         {byMachine() ? (
                           <View
                             style={{
-                              display: "flex",
                               flexDirection: "row",
                               alignItems: "center",
                               gap: 8,
-                              paddingLeft: 8,
-                              paddingRight: 8,
+                              paddingHorizontal: 8,
                             }}
                           >
                             <Text
+                              class="text-(length:--type-text-xsmall) font-medium"
                               style={{
-                                fontSize: look().type.text_xsmall_medium.size,
-                                fontWeight: look().type.text_xsmall_medium.weight,
                                 color: p().text,
                               }}
                             >
                               {machine().name}
                             </Text>
                             {machine().unavailable != null ? (
-                              <Text style={{ fontSize: look().type.text_xsmall.size, color: p().faint }}>
+                              <Text class="text-(length:--type-text-xsmall)" style={{ color: p().faint }}>
                                 {machine().unavailable}
                               </Text>
                             ) : null}
@@ -289,9 +275,9 @@ export function button() {
 
                         <Each of={machine().projects} key={(proj: any) => proj.root}>
                           {(project: () => any) => (
-                            <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 2 }}>
+                            <View style={{ width: "100%", gap: 2 }}>
                               <View
-                                style={{ paddingLeft: 8, paddingRight: 8 }}
+                                style={{ paddingHorizontal: 8 }}
                                 tooltip={
                                   <SmeltTooltip>
                                     <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
@@ -301,8 +287,8 @@ export function button() {
                                 }
                               >
                                 <Text
+                                  class="text-(length:--type-text-xsmall)"
                                   style={{
-                                    fontSize: look().type.text_xsmall.size,
                                     color: p().muted,
                                     numberOfLines: 1,
                                   }}
@@ -318,15 +304,11 @@ export function button() {
                                     <SmeltContextMenu
                                       trigger={
                                         <View
-                                          class="group hover:bg-accent"
+                                          class="group hover:bg-accent rounded-(--radius-row)"
                                           style={{
                                             width: "100%",
-                                            paddingLeft: 8,
-                                            paddingRight: 8,
-                                            paddingTop: 4,
-                                            paddingBottom: 4,
-                                            borderRadius: look().radius.row,
-                                            display: "flex",
+                                            paddingHorizontal: 8,
+                                            paddingVertical: 4,
                                             flexDirection: "row",
                                             alignItems: "center",
                                             gap: 8,
@@ -342,11 +324,10 @@ export function button() {
                                             size={15}
                                             color={p().muted}
                                           />
-                                          <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+                                          <View style={{ flex: 1, minWidth: 0 }}>
                                             <Text
+                                              class="text-(length:--type-ui) leading-(--leading-ui)"
                                               style={{
-                                                fontSize: look().type.ui.size,
-                                                lineHeight: look().type.ui.line_height,
                                                 color: p().text,
                                                 numberOfLines: 1,
                                               }}
@@ -355,8 +336,8 @@ export function button() {
                                             </Text>
                                             {row().when ? (
                                               <Text
+                                                class="text-(length:--type-text-xsmall)"
                                                 style={{
-                                                  fontSize: look().type.text_xsmall.size,
                                                   color: p().muted,
                                                   numberOfLines: 1,
                                                 }}
@@ -369,7 +350,6 @@ export function button() {
                                           <View
                                             class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                                             style={{
-                                              display: "flex",
                                               flexDirection: "row",
                                               alignItems: "center",
                                               flexShrink: 0,
@@ -458,21 +438,12 @@ export function button() {
       >
         <If when={shownRestore() != null}>
           <Text
-            style={{
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-              color: look().palette.text,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {t("restore.closed_title")}
           </Text>
           <Text
-            style={{
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {t("restore.closed_description", {
               root: shownRestore()!.row.closed_workset.old_root,
@@ -480,14 +451,14 @@ export function button() {
           </Text>
 
           {shownRestore()!.row.closed_workset.candidates.length === 0 ? (
-            <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {t("restore.no_worksets")}
             </Text>
           ) : (
             <Scroll style={{ maxHeight: CHOICES_MAX_HEIGHT, width: "100%" }}>
               <RadioGroup
                 accessibilityLabel={t("restore.closed_title")}
-                style={{ display: "flex", flexDirection: "column", gap: 8 }}
+                style={{ gap: 8 }}
               >
                 <Each of={shownRestore()!.row.closed_workset.candidates} key={(c: any) => c.id}>
                   {(candidate: () => any) => (
@@ -501,7 +472,7 @@ export function button() {
                         }
                       }}
                     >
-                      <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+                      <Text class="text-(length:--type-ui) text-foreground">
                         {candidate().label}
                       </Text>
                     </SmeltRadio>
