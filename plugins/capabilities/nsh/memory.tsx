@@ -45,8 +45,8 @@ export function MemoryTab(props: { page: PageController }) {
       {/* 重排模型 */}
       <SmeltSection title={t("memory.rerank_title")}>
         <SmeltSectionCell>
-          <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 8 }}>
-            <View style={{ display: "flex", flexDirection: "row", alignItems: "center" }}>
+          <View style={{ width: "100%", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
               <DropdownMenuButton
                 label={rerankModelLabel(rerank(), t)}
                 align="start"
@@ -93,14 +93,10 @@ export function MemoryTab(props: { page: PageController }) {
       {/* 向量检索服务 */}
       <SmeltSection title={t("memory.vector_title")}>
         <SmeltSectionCell>
-          <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 12 }}>
+          <View style={{ width: "100%", gap: 12 }}>
             <StatusLine text={t("memory.form_description")} />
             <Text
-              style={{
-                fontSize: look().type.ui.size,
-                lineHeight: look().type.ui.line_height,
-                color: look().palette.text,
-              }}
+              class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
             >
               {status()}
             </Text>
@@ -161,7 +157,6 @@ export function MemoryTab(props: { page: PageController }) {
 
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 flexWrap: "wrap",

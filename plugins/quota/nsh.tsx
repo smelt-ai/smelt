@@ -256,7 +256,6 @@ export function bar() {
         minWidth: 0,
         paddingLeft: insets().left,
         paddingRight: insets().right,
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "flex-end",
@@ -277,10 +276,8 @@ export function bar() {
               selected={popoverOpen()}
               style={{
                 minWidth: 0,
-                paddingLeft: 6,
-                paddingRight: 6,
-                paddingTop: 4,
-                paddingBottom: 4,
+                paddingHorizontal: 6,
+                paddingVertical: 4,
                 flexWrap: "wrap",
                 justifyContent: "flex-end",
                 alignItems: "center",
@@ -289,7 +286,7 @@ export function bar() {
               tooltip={
                 data().shown.length === 0 ? (
                   <SmeltTooltip>
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.text }}>
+                    <Text class="text-(length:--type-text-xsmall) text-foreground">
                       {t(data().loading ? "loading" : "empty_trigger")}
                     </Text>
                   </SmeltTooltip>
@@ -313,7 +310,6 @@ export function bar() {
                           accessible={true}
                           accessibilityLabel={chip().name}
                           style={{
-                            display: "flex",
                             flexDirection: "row",
                             flexShrink: 0,
                             alignItems: "center",
@@ -332,7 +328,6 @@ export function bar() {
                               position: "relative",
                               width: 26,
                               height: 26,
-                              display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
                             }}
@@ -349,9 +344,8 @@ export function bar() {
                           </View>
                           <If when={chip().rings.length === 0}>
                             <Text
+                              class="text-(length:--type-text-xsmall) font-mono"
                               style={{
-                                fontSize: look().type.text_xsmall.size,
-                                fontFamily: look().fonts?.mono,
                                 color: p().text,
                               }}
                             >
@@ -364,14 +358,11 @@ export function bar() {
                   </Each>
                 }
               >
-                <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                   <SmeltIcon path="icons/gauge.svg" size={14} color={look().palette.muted} />
                   <If when={data().loading}>
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.faint,
-                      }}
+                      class="text-(length:--type-text-xsmall) text-faint"
                     >
                       {t("loading")}
                     </Text>
@@ -381,23 +372,17 @@ export function bar() {
             </SmeltRow>
           }
         >
-          <View style={{ width: "100%", display: "flex", flexDirection: "column" }}>
+          <View style={{ width: "100%" }}>
             <View
               style={{
                 height: ROW_SM,
-                paddingLeft: 8,
-                paddingRight: 8,
-                display: "flex",
+                paddingHorizontal: 8,
                 flexDirection: "row",
                 alignItems: "center",
               }}
             >
               <Text
-                style={{
-                  fontSize: look().type.text_xsmall_medium.size,
-                  fontWeight: look().type.text_xsmall_medium.weight,
-                  color: look().palette.muted,
-                }}
+                class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
               >
                 {t("title")}
               </Text>
@@ -449,13 +434,12 @@ export function bar() {
                   <SmeltRow
                     style={{
                       height: 30,
-                      paddingLeft: 8,
-                      paddingRight: 8,
+                      paddingHorizontal: 8,
                       gap: 8,
                     }}
                     tooltip={
                       <SmeltTooltip>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
+                        <Text class="text-(length:--type-text-xsmall)" style={{ color: p().text }}>
                           {row().tip}
                         </Text>
                       </SmeltTooltip>
@@ -464,10 +448,10 @@ export function bar() {
                   >
                     <SmeltIcon path={row().icon} size={14} color={row().color} />
                     <Text
+                      class="text-(length:--type-text-xsmall)"
                       style={{
                         width: NAME_WIDTH,
                         flexShrink: 0,
-                        fontSize: look().type.text_xsmall.size,
                         color: row().nameColor,
                         numberOfLines: 1,
                       }}
@@ -498,7 +482,6 @@ export function bar() {
                       style={{
                         width: 36,
                         flexShrink: 0,
-                        display: "flex",
                         flexDirection: "row",
                         justifyContent: "flex-end",
                         alignItems: "center",
@@ -508,9 +491,8 @@ export function bar() {
                         <SmeltIcon spin={barVisible() && popoverOpen()} size={12} color={row().color} />
                       ) : (
                         <Text
+                          class="text-(length:--type-text-xsmall) font-mono"
                           style={{
-                            fontSize: look().type.text_xsmall.size,
-                            fontFamily: look().fonts?.mono,
                             color: row().color,
                           }}
                         >

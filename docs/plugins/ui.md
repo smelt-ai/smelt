@@ -248,6 +248,18 @@ const open = signal(false);
 
 圆角也可在 `class` 里直接引用主题令牌：`rounded-(--radius-xs)`、`rounded-(--radius-sm)`、`rounded-(--radius-md)`、`rounded-(--radius-lg)`、`rounded-(--radius-xl)`、`rounded-(--radius-row)`。
 
+字阶（字号与行高，随界面字号 `rem` 自动缩放）同样可直接写在 `class` 里，走引擎原生样式缓存、不订阅 JS `theme()`：
+
+| 字档 | `class` 写法 | 字重 |
+| --- | --- | --- |
+| `ui` / `ui_medium` | `text-(length:--type-ui) leading-(--leading-ui)` | `font-[440]` / `font-[530]` |
+| `ui_compact` | `text-(length:--type-ui-compact) leading-(--leading-ui-compact)` | `font-[440]` |
+| `small` / `small_medium` | `text-(length:--type-small) leading-(--leading-small)` | `font-[440]` / `font-[530]` |
+| `body` / `body_medium` | `text-(length:--type-body) leading-(--leading-body)` | `font-normal` / `font-medium` |
+| `text_small` / `text_small_medium` | `text-(length:--type-text-small) leading-(--leading-text-small)` | `font-normal` / `font-medium` |
+| `text_xsmall` / `text_xsmall_medium` | `text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)` | `font-normal` / `font-medium` |
+| `mono` | `text-(length:--type-mono) leading-(--leading-mono) font-mono` | `font-normal` |
+
 > [!IMPORTANT]
 > 不要写死颜色（`#3a6ee1`、`text-blue-500`）。写死的颜色在别的主题、深色模式下会对不上，内置插件也一律不写。
 
@@ -304,6 +316,8 @@ t.radius.md;                 // 圆角
 | `width: "100%"` 同时写左右 `margin` | 省掉 `width: "100%"`（列容器默认拉伸），或把左右留白放到父容器 `paddingHorizontal` |
 | 在 `<Scroll>` 上设 `borderRadius`，或用圆角 + `overflow: "hidden"` 包 `<Scroll>`/`<List>`/`<SmeltDiffView>` | 圆角底色放在外层容器、不加 `overflow: "hidden"`，避免圆角裁剪整棵子树阻断 GPU 图块缓存 |
 | `SmeltDisclosure` 的 `content` 根节点写 `margin` | 改写 `padding`，确保展开高度动画量到的尺寸与视觉一致 |
+| `style={{ display: "flex", flexDirection: "column" }}` 或 `paddingLeft: 8, paddingRight: 8` | `<View>` 默认即列向 flex，行向用 `class="flex-row"`；对称内边距用 `paddingHorizontal` / `px-*` 或 `paddingVertical` / `py-*` |
+| 静态文本在 `style` 里读 `theme().type.*.size` / `theme().palette.*` | 优先用 `class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"`，走 NSH 原生类缓存 |
 
 ## 相关
 

@@ -292,11 +292,8 @@ export function PromptRail(props: {
               style={{ gap: 5 }}
             >
               <Text
-                class="text-foreground"
+                class="text-foreground text-(length:--type-text-small) leading-(--leading-text-small) font-medium"
                 style={{
-                  fontSize: look().type.text_small_medium.size,
-                  lineHeight: look().type.text_small_medium.line_height,
-                  fontWeight: look().type.text_small_medium.weight,
                   numberOfLines: 3,
                 }}
               >
@@ -304,10 +301,8 @@ export function PromptRail(props: {
               </Text>
               <If when={Boolean(hoveredItem()?.item.answer)}>
                 <Text
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                   style={{
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                    color: look().palette.muted,
                     numberOfLines: 2,
                   }}
                 >
@@ -315,10 +310,8 @@ export function PromptRail(props: {
                 </Text>
               </If>
               <Text
+                class="text-(length:--type-small) leading-(--leading-small) text-faint"
                 style={{
-                  fontSize: look().type.small.size,
-                  lineHeight: look().type.small.line_height,
-                  color: look().palette.faint,
                   opacity: 0.72,
                   textAlign: "right",
                 }}

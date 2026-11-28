@@ -214,22 +214,20 @@ function DiffFileChips(props: {
               }
             >
               <Text
+                class="text-(length:--type-text-xsmall) font-mono text-foreground"
                 style={{
-                  fontFamily: look().fonts?.mono,
-                  fontSize: look().type.text_xsmall.size,
-                  color: look().palette.text,
                   numberOfLines: 1,
                 }}
               >
                 {file().label}
               </Text>
               <If when={file().added > 0}>
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.ok }}>
+                <Text class="text-(length:--type-text-xsmall) text-ok">
                   +{file().added}
                 </Text>
               </If>
               <If when={file().removed > 0}>
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+                <Text class="text-(length:--type-text-xsmall) text-bad">
                   -{file().removed}
                 </Text>
               </If>
@@ -396,10 +394,10 @@ function ToolCallRow(props: {
         <SmeltIcon spin={props.visible()} size={12} color={look().palette.muted} />
       </If>
       <Text
+        class="text-(length:--type-small)"
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: look().type.small.size,
           color: failed() ? look().palette.bad : look().palette.muted,
           numberOfLines: 1,
         }}
@@ -407,7 +405,7 @@ function ToolCallRow(props: {
         {relativePathToCwd(String(tc()?.title ?? ""), props.cwd())}
       </Text>
       <If when={failed()}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+        <Text class="text-(length:--type-text-xsmall) text-bad">
           {ct("status.failed")}
         </Text>
       </If>
@@ -423,19 +421,16 @@ function ToolCallRow(props: {
           else={
             /* smelt_ask_user 问答行 */
             <View
+              class="bg-card rounded-(--radius-md) border border-border"
               style={{
                 paddingHorizontal: 10,
                 paddingVertical: 8,
-                borderRadius: look().radius.md,
-                borderWidth: 1,
-                borderColor: look().palette.hair,
-                backgroundColor: look().palette.surface,
                 gap: 4,
               }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <SmeltIcon path="icons/info.svg" size={13} color={look().palette.muted} />
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                   {asked()?.skipped
                     ? ct("asked.skipped")
                     : (asked()?.answers?.length ?? 0) === 0
@@ -446,11 +441,11 @@ function ToolCallRow(props: {
               <Each of={asked()?.answers ?? []}>
                 {(ans) => (
                   <View style={{ paddingLeft: 18, gap: 2 }}>
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                    <Text class="text-(length:--type-text-xsmall) text-faint">
                       {ans().question}
                     </Text>
                     <If when={(ans().answer?.length ?? 0) > 0}>
-                      <Text style={{ fontSize: look().type.small.size, color: look().palette.text }}>
+                      <Text class="text-(length:--type-small) text-foreground">
                         {(ans().answer ?? []).join(", ")}
                       </Text>
                     </If>
@@ -466,13 +461,10 @@ function ToolCallRow(props: {
               const target = peer()?.toId ?? peer()?.to_id;
               if (target && props.onOpenConversation) props.onOpenConversation(target);
             }}
+            class={`flex-col items-stretch rounded-(--radius-md) border bg-card hover:bg-accent ${
+              peer()?.error ? "border-bad" : "border-border"
+            }`}
             style={{
-              flexDirection: "column",
-              alignItems: "stretch",
-              borderRadius: look().radius.md,
-              borderWidth: 1,
-              borderColor: peer()?.error ? look().palette.bad : look().palette.hair,
-              backgroundColor: look().palette.surface,
               paddingHorizontal: 10,
               paddingVertical: 6,
               gap: 3,
@@ -484,7 +476,7 @@ function ToolCallRow(props: {
                 size={12}
                 color={peer()?.error ? look().palette.bad : look().palette.muted}
               />
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.text }}>
+              <Text class="text-(length:--type-text-xsmall) text-foreground">
                 {ct(peer()?.spawned ? "peer.spawned" : "peer.sent", {
                   to: peer()?.toTitle || peer()?.to_title || peer()?.toId || peer()?.to_id || "",
                 })}
@@ -492,10 +484,9 @@ function ToolCallRow(props: {
             </View>
             <If when={Boolean(peer()?.text)}>
               <Text
+                class="text-(length:--type-text-xsmall) text-muted-foreground"
                 style={{
                   paddingLeft: 18,
-                  fontSize: look().type.text_xsmall.size,
-                  color: look().palette.muted,
                   numberOfLines: 2,
                 }}
               >
@@ -503,7 +494,7 @@ function ToolCallRow(props: {
               </Text>
             </If>
             <If when={Boolean(peer()?.error)}>
-              <Text style={{ paddingLeft: 18, fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+              <Text class="text-(length:--type-text-xsmall) text-bad" style={{ paddingLeft: 18 }}>
                 {peer()?.error ?? ""}
               </Text>
             </If>
@@ -520,16 +511,11 @@ function ToolCallRow(props: {
             <Each of={textOutputs()}>
               {(part: () => any) => (
                 <View
-                  class="border border-border bg-sidebar p-2.5 gap-1"
-                  style={{ borderRadius: look().radius.xl }}
+                  class="border border-border bg-sidebar p-2.5 gap-1 rounded-(--radius-xl)"
                 >
                   <Scroll style={{ maxHeight: 220 }}>
                     <Text
-                      class="font-mono text-muted-foreground"
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
-                      }}
+                      class="font-mono text-muted-foreground text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                     >
                       {stripCodeFence(part().text) || ct("tool.no_output")}
                     </Text>
@@ -537,12 +523,12 @@ function ToolCallRow(props: {
                   <If when={part().kind === "terminal" && (part().truncated || (part().exitCode != null && part().exitCode !== 0))}>
                     <View style={{ flexDirection: "row", gap: 8 }}>
                       <If when={Boolean(part().truncated)}>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                        <Text class="text-(length:--type-text-xsmall) text-faint">
                           {ct("tool.truncated")}
                         </Text>
                       </If>
                       <If when={part().exitCode != null && part().exitCode !== 0}>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+                        <Text class="text-(length:--type-text-xsmall) text-bad">
                           {ct("tool.exit_code", { code: part().exitCode })}
                         </Text>
                       </If>
@@ -561,12 +547,9 @@ function ToolCallRow(props: {
                       <If when={src() != null}>
                         <ImageThumbContextMenu img={img} onPreview={props.onPreviewImage}>
                           <View
+                            class="bg-card rounded-(--radius-md) border border-border"
                             style={{
-                              borderRadius: look().radius.md,
-                              borderWidth: 1,
-                              borderColor: look().palette.hair,
                               overflow: "hidden",
-                              backgroundColor: look().palette.surface,
                             }}
                           >
                             <SmeltRow rounded={false} onPress={() => props.onPreviewImage(img())}>
@@ -586,9 +569,9 @@ function ToolCallRow(props: {
 
             <If when={(tc()?.children?.length ?? 0) > 0}>
               <View
+                class="border-l-border"
                 style={{
                   borderLeftWidth: 2,
-                  borderLeftColor: look().palette.hair,
                   paddingLeft: 10,
                   gap: 4,
                 }}
@@ -609,7 +592,7 @@ function ToolCallRow(props: {
                         />
                       </If>
                       <If when={Boolean(child()?.ToolCall)}>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                           · {child().ToolCall.title}
                         </Text>
                       </If>
@@ -667,11 +650,8 @@ function ToolCallRow(props: {
                           title: runItem().title || runItem().id,
                         })
                       }
+                      class="rounded-(--radius-md) border border-border bg-card hover:bg-accent"
                       style={{
-                        borderRadius: look().radius.md,
-                        borderWidth: 1,
-                        borderColor: look().palette.hair,
-                        backgroundColor: look().palette.surface,
                         paddingHorizontal: 10,
                         paddingVertical: 6,
                         gap: 8,
@@ -684,18 +664,18 @@ function ToolCallRow(props: {
                         <SmeltIcon spin={props.visible()} size={12} color={look().palette.muted} />
                       </If>
                       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                        <Text style={{ fontSize: look().type.small.size, color: look().palette.text, numberOfLines: 1 }}>
+                        <Text class="text-(length:--type-small) text-foreground" style={{ numberOfLines: 1 }}>
                           {runItem().title || runItem().id}
                         </Text>
                         <If when={Boolean(liveMatch()?.lastActivity)}>
-                          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint, numberOfLines: 1 }}>
+                          <Text class="text-(length:--type-text-xsmall) text-faint" style={{ numberOfLines: 1 }}>
                             {liveMatch()?.lastActivity ?? ""}
                           </Text>
                         </If>
                       </View>
                       <Text
+                        class="text-(length:--type-text-xsmall)"
                         style={{
-                          fontSize: look().type.text_xsmall.size,
                           color:
                             status() === "failed"
                               ? look().palette.bad
@@ -894,11 +874,11 @@ export function MessageList(props: {
                     size={12}
                     color={look().palette.faint}
                   />
-                  <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                  <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                     {summarizeTally(r().fold?.tally)}
                   </Text>
                   <If when={r().fold?.elapsedMs != null}>
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                    <Text class="text-(length:--type-text-xsmall) text-faint">
                       · {formatDuration(r().fold?.elapsedMs)}
                     </Text>
                   </If>
@@ -924,11 +904,11 @@ export function MessageList(props: {
                     >
                       <SmeltIcon spin={isVisible()} size={12} color={look().palette.muted} />
                     </If>
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                    <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                       {summarizeTally(r().group?.tally)}
                     </Text>
                     <If when={r().group?.showElapsed && r().group?.elapsedMs != null}>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                      <Text class="text-(length:--type-text-xsmall) text-faint">
                         · {formatDuration(r().group?.elapsedMs)}
                       </Text>
                     </If>
@@ -963,7 +943,7 @@ export function MessageList(props: {
                           when={!interrupted()}
                           else={
                             <View style={{ paddingVertical: 4 }}>
-                              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                              <Text class="text-(length:--type-text-xsmall) text-faint">
                                 {userText()}
                               </Text>
                             </View>
@@ -1046,8 +1026,7 @@ export function MessageList(props: {
                                             <If when={src() != null}>
                                               <ImageThumbContextMenu img={img} onPreview={props.onPreviewImage}>
                                                 <View
-                                                  class="overflow-hidden border border-border"
-                                                  style={{ borderRadius: look().radius.xl }}
+                                                  class="overflow-hidden border border-border rounded-(--radius-xl)"
                                                 >
                                                   <SmeltRow rounded={false} onPress={() => props.onPreviewImage(img())}>
                                                     <Image
@@ -1109,10 +1088,10 @@ export function MessageList(props: {
                               content={
                                 <View style={{ paddingTop: 4 }}>
                                   <View
+                                    class="border-l-border"
                                     style={{
                                       paddingLeft: 18,
                                       borderLeftWidth: 2,
-                                      borderLeftColor: look().palette.hair,
                                     }}
                                   >
                                     <SmeltMarkdown
@@ -1135,7 +1114,7 @@ export function MessageList(props: {
                                   size={12}
                                   color={look().palette.faint}
                                 />
-                                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                                <Text class="text-(length:--type-text-xsmall) text-faint">
                                   {isStreamingCell() ? ct("status.thinking") : ct("status.thinking").replace("…", "")}
                                 </Text>
                               </SmeltRow>
@@ -1237,11 +1216,11 @@ export function MessageList(props: {
                             paddingVertical: 10,
                           }}
                         >
-                          <View style={{ flex: 1, height: 1, backgroundColor: look().palette.hair }} />
-                          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                          <View class="h-px flex-1 bg-border" />
+                          <Text class="text-(length:--type-text-xsmall) text-faint">
                             {label()}
                           </Text>
-                          <View style={{ flex: 1, height: 1, backgroundColor: look().palette.hair }} />
+                          <View class="h-px flex-1 bg-border" />
                         </View>
                       );
                     })()}
@@ -1257,12 +1236,7 @@ export function MessageList(props: {
                           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                             <SmeltIcon path="icons/circle-x.svg" size={14} color={look().palette.bad} />
                             <Text
-                              style={{
-                                flex: 1,
-                                fontSize: look().type.small_medium.size,
-                                fontWeight: look().type.small_medium.weight,
-                                color: look().palette.bad,
-                              }}
+                              class="flex-1 text-(length:--type-small) font-[530] text-bad"
                             >
                               {ct("entry.turn_failed")}
                             </Text>
@@ -1282,12 +1256,12 @@ export function MessageList(props: {
                             </If>
                           </View>
                           <If when={Boolean(tf()?.detail)}>
-                            <Text style={{ fontSize: look().type.small.size, color: look().palette.text }}>
+                            <Text class="text-(length:--type-small) text-foreground">
                               {tf()?.detail ?? ""}
                             </Text>
                           </If>
                           <If when={Boolean(hint())}>
-                            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                            <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                               {hint()}
                             </Text>
                           </If>
@@ -1317,7 +1291,7 @@ export function MessageList(props: {
                       const noteHeader = () => (
                         <>
                           <SmeltIcon path="icons/info.svg" size={12} color={look().palette.muted} />
-                          <Text style={{ flex: 1, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                          <Text class="flex-1 text-(length:--type-text-xsmall) text-muted-foreground">
                             {headline()}
                           </Text>
                           <If when={tail().length > 0}>
@@ -1338,11 +1312,7 @@ export function MessageList(props: {
                             <View style={{ paddingBottom: 6 }}>
                               <Scroll style={{ maxHeight: 140, paddingLeft: 28, paddingRight: 10 }}>
                                 <Text
-                                  style={{
-                                    fontFamily: look().fonts?.mono,
-                                    fontSize: look().type.text_xsmall.size,
-                                    color: look().palette.muted,
-                                  }}
+                                  class="text-(length:--type-text-xsmall) font-mono text-muted-foreground"
                                 >
                                   {tail()}
                                 </Text>

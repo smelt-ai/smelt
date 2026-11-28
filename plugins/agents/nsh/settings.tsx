@@ -93,18 +93,14 @@ function CliSectionContent() {
 
   return (
     <View
+      class="border-b border-b-border"
       style={{
         padding: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: look().palette.hair,
-        display: "flex",
-        flexDirection: "column",
         gap: 12,
       }}
     >
       <View
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
@@ -112,11 +108,7 @@ function CliSectionContent() {
         }}
       >
         <Text
-          style={{
-            color: look().palette.muted,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
         >
           {checkedText()}
         </Text>
@@ -135,11 +127,7 @@ function CliSectionContent() {
         when={cliDiagnostics() != null}
         else={
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {cliRefreshing() ? t("cli.detecting") : t("cli.no_status")}
           </Text>
@@ -167,19 +155,16 @@ function CliSectionContent() {
             return (
               <View
                 style={{
-                  display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 12,
                 }}
               >
                 <Text
+                  class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                   style={{
                     width: 102,
                     flexShrink: 0,
-                    color: look().palette.text,
-                    fontSize: look().type.ui.size,
-                    lineHeight: look().type.ui.line_height,
                     numberOfLines: 1,
                   }}
                 >
@@ -189,26 +174,21 @@ function CliSectionContent() {
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    display: "flex",
-                    flexDirection: "column",
                     gap: 2,
                   }}
                 >
                   <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                     style={{
                       color: statusColor(),
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
                       numberOfLines: 1,
                     }}
                   >
                     {statusText()}
                   </Text>
                   <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                     style={{
-                      color: look().palette.muted,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -234,10 +214,9 @@ function CliSectionContent() {
 
       <If when={cliInstallResult() != null}>
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
           style={{
             color: cliInstallResult()?.failed ? look().palette.bad : look().palette.ok,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
           }}
         >
           {cliInstallResult()?.message ?? ""}
@@ -272,40 +251,29 @@ function HooksSectionContent() {
     <View
       style={{
         padding: 14,
-        display: "flex",
-        flexDirection: "column",
         gap: 10,
       }}
     >
       <View
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
           >
             Hooks
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {t("hooks.description")}
           </Text>
         </View>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <If when={showRemove()}>
             <SmeltButton
               variant="quiet"
@@ -328,11 +296,7 @@ function HooksSectionContent() {
         when={status() != null}
         else={
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {t("hooks.loading")}
           </Text>
@@ -340,7 +304,6 @@ function HooksSectionContent() {
       >
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             flexWrap: "wrap",
             gap: 12,
@@ -353,7 +316,6 @@ function HooksSectionContent() {
             {(provider: () => { label: string; installed: boolean }) => (
               <View
                 style={{
-                  display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 5,
@@ -364,20 +326,12 @@ function HooksSectionContent() {
                   color={provider().installed ? look().palette.ok : look().palette.muted}
                 />
                 <Text
-                  style={{
-                    color: look().palette.text,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                  }}
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
                 >
                   {provider().label}
                 </Text>
                 <Text
-                  style={{
-                    color: look().palette.muted,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                  }}
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                 >
                   {provider().installed ? t("hooks.connected") : t("hooks.not_connected")}
                 </Text>
@@ -389,12 +343,7 @@ function HooksSectionContent() {
 
       <If when={Boolean(status()?.notify_path)}>
         <Text
-          style={{
-            color: look().palette.muted,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            fontFamily: look().fonts?.mono,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-mono text-muted-foreground"
         >
           {`smelt-notify: ${status()?.notify_path ?? ""}`}
         </Text>
@@ -445,19 +394,15 @@ function ProfileRowCell(props: { profile: () => any }) {
 
   return (
     <View
+      class="border-b border-b-border"
       style={{
         padding: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: look().palette.hair,
-        display: "flex",
-        flexDirection: "column",
         gap: 8,
       }}
     >
       {/* 第一行：类型下拉 + 名称 + 删除 */}
       <View
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
@@ -503,7 +448,7 @@ function ProfileRowCell(props: { profile: () => any }) {
       </View>
 
       {/* 启动命令 */}
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={captionStyle()}>{t("profile.command")}</Text>
         <View style={{ flex: 1, minWidth: 0 }}>
           <SmeltInput
@@ -520,7 +465,7 @@ function ProfileRowCell(props: { profile: () => any }) {
       </View>
 
       {/* 环境变量 */}
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
         <View style={{ paddingTop: 4 }}>
           <Text style={captionStyle()}>{t("profile.env")}</Text>
         </View>
@@ -543,7 +488,7 @@ function ProfileRowCell(props: { profile: () => any }) {
 
       {/* 数据目录（仅当底层 agent 支持 config_dir_env_var 时显示） */}
       <If when={Boolean(kindMeta()?.config_dir_env_var)}>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={captionStyle()}>{t("profile.dir")}</Text>
           <View style={{ flex: 1, minWidth: 0 }}>
             <SmeltInput
@@ -558,13 +503,7 @@ function ProfileRowCell(props: { profile: () => any }) {
             />
           </View>
           <Text
-            style={{
-              flexShrink: 0,
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              fontFamily: look().fonts?.mono,
-            }}
+            class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-mono text-muted-foreground"
           >
             {kindMeta()?.config_dir_env_var ?? ""}
           </Text>
@@ -574,11 +513,7 @@ function ProfileRowCell(props: { profile: () => any }) {
       {/* 校验提示 */}
       <If when={problem() != null}>
         <Text
-          style={{
-            color: look().palette.bad,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
         >
           {problem() ?? ""}
         </Text>
@@ -610,11 +545,7 @@ function CustomAgentsSection() {
         else={
           <View style={{ padding: 14 }}>
             <Text
-              style={{
-                color: look().palette.muted,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             >
               {unavailable() ?? t("profile.loading")}
             </Text>
@@ -624,7 +555,7 @@ function CustomAgentsSection() {
         <Each of={profiles()} key={(p: any) => p.id}>
           {(profile: () => any) => <ProfileRowCell profile={profile} />}
         </Each>
-        <View style={{ padding: 14, display: "flex", flexDirection: "row" }}>
+        <View style={{ padding: 14, flexDirection: "row" }}>
           <SmeltButton
             size="sm"
             icon="icons/plus.svg"
@@ -654,11 +585,7 @@ function LaunchMenuSection() {
         else={
           <View style={{ padding: 14 }}>
             <Text
-              style={{
-                color: look().palette.muted,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             >
               {launchError()
                 ? t("launch.load_failed", { error: launchError() ?? "" })
@@ -668,36 +595,25 @@ function LaunchMenuSection() {
         }
       >
         <View
+          class="border-b border-b-border"
           style={{
             padding: 14,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
-            display: "flex",
-            flexDirection: "column",
             gap: 8,
           }}
         >
           {/* 表头 */}
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
               style={{
                 width: 140,
                 flexShrink: 0,
-                color: look().palette.muted,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
               }}
             >
               {t("launch.name_column")}
             </Text>
             <Text
-              style={{
-                flex: 1,
-                minWidth: 0,
-                color: look().palette.muted,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
+              class="min-w-0 flex-1 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             >
               {t("launch.command_column")}
             </Text>
@@ -710,7 +626,6 @@ function LaunchMenuSection() {
               return (
                 <View
                   style={{
-                    display: "flex",
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 8,
@@ -755,7 +670,7 @@ function LaunchMenuSection() {
           </Each>
         </View>
 
-        <View style={{ padding: 14, display: "flex", flexDirection: "row" }}>
+        <View style={{ padding: 14, flexDirection: "row" }}>
           <SmeltButton
             size="sm"
             icon="icons/plus.svg"

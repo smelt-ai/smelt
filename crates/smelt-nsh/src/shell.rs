@@ -251,6 +251,9 @@ pub struct MainShell {
     /// 同一轮 GPUI 更新内多次状态变更与离散信号事件合并成一次按脏切片位掩码的增量推送 + 去重转发，
     /// 避免休眠唤醒或流式输出把无关切片连重算并推给所有插件 VM。
     dirty_slices: host::SliceMask,
+    /// `render` 检测到窗口 `rem_size()` 变化时置位，在 `flush_pending` 里把按新 `rem` 缩放的
+    /// NSH 主题令牌推给 `AppView`（避免在 `render` 内再入更新子实体）。
+    nsh_theme_dirty: bool,
     flush_scheduled: bool,
     pending_events: Vec<HostEvent>,
     /// 绑定在当前主窗口上的激活/尺寸/外观观察器；关窗时清空，重开窗口时挂到新窗口。
@@ -294,7 +297,8 @@ impl MainShell {
                 safe_area_reader.borrow().safe_area_of(id)
             })),
         );
-        apply_theme(&app, cx);
+        let rem = f32::from(window.rem_size());
+        apply_theme(&app, rem, cx);
 
         let plugins = PluginHost::new();
         let store_hub = store::StoreHub::global();
@@ -458,7 +462,8 @@ impl MainShell {
         });
 
         let themed = cx.observe_global::<smelt_ui::theme_catalog::ActiveTheme>(|this, cx| {
-            apply_theme(&this.app, cx);
+            this.nsh_theme_dirty = false;
+            apply_theme(&this.app, this.rem, cx);
             this.schedule_publish_slices(host::SliceMask::THEME, cx);
         });
         let events = cx.subscribe(&api::events(cx), |this, _, event: &HostEvent, cx| {
@@ -487,7 +492,6 @@ impl MainShell {
 
         bridge.sync_clients(cx);
 
-        let rem = f32::from(window.rem_size());
         let shell = Self {
             app,
             plugins,
@@ -515,6 +519,7 @@ impl MainShell {
             backdrop_placements: initial_backdrop_placements,
             app_dirty,
             dirty_slices: host::SliceMask::EMPTY,
+            nsh_theme_dirty: false,
             flush_scheduled: false,
             pending_events: Vec::new(),
             window_subs: Vec::new(),
@@ -563,6 +568,8 @@ impl MainShell {
         self.padding = padding;
         self.labels = labels;
         self.rem = f32::from(window.rem_size());
+        self.nsh_theme_dirty = false;
+        apply_theme(&self.app, self.rem, cx);
         self.app_dirty.set(true);
         self.bind_window_observers(window, cx);
         self.recompute_shell_view(cx);
@@ -1168,6 +1175,10 @@ impl MainShell {
 
     fn flush_pending(&mut self, cx: &mut Context<Self>) {
         self.flush_scheduled = false;
+        if self.nsh_theme_dirty {
+            self.nsh_theme_dirty = false;
+            apply_theme(&self.app, self.rem, cx);
+        }
         let dirty = std::mem::replace(&mut self.dirty_slices, host::SliceMask::EMPTY);
         if !dirty.is_empty() {
             self.publish_dirty(dirty, cx);
@@ -1278,6 +1289,7 @@ impl Render for MainShell {
         let rem = f32::from(window.rem_size());
         if (self.rem - rem).abs() > f32::EPSILON {
             self.rem = rem;
+            self.nsh_theme_dirty = true;
             self.schedule_publish_slices(host::SliceMask::THEME, cx);
         }
         let reset = self.backdrop_hooks.borrow().reset.clone();

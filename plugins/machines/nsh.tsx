@@ -661,10 +661,10 @@ function QrCanvas(props: { matrix: { size: number; bits: string }; displaySize?:
   const quiet = 2;
   return (
     <View
+      class="rounded-(--radius-lg)"
       style={{
         flexShrink: 0,
         padding: 8,
-        borderRadius: look().radius.lg,
         // 二维码底必须是纯白，两种主题都一样：深色底上的二维码扫不出来。
         backgroundColor: "#ffffff",
       }}
@@ -721,22 +721,19 @@ export function remote() {
       {/* 连到其他机器 */}
       <SmeltSection cardStyle={{ paddingVertical: 0 }} title={t("outgoing.title")} description={t("outgoing.description")}>
           <View
+            class="border-b border-b-border"
             style={{
               padding: 14,
-              borderBottomWidth: 1,
-              borderBottomColor: look().palette.hair,
-              display: "flex",
-              flexDirection: "column",
               gap: 10,
             }}
           >
             <If when={loadError() != null}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+              <Text class="text-(length:--type-text-xsmall) text-bad">
                 {loadError() ?? ""}
               </Text>
             </If>
             <If when={remotes().length === 0 && loadError() == null}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {t("outgoing.empty")}
               </Text>
             </If>
@@ -751,7 +748,6 @@ export function remote() {
                 return (
                   <View
                     style={{
-                      display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 10,
@@ -762,24 +758,22 @@ export function remote() {
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        display: "flex",
-                        flexDirection: "column",
                         gap: 2,
                       }}
                     >
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
+                      <Text class="text-(length:--type-text-xsmall)" style={{ color: p().text }}>
                         {conn().name}
                       </Text>
                       <Text
+                        class="text-(length:--type-text-xsmall)"
                         style={{
-                          fontSize: look().type.text_xsmall.size,
                           color: toneColor(p(), status().tone),
                         }}
                       >
                         {status().text}
                       </Text>
                       <If when={Boolean(conn().upgrade_note)}>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: p().need }}>
+                        <Text class="text-(length:--type-text-xsmall)" style={{ color: p().need }}>
                           {conn().upgrade_note ?? ""}
                         </Text>
                       </If>
@@ -808,12 +802,12 @@ export function remote() {
             </Each>
           </View>
 
-          <View style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+          <View style={{ padding: 14, gap: 8 }}>
+            <View style={{ gap: 2 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("add.title")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("add.description")}
               </Text>
             </View>
@@ -835,7 +829,7 @@ export function remote() {
               />
             </View>
             <If when={addError() != null}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+              <Text class="text-(length:--type-text-xsmall) text-bad">
                 {addError() ?? ""}
               </Text>
             </If>
@@ -846,27 +840,24 @@ export function remote() {
         <SmeltSection cardStyle={{ paddingVertical: 0 }} title={t("incoming.title")} description={t("incoming.description")}>
           {/* 远程访问开关 */}
           <View
+            class="border-b border-b-border"
             style={{
               padding: 14,
-              borderBottomWidth: 1,
-              borderBottomColor: look().palette.hair,
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 12,
             }}
           >
-            <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("access.title")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("access.description")}
               </Text>
             </View>
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 6,
@@ -875,8 +866,8 @@ export function remote() {
             >
               <StatusDot size={6} color={toneColor(look().palette, accessInfo().tone)} />
               <Text
+                class="text-(length:--type-text-xsmall)"
                 style={{
-                  fontSize: look().type.text_xsmall.size,
                   color: toneColor(look().palette, accessInfo().tone),
                   numberOfLines: 1,
                 }}
@@ -894,21 +885,18 @@ export function remote() {
 
           {/* 已配对设备 + 配对新设备按钮 */}
           <View
+            class="border-b border-b-border"
             style={{
               padding: 14,
-              borderBottomWidth: 1,
-              borderBottomColor: look().palette.hair,
-              display: "flex",
-              flexDirection: "column",
               gap: 10,
             }}
           >
-            <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text class="text-(length:--type-ui) text-foreground">
                   {t("devices.title")}
                 </Text>
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                   {t("pairing.warning")}
                 </Text>
               </View>
@@ -925,13 +913,13 @@ export function remote() {
             </View>
 
             <If when={remoteError() != null}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+              <Text class="text-(length:--type-text-xsmall) text-bad">
                 {remoteError() ?? ""}
               </Text>
             </If>
 
             <If when={devices().length === 0}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("devices.empty")}
               </Text>
             </If>
@@ -946,7 +934,6 @@ export function remote() {
                 return (
                   <View
                     style={{
-                      display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 10,
@@ -957,15 +944,13 @@ export function remote() {
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        display: "flex",
-                        flexDirection: "column",
                         gap: 2,
                       }}
                     >
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
+                      <Text class="text-(length:--type-text-xsmall)" style={{ color: p().text }}>
                         {dev().name}
                       </Text>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: p().muted }}>
+                      <Text class="text-(length:--type-text-xsmall)" style={{ color: p().muted }}>
                         {seen()}
                       </Text>
                     </View>
@@ -984,17 +969,16 @@ export function remote() {
           <View
             style={{
               padding: 14,
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 12,
             }}
           >
-            <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("relay.custom")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("relay.custom_description")}
               </Text>
             </View>
@@ -1088,15 +1072,11 @@ export function root() {
       >
         <If when={renamePrompt() != null}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {t("rename.title")}
           </Text>
-          <Text style={{ color: look().palette.muted, fontSize: look().type.text_xsmall.size }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {t("rename.description")}
           </Text>
           <DialogInput
@@ -1109,7 +1089,7 @@ export function root() {
             onSubmit={submitRename}
             onCancel={() => renamePrompt.set(null)}
           />
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
               variant="quiet"
               size="sm"
@@ -1139,15 +1119,11 @@ export function root() {
       >
         <If when={relayPrompt() != null}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {t("relay.title", { name: relayPrompt()?.name ?? "" })}
           </Text>
-          <Text style={{ color: look().palette.muted, fontSize: look().type.text_xsmall.size }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {relayPrompt()?.online ? t("relay.hint_online") : t("relay.hint_offline")}
           </Text>
           <DialogInput
@@ -1162,16 +1138,16 @@ export function root() {
             onCancel={closeRelayDialog}
           />
           <If when={Boolean(relayPrompt()?.saving)}>
-            <Text style={{ color: look().palette.muted, fontSize: look().type.ui.size }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {t("relay.saving")}
             </Text>
           </If>
           <If when={relayPrompt()?.error != null}>
-            <Text style={{ color: look().palette.bad, fontSize: look().type.ui.size }}>
+            <Text class="text-(length:--type-ui) text-bad">
               {relayPrompt()?.error ?? ""}
             </Text>
           </If>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
               variant="quiet"
               size="sm"
@@ -1205,46 +1181,40 @@ export function root() {
         style={{ width: 520, gap: 12 }}
       >
         <Text
-          style={{
-            color: look().palette.text,
-            fontSize: look().type.ui_medium.size,
-            fontWeight: look().type.ui_medium.weight,
-          }}
+          class="text-(length:--type-ui) font-[530] text-foreground"
         >
           {t("pairing.title")}
         </Text>
-        <Text style={{ color: look().palette.need, fontSize: look().type.ui.size }}>
+        <Text class="text-(length:--type-ui) text-need">
           {t("pairing.warning")}
         </Text>
         <If when={remoteError() != null}>
-          <Text style={{ color: look().palette.bad, fontSize: look().type.text_xsmall.size }}>
+          <Text class="text-(length:--type-text-xsmall) text-bad">
             {remoteError() ?? ""}
           </Text>
         </If>
         <If
           when={offer() != null}
           else={
-            <Text style={{ color: look().palette.muted, fontSize: look().type.ui.size }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {generatingOffer() ? t("pairing.generating") : t("pairing.none")}
             </Text>
           }
         >
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
             <If when={offer()?.qr != null}>
               <QrCanvas matrix={offer()!.qr!} displaySize={132} />
             </If>
-            <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-              <Text style={{ color: look().palette.text, fontSize: look().type.ui.size }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("pairing.instructions")}
               </Text>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text
+                  class="text-(length:--type-text-xsmall) font-mono text-muted-foreground"
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    color: look().palette.muted,
-                    fontSize: look().type.text_xsmall.size,
-                    fontFamily: look().fonts?.mono,
                     numberOfLines: 1,
                   }}
                 >
@@ -1263,13 +1233,13 @@ export function root() {
                   }}
                 />
               </View>
-              <Text style={{ color: look().palette.muted, fontSize: look().type.text_xsmall.size }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("pairing.expiry")}
               </Text>
             </View>
           </View>
         </If>
-        <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <SmeltButton
             variant="quiet"
             size="sm"

@@ -257,7 +257,7 @@ export function ConversationPane(props: {
               padding: 20,
             }}
           >
-            <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {directory() != null && props.args?.start == null
                 ? t("error.session_gone")
                 : (props.args?.placeholder ?? t("kind.conversation"))}

@@ -164,18 +164,14 @@ export function DrillHeader() {
         style={{
           flex: 1,
           minWidth: 0,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
         }}
       >
         <Text
+          class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           style={{
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.text,
             numberOfLines: 1,
           }}
         >
@@ -183,11 +179,10 @@ export function DrillHeader() {
         </Text>
         <If when={headerModel().subtitle != null}>
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
               color: headerModel().activeEd?.isNew ? look().palette.faint : look().palette.bad,
               numberOfLines: 1,
             }}
@@ -204,13 +199,12 @@ export function DrillHeader() {
             <View
               style={{
                 flexShrink: 0,
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 8,
               }}
             >
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <SmeltSwitch
                   testID="automation-editor-enabled"
                   checked={headerModel().enabled}
@@ -223,11 +217,7 @@ export function DrillHeader() {
                   }}
                 />
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                    color: look().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                 >
                   {headerModel().enabled ? t("editor.enabled") : t("editor.paused")}
                 </Text>
@@ -296,19 +286,16 @@ export function RunHistoryColumn(props: {
 
   return (
     <View
+      class="border-r border-r-border"
       style={{
         width: 280,
         flexShrink: 0,
         height: "100%",
         minHeight: 0,
-        borderRightWidth: 1,
-        borderRightColor: look().palette.hair,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
-        <View style={{ padding: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+        <View style={{ padding: 8, gap: 4 }}>
           <If when={props.showTask}>
             <SmeltRow
               testID="automation-run-column-task"
@@ -316,28 +303,19 @@ export function RunHistoryColumn(props: {
               accessibilityLabel={t("editor.settings")}
               onPress={showAutomationTask}
               class="w-full"
-              style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 8, paddingBottom: 8 }}
+              style={{ paddingHorizontal: 8, paddingVertical: 8 }}
             >
               <Text
-                style={{
-                  fontSize: look().type.ui_medium.size,
-                  lineHeight: look().type.ui_medium.line_height,
-                  fontWeight: look().type.ui_medium.weight,
-                  color: look().palette.text,
-                }}
+                class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
               >
                 {t("editor.settings")}
               </Text>
             </SmeltRow>
           </If>
 
-          <View style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 8, paddingBottom: 4 }}>
+          <View style={{ paddingHorizontal: 8, paddingTop: 8, paddingBottom: 4 }}>
             <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.faint,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             >
               {t("editor.runs")}
             </Text>
@@ -368,10 +346,8 @@ export function RunHistoryColumn(props: {
                   onPress={() => selectAutomationRun(props.machine, runItem().id)}
                   class="w-full gap-2"
                   style={{
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    paddingTop: 8,
-                    paddingBottom: 8,
+                    paddingHorizontal: 8,
+                    paddingVertical: 8,
                     alignItems: "flex-start",
                   }}
                 >
@@ -444,9 +420,9 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
   });
 
   return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <View style={{ gap: 8 }}>
       <If when={r().kind !== "interval"}>
-        <View style={{ display: "flex", flexDirection: "row" }}>
+        <View style={{ flexDirection: "row" }}>
           <SmeltSegmented
             testID={`automation-trigger-frequency-${props.uid}`}
             options={clockKinds()}
@@ -457,7 +433,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
       </If>
 
       <If when={r().kind === "weekly"}>
-        <View style={{ display: "flex", flexDirection: "row" }}>
+        <View style={{ flexDirection: "row" }}>
           <SmeltSegmented
             testID={`automation-weekday-${props.uid}`}
             multiple={true}
@@ -469,7 +445,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
       </If>
 
       <If when={r().kind !== "interval"}>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View style={{ width: 108 }}>
             <SmeltInput
               testID={`automation-time-${props.uid}`}
@@ -487,11 +463,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
             />
           </View>
           <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {tz()}
           </Text>
@@ -499,8 +471,8 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
       </If>
 
       <If when={r().kind === "interval"}>
-        <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <View style={{ width: 120 }}>
               <SmeltInput
                 testID={`automation-interval-${props.uid}`}
@@ -519,7 +491,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
             />
           </View>
 
-          <View style={{ display: "flex", flexDirection: "row" }}>
+          <View style={{ flexDirection: "row" }}>
             <SmeltSegmented
               testID={`automation-interval-days-${props.uid}`}
               options={dayScopes()}
@@ -529,7 +501,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
           </View>
 
           <If when={r().intervalDayScope === "weekly"}>
-            <View style={{ display: "flex", flexDirection: "row" }}>
+            <View style={{ flexDirection: "row" }}>
               <SmeltSegmented
                 testID={`automation-interval-weekday-${props.uid}`}
                 multiple={true}
@@ -543,7 +515,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
           <If
             when={r().windowOpen}
             else={
-              <View style={{ display: "flex", flexDirection: "row" }}>
+              <View style={{ flexDirection: "row" }}>
                 <SmeltButton
                   testID={`automation-interval-window-open-${props.uid}`}
                   variant="quiet"
@@ -556,14 +528,13 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
           >
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 flexWrap: "wrap",
                 gap: 8,
               }}
             >
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("schedule.from")}
               </Text>
               <View style={{ width: 108 }}>
@@ -576,7 +547,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
                   onChange={({ value }) => setTriggerWindowStart(props.uid, value)}
                 />
               </View>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("schedule.to")}
               </Text>
               <View style={{ width: 108 }}>
@@ -589,7 +560,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
                   onChange={({ value }) => setTriggerWindowEnd(props.uid, value)}
                 />
               </View>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {tz()}
               </Text>
               <SmeltButton
@@ -606,11 +577,7 @@ function ScheduleRuleBody(props: { uid: string; rule: ScheduleRuleDraft }) {
 
       <If when={validationError() != null}>
         <Text
-          style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.bad,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
         >
           {validationError() ?? ""}
         </Text>
@@ -645,52 +612,34 @@ function WebhookEntryBody(props: { uid: string; secret: string; editor: EditorSt
   });
 
   return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+    <View style={{ gap: 8 }}>
       <Text
-        style={{
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
-          color: look().palette.muted,
-        }}
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
       >
         {info().liveUrl ? t("webhook.post_hint") : t("webhook.save_hint")}
       </Text>
 
       <If when={info().paused}>
         <Text
-          style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.muted,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
         >
           {t("webhook.paused")}
         </Text>
       </If>
 
       <If when={info().liveUrl != null}>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View
+            class="bg-sidebar rounded-(--radius-lg) border border-input"
             style={{
               flex: 1,
               minWidth: 0,
-              paddingLeft: 12,
-              paddingRight: 12,
-              paddingTop: 8,
-              paddingBottom: 8,
-              borderRadius: look().radius.lg,
-              borderWidth: 1,
-              borderColor: look().palette.hair_strong,
-              backgroundColor: look().palette.side,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
             }}
           >
             <Text
-              style={{
-                fontFamily: look().fonts?.mono,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.text,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-mono text-foreground"
             >
               {info().liveUrl ?? ""}
             </Text>
@@ -708,7 +657,7 @@ function WebhookEntryBody(props: { uid: string; secret: string; editor: EditorSt
         </View>
       </If>
 
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <If when={info().liveUrl != null}>
           <SmeltButton
             testID={curlId()}
@@ -753,35 +702,25 @@ function TriggerEntryCard(props: { entry: TriggerEntryDraft; editor: EditorState
   return (
     <ContentCard
       testID={`automation-trigger-${e().uid}`}
-      style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12, gap: 12 }}
+      style={{ paddingHorizontal: 16, paddingVertical: 12, gap: 12 }}
     >
       <View
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 12,
         }}
       >
         <NeutralIconMark icon={icon()} size={32} />
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text
-            style={{
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-              color: look().palette.text,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {title()}
           </Text>
           <If when={showHint()}>
             <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.muted,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             >
               {hint()}
             </Text>
@@ -830,14 +769,11 @@ function AddTriggerButton() {
       trigger={
         <View
           testID="automation-add-trigger"
-          class="rounded-full hover:bg-accent"
+          class="rounded-full hover:bg-accent border border-input"
           style={{
             width: "100%",
             height: 36,
-            borderWidth: 1,
             borderStyle: "dashed",
-            borderColor: look().palette.hair_strong,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "center",
@@ -847,11 +783,7 @@ function AddTriggerButton() {
         >
           <SmeltIcon path="icons/plus.svg" size={14} color={look().palette.muted} />
           <Text
-            style={{
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {t("trigger.add")}
           </Text>
@@ -949,14 +881,10 @@ export function EditorForm(props: { editor: EditorState }) {
         style={{
           width: "100%",
           maxWidth: EDITOR_MAX_WIDTH,
-          marginLeft: "auto",
-          marginRight: "auto",
-          paddingLeft: 24,
-          paddingRight: 24,
+          marginHorizontal: "auto",
+          paddingHorizontal: 24,
           paddingTop: 24,
           paddingBottom: 40,
-          display: "flex",
-          flexDirection: "column",
           gap: 20,
         }}
       >
@@ -976,7 +904,7 @@ export function EditorForm(props: { editor: EditorState }) {
         </If>
 
         {/* 名称 */}
-        <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <View style={{ gap: 8 }}>
           <SectionHeading label={t("missing.name")} />
           <SmeltInput
             testID="automation-name"
@@ -989,11 +917,10 @@ export function EditorForm(props: { editor: EditorState }) {
         </View>
 
         {/* 谁来做 */}
-        <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <View style={{ gap: 8 }}>
           <SectionHeading label={t("editor.who")} />
           <View
             style={{
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
@@ -1054,9 +981,9 @@ export function EditorForm(props: { editor: EditorState }) {
         </View>
 
         {/* 什么时候 */}
-        <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <View style={{ gap: 8 }}>
           <SectionHeading label={t("editor.when")} hint={whenHint()} />
-          <View style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <View style={{ gap: 12 }}>
             <Each of={ed().entries} key={(entry: TriggerEntryDraft) => entry.uid}>
               {(entry: () => TriggerEntryDraft) => (
                 <TriggerEntryCard entry={entry()} editor={ed()} />
@@ -1067,7 +994,7 @@ export function EditorForm(props: { editor: EditorState }) {
         </View>
 
         {/* 做什么 */}
-        <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <View style={{ gap: 8 }}>
           <SectionHeading label={t("editor.what")} />
           <ContentCard style={{ padding: 12 }}>
             <If
@@ -1101,23 +1028,14 @@ export function EditorForm(props: { editor: EditorState }) {
           <If when={isAgent()}>
             <FieldHint text={automationPromptHint(isWebhook(), t)} />
           </If>
-          <View style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <View style={{ gap: 2 }}>
             <Text
-              style={{
-                fontSize: look().type.text_xsmall_medium.size,
-                lineHeight: look().type.text_xsmall_medium.line_height,
-                fontWeight: look().type.text_xsmall_medium.weight,
-                color: look().palette.muted,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
             >
               {t("access.title")}
             </Text>
             <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.muted,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             >
               {automationAccessNote(isAgent(), t)}
             </Text>
@@ -1125,15 +1043,14 @@ export function EditorForm(props: { editor: EditorState }) {
         </View>
 
         {/* 在哪做 */}
-        <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <View style={{ gap: 8 }}>
           <SectionHeading label={t("editor.where")} />
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text
+              class="text-(length:--type-small) leading-(--leading-small)"
               style={{
                 flex: 1,
                 minWidth: 0,
-                fontSize: look().type.small.size,
-                lineHeight: look().type.small.line_height,
                 color: customDir() != null ? look().palette.text : look().palette.muted,
                 numberOfLines: 1,
               }}
@@ -1164,9 +1081,9 @@ export function EditorForm(props: { editor: EditorState }) {
         </View>
 
         {/* 通知 */}
-        <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <View style={{ gap: 8 }}>
           <SectionHeading label={t("notification.title")} />
-          <View style={{ display: "flex", flexDirection: "row" }}>
+          <View style={{ flexDirection: "row" }}>
             <SmeltSegmented
               testID="automation-notification"
               options={notifyOptions()}

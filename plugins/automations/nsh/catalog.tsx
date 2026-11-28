@@ -171,11 +171,9 @@ function AutomationTableHeader() {
     <View
       style={{
         width: "100%",
-        paddingLeft: 16,
-        paddingRight: 16,
+        paddingHorizontal: 16,
         paddingTop: 12,
         paddingBottom: 8,
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
@@ -276,7 +274,6 @@ function AutomationTableRow(props: { machine: string | null; automation: any }) 
       style={{
         width: "100%",
         paddingRight: 16,
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
       }}
@@ -287,13 +284,12 @@ function AutomationTableRow(props: { machine: string | null; automation: any }) 
         accessibilityLabel={model().displayName}
         onPress={() => openAutomationEditor(target())}
         class="flex-1 min-w-0 gap-3"
-        style={{ paddingLeft: 16, paddingRight: 12, paddingTop: 10, paddingBottom: 10 }}
+        style={{ paddingLeft: 16, paddingRight: 12, paddingVertical: 10 }}
       >
         <View
           style={{
             flex: 1,
             minWidth: 0,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 12,
@@ -304,27 +300,20 @@ function AutomationTableRow(props: { machine: string | null; automation: any }) 
             style={{
               flex: 1,
               minWidth: 0,
-              display: "flex",
-              flexDirection: "column",
               gap: 2,
             }}
           >
             <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
               style={{
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
-                color: look().palette.text,
                 numberOfLines: 1,
               }}
             >
               {model().displayName}
             </Text>
             <Text
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
               style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.faint,
                 numberOfLines: 1,
               }}
             >
@@ -335,10 +324,8 @@ function AutomationTableRow(props: { machine: string | null; automation: any }) 
 
         <View style={{ width: COL_SCHEDULE, flexShrink: 0 }}>
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
               numberOfLines: 1,
             }}
           >
@@ -348,10 +335,8 @@ function AutomationTableRow(props: { machine: string | null; automation: any }) 
 
         <View style={{ width: COL_NEXT, flexShrink: 0 }}>
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
               numberOfLines: 1,
             }}
           >
@@ -363,20 +348,16 @@ function AutomationTableRow(props: { machine: string | null; automation: any }) 
           style={{
             width: COL_STATUS,
             flexShrink: 0,
-            display: "flex",
-            flexDirection: "column",
             gap: 2,
           }}
         >
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <If when={model().dotColor != null}>
               <StatusDot size={6} color={model().dotColor ?? look().palette.muted} />
             </If>
             <Text
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
               style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.muted,
                 numberOfLines: 1,
               }}
             >
@@ -385,9 +366,8 @@ function AutomationTableRow(props: { machine: string | null; automation: any }) 
           </View>
           <If when={model().lastRunText != null}>
             <Text
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
               style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
                 color: model().lastRunFailed ? look().palette.bad : look().palette.faint,
                 numberOfLines: 1,
               }}
@@ -398,7 +378,7 @@ function AutomationTableRow(props: { machine: string | null; automation: any }) 
         </View>
       </SmeltRow>
 
-      <View style={{ width: COL_MENU, flexShrink: 0, display: "flex", alignItems: "flex-end" }}>
+      <View style={{ width: COL_MENU, flexShrink: 0, flexDirection: "row", alignItems: "flex-end" }}>
         <SmeltMenu
           placement="bottom"
           align="end"
@@ -479,7 +459,6 @@ function TemplateCard(props: { template: any }) {
     >
       <View
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "flex-start",
           justifyContent: "space-between",
@@ -496,36 +475,23 @@ function TemplateCard(props: { template: any }) {
         />
       </View>
 
-      <View style={{ flex: 1, display: "flex", flexDirection: "column", gap: 4 }}>
+      <View style={{ flex: 1, gap: 4 }}>
         <Text
-          style={{
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.text,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
         >
           {t(tpl().nameKey)}
         </Text>
         <Text
-          style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.muted,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
         >
           {t(tpl().descriptionKey)}
         </Text>
       </View>
 
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <SmeltIcon path="icons/calendar.svg" size={12} color={look().palette.faint} />
         <Text
-          style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.faint,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
         >
           {scheduleSummary(tpl().schedule, t)}
         </Text>
@@ -561,10 +527,9 @@ function TemplatesSection() {
   });
 
   return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <View style={{ gap: 12 }}>
       <View
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
@@ -572,12 +537,7 @@ function TemplatesSection() {
         }}
       >
         <Text
-          style={{
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.text,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
         >
           {t("catalog.templates")}
         </Text>
@@ -589,13 +549,12 @@ function TemplatesSection() {
         />
       </View>
 
-      <View style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <View style={{ gap: 12 }}>
         <Each of={rows()} key={(r: any) => r.key}>
           {(row: () => { key: string; items: any[]; padCount: number }) => (
             <View
               style={{
                 width: "100%",
-                display: "flex",
                 flexDirection: "row",
                 gap: 12,
               }}
@@ -635,14 +594,10 @@ function TasksCatalogBody() {
       style={{
         width: "100%",
         maxWidth: CATALOG_MAX_WIDTH,
-        marginLeft: "auto",
-        marginRight: "auto",
-        paddingLeft: 24,
-        paddingRight: 24,
+        marginHorizontal: "auto",
+        paddingHorizontal: 24,
         paddingTop: 20,
         paddingBottom: 32,
-        display: "flex",
-        flexDirection: "column",
         gap: 24,
       }}
     >
@@ -655,37 +610,24 @@ function TasksCatalogBody() {
 
       <Each of={groups()} key={(g: any) => machineKey(g.machine)}>
         {(group: () => { machine: string | null; automations: any[]; status: string | null }) => (
-          <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <View style={{ gap: 8 }}>
             <If when={grouped()}>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    lineHeight: look().type.text_xsmall_medium.line_height,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
                 >
                   {machineName(group().machine)}
                 </Text>
                 <If when={group().status != null}>
                   <Text
-                    style={{
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                      color: look().palette.faint,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                   >
                     {group().status ?? ""}
                   </Text>
                 </If>
                 <If when={group().status == null && group().automations.length === 0}>
                   <Text
-                    style={{
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                      color: look().palette.faint,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                   >
                     {t("catalog.empty")}
                   </Text>
@@ -709,11 +651,7 @@ function TasksCatalogBody() {
 
       <If when={allEmpty()}>
         <Text
-          style={{
-            fontSize: look().type.ui.size,
-            lineHeight: look().type.ui.line_height,
-            color: look().palette.muted,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
         >
           {t("catalog.empty_hint")}
         </Text>
@@ -755,14 +693,10 @@ function RunsCatalogBody() {
       style={{
         width: "100%",
         maxWidth: CATALOG_MAX_WIDTH,
-        marginLeft: "auto",
-        marginRight: "auto",
-        paddingLeft: 24,
-        paddingRight: 24,
+        marginHorizontal: "auto",
+        paddingHorizontal: 24,
         paddingTop: 20,
         paddingBottom: 32,
-        display: "flex",
-        flexDirection: "column",
         gap: 12,
       }}
     >
@@ -778,19 +712,13 @@ function RunsCatalogBody() {
         else={
           <View
             style={{
-              paddingTop: 64,
-              paddingBottom: 64,
-              display: "flex",
+              paddingVertical: 64,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
             <Text
-              style={{
-                fontSize: look().type.ui.size,
-                lineHeight: look().type.ui.line_height,
-                color: look().palette.muted,
-              }}
+              class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
             >
               {t("catalog.no_runs")}
             </Text>
@@ -826,7 +754,7 @@ function RunsCatalogBody() {
                   accessibilityLabel={info().name}
                   onPress={() => openCatalogRun(item().machine, item().run.id)}
                   class="w-full gap-3"
-                  style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
+                  style={{ paddingHorizontal: 16, paddingVertical: 12 }}
                 >
                   <StatusDot size={7} color={runStatusColor(info().status, look().palette)} />
                   <RunLines title={info().name} detail={info().detail} error={info().err} />
@@ -842,7 +770,7 @@ function RunsCatalogBody() {
 
 export function CatalogView() {
   return (
-    <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       <CatalogHeader />
       <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
         <If when={catalogTab() === "tasks"} else={<RunsCatalogBody />}>

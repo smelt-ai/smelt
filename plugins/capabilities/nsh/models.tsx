@@ -212,8 +212,8 @@ function ManualModelForm(props: {
   const saving = () => props.page.modelEditorSaving();
   const submit = () => props.page.saveManualModel();
   return (
-    <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 12, paddingVertical: 4 }}>
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
+    <View style={{ width: "100%", gap: 12, paddingVertical: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
         <TextField
           label={t("model_editor.provider")}
           value={props.draft().provider}
@@ -231,7 +231,7 @@ function ManualModelForm(props: {
           onSubmit={submit}
         />
       </View>
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
         <TextField
           label={t("model_editor.base_url")}
           value={props.draft().baseUrl}
@@ -253,7 +253,7 @@ function ManualModelForm(props: {
       <If when={props.page.modelEditorError() != null}>
         <StatusLine text={props.page.modelEditorError() ?? ""} error={true} />
       </If>
-      <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <SmeltButton
           variant="quiet"
           size="sm"
@@ -411,7 +411,6 @@ function ProvidersSection(props: { page: PageController }) {
       >
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
@@ -424,7 +423,7 @@ function ProvidersSection(props: { page: PageController }) {
               <StatusLine text={t("providers.loading")} />
             </If>
             <If when={authState()?.status === "failed"}>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <StatusLine
                     text={t("providers.failed", { error: (authState() as any)?.error ?? "" })}
@@ -638,19 +637,14 @@ function CustomProviderForm(props: {
       : t("provider.add_title");
 
   return (
-    <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 12, paddingVertical: 4 }}>
+    <View style={{ width: "100%", gap: 12, paddingVertical: 4 }}>
       <Text
-        style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.text,
-        }}
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
       >
         {title()}
       </Text>
 
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
         <TextField
           label={t("provider.id")}
           value={props.draft().id}
@@ -667,7 +661,7 @@ function CustomProviderForm(props: {
         />
       </View>
 
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
         <TextField
           label={t("provider.base_url")}
           value={props.draft().baseUrl}
@@ -675,18 +669,13 @@ function CustomProviderForm(props: {
           disabled={saving()}
           onChange={(baseUrl) => props.page.updateCustomProvider({ baseUrl })}
         />
-        <View style={{ display: "flex", flexDirection: "column", flexShrink: 0, gap: 4 }}>
+        <View style={{ flexShrink: 0, gap: 4 }}>
           <Text
-            style={{
-              fontSize: look().type.text_xsmall_medium.size,
-              lineHeight: look().type.text_xsmall_medium.line_height,
-              fontWeight: look().type.text_xsmall_medium.weight,
-              color: look().palette.text,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
           >
             {t("provider.api")}
           </Text>
-          <View style={{ height: 28, display: "flex", justifyContent: "center" }}>
+          <View style={{ height: 28, flexDirection: "row", justifyContent: "center" }}>
             <DropdownMenuButton
               label={props.draft().api}
               disabled={saving()}
@@ -723,7 +712,6 @@ function CustomProviderForm(props: {
       {/* 模型区标题与操作 */}
       <View
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
@@ -731,15 +719,11 @@ function CustomProviderForm(props: {
         }}
       >
         <Text
-          style={{
-            fontSize: look().type.ui_medium.size,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.text,
-          }}
+          class="text-(length:--type-ui) font-[530] text-foreground"
         >
           {t("provider.models")}
         </Text>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <SmeltButton
             variant="quiet"
             size="sm"
@@ -769,25 +753,25 @@ function CustomProviderForm(props: {
 
       {/* 手动模型表 */}
       <If when={props.draft().models.length > 0}>
-        <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 8 }}>
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
-            <Text style={{ flex: 3, minWidth: 0, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+        <View style={{ width: "100%", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 3, minWidth: 0 }}>
               {t("model_row.id")}
             </Text>
-            <Text style={{ flex: 3, minWidth: 0, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 3, minWidth: 0 }}>
               {t("model_row.name")}
             </Text>
-            <Text style={{ flex: 2, minWidth: 0, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 2, minWidth: 0 }}>
               {t("model_row.context")}
             </Text>
-            <Text style={{ flex: 2, minWidth: 0, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 2, minWidth: 0 }}>
               {t("model_row.max_tokens")}
             </Text>
             <View style={{ width: 24, flexShrink: 0 }} />
           </View>
           <Each of={props.draft().models} key={(row: CustomModelRowDraft) => row.key}>
             {(row: () => CustomModelRowDraft) => (
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
                 <View style={{ flex: 3, minWidth: 0 }}>
                   <SmeltInput
                     value={row().id}
@@ -836,7 +820,7 @@ function CustomProviderForm(props: {
                     class="w-full"
                   />
                 </View>
-                <View style={{ width: 24, flexShrink: 0, display: "flex", alignItems: "center" }}>
+                <View style={{ width: 24, flexShrink: 0, flexDirection: "row", alignItems: "center" }}>
                   <SmeltButton
                     variant="quiet"
                     size="sm"
@@ -857,7 +841,7 @@ function CustomProviderForm(props: {
         <StatusLine text={props.page.modelEditorError() ?? ""} error={true} />
       </If>
 
-      <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <SmeltButton
           variant="quiet"
           size="sm"
@@ -921,7 +905,7 @@ function ModelDiscoverySection(props: {
           ((props.discovery() as any)?.models?.length ?? 0) > 0
         }
       >
-        <View style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
+        <View style={{ gap: 6, width: "100%" }}>
           <StatusLine
             text={t("discovery.found", {
               count: (props.discovery() as any)?.models?.length ?? 0,
@@ -929,7 +913,6 @@ function ModelDiscoverySection(props: {
           />
           <View
             style={{
-              display: "flex",
               flexDirection: "row",
               flexWrap: "wrap",
               alignItems: "center",

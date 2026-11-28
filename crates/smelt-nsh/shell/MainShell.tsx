@@ -260,6 +260,7 @@ function SettingsContentPanel() {
   return (
     <View style={{ flex: 1 }}>
       <View
+        class="border-b border-b-border"
         style={{
           position: "relative",
           width: "100%",
@@ -268,8 +269,6 @@ function SettingsContentPanel() {
           paddingLeft: (area().top_bar_insets?.left ?? 0) + 20,
           paddingRight: (area().top_bar_insets?.right ?? 0) + 20,
           paddingVertical: area().title_bar ? 0 : 8,
-          borderBottomWidth: 1,
-          borderBottomColor: theme().palette.hair,
           flexDirection: "row",
           alignItems: "center",
         }}
@@ -281,11 +280,8 @@ function SettingsContentPanel() {
         </If>
         <If when={settingsId() !== ""}>
           <Text
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
             style={{
-              fontSize: theme().type.ui_medium.size,
-              lineHeight: theme().type.ui_medium.line_height,
-              fontWeight: theme().type.ui_medium.weight,
-              color: theme().palette.text,
               pointerEvents: "none",
               numberOfLines: 1,
             }}
@@ -299,7 +295,7 @@ function SettingsContentPanel() {
           when={settingsId() !== ""}
           else={
             <View style={{ padding: 24 }}>
-              <Text style={{ fontSize: theme().type.ui.size, color: theme().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {emptyText()}
               </Text>
             </View>
@@ -362,7 +358,6 @@ function TabBarLeading(props: { pageKey: string; groupId: string }) {
 }
 
 function TabItem(props: { pageKey: string; panelId: string; active: boolean }) {
-  const theme = currentTheme;
   const tabSpec = stableMemo(() => {
     const pages = (shellState() as ShellSnapshot | undefined)?.pages ?? [];
     const page = pages.find((p) => p.key === props.pageKey);
@@ -385,50 +380,31 @@ function TabItem(props: { pageKey: string; panelId: string; active: boolean }) {
     }
     return spec.fallbackBadge;
   });
-  const tStyle = computed(() => (props.active ? theme().type.ui_medium : theme().type.ui));
-
   return (
     <View
-      style={{
-        height: TOP_BAR_HEIGHT - 8,
-        paddingHorizontal: 8,
-        borderRadius: theme().radius.row,
-        backgroundColor: props.active ? theme().palette.row_selected : "transparent",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 4,
-      }}
+      class={
+        props.active
+          ? "flex-row items-center gap-1 px-2 rounded-(--radius-row) bg-row-selected"
+          : "flex-row items-center gap-1 px-2 rounded-(--radius-row) bg-transparent"
+      }
+      style={{ height: TOP_BAR_HEIGHT - 8 }}
     >
       <Text
-        style={{
-          fontSize: tStyle().size,
-          lineHeight: tStyle().line_height,
-          fontWeight: tStyle().weight,
-          color: props.active ? theme().palette.text : theme().palette.muted,
-          numberOfLines: 1,
-        }}
+        class={
+          props.active
+            ? "text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
+            : "text-(length:--type-ui) leading-(--leading-ui) font-[440] text-muted-foreground"
+        }
+        style={{ numberOfLines: 1 }}
       >
         {tabSpec().title}
       </Text>
       <If when={badge() !== null}>
         <View
-          class="rounded-full"
-          style={{
-            paddingHorizontal: 5,
-            height: 16,
-            backgroundColor: theme().palette.soft,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
+          class="rounded-full bg-soft items-center justify-center"
+          style={{ paddingHorizontal: 5, height: 16 }}
         >
-          <Text
-            style={{
-              fontSize: theme().type.text_xsmall.size,
-              color: theme().palette.text,
-            }}
-          >
-            {badge() ?? ""}
-          </Text>
+          <Text class="text-(length:--type-text-xsmall) text-foreground">{badge() ?? ""}</Text>
         </View>
       </If>
     </View>
@@ -740,25 +716,16 @@ function HostDialogs() {
       >
         <If when={quit() != null}>
           <Text
-            style={{
-              fontSize: theme().type.ui_medium.size,
-              lineHeight: theme().type.ui_medium.line_height,
-              fontWeight: theme().type.ui_medium.weight,
-              color: theme().palette.text,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {quit()?.title ?? ""}
           </Text>
           <Text
-            style={{
-              fontSize: theme().type.ui.size,
-              lineHeight: theme().type.ui.line_height,
-              color: theme().palette.muted,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {quit()?.body ?? ""}
           </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
               variant="quiet"
               size="sm"
@@ -792,17 +759,12 @@ function HostDialogs() {
       >
         <If when={picker() != null}>
           <Text
-            style={{
-              fontSize: theme().type.ui_medium.size,
-              lineHeight: theme().type.ui_medium.line_height,
-              fontWeight: theme().type.ui_medium.weight,
-              color: theme().palette.text,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {picker()?.title ?? ""}
           </Text>
 
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <SmeltButton
               variant="quiet"
               size="sm"
@@ -818,12 +780,10 @@ function HostDialogs() {
               onPress={() => sendHostDialogAction("dir_picker_home")}
             />
             <Text
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
               style={{
                 flex: 1,
                 minWidth: 0,
-                fontSize: theme().type.text_xsmall.size,
-                lineHeight: theme().type.text_xsmall.line_height,
-                color: theme().palette.muted,
                 numberOfLines: 1,
               }}
             >
@@ -832,13 +792,9 @@ function HostDialogs() {
           </View>
 
           <If when={dirBodyKind() === "loading"}>
-            <View style={{ paddingTop: 24, paddingBottom: 24 }}>
+            <View style={{ paddingVertical: 24 }}>
               <Text
-                style={{
-                  fontSize: theme().type.ui.size,
-                  lineHeight: theme().type.ui.line_height,
-                  color: theme().palette.muted,
-                }}
+                class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
               >
                 {picker()?.loading_label ?? ""}
               </Text>
@@ -846,13 +802,9 @@ function HostDialogs() {
           </If>
 
           <If when={dirBodyKind() === "error"}>
-            <View style={{ paddingTop: 24, paddingBottom: 24 }}>
+            <View style={{ paddingVertical: 24 }}>
               <Text
-                style={{
-                  fontSize: theme().type.ui.size,
-                  lineHeight: theme().type.ui.line_height,
-                  color: theme().palette.bad,
-                }}
+                class="text-(length:--type-ui) leading-(--leading-ui) text-bad"
               >
                 {picker()?.error ?? ""}
               </Text>
@@ -860,13 +812,9 @@ function HostDialogs() {
           </If>
 
           <If when={dirBodyKind() === "empty"}>
-            <View style={{ paddingTop: 24, paddingBottom: 24 }}>
+            <View style={{ paddingVertical: 24 }}>
               <Text
-                style={{
-                  fontSize: theme().type.ui.size,
-                  lineHeight: theme().type.ui.line_height,
-                  color: theme().palette.muted,
-                }}
+                class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
               >
                 {picker()?.empty_label ?? ""}
               </Text>
@@ -906,12 +854,10 @@ function HostDialogs() {
                       color={theme().palette.muted}
                     />
                     <Text
+                      class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        fontSize: theme().type.ui.size,
-                        lineHeight: theme().type.ui.line_height,
-                        color: theme().palette.text,
                         numberOfLines: 1,
                       }}
                     >
@@ -941,17 +887,13 @@ function HostDialogs() {
 
           <If when={picker()?.selected_summary != null}>
             <Text
-              style={{
-                fontSize: theme().type.text_xsmall.size,
-                lineHeight: theme().type.text_xsmall.line_height,
-                color: theme().palette.muted,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             >
               {picker()?.selected_summary ?? ""}
             </Text>
           </If>
 
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
               variant="quiet"
               size="sm"
@@ -982,11 +924,11 @@ function HostDialogs() {
       >
         <If when={Boolean(confirm()?.note)}>
           <Text
-            style={{
-              fontSize: theme().type.ui.size,
-              lineHeight: theme().type.ui.line_height,
-              color: confirm()?.note_bad ? theme().palette.bad : theme().palette.muted,
-            }}
+            class={
+              confirm()?.note_bad
+                ? "text-(length:--type-ui) leading-(--leading-ui) text-bad"
+                : "text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
+            }
           >
             {confirm()?.note ?? ""}
           </Text>

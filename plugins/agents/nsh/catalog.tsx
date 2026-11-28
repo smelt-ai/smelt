@@ -269,11 +269,8 @@ function AgentCatalogRow(props: { machine: string | null; agent: () => any }) {
       popupStyle={{ minWidth: 184 }}
       trigger={
         <View
-          class="w-full rounded-xl"
+          class="w-full rounded-xl bg-card border border-border"
           style={{
-            borderWidth: 1,
-            borderColor: look().palette.hair,
-            backgroundColor: look().palette.surface,
             overflow: "hidden",
           }}
         >
@@ -282,35 +279,29 @@ function AgentCatalogRow(props: { machine: string | null; agent: () => any }) {
             accessibilityLabel={name()}
             onPress={handleRowPress}
             class="w-full gap-3"
-            style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
+            style={{ paddingHorizontal: 16, paddingVertical: 12 }}
           >
             <AgentMonogram name={name()} size={36} onCard={true} />
             <View
               style={{
                 flex: 1,
                 minWidth: 0,
-                display: "flex",
-                flexDirection: "column",
                 gap: 4,
               }}
             >
               <View
                 style={{
                   width: "100%",
-                  display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 8,
                 }}
               >
                 <Text
+                  class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    color: look().palette.text,
-                    fontSize: look().type.ui_medium.size,
-                    lineHeight: look().type.ui_medium.line_height,
-                    fontWeight: look().type.ui_medium.weight,
                     numberOfLines: 1,
                   }}
                 >
@@ -325,9 +316,8 @@ function AgentCatalogRow(props: { machine: string | null; agent: () => any }) {
               </View>
               <If when={summary() != null}>
                 <Text
+                  class="text-(length:--type-text-xsmall) text-muted-foreground"
                   style={{
-                    color: look().palette.muted,
-                    fontSize: look().type.text_xsmall.size,
                     lineHeight: 18,
                     numberOfLines: 2,
                   }}
@@ -423,21 +413,15 @@ export function AgentCatalogView() {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       <PageToolbar style={{ justifyContent: "space-between" }}>
         <Text
-          style={{
-            color: look().palette.muted,
-            fontSize: look().type.ui.size,
-            lineHeight: look().type.ui.line_height,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
         >
           {countLabel()}
         </Text>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <DefaultAgentPicker />
           <CreateAgentButton />
         </View>
@@ -451,14 +435,9 @@ export function AgentCatalogView() {
               style={{
                 width: "100%",
                 maxWidth: 720,
-                marginLeft: "auto",
-                marginRight: "auto",
-                paddingLeft: 32,
-                paddingRight: 32,
-                paddingTop: 20,
-                paddingBottom: 20,
-                display: "flex",
-                flexDirection: "column",
+                marginHorizontal: "auto",
+                paddingHorizontal: 32,
+                paddingVertical: 20,
                 gap: 12,
               }}
             >
@@ -468,16 +447,10 @@ export function AgentCatalogView() {
 
               <If when={pickingForConversation() && totalCount() > 0}>
                 <View
+                  class="bg-soft rounded-(--radius-md) border border-input"
                   style={{
-                    paddingLeft: 14,
-                    paddingRight: 14,
-                    paddingTop: 10,
-                    paddingBottom: 10,
-                    borderRadius: look().radius.md,
-                    borderWidth: 1,
-                    borderColor: look().palette.hair_strong,
-                    backgroundColor: look().palette.soft,
-                    display: "flex",
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 8,
@@ -485,13 +458,7 @@ export function AgentCatalogView() {
                 >
                   <SmeltIcon path="icons/bot.svg" size={14} color={look().palette.text} />
                   <Text
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      color: look().palette.text,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                    }}
+                    class="min-w-0 flex-1 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
                   >
                     {t("default.pick_banner")}
                   </Text>
@@ -500,45 +467,31 @@ export function AgentCatalogView() {
 
               <Each of={groups()} key={(g: MachineGroup) => g.key}>
                 {(group: () => MachineGroup) => (
-                  <View style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  <View style={{ gap: 12 }}>
                     <If when={grouped()}>
                       <View
                         style={{
                           paddingTop: 8,
-                          display: "flex",
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 8,
                         }}
                       >
                         <Text
-                          style={{
-                            color: look().palette.muted,
-                            fontSize: look().type.text_xsmall_medium.size,
-                            lineHeight: look().type.text_xsmall_medium.line_height,
-                            fontWeight: look().type.text_xsmall_medium.weight,
-                          }}
+                          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
                         >
                           {group().name}
                         </Text>
                         <If when={group().status != null}>
                           <Text
-                            style={{
-                              color: look().palette.faint,
-                              fontSize: look().type.text_xsmall.size,
-                              lineHeight: look().type.text_xsmall.line_height,
-                            }}
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                           >
                             {group().status ?? ""}
                           </Text>
                         </If>
                         <If when={group().status == null && group().agents.length === 0}>
                           <Text
-                            style={{
-                              color: look().palette.faint,
-                              fontSize: look().type.text_xsmall.size,
-                              lineHeight: look().type.text_xsmall.line_height,
-                            }}
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                           >
                             {t("empty.title")}
                           </Text>
@@ -564,12 +517,9 @@ export function AgentCatalogView() {
         <View
           style={{
             flex: 1,
-            display: "flex",
-            flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
-            paddingLeft: 32,
-            paddingRight: 32,
+            paddingHorizontal: 32,
             gap: 12,
           }}
         >
@@ -582,10 +532,8 @@ export function AgentCatalogView() {
             style={{
               width: "100%",
               maxWidth: 420,
-              paddingLeft: 32,
-              paddingRight: 32,
-              paddingTop: 40,
-              paddingBottom: 40,
+              paddingHorizontal: 32,
+              paddingVertical: 40,
               alignItems: "center",
               gap: 16,
             }}
@@ -593,15 +541,13 @@ export function AgentCatalogView() {
             <EngineMark engineId={defaultEngineId()} size={28} />
             <View
               style={{
-                display: "flex",
-                flexDirection: "column",
                 alignItems: "center",
                 gap: 8,
               }}
             >
               <Text
+                class="text-foreground"
                 style={{
-                  color: look().palette.text,
                   fontSize: 18,
                   fontWeight: 600,
                 }}
@@ -609,10 +555,8 @@ export function AgentCatalogView() {
                 {t("empty.title")}
               </Text>
               <Text
+                class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
                 style={{
-                  color: look().palette.muted,
-                  fontSize: look().type.ui.size,
-                  lineHeight: look().type.ui.line_height,
                   textAlign: "center",
                 }}
               >

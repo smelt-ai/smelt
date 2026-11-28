@@ -35,8 +35,6 @@ export function main() {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       <If when={isEditing()} else={<AgentCatalogView />}>

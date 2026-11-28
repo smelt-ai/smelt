@@ -54,7 +54,7 @@ export function SubagentsControl(props: {
       >
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <Text style={{ fontSize: look().type.small_medium.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-small) text-muted-foreground">
               {ct("subagent.title")}
             </Text>
             <SmeltButton
@@ -78,10 +78,10 @@ export function SubagentsControl(props: {
                     style={{ paddingHorizontal: 8, paddingVertical: 6, gap: 8 }}
                   >
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text style={{ fontSize: look().type.small.size, color: look().palette.text, numberOfLines: 1 }}>
+                      <Text class="text-(length:--type-small) text-foreground" style={{ numberOfLines: 1 }}>
                         {sub().title}
                       </Text>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint, numberOfLines: 1 }}>
+                      <Text class="text-(length:--type-text-xsmall) text-faint" style={{ numberOfLines: 1 }}>
                         {sub().lastActivity || sub().last_activity || ct("subagent.preparing")}
                       </Text>
                     </View>
@@ -132,7 +132,7 @@ export function BackgroundTasksControl(props: {
         }
       >
         <View style={{ gap: 8 }}>
-          <Text style={{ fontSize: look().type.small_medium.size, color: look().palette.muted }}>
+          <Text class="text-(length:--type-small) text-muted-foreground">
             {ct("task.title")}
           </Text>
           <Scroll style={{ maxHeight: 240 }}>
@@ -140,10 +140,10 @@ export function BackgroundTasksControl(props: {
               <Each of={active()}>
                 {(task) => (
                   <View
+                    class="rounded-(--radius-md)"
                     style={{
                       paddingHorizontal: 8,
                       paddingVertical: 6,
-                      borderRadius: look().radius.md,
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 8,
@@ -151,17 +151,15 @@ export function BackgroundTasksControl(props: {
                   >
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text
+                        class="text-(length:--type-text-xsmall) font-mono text-foreground"
                         style={{
-                          fontFamily: look().fonts?.mono,
-                          fontSize: look().type.text_xsmall.size,
-                          color: look().palette.text,
                           numberOfLines: 1,
                         }}
                       >
                         {task().command || task().id}
                       </Text>
                       <If when={(task().startedAtMs ?? task().started_at_ms) != null}>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                        <Text class="text-(length:--type-text-xsmall) text-faint">
                           {formatDuration(Math.max(0, Date.now() - (task().startedAtMs ?? task().started_at_ms)))}
                         </Text>
                       </If>
@@ -334,35 +332,29 @@ export function SubagentDrawer(props: {
   return (
     <If when={props.inspected() != null}>
       <View
+        class="bg-card border-l border-l-border"
         style={{
           width: 380,
           height: "100%",
-          borderLeftWidth: 1,
-          borderLeftColor: look().palette.hair,
-          backgroundColor: look().palette.surface,
-          display: "flex",
-          flexDirection: "column",
           flexShrink: 0,
         }}
       >
         <View
+          class="border-b border-b-border"
           style={{
             height: 40,
             paddingHorizontal: 12,
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
           }}
         >
           <SmeltIcon path="icons/bot.svg" size={14} color={look().palette.muted} />
           <Text
+            class="text-(length:--type-small) text-foreground"
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: look().type.small_medium.size,
-              color: look().palette.text,
               numberOfLines: 1,
             }}
           >
@@ -425,16 +417,13 @@ function SubagentEntry(props: { entry: any; cwd: string | null; machine: string 
       </If>
       <If when={props.entry?.ToolCall != null}>
         <View
+          class="bg-background rounded-(--radius-md) border border-border"
           style={{
             paddingHorizontal: 8,
             paddingVertical: 5,
-            borderRadius: look().radius.md,
-            backgroundColor: look().palette.bg,
-            borderWidth: 1,
-            borderColor: look().palette.hair,
           }}
         >
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {props.entry.ToolCall.title}
           </Text>
         </View>

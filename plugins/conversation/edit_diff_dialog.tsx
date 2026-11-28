@@ -117,33 +117,29 @@ function EditDiffBody(props: { dialog: EditDiffDialogState; onClose: () => void 
     >
       {/* 顶栏：当前文件路径 + 在文件里打开 + 关闭 */}
       <View
+        class="bg-card border-b border-b-border"
         style={{
           height: 44,
           paddingHorizontal: 14,
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
-          backgroundColor: look().palette.surface,
           flexShrink: 0,
         }}
       >
         <SmeltIcon path="icons/file.svg" size={14} color={look().palette.muted} />
         <Text
+          class="text-(length:--type-ui) font-[530] text-foreground"
           style={{
             flex: 1,
             minWidth: 0,
-            fontSize: look().type.ui_medium.size,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.text,
             numberOfLines: 1,
           }}
         >
           {currentFile() ? relativePathToCwd(currentFile()!.path, d.cwd) : ct("diff.title")}
         </Text>
         <If when={Boolean(openError())}>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+          <Text class="text-(length:--type-text-xsmall) text-bad">
             {openError() ?? ""}
           </Text>
         </If>
@@ -187,12 +183,12 @@ function EditDiffBody(props: { dialog: EditDiffDialogState; onClose: () => void 
                     onPress={() => selectedIdx.set(index())}
                   >
                     <If when={file().added > 0}>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.ok }}>
+                      <Text class="text-(length:--type-text-xsmall) text-ok">
                         +{file().added}
                       </Text>
                     </If>
                     <If when={file().removed > 0}>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+                      <Text class="text-(length:--type-text-xsmall) text-bad">
                         -{file().removed}
                       </Text>
                     </If>
@@ -209,7 +205,7 @@ function EditDiffBody(props: { dialog: EditDiffDialogState; onClose: () => void 
         when={visibleEdits().length > 0}
         else={
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
-            <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {ct("diff.no_changes")}
             </Text>
           </View>
@@ -223,23 +219,19 @@ function EditDiffBody(props: { dialog: EditDiffDialogState; onClose: () => void 
                 <Each of={visibleEdits()}>
                   {(chunk, idx) => (
                     <View
+                      class="rounded-(--radius-md) border border-border"
                       style={{
-                        borderRadius: look().radius.md,
-                        borderWidth: 1,
-                        borderColor: look().palette.hair,
                         overflow: "hidden",
                       }}
                     >
                       <View
+                        class="bg-card border-b border-b-border"
                         style={{
                           paddingHorizontal: 10,
                           paddingVertical: 6,
-                          backgroundColor: look().palette.surface,
-                          borderBottomWidth: 1,
-                          borderBottomColor: look().palette.hair,
                         }}
                       >
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                           {ct("diff.nth_edit", { n: idx() + 1 })}
                         </Text>
                       </View>

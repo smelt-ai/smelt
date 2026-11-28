@@ -149,7 +149,6 @@ export function McpTab(props: { page: PageController }) {
                     <SmeltSectionCell divider={needsDivider()}>
                       <View
                         style={{
-                          display: "flex",
                           flexDirection: "row",
                           alignItems: "center",
                           justifyContent: "space-between",
@@ -159,8 +158,6 @@ export function McpTab(props: { page: PageController }) {
                       >
                         <View
                           style={{
-                            display: "flex",
-                            flexDirection: "column",
                             flex: 1,
                             minWidth: 0,
                             gap: 2,
@@ -168,17 +165,14 @@ export function McpTab(props: { page: PageController }) {
                         >
                           <View
                             style={{
-                              display: "flex",
                               flexDirection: "row",
                               alignItems: "center",
                               gap: 8,
                             }}
                           >
                             <Text
+                              class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                               style={{
-                                fontSize: look().type.ui.size,
-                                lineHeight: look().type.ui.line_height,
-                                color: look().palette.text,
                                 numberOfLines: 1,
                               }}
                             >
@@ -192,10 +186,8 @@ export function McpTab(props: { page: PageController }) {
                             </If>
                           </View>
                           <Text
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                             style={{
-                              fontSize: look().type.text_xsmall.size,
-                              lineHeight: look().type.text_xsmall.line_height,
-                              color: look().palette.muted,
                               numberOfLines: 1,
                             }}
                           >
@@ -203,10 +195,8 @@ export function McpTab(props: { page: PageController }) {
                           </Text>
                           <If when={usedBy() != null}>
                             <Text
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                               style={{
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
-                                color: look().palette.muted,
                                 numberOfLines: 1,
                               }}
                             >
@@ -217,7 +207,6 @@ export function McpTab(props: { page: PageController }) {
 
                         <View
                           style={{
-                            display: "flex",
                             flexDirection: "row",
                             alignItems: "center",
                             flexShrink: 0,
@@ -276,22 +265,16 @@ export function McpTab(props: { page: PageController }) {
 
       {/* 原生文件入口与生效说明 */}
       <View
+        class="border-t border-t-border"
         style={{
-          display: "flex",
-          flexDirection: "column",
           width: "100%",
           gap: 8,
           paddingTop: 12,
-          borderTopWidth: 1,
-          borderTopColor: look().palette.hair,
         }}
       >
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-text-xsmall) text-muted-foreground"
           >
             {t("config.native_files")}
           </Text>

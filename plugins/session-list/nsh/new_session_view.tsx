@@ -52,11 +52,10 @@ function slotsContentHeight(items: any[]): number {
 function Separator() {
   return (
     <View
+      class="bg-border"
       style={{
         height: 1,
-        marginTop: 2,
-        marginBottom: 2,
-        backgroundColor: theme().palette.hair,
+        marginVertical: 2,
         flexShrink: 0,
       }}
     />
@@ -115,7 +114,6 @@ function LocationRow(props: { menu: () => any }) {
   return (
     <View
       style={{
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
         paddingHorizontal: 6 + PADDING,
@@ -139,9 +137,8 @@ function LocationRow(props: { menu: () => any }) {
               color={look().palette.muted}
             />
             <Text
+              class="text-(length:--type-ui) text-foreground"
               style={{
-                fontSize: look().type.ui.size,
-                color: look().palette.text,
                 numberOfLines: 1,
               }}
             >
@@ -232,7 +229,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         el?.focus?.();
       }}
       focusable={true}
-      style={{ display: "flex", flexDirection: "column", width: "100%", flexShrink: 1, minHeight: 0 }}
+      style={{ width: "100%", flexShrink: 1, minHeight: 0 }}
       onKeyDown={handleKey}
     >
       {isPalette() ? (
@@ -247,9 +244,9 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         if (mode === "none") return null;
         if (mode === "no_projects") {
           return (
-            <View style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", padding: PADDING }}>
+            <View style={{ alignItems: "flex-start", padding: PADDING }}>
               <View style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
-                <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-ui) text-muted-foreground">
                   {t("new.no_projects", { machine: menu()?.machine_name ?? "" })}
                 </Text>
               </View>
@@ -272,7 +269,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         if (mode === "loading") {
           return (
             <View style={{ paddingHorizontal: 12 + PADDING, paddingVertical: 8 + PADDING }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {t("new.loading_tools", { machine: menu()?.machine_name ?? "" })}
               </Text>
             </View>
@@ -281,7 +278,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         if (mode === "failed") {
           return (
             <View style={{ paddingHorizontal: 12 + PADDING, paddingVertical: 8 + PADDING }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {t("new.unreachable", {
                   machine: menu()?.machine_name ?? "",
                   error: menu()?.catalog?.error ?? "",
@@ -293,7 +290,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         if (mode === "empty") {
           return (
             <View style={{ paddingHorizontal: 12 + PADDING, paddingVertical: 8 + PADDING }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {t("new.no_options")}
               </Text>
             </View>
@@ -303,11 +300,8 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
           <Scroll style={{ maxHeight: listMaxHeight(), width: "100%", flexShrink: 1, minHeight: 0 }}>
             <View
               style={{
-                display: "flex",
-                flexDirection: "column",
                 width: "100%",
-                paddingTop: PADDING,
-                paddingBottom: PADDING,
+                paddingVertical: PADDING,
                 paddingLeft: PADDING,
                 paddingRight: scrollable() ? SCROLLBAR_GUTTER : PADDING,
               }}
@@ -331,18 +325,13 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
                         style={{
                           height: ROW_HEIGHT,
                           paddingHorizontal: 12,
-                          display: "flex",
                           flexDirection: "row",
                           alignItems: "center",
                           flexShrink: 0,
                         }}
                       >
                         <Text
-                          style={{
-                            fontSize: look().type.small_medium.size,
-                            fontWeight: look().type.small_medium.weight,
-                            color: look().palette.faint,
-                          }}
+                          class="text-(length:--type-small) font-[530] text-faint"
                         >
                           {t(slot().section === 1 ? "kind.terminal" : "kind.conversation")}
                         </Text>
@@ -379,11 +368,8 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
                         color={look().palette.muted}
                       />
                       <Text
-                        class="flex-1 min-w-0"
+                        class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                         style={{
-                          fontSize: look().type.ui.size,
-                          lineHeight: look().type.ui.line_height,
-                          color: look().palette.text,
                           numberOfLines: 1,
                         }}
                       >
@@ -391,11 +377,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
                       </Text>
                       {isCommon() ? (
                         <Text
-                          style={{
-                            fontSize: look().type.text_xsmall.size,
-                            color: look().palette.muted,
-                            flexShrink: 0,
-                          }}
+                          class="shrink-0 text-(length:--type-text-xsmall) text-muted-foreground"
                         >
                           {t(action()?.kind === "terminal" ? "kind.terminal" : "kind.conversation")}
                         </Text>
@@ -417,24 +399,18 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
                             style={{ pointerEvents: "none" }}
                           >
                             <View
+                              class="rounded-(--radius-sm) border border-input"
                               style={{
                                 minWidth: 18,
                                 paddingHorizontal: 5,
                                 height: 18,
-                                borderRadius: look().radius.sm,
-                                borderWidth: 1,
-                                borderColor: look().palette.hair_strong,
-                                display: "flex",
                                 alignItems: "center",
                                 justifyContent: "center",
                                 flexShrink: 0,
                               }}
                             >
                               <Text
-                                style={{
-                                  fontSize: look().type.small.size,
-                                  color: look().palette.muted,
-                                }}
+                                class="text-(length:--type-small) text-muted-foreground"
                               >
                                 {digit()}
                               </Text>
@@ -477,7 +453,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
 
       {errorText() != null ? (
         <View style={{ paddingHorizontal: 12 + PADDING, paddingTop: 4, paddingBottom: 4 + PADDING }}>
-          <Text style={{ fontSize: look().type.ui.size, color: look().palette.bad }}>
+          <Text class="text-(length:--type-ui) text-bad">
             {errorText()}
           </Text>
         </View>

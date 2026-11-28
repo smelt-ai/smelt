@@ -82,22 +82,13 @@ function DetailDisclosure(props: {
       >
         <SmeltDisclosureChevron open={props.expanded} size={12} color={look().palette.faint} />
         <Text
-          style={{
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.text,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
         >
           {props.title}
         </Text>
         <If when={Boolean(props.meta)}>
           <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.faint,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
           >
             {props.meta ?? ""}
           </Text>
@@ -137,17 +128,17 @@ function ToolOutputPartsView(props: {
     <If
       when={items().length > 0}
       else={
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+        <Text class="text-(length:--type-text-xsmall) text-faint">
           {t("run.no_output")}
         </Text>
       }
     >
-      <View style={{ width: "100%", minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+      <View style={{ width: "100%", minWidth: 0, gap: 8 }}>
         <Each of={items()} key={(it: any) => String(it.idx)}>
           {(item: () => { idx: number; parsed: any }) => {
             const p = () => item().parsed;
             return (
-              <View style={{ width: "100%", minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+              <View style={{ width: "100%", minWidth: 0, gap: 4 }}>
                 <If when={p().type === "text"}>
                   <SmeltMarkdown
                     markdown={fencedBlock("", p().text.trimEnd(), t)}
@@ -166,20 +157,14 @@ function ToolOutputPartsView(props: {
                   </If>
                   <If when={Boolean(p().truncated)}>
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.faint,
-                      }}
+                      class="text-(length:--type-text-xsmall) text-faint"
                     >
                       {t("run.output_truncated")}
                     </Text>
                   </If>
                   <If when={p().exitCode != null && p().exitCode !== 0}>
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.bad,
-                      }}
+                      class="text-(length:--type-text-xsmall) text-bad"
                     >
                       {t("run.exit_code", { code: p().exitCode })}
                     </Text>
@@ -188,24 +173,14 @@ function ToolOutputPartsView(props: {
 
                 <If when={p().type === "diff"}>
                   <View
-                    style={{
-                      width: "100%",
-                      borderRadius: look().radius.md,
-                      borderWidth: 1,
-                      borderColor: look().palette.hair,
-                      backgroundColor: look().palette.surface,
-                    }}
+                    class="w-full bg-card rounded-(--radius-md) border border-border"
                   >
                     <If when={Boolean(p().path)}>
                       <View
+                        class="border-b border-b-border"
                         style={{
-                          paddingLeft: 10,
-                          paddingRight: 10,
-                          paddingTop: 6,
-                          paddingBottom: 6,
-                          borderBottomWidth: 1,
-                          borderBottomColor: look().palette.hair,
-                          display: "flex",
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 6,
@@ -213,12 +188,10 @@ function ToolOutputPartsView(props: {
                       >
                         <SmeltIcon path="icons/file.svg" size={12} color={look().palette.muted} />
                         <Text
+                          class="text-(length:--type-text-xsmall) font-mono text-muted-foreground"
                           style={{
                             flex: 1,
                             minWidth: 0,
-                            fontFamily: look().fonts?.mono,
-                            fontSize: look().type.text_xsmall.size,
-                            color: look().palette.muted,
                             numberOfLines: 1,
                           }}
                         >
@@ -230,8 +203,6 @@ function ToolOutputPartsView(props: {
                       style={{
                         width: "100%",
                         height: estimateDiffHeight(p().oldText, p().newText),
-                        display: "flex",
-                        flexDirection: "column",
                       }}
                     >
                       <SmeltDiffView
@@ -250,10 +221,7 @@ function ToolOutputPartsView(props: {
 
                 <If when={p().type === "image"}>
                   <Text
-                    style={{
-                      fontSize: look().type.text_xsmall.size,
-                      color: look().palette.faint,
-                    }}
+                    class="text-(length:--type-text-xsmall) text-faint"
                   >
                     {t("run.image_not_saved", { mime: p().mime })}
                   </Text>
@@ -300,11 +268,10 @@ function TranscriptStep(props: {
     <>
       <SmeltIcon path={props.icon} size={12} color={ink()} />
       <Text
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
           color: ink(),
           numberOfLines: 1,
         }}
@@ -313,10 +280,9 @@ function TranscriptStep(props: {
       </Text>
       <If when={props.flag != null}>
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
           style={{
             flexShrink: 0,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
             color: flagColor(),
           }}
         >
@@ -386,7 +352,7 @@ function TranscriptList(props: {
   );
 
   return (
-    <View style={{ width: "100%", minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+    <View style={{ width: "100%", minWidth: 0, gap: 4 }}>
       <Each of={rows()} key={(r: any) => r.key}>
         {(row: () => { ix: number; key: string; item: any }) => {
           const it = () => row().item;
@@ -397,8 +363,8 @@ function TranscriptList(props: {
             <View style={{ width: "100%", minWidth: 0 }}>
               {/* User / UserWithImages */}
               <If when={it().type === "user"}>
-                <View style={{ paddingTop: 4, paddingBottom: 4, display: "flex", flexDirection: "column", gap: 4 }}>
-                  <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                <View style={{ paddingVertical: 4, gap: 4 }}>
+                  <Text class="text-(length:--type-text-xsmall) text-faint">
                     {t("run.user_input")}
                   </Text>
                   <ContentCard style={{ padding: 12 }}>
@@ -426,8 +392,8 @@ function TranscriptList(props: {
                   props.finalReply === row().ix
                 }
               >
-                <View style={{ paddingTop: 4, paddingBottom: 4 }}>
-                  <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                <View style={{ paddingVertical: 4 }}>
+                  <Text class="text-(length:--type-text-xsmall) text-faint">
                     {t("run.final_reply")}
                   </Text>
                 </View>
@@ -442,7 +408,7 @@ function TranscriptList(props: {
                   it().text.trim().length > 0
                 }
               >
-                <View style={{ paddingTop: 4, paddingBottom: 4 }}>
+                <View style={{ paddingVertical: 4 }}>
                   <SmeltMarkdown
                     markdown={it().text}
                     cwd={props.cwd}
@@ -463,11 +429,7 @@ function TranscriptList(props: {
                   expanded={expanded()}
                 >
                   <Text
-                    style={{
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                      color: look().palette.muted,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                   >
                     {it().text.trim()}
                   </Text>
@@ -490,7 +452,7 @@ function TranscriptList(props: {
                   expandable={it().output.length > 0 || it().children.length > 0}
                   expanded={expanded()}
                 >
-                  <View style={{ width: "100%", minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <View style={{ width: "100%", minWidth: 0, gap: 8 }}>
                     <If when={it().output.length > 0}>
                       <ToolOutputPartsView
                         parts={it().output}
@@ -551,25 +513,20 @@ function TranscriptList(props: {
                   return (
                     <View
                       style={{
-                        paddingTop: 8,
-                        paddingBottom: 8,
-                        display: "flex",
+                        paddingVertical: 8,
                         flexDirection: "row",
                         alignItems: "center",
                         gap: 8,
                       }}
                     >
-                      <View style={{ flex: 1, height: 1, backgroundColor: look().palette.hair }} />
+                      <View class="h-px flex-1 bg-border" />
                       <If when={label().length > 0}>
                         <Text
-                          style={{
-                            fontSize: look().type.text_xsmall.size,
-                            color: look().palette.faint,
-                          }}
+                          class="text-(length:--type-text-xsmall) text-faint"
                         >
                           {label()}
                         </Text>
-                        <View style={{ flex: 1, height: 1, backgroundColor: look().palette.hair }} />
+                        <View class="h-px flex-1 bg-border" />
                       </If>
                     </View>
                   );
@@ -609,17 +566,11 @@ function RunErrorCard(props: { error: string }) {
   const look = currentTheme;
   return (
     <View
+      class="bg-card rounded-(--radius-row) border border-bad"
       style={{
         width: "100%",
-        paddingLeft: 12,
-        paddingRight: 12,
-        paddingTop: 10,
-        paddingBottom: 10,
-        borderRadius: look().radius.row,
-        borderWidth: 1,
-        borderColor: look().palette.bad,
-        backgroundColor: look().palette.surface,
-        display: "flex",
+        paddingHorizontal: 12,
+        paddingVertical: 10,
         flexDirection: "row",
         alignItems: "flex-start",
         gap: 8,
@@ -628,23 +579,14 @@ function RunErrorCard(props: { error: string }) {
       <View style={{ paddingTop: 2, flexShrink: 0 }}>
         <SmeltIcon path="icons/circle-x.svg" size={14} color={look().palette.bad} />
       </View>
-      <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text
-          style={{
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.bad,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-bad"
         >
           {t("notify.run_failed_body")}
         </Text>
         <Text
-          style={{
-            fontSize: look().type.ui.size,
-            lineHeight: look().type.ui.line_height,
-            color: look().palette.text,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
         >
           {props.error}
         </Text>
@@ -702,26 +644,18 @@ function ArchivedRunDetailBody(props: { machine: string | null; run: any }) {
   const cwd = () => (typeof r()?.context?.cwd === "string" ? r().context.cwd : null);
 
   return (
-    <View style={{ width: "100%", display: "flex", flexDirection: "column", gap: 20 }}>
+    <View style={{ width: "100%", gap: 20 }}>
       {/* Bug Fix #5: Shell 运行显示终端图标 + Shell，Agent 运行显示 Bot + 智能体名 */}
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <SmeltIcon path={summary().icon} size={13} color={look().palette.muted} />
         <Text
-          style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.muted,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
         >
           {summary().actor}
         </Text>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>·</Text>
+        <Text class="text-(length:--type-text-xsmall) text-faint">·</Text>
         <Text
-          style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.muted,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
         >
           {summary().detail}
         </Text>
@@ -741,28 +675,23 @@ function ArchivedRunDetailBody(props: { machine: string | null; run: any }) {
       </If>
 
       <If when={isLoading() && detail() == null}>
-        <Text style={{ fontSize: look().type.ui.size, color: look().palette.faint }}>
+        <Text class="text-(length:--type-ui) text-faint">
           {t("run.loading")}
         </Text>
       </If>
 
       <If when={detail() != null}>
         {/* 运行结果 */}
-        <View style={{ width: "100%", display: "flex", flexDirection: "column", gap: 8 }}>
+        <View style={{ width: "100%", gap: 8 }}>
           <Text
-            style={{
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-              color: look().palette.text,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {t("run.result")}
           </Text>
           <If
             when={detail()?.output != null}
             else={
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.faint }}>
+              <Text class="text-(length:--type-ui) text-faint">
                 {isRunStatusActive(r().status)
                   ? t("run.result_pending")
                   : r().error_code != null || r().error != null
@@ -838,37 +767,25 @@ function ArchivedRunDetailBody(props: { machine: string | null; run: any }) {
           title={t("run.info")}
           expanded={Boolean(detail()?.expanded.has(BLOCK_META))}
         >
-          <ContentCard style={{ paddingLeft: 14, paddingRight: 14, paddingTop: 8, paddingBottom: 8 }}>
+          <ContentCard style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
             <Each of={metadata()} key={(row: any) => row.label}>
               {(row: () => { label: string; value: string }) => (
                 <View
                   style={{
-                    paddingTop: 4,
-                    paddingBottom: 4,
-                    display: "flex",
+                    paddingVertical: 4,
                     flexDirection: "row",
                     gap: 16,
                   }}
                 >
                   <View style={{ width: 112, flexShrink: 0 }}>
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
-                        color: look().palette.faint,
-                      }}
+                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                     >
                       {row().label}
                     </Text>
                   </View>
                   <Text
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                      color: look().palette.muted,
-                    }}
+                    class="min-w-0 flex-1 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                   >
                     {row().value}
                   </Text>
@@ -918,21 +835,15 @@ export function RunPane(props: { machine: string | null; run: any }) {
         flex: 1,
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       {/* 顶部运行状态行 */}
       <View
+        class="border-b border-b-border"
         style={{
           flexShrink: 0,
-          paddingLeft: 16,
-          paddingRight: 16,
-          paddingTop: 12,
-          paddingBottom: 12,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
-          display: "flex",
+          paddingHorizontal: 16,
+          paddingVertical: 12,
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
@@ -940,13 +851,10 @@ export function RunPane(props: { machine: string | null; run: any }) {
       >
         <StatusDot size={7} color={runStatusColor(r().status, look().palette)} />
         <Text
+          class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           style={{
             flex: 1,
             minWidth: 0,
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.text,
             numberOfLines: 1,
           }}
         >
@@ -966,7 +874,7 @@ export function RunPane(props: { machine: string | null; run: any }) {
 
       {/* Bug Fix #2: 在运行详情页里也显式展示 pageError */}
       <If when={pageError() != null}>
-        <View style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, flexShrink: 0 }}>
+        <View style={{ paddingHorizontal: 16, paddingTop: 12, flexShrink: 0 }}>
           <ErrorAlert
             testID="automation-run-page-error"
             message={pageError() ?? ""}
@@ -976,7 +884,7 @@ export function RunPane(props: { machine: string | null; run: any }) {
       </If>
 
       <If when={liveKind() === "unknown_engine"}>
-        <View style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, flexShrink: 0 }}>
+        <View style={{ paddingHorizontal: 16, paddingTop: 12, flexShrink: 0 }}>
           <ErrorAlert message={t("error.unknown_engine")} />
         </View>
       </If>
@@ -989,10 +897,8 @@ export function RunPane(props: { machine: string | null; run: any }) {
               style={{
                 width: "100%",
                 maxWidth: 760,
-                marginLeft: "auto",
-                marginRight: "auto",
-                paddingLeft: 24,
-                paddingRight: 24,
+                marginHorizontal: "auto",
+                paddingHorizontal: 24,
                 paddingTop: 20,
                 paddingBottom: 28,
               }}

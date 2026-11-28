@@ -40,11 +40,7 @@ export function Tip(props: { text: string }) {
   return (
     <SmeltTooltip>
       <Text
-        style={{
-          color: look().palette.text,
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
-        }}
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
       >
         {props.text}
       </Text>
@@ -81,11 +77,8 @@ export function ContributedMenuItems(props: {
                     </View>
                   ) : null}
                   <Text
-                    class="flex-1 min-w-0"
+                    class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                     style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui.size,
-                      lineHeight: look().type.ui.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -183,11 +176,8 @@ export function MachinesMenuEntries(props: {
                   />
                 </View>
                 <Text
-                  class="flex-1 min-w-0"
+                  class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                   style={{
-                    color: look().palette.text,
-                    fontSize: look().type.ui.size,
-                    lineHeight: look().type.ui.line_height,
                     numberOfLines: 1,
                   }}
                 >

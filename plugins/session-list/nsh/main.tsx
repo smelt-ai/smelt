@@ -363,13 +363,13 @@ function WashLayer(props: { serial: () => number | null }) {
 
   return (
     <View
+      class="rounded-(--radius-row)"
       style={{
         position: "absolute",
         top: 0,
         right: 0,
         bottom: 0,
         left: 0,
-        borderRadius: look().radius.row,
         backgroundColor: look().palette.text,
         opacity,
         pointerEvents: "none",
@@ -427,10 +427,9 @@ function CollapsedSummary(props: { status: string; count: number; selected?: boo
       </If>
       <If when={props.count > 0}>
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
           style={{
             color: rowFaint(look().palette, !!props.selected),
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
           }}
         >
           {String(props.count)}
@@ -561,21 +560,15 @@ function DragPreviewCard(props: { drag: () => DragState | null }) {
   return (
     <If when={d() != null && d()!.active}>
       <View
-        class="shadow-floating"
+        class="shadow-floating bg-card rounded-(--radius-row) border border-border"
         style={{
           position: "absolute",
           left: d()!.previewLeft,
           top: d()!.pointerY - d()!.grabOffsetY,
           width: d()!.previewWidth,
           height: d()!.previewHeight,
-          paddingLeft: EDGE,
-          paddingRight: EDGE,
-          borderRadius: look().radius.row,
-          backgroundColor: look().palette.surface,
-          borderWidth: 1,
-          borderColor: look().palette.hair,
+          paddingHorizontal: EDGE,
           opacity: 0.65,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: space(2),
@@ -599,12 +592,8 @@ function DragPreviewCard(props: { drag: () => DragState | null }) {
           />
         </View>
         <Text
-          class="flex-1 min-w-0"
+          class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           style={{
-            color: look().palette.text,
-            fontSize: look().type.ui.size,
-            lineHeight: look().type.ui.line_height,
-            fontWeight: look().type.ui_medium.weight,
             numberOfLines: 1,
           }}
         >
@@ -612,10 +601,8 @@ function DragPreviewCard(props: { drag: () => DragState | null }) {
         </Text>
         <If when={Boolean(d()!.previewSub)}>
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             style={{
-              color: look().palette.faint,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
               flexShrink: 0,
               numberOfLines: 1,
             }}
@@ -858,7 +845,6 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                 width: AVATAR,
                 height: AVATAR,
                 flexShrink: 0,
-                display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
               }}
@@ -880,7 +866,7 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
             else={
               <View class="flex-1 min-w-0 flex-row items-center" style={{ gap: space(1.5) }}>
                 <Text
-                  class="flex-1 min-w-0"
+                  class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui)"
                   style={{
                     color:
                       row().unavailable != null
@@ -888,8 +874,6 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                         : quiet()
                           ? rowMuted(look().palette, selected())
                           : look().palette.text,
-                    fontSize: look().type.ui.size,
-                    lineHeight: look().type.ui.line_height,
                     fontWeight:
                       selected() || loud()
                         ? look().type.ui_medium.weight
@@ -909,10 +893,9 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                 </If>
                 <If when={row().machine_name != null}>
                   <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                     style={{
                       color: rowMuted(look().palette, selected()),
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
                       flexShrink: 0,
                       numberOfLines: 1,
                     }}
@@ -929,13 +912,11 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                             <Tip text={row().origin.workset.tooltip} />
                           ) : undefined
                         }
-                        class="flex-row items-center"
+                        class="flex-row items-center bg-border rounded-(--radius-sm)"
                         style={{
                           gap: 3,
                           paddingHorizontal: 5,
                           height: 18,
-                          borderRadius: look().radius.sm,
-                          backgroundColor: look().palette.hair,
                           flexShrink: 0,
                         }}
                       >
@@ -946,10 +927,9 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                           opacity={iconAlpha()}
                         />
                         <Text
+                          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                           style={{
                             color: rowMuted(look().palette, selected()),
-                            fontSize: look().type.text_xsmall.size,
-                            lineHeight: look().type.text_xsmall.line_height,
                             numberOfLines: 1,
                           }}
                         >
@@ -958,10 +938,9 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                       </View>
                     </If>
                     <Text
+                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                       style={{
                         color: rowFaint(look().palette, selected()),
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
                         numberOfLines: 1,
                       }}
                     >
@@ -1012,10 +991,9 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                 />
               </If>
               <Text
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                 style={{
                   color: info().color,
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
                   numberOfLines: 1,
                 }}
               >
@@ -1310,7 +1288,7 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
 
             <View class="flex-1 min-w-0 flex-row items-center" style={{ gap: space(1.5) }}>
               <Text
-                class="min-w-0"
+                class="min-w-0 text-(length:--type-ui) leading-(--leading-ui)"
                 style={{
                   color:
                     project().link?.unavailable != null
@@ -1318,8 +1296,6 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
                       : !collapsible()
                         ? rowMuted(look().palette, selected())
                         : look().palette.text,
-                  fontSize: look().type.ui.size,
-                  lineHeight: look().type.ui.line_height,
                   fontWeight: selected()
                     ? look().type.ui_medium.weight
                     : look().type.ui.weight,
@@ -1355,10 +1331,9 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
                     />
                   </If>
                   <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                     style={{
                       color: rowMuted(look().palette, selected()),
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
                       flexShrink: 0,
                       numberOfLines: 1,
                     }}
@@ -1373,10 +1348,9 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
                   style={{ maxWidth: 120, flexShrink: 1, minWidth: 0 }}
                 >
                   <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                     style={{
                       color: rowFaint(look().palette, selected()),
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -1386,10 +1360,9 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
               </If>
               <If when={(project().repositories ?? 0) > 1}>
                 <Text
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                   style={{
                     color: rowFaint(look().palette, selected()),
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
                     flexShrink: 0,
                     numberOfLines: 1,
                   }}
@@ -1467,11 +1440,8 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
               trigger={
                 <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: space(2) }}>
                   <Text
-                    class="flex-1 min-w-0"
+                    class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                     style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui.size,
-                      lineHeight: look().type.ui.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -1607,11 +1577,8 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
               else={
                 <View class="flex-1 min-w-0 flex-row items-center" style={{ gap: space(1.5) }}>
                   <Text
-                    class="flex-1 min-w-0"
+                    class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                     style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui.size,
-                      lineHeight: look().type.ui.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -1709,11 +1676,8 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
                   <SmeltIcon path={icon("external-link")} size={14} color={look().palette.muted} />
                 </View>
                 <Text
-                  class="flex-1 min-w-0"
+                  class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                   style={{
-                    color: look().palette.text,
-                    fontSize: look().type.ui.size,
-                    lineHeight: look().type.ui.line_height,
                     numberOfLines: 1,
                   }}
                 >
@@ -1818,12 +1782,8 @@ function MachineHeaderRow(props: {
             collapsible={collapsible()}
           />
           <Text
-            class="flex-1 min-w-0"
+            class="flex-1 min-w-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
             style={{
-              color: look().palette.text,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              fontWeight: look().type.text_xsmall_medium.weight,
               numberOfLines: 1,
             }}
           >
@@ -1831,12 +1791,7 @@ function MachineHeaderRow(props: {
           </Text>
           <If when={statusText() != null}>
             <Text
-              style={{
-                color: look().palette.faint,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                flexShrink: 0,
-              }}
+              class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             >
               {statusText() ?? ""}
             </Text>
@@ -1942,12 +1897,11 @@ function WaitingMachineRow(props: { machine: () => any }) {
         <View
           tooltip={props.machine().link?.detail ? <Tip text={props.machine().link.detail} /> : undefined}
           onMouseEnter={refreshConnectionsThrottled}
-          class="flex-row items-center hover:bg-accent"
+          class="flex-row items-center hover:bg-accent rounded-(--radius-row)"
           style={{
             height: ROW_SM,
             paddingHorizontal: space(2),
             gap: space(2),
-            borderRadius: look().radius.row,
             cursor: "default",
           }}
         >
@@ -1967,23 +1921,15 @@ function WaitingMachineRow(props: { machine: () => any }) {
             />
           </View>
           <Text
-            class="flex-1 min-w-0"
+            class="flex-1 min-w-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
               numberOfLines: 1,
             }}
           >
             {props.machine().name}
           </Text>
           <Text
-            style={{
-              color: look().palette.faint,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              flexShrink: 0,
-            }}
+            class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
           >
             {props.machine().link?.unavailable ?? t("machine.connecting")}
           </Text>
@@ -2044,12 +1990,7 @@ function OffscreenPill(props: { side: () => { tally: any; nearest: any }; up: bo
             color={look().palette.text}
           />
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              fontWeight: look().type.text_xsmall_medium.weight,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
           >
             {tally_label(props.side().tally, t)}
           </Text>
@@ -2561,12 +2502,8 @@ export function main() {
             onPress={() => searching.set(true)}
           >
             <Text
-              class="flex-1 min-w-0"
+              class="flex-1 min-w-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
               style={{
-                color: look().palette.muted,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                fontWeight: look().type.text_xsmall_medium.weight,
                 numberOfLines: 1,
               }}
             >
@@ -2645,8 +2582,6 @@ export function main() {
         minHeight: 0,
         width: "100%",
         height: "100%",
-        display: "flex",
-        flexDirection: "column",
       }}
       onMouseMove={dragPending() ? handleRootMouseMove : undefined}
       onMouseUp={dragPending() ? finishDrag : undefined}
@@ -2761,13 +2696,7 @@ export function main() {
                       collapsible={true}
                     />
                     <Text
-                      class="flex-1 min-w-0"
-                      style={{
-                        color: look().palette.muted,
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
-                        fontWeight: look().type.text_xsmall_medium.weight,
-                      }}
+                      class="flex-1 min-w-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
                     >
                       {t("kind.conversation_section")}
                     </Text>
@@ -2871,11 +2800,8 @@ export function main() {
                                       collapsible={true}
                                     />
                                     <Text
-                                      class="flex-1 min-w-0"
+                                      class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                                       style={{
-                                        color: look().palette.text,
-                                        fontSize: look().type.ui.size,
-                                        lineHeight: look().type.ui.line_height,
                                         numberOfLines: 1,
                                       }}
                                     >
@@ -2895,11 +2821,7 @@ export function main() {
                           <If when={area().buckets.length === 0}>
                             <View style={{ paddingHorizontal: space(2), paddingVertical: space(3) }}>
                               <Text
-                                style={{
-                                  color: look().palette.faint,
-                                  fontSize: look().type.text_xsmall.size,
-                                  lineHeight: look().type.text_xsmall.line_height,
-                                }}
+                                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                               >
                                 {t("list.no_sessions")}
                               </Text>
@@ -2929,11 +2851,7 @@ export function main() {
                             onPress={() => list.set_hide_empty_projects(false)}
                           >
                             <Text
-                              style={{
-                                color: look().palette.faint,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
-                              }}
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                             >
                               {hiddenCountOf(area()) === 1
                                 ? t("list.hidden_projects.one")
@@ -2949,11 +2867,7 @@ export function main() {
                         >
                           <View style={{ paddingHorizontal: space(2), paddingVertical: space(3) }}>
                             <Text
-                              style={{
-                                color: look().palette.faint,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
-                              }}
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                             >
                               {sidebar().filtering
                                 ? t("list.no_matching_projects")

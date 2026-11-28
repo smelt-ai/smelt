@@ -277,7 +277,7 @@ function Disclosure(props: { open: boolean }) {
       style={{
         width: DISCLOSURE_COLUMN,
         flexShrink: 0,
-        display: "flex",
+        flexDirection: "row",
         alignItems: "center",
         justifyContent: "flex-start",
       }}
@@ -300,18 +300,16 @@ function UsageColumns(props: {
   return (
     <View
       style={{
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
         flexShrink: 0,
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui)"
         style={{
           width: CPU_COLUMN,
           textAlign: "right",
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
           color: props.color,
           fontVariant: ["tabular-nums"],
           numberOfLines: 1,
@@ -320,11 +318,10 @@ function UsageColumns(props: {
         {formatCpu(props.cpuPercent)}
       </Text>
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui)"
         style={{
           width: MEMORY_COLUMN,
           textAlign: "right",
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
           color: props.color,
           fontVariant: ["tabular-nums"],
           numberOfLines: 1,
@@ -343,15 +340,11 @@ function RowLabel(props: { label: string; detail?: string | null }) {
       style={{
         flex: 1,
         minWidth: 0,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
         style={{
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-          color: look().palette.text,
           numberOfLines: 1,
         }}
       >
@@ -359,10 +352,8 @@ function RowLabel(props: { label: string; detail?: string | null }) {
       </Text>
       <If when={Boolean(props.detail)}>
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.muted,
             numberOfLines: 1,
           }}
         >
@@ -381,21 +372,17 @@ function SortHeader(props: { label: string; column: string; width: number }) {
       onPress={() => sortBy.set(props.column)}
       style={{
         width: props.width + 2 * SORT_HEADER_PAD,
-        marginLeft: -SORT_HEADER_PAD,
-        marginRight: -SORT_HEADER_PAD,
-        paddingLeft: SORT_HEADER_PAD,
-        paddingRight: SORT_HEADER_PAD,
-        paddingTop: 2,
-        paddingBottom: 2,
+        marginHorizontal: -SORT_HEADER_PAD,
+        paddingHorizontal: SORT_HEADER_PAD,
+        paddingVertical: 2,
         justifyContent: "flex-end",
         gap: 2,
         flexShrink: 0,
       }}
     >
       <Text
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
         style={{
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
           fontWeight: active() ? look().type.ui_medium.weight : look().type.text_xsmall.weight,
           color: active() ? look().palette.text : look().palette.muted,
           textAlign: "right",
@@ -446,20 +433,15 @@ function SummarySection() {
         when={local() != null}
         else={
           <Text
-            style={{
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {t("loading")}
           </Text>
         }
       >
-        <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 8 }}>
+        <View style={{ width: "100%", gap: 8 }}>
           <View
             style={{
-              display: "flex",
               flexDirection: "row",
               alignItems: "baseline",
               flexWrap: "wrap",
@@ -467,21 +449,19 @@ function SummarySection() {
             }}
           >
             <Text
+              class="text-foreground"
               style={{
                 fontSize: 24,
                 lineHeight: 30,
                 fontWeight: 600,
-                color: look().palette.text,
                 fontVariant: ["tabular-nums"],
               }}
             >
               {formatBytes(local()?.memory_bytes ?? 0)}
             </Text>
             <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
               style={{
-                fontSize: look().type.ui.size,
-                lineHeight: look().type.ui.line_height,
-                color: look().palette.text,
                 fontVariant: ["tabular-nums"],
               }}
             >
@@ -489,10 +469,8 @@ function SummarySection() {
             </Text>
             <If when={shareText() != null}>
               <Text
+                class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
                 style={{
-                  fontSize: look().type.ui.size,
-                  lineHeight: look().type.ui.line_height,
-                  color: look().palette.muted,
                   fontVariant: ["tabular-nums"],
                 }}
               >
@@ -508,11 +486,7 @@ function SummarySection() {
           </If>
 
           <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {t("chart.note")}
           </Text>
@@ -542,27 +516,23 @@ function MachineSection(props: { section: () => any }) {
 
   return (
     <SmeltSection cardStyle={{ paddingHorizontal: 16, paddingVertical: 12 }} title={props.section().name}>
-      <View style={{ display: "flex", flexDirection: "column", width: "100%" }}>
+      <View style={{ width: "100%" }}>
         {/* 列头 */}
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
-            paddingLeft: 8,
-            paddingRight: 8,
+            paddingHorizontal: 8,
             paddingBottom: 4,
             gap: 12,
           }}
         >
           <View style={{ width: DISCLOSURE_COLUMN, flexShrink: 0 }} />
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
               numberOfLines: 1,
             }}
           >
@@ -576,25 +546,16 @@ function MachineSection(props: { section: () => any }) {
         <If when={props.section().note != null}>
           <View
             style={{
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
-              paddingLeft: 8,
-              paddingRight: 8,
-              paddingTop: 4,
-              paddingBottom: 4,
+              paddingHorizontal: 8,
+              paddingVertical: 4,
               gap: 12,
             }}
           >
             <View style={{ width: DISCLOSURE_COLUMN, flexShrink: 0 }} />
             <Text
-              style={{
-                flex: 1,
-                minWidth: 0,
-                fontSize: look().type.ui.size,
-                lineHeight: look().type.ui.line_height,
-                color: look().palette.muted,
-              }}
+              class="min-w-0 flex-1 text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
             >
               {props.section().note ?? ""}
             </Text>
@@ -612,8 +573,6 @@ function MachineSection(props: { section: () => any }) {
                 content={
                   <View
                     style={{
-                      display: "flex",
-                      flexDirection: "column",
                       paddingLeft: DISCLOSURE_COLUMN + 12,
                       paddingBottom: 4,
                     }}
@@ -622,20 +581,16 @@ function MachineSection(props: { section: () => any }) {
                       {(part: () => any) => (
                         <View
                           style={{
-                            display: "flex",
                             flexDirection: "row",
                             alignItems: "center",
-                            paddingLeft: 8,
-                            paddingRight: 8,
-                            paddingTop: 3,
-                            paddingBottom: 3,
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
                             gap: 12,
                           }}
                         >
                           <RowLabel label={part().label} detail={part().detail} />
                           <View
                             style={{
-                              display: "flex",
                               flexDirection: "row",
                               alignItems: "center",
                               flexShrink: 0,
@@ -643,12 +598,10 @@ function MachineSection(props: { section: () => any }) {
                           >
                             <View style={{ width: CPU_COLUMN, flexShrink: 0 }} />
                             <Text
+                              class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
                               style={{
                                 width: MEMORY_COLUMN,
                                 textAlign: "right",
-                                fontSize: look().type.ui.size,
-                                lineHeight: look().type.ui.line_height,
-                                color: look().palette.muted,
                                 fontVariant: ["tabular-nums"],
                                 numberOfLines: 1,
                               }}
@@ -667,13 +620,10 @@ function MachineSection(props: { section: () => any }) {
                   else={
                     <View
                       style={{
-                        display: "flex",
                         flexDirection: "row",
                         alignItems: "center",
-                        paddingLeft: 8,
-                        paddingRight: 8,
-                        paddingTop: 4,
-                        paddingBottom: 4,
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
                         gap: 12,
                       }}
                     >
@@ -690,10 +640,8 @@ function MachineSection(props: { section: () => any }) {
                   <SmeltRow
                     onPress={() => toggleRow(row().id)}
                     style={{
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 4,
-                      paddingBottom: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
                       gap: 12,
                     }}
                   >
@@ -732,8 +680,6 @@ function MachineSection(props: { section: () => any }) {
                 content={
                   <View
                     style={{
-                      display: "flex",
-                      flexDirection: "column",
                       paddingLeft: DISCLOSURE_COLUMN + 12,
                       paddingBottom: 4,
                     }}
@@ -742,13 +688,10 @@ function MachineSection(props: { section: () => any }) {
                       {(proc: () => any) => (
                         <View
                           style={{
-                            display: "flex",
                             flexDirection: "row",
                             alignItems: "center",
-                            paddingLeft: 8,
-                            paddingRight: 8,
-                            paddingTop: 3,
-                            paddingBottom: 3,
+                            paddingHorizontal: 8,
+                            paddingVertical: 3,
                             gap: 12,
                           }}
                         >
@@ -756,13 +699,10 @@ function MachineSection(props: { section: () => any }) {
                             style={{
                               flex: 1,
                               minWidth: 0,
-                              display: "flex",
-                              flexDirection: "column",
                             }}
                           >
                             <View
                               style={{
-                                display: "flex",
                                 flexDirection: "row",
                                 alignItems: "baseline",
                                 gap: 8,
@@ -770,10 +710,8 @@ function MachineSection(props: { section: () => any }) {
                               }}
                             >
                               <Text
+                                class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                                 style={{
-                                  fontSize: look().type.ui.size,
-                                  lineHeight: look().type.ui.line_height,
-                                  color: look().palette.text,
                                   flexShrink: 1,
                                   numberOfLines: 1,
                                 }}
@@ -781,10 +719,8 @@ function MachineSection(props: { section: () => any }) {
                                 {proc().name}
                               </Text>
                               <Text
+                                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                                 style={{
-                                  fontSize: look().type.text_xsmall.size,
-                                  lineHeight: look().type.text_xsmall.line_height,
-                                  color: look().palette.muted,
                                   flexShrink: 0,
                                   fontVariant: ["tabular-nums"],
                                   numberOfLines: 1,
@@ -795,11 +731,8 @@ function MachineSection(props: { section: () => any }) {
                             </View>
                             <If when={Boolean(proc().command)}>
                               <Text
+                                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-mono text-muted-foreground"
                                 style={{
-                                  fontSize: look().type.text_xsmall.size,
-                                  lineHeight: look().type.text_xsmall.line_height,
-                                  fontFamily: look().fonts?.mono,
-                                  color: look().palette.muted,
                                   numberOfLines: 1,
                                 }}
                               >
@@ -818,14 +751,10 @@ function MachineSection(props: { section: () => any }) {
 
                     <If when={unlisted() > 0}>
                       <Text
+                        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                         style={{
-                          paddingLeft: 8,
-                          paddingRight: 8,
-                          paddingTop: 4,
-                          paddingBottom: 4,
-                          fontSize: look().type.text_xsmall.size,
-                          lineHeight: look().type.text_xsmall.line_height,
-                          color: look().palette.muted,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
                         }}
                       >
                         {unlisted() === 1
@@ -839,10 +768,8 @@ function MachineSection(props: { section: () => any }) {
                 <SmeltRow
                   onPress={() => toggleRow(item().id)}
                   style={{
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    paddingTop: 4,
-                    paddingBottom: 4,
+                    paddingHorizontal: 8,
+                    paddingVertical: 4,
                     gap: 12,
                   }}
                 >
@@ -884,28 +811,22 @@ function MachineSection(props: { section: () => any }) {
         {/* 合计行 */}
         <If when={props.section().total != null}>
           <View
+            class="border-t border-t-border"
             style={{
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               marginTop: 4,
-              paddingLeft: 8,
-              paddingRight: 8,
+              paddingHorizontal: 8,
               paddingTop: 6,
               gap: 12,
-              borderTopWidth: 1,
-              borderTopColor: look().palette.hair,
             }}
           >
             <View style={{ width: DISCLOSURE_COLUMN, flexShrink: 0 }} />
             <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
               style={{
                 flex: 1,
                 minWidth: 0,
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
-                color: look().palette.text,
                 numberOfLines: 1,
               }}
             >

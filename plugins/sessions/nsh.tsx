@@ -1353,8 +1353,6 @@ function SplitLeafPane(props: {
   return (
     <View
       style={{
-        display: "flex",
-        flexDirection: "column",
         flex: 1,
         width: "100%",
         height: "100%",
@@ -1364,8 +1362,8 @@ function SplitLeafPane(props: {
     >
       <If when={props.many()}>
         <View
+          class="border-b border-b-border"
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             height: barHeight(),
@@ -1373,14 +1371,11 @@ function SplitLeafPane(props: {
             paddingLeft: Math.max(8, groupArea().top_left),
             paddingRight: Math.max(6, groupArea().top_right),
             gap: 6,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
           }}
         >
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
             style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
               color: isActive() ? look().palette.muted : look().palette.faint,
               numberOfLines: 1,
               flexShrink: 1,
@@ -1414,8 +1409,6 @@ function SplitLeafPane(props: {
           height: "100%",
           minWidth: 0,
           minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
           overflow: "hidden",
         }}
       >
@@ -1539,7 +1532,7 @@ function SplitTreeView(props: {
       <ResizablePanel
         size={sizes?.[0]}
         minSize={120}
-        style={{ display: "flex", minWidth: 0, minHeight: 0 }}
+        style={{ minWidth: 0, minHeight: 0 }}
       >
         <SplitTreeView
           live={props.live}
@@ -1555,7 +1548,7 @@ function SplitTreeView(props: {
       <ResizablePanel
         size={sizes?.[1]}
         minSize={120}
-        style={{ display: "flex", minWidth: 0, minHeight: 0 }}
+        style={{ minWidth: 0, minHeight: 0 }}
       >
         <SplitTreeView
           live={props.live}
@@ -1648,7 +1641,7 @@ function LiveSessionView(props: { keyStr: string }) {
         </View>
       </If>
 
-      <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
         {(() => {
           if (!shapeKey()) return null;
           const tree = live.latestTree;
@@ -1676,7 +1669,6 @@ function LiveSessionView(props: { keyStr: string }) {
             left: 0,
             right: 0,
             height: CHROME_ISLAND_HEIGHT_PX,
-            display: "flex",
             alignItems: "center",
             justifyContent: "center",
             pointerEvents: "box-none",
@@ -1735,21 +1727,12 @@ function EmptyState() {
           </View>
           <View class="items-center gap-1">
             <Text
-              style={{
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
-                color: look().palette.text,
-              }}
+              class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
             >
               {t("empty.title")}
             </Text>
             <Text
-              style={{
-                fontSize: look().type.ui.size,
-                lineHeight: look().type.ui.line_height,
-                color: look().palette.muted,
-              }}
+              class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
             >
               {t("empty.no_session")}
             </Text>
@@ -1776,11 +1759,7 @@ function EmptyState() {
               class="rounded-(--radius-md) border border-bad bg-card px-2.5 py-1.5"
             >
               <Text
-                style={{
-                  fontSize: look().type.small.size,
-                  lineHeight: look().type.small.line_height,
-                  color: look().palette.bad,
-                }}
+                class="text-(length:--type-small) leading-(--leading-small) text-bad"
               >
                 {addMachineError() ?? ""}
               </Text>
@@ -1806,8 +1785,6 @@ export function session() {
     <View
       style={{
         position: "relative",
-        display: "flex",
-        flexDirection: "column",
         flex: 1,
         width: "100%",
         height: "100%",
@@ -1825,33 +1802,22 @@ export function session() {
 
       <If when={failureBanner() != null}>
         <View
+          class="bg-card rounded-(--radius-md) border border-bad"
           style={{
             position: "absolute",
             bottom: 12,
             left: 12,
             right: 12,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
             paddingLeft: 12,
             paddingRight: 8,
-            paddingTop: 8,
-            paddingBottom: 8,
-            borderRadius: look().radius.md,
-            borderWidth: 1,
-            borderColor: look().palette.bad,
-            backgroundColor: look().palette.surface,
+            paddingVertical: 8,
           }}
         >
           <Text
-            style={{
-              flex: 1,
-              minWidth: 0,
-              fontSize: look().type.small.size,
-              lineHeight: look().type.small.line_height,
-              color: look().palette.bad,
-            }}
+            class="min-w-0 flex-1 text-(length:--type-small) leading-(--leading-small) text-bad"
           >
             {failureBanner() ?? ""}
           </Text>
