@@ -40,7 +40,7 @@ pub struct ParsedDiff {
     pub hunks: Vec<DiffHunk>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitStatusData {
     pub ok: bool,
     pub branch: String,
@@ -90,7 +90,7 @@ impl GitStatusData {
 ///
 /// 丢弃不可撤销，而 agent 可能在同一个工作区里接着写：请求必须带上用户看到的这一份，
 /// 运行时丢弃前从磁盘重算，任一字段对不上就拒绝，用户没见过的内容不跟着丢。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitSeenChange {
     pub path: String,
     /// porcelain 的两位状态码。
@@ -105,7 +105,7 @@ impl GitSeenChange {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BranchList {
     pub local: Vec<String>,
     pub remote: Vec<String>,
@@ -121,7 +121,7 @@ impl BranchList {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RepoInfo {
     /// 当前分支；detached 时是 `HEAD`。
     pub branch: String,
@@ -136,7 +136,7 @@ pub struct RepoInfo {
     pub upstream_branch: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DiffScope {
     All,
@@ -145,15 +145,104 @@ pub enum DiffScope {
 }
 
 impl DiffScope {
-    pub fn args(self) -> &'static [&'static str] {
+    /// `git diff` 在子命令和 `--` 之间要带的比较对象。
+    pub fn revs(self) -> &'static [&'static str] {
         match self {
             // 同 `load_git_status`：不强制 `--ignore-submodules`，跟随仓库配置。
             // diff 与 status 必须用同一套口径，否则列表里有的条目点开是空的。
-            Self::All => &["diff", "HEAD", "--"],
-            Self::Staged => &["diff", "--staged", "--"],
-            Self::Unstaged => &["diff", "--"],
+            Self::All => &["HEAD"],
+            Self::Staged => &["--staged"],
+            Self::Unstaged => &[],
         }
     }
+}
+
+/// 一项改动怎么变的，git 的说法（`--name-status` 的首字母）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GitChangeStatus {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Copied,
+    /// 类型变了（普通文件 ↔ 符号链接 ↔ 子模块）。
+    TypeChanged,
+    /// 合并冲突还没解决。
+    Unmerged,
+    Untracked,
+}
+
+impl GitChangeStatus {
+    /// `--raw` / `--name-status` 的状态字母（`R100` 这种带相似度的只看首字母）。
+    pub fn from_letter(letter: u8) -> Self {
+        match letter {
+            b'A' => Self::Added,
+            b'D' => Self::Deleted,
+            b'R' => Self::Renamed,
+            b'C' => Self::Copied,
+            b'T' => Self::TypeChanged,
+            b'U' => Self::Unmerged,
+            _ => Self::Modified,
+        }
+    }
+}
+
+/// 一项改动的增删行数（`--numstat`）。
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+pub struct GitLineCounts {
+    pub added: u32,
+    pub deleted: u32,
+}
+
+/// 一项改动的正文是什么样的。列表据此决定展开、折叠还是只给文件头，不用先把正文拉过来。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GitDiffBody {
+    /// 文本。`lines` 是增删行数；未跟踪文件不去数（要整个读一遍），为 `None`。
+    Text { lines: Option<GitLineCounts> },
+    /// 二进制：没有行。
+    Binary,
+    /// 超过查看上限：运行时不算也不给它的 diff。
+    TooLarge,
+    /// 子模块指针的变化。
+    Submodule,
+    /// 未跟踪的目录（多半是嵌套仓库）：没有正文。
+    Directory,
+}
+
+/// 改动列表的一项：只有事实。汇总视图的补丁里有没有它看 `in_patch`，没有的按文件另取
+/// （`git.diff.file`）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitDiffEntry {
+    /// 新路径；删除的文件是它原来的路径。
+    pub path: String,
+    /// 重命名、复制前的路径。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    pub status: GitChangeStatus,
+    /// 两侧里较大那份的字节数。目录、子模块为 0。
+    pub size: u64,
+    pub body: GitDiffBody,
+    /// 它的 diff 在 `GitDiffFilesResult::patch` 里。超过查看上限的、目录、单个较大的，以及
+    /// 汇总放不下的不在。
+    #[serde(default)]
+    pub in_patch: bool,
+}
+
+/// 一个文件的 diff 原文，或者它太大不给。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GitDiffText {
+    Text {
+        text: String,
+    },
+    /// 文件或它的 diff 超过查看上限。`size` 是两侧里较大那份文件的字节数。
+    TooLarge {
+        size: u64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -259,7 +348,7 @@ pub fn hunk_patch(header: &str, hunk: &DiffHunk) -> String {
 
 /// 仓库在工作区里的身份。UI 用它区分图标与分组标题，写操作不看它——
 /// 任何 kind 的仓库都是独立的提交单位。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RepoKind {
     /// 项目根自己。
@@ -272,7 +361,7 @@ pub enum RepoKind {
 }
 
 /// 一个已确认的仓库。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DiscoveredRepo {
     /// 仓库真实根（`git rev-parse --show-toplevel` 的结果，已 canonicalize）。
     /// 运行时那台机器的路径，分隔符按那台机器，不用 `PathBuf`。
@@ -283,7 +372,7 @@ pub struct DiscoveredRepo {
 }
 
 /// 发现结果。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Discovery {
     /// 项目根排第一，其余按相对路径字典序。
     pub repos: Vec<DiscoveredRepo>,
@@ -292,7 +381,7 @@ pub struct Discovery {
 }
 
 /// 一条提交记录。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CommitNode {
     /// 完整 sha，父子关系全靠它对齐。
     pub hash: String,
@@ -313,7 +402,7 @@ pub struct CommitNode {
 ///
 /// 默认是 [`LogScope::Head`]——**当前分支**，跟 JetBrains 一致。一进来就 `--all`
 /// 会把所有分支的提交混在一起按时间排，跟「我这条线上都干了啥」完全是两回事。
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LogScope {
     /// 当前检出的分支（`git log` 不带 ref，默认就是 HEAD）。
@@ -650,29 +739,30 @@ git_calls! {
     GitPullCall => GitPull(GitRootParams) -> EmptyParams;
     GitStashPushCall => GitStashPush(GitRootParams) -> EmptyParams;
     GitStashPopCall => GitStashPop(GitRootParams) -> EmptyParams;
-    /// 单个文件的 diff 原文，以及展示它要用到的几项事实。
+    /// 一个仓库在某个范围里的全部改动：每项的路径、状态、大小、行数，以及放得下的那些文件
+    /// 接在一起的 diff（有总额度，放不下的按文件另取）。
+    GitDiffFilesCall => GitDiffFiles(GitDiffFilesParams) -> GitDiffFilesResult;
+    /// 单个文件的 diff 原文（超过查看上限时不给），以及展示它要用到的几项事实。
     GitFileDiffCall => GitFileDiff(GitFileDiffParams) -> GitFileDiffResult;
-    /// 一个仓库在某个范围里的全部改动，未跟踪文件也拼进去。
-    GitAllDiffCall => GitAllDiff(GitAllDiffParams) -> GitTextResult;
     GitLogCall => GitLog(GitLogParams) -> GitLogResult;
     /// 一个提交改了哪些文件：`(状态首字母, 路径)`。
     GitCommitFilesCall => GitCommitFiles(GitCommitRefParams) -> GitCommitFilesResult;
-    /// 一个文件在某个提交里的 diff 原文。
-    GitCommitFileDiffCall => GitCommitFileDiff(GitCommitFileParams) -> GitTextResult;
+    /// 一个文件在某个提交里的 diff 原文（超过查看上限时不给）。
+    GitCommitFileDiffCall => GitCommitFileDiff(GitCommitFileParams) -> GitDiffText;
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitRootParams {
     pub root: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitBranchParams {
     pub root: String,
     pub branch: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitBranchDeleteParams {
     pub root: String,
     pub branch: String,
@@ -680,27 +770,27 @@ pub struct GitBranchDeleteParams {
     pub remote: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitPathsParams {
     pub root: String,
     pub paths: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitDiscardFileParams {
     pub root: String,
     /// 未跟踪（`??`）的直接删盘，其余走 `git restore`。
     pub seen: GitSeenChange,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitDiscardAllParams {
     pub root: String,
     /// 用户看到的整份改动列表（[`GitStatusData::seen_changes`]）。
     pub seen: Vec<GitSeenChange>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GitPatchAction {
     /// `git apply --cached`：把这一块放进暂存区。
@@ -721,14 +811,14 @@ impl GitPatchAction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitApplyPatchParams {
     pub root: String,
     pub action: GitPatchAction,
     pub patch: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitCommitParams {
     pub root: String,
     pub message: String,
@@ -737,18 +827,20 @@ pub struct GitCommitParams {
     pub branch: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitFileDiffParams {
     pub root: String,
     pub path: String,
+    /// 重命名前的路径：两头都在路径里，git 才认得出这是重命名，而不是一删一加。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
     pub untracked: bool,
     pub scope: DiffScope,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitFileDiffResult {
-    /// diff 原文。git 跑不起来时是一句说明，界面照样显示它。
-    pub text: String,
+    pub diff: GitDiffText,
     /// 这个文件是否有已暂存的部分。
     pub has_staged: bool,
     /// 这是子模块指针的变化，不能按块操作。
@@ -757,50 +849,53 @@ pub struct GitFileDiffResult {
     pub worktree_file: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitAllDiffParams {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitDiffFilesParams {
     pub root: String,
     pub scope: DiffScope,
-    /// 要拼进去的未跟踪路径。客户端从它手上的 status 里取，免得两次 status 对不上。
+    /// 要列进去的未跟踪路径，排在已跟踪的后面。客户端从它手上的 status 里取，免得两次
+    /// status 对不上。
     pub untracked_paths: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitTextResult {
-    pub text: String,
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitDiffFilesResult {
+    pub files: Vec<GitDiffEntry>,
+    /// `in_patch` 那些文件的 diff，接在一起，不超过查看上限。
+    pub patch: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitRepoInfoResult {
     pub info: Option<RepoInfo>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitLogParams {
     pub root: String,
     pub scope: LogScope,
     pub limit: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitLogResult {
     pub commits: Vec<CommitNode>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitCommitRefParams {
     pub root: String,
     pub hash: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitCommitFileParams {
     pub root: String,
     pub hash: String,
     pub path: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct GitCommitFilesResult {
     pub files: Vec<(String, String)>,
 }

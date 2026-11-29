@@ -1,0 +1,582 @@
+// 账户额度（NSH A2 独立 VM 版本）：复用纯逻辑 model.js 与 contract.js，使用 NSH <Canvas> 画抗锯齿额度环。
+import { Canvas, computed, signal, Text, View } from "nsh";
+import {
+  bootTask,
+  call,
+  initHost,
+  locale,
+  onEvent,
+  quotaFacts,
+  quotaTarget,
+  registerViews,
+  safeArea,
+  SmeltButton,
+  SmeltIcon,
+  SmeltPageScroll,
+  SmeltPopover,
+  SmeltRow,
+  SmeltSection,
+  SmeltSectionCell,
+  SmeltSettingRow,
+  SmeltSwitch,
+  SmeltTooltip,
+  t,
+  text,
+  theme,
+  viewShown,
+  waitOnline,
+} from "smelt/sdk";
+
+import { BAR, BAR_NAME, SETTINGS_NAME, SETTINGS_VIEW } from "./contract.js";
+import {
+  REFRESH_MS,
+  REFRESH_TIMEOUT_MS,
+  apply,
+  begin_refresh,
+  chips,
+  decorate_head,
+  empty_state,
+  enabled_targets,
+  next_manual,
+  popover_entries,
+  restore,
+  ring_fraction,
+  ring_tone,
+  setting_row,
+} from "./model.js";
+
+const LOCAL = null;
+const POPOVER_WIDTH = 268;
+const NAME_WIDTH = 84;
+const ROW_SM = 28;
+
+const modelHost = {
+  quota_target: quotaTarget,
+  quota_facts: quotaFacts,
+  t,
+};
+
+const quotaState = empty_state();
+const version = signal(0);
+const settingsState = signal<{ providers: any[]; error: string | null }>({
+  providers: [],
+  error: null,
+});
+
+const queue: string[] = [];
+let wake: (() => void) | null = null;
+let settingsWasShown = false;
+let loopStarted = false;
+
+function changed() {
+  version.set(version() + 1);
+}
+
+function msgOf(error: any): string {
+  return error?.message ?? String(error);
+}
+
+function requestRefresh(id: string) {
+  queue.push(id);
+  wake?.();
+}
+
+async function nextRound(): Promise<string | null> {
+  if (queue.length === 0) {
+    let timer: any = null;
+    await new Promise<void>((resolve) => {
+      wake = resolve;
+      // 轮询例外：额度在远端账户上变化，没有事件可等；周期 5 分钟，用户关掉全部账户后不再醒。
+      if (quotaState.targets.length > 0) {
+        timer = setTimeout(() => resolve(), REFRESH_MS);
+      }
+    });
+    wake = null;
+    if (timer != null) clearTimeout(timer);
+  }
+  return next_manual(queue);
+}
+
+async function refreshLoop() {
+  let failures = 0;
+  let cached: any;
+  for (;;) {
+    if (!(await waitOnline(LOCAL, failures))) return;
+    try {
+      cached = await call(LOCAL, "quota.get");
+      break;
+    } catch (error) {
+      console.error(`[quota] 读额度缓存失败：${msgOf(error)}`);
+    }
+    failures += 1;
+  }
+  restore(quotaState, cached.targets, cached.statuses);
+  changed();
+  let first = true;
+  for (;;) {
+    const target = first ? null : await nextRound();
+    first = false;
+    begin_refresh(quotaState, target);
+    changed();
+    try {
+      const result = await call(LOCAL, "quota.refresh", { target }, REFRESH_TIMEOUT_MS);
+      if (target == null) restore(quotaState, result.targets, []);
+      apply(quotaState, result.statuses);
+    } catch (error) {
+      console.error(`[quota] 刷新额度失败：${msgOf(error)}`);
+      apply(quotaState, []);
+    }
+    changed();
+    if (viewShown(SETTINGS_VIEW)) refreshSettings();
+  }
+}
+
+function refreshSettings() {
+  call(LOCAL, "quota.settings.get")
+    .then((result: any) => {
+      settingsState.set({ providers: result.providers ?? [], error: null });
+    })
+    .catch((error: any) => {
+      settingsState.set({ ...settingsState(), error: msgOf(error) });
+    });
+}
+
+function setEnabled(id: string, enabled: boolean) {
+  call(LOCAL, "quota.set_enabled", { target: id, enabled })
+    .then((result: any) => {
+      restore(quotaState, enabled_targets(result.providers ?? []), []);
+      settingsState.set({ providers: result.providers ?? [], error: null });
+      changed();
+      if (enabled) requestRefresh(id);
+    })
+    .catch((error: any) => {
+      settingsState.set({ ...settingsState(), error: msgOf(error) });
+    });
+}
+
+onEvent((event) => {
+  if (event?.type === "shown_views_changed") {
+    const shown = viewShown(SETTINGS_VIEW);
+    if (shown && !settingsWasShown) refreshSettings();
+    settingsWasShown = shown;
+  }
+}, ["shown_views_changed"]);
+
+bootTask(async () => {
+  await initHost(["views"]);
+  await registerViews([
+    {
+      name: BAR_NAME,
+      export: BAR_NAME,
+      title: text("title"),
+      icon: "icons/gauge.svg",
+      draws_top_bar: true,
+    },
+    {
+      name: SETTINGS_NAME,
+      export: SETTINGS_NAME,
+      title: text("title"),
+      icon: "icons/gauge.svg",
+      settings: {
+        group: "agents",
+        keywords: ["quota", "usage", "limit", "keychain", "额度", "用量", "钥匙串"],
+      },
+    },
+  ]);
+
+  if (!loopStarted) {
+    loopStarted = true;
+    void refreshLoop().catch((error) => console.error(`[quota] 刷新循环停了：${msgOf(error)}`));
+  }
+});
+
+function RingsCanvas(props: { rings: any[]; palette: any }) {
+  const size = 26;
+  const center = size / 2;
+  const start = -Math.PI / 2;
+
+  return (
+    <Canvas
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: size,
+        height: size,
+        pointerEvents: "none",
+      }}
+      draw={(cx: any) => {
+        const rings = props.rings;
+        const palette = props.palette;
+        const stroke = rings.length > 1 ? 1.75 : 2;
+        const outer = rings.length > 1 ? 12.125 : 10;
+        for (let index = 0; index < rings.length; index++) {
+          const ring = rings[index];
+          const radius = outer - index * 3.5;
+          cx.lineWidth = stroke;
+          cx.lineCap = "round";
+          cx.strokeStyle = palette.hair;
+          cx.beginPath();
+          cx.arc(center, center, radius, 0, Math.PI * 2);
+          cx.stroke();
+
+          const fraction = ring_fraction(ring.used);
+          if (fraction <= 0) continue;
+          cx.strokeStyle = palette[ring_tone(ring.used)];
+          cx.beginPath();
+          cx.arc(center, center, radius, start, start + Math.min(fraction, 1) * Math.PI * 2);
+          cx.stroke();
+        }
+      }}
+    />
+  );
+}
+
+export function bar() {
+  const popoverOpen = signal(false);
+  const look = theme;
+  const barVisible = computed(() => viewShown(BAR));
+  const insets = computed(() => safeArea(BAR).bar_insets);
+  const data = computed(() => {
+    version();
+    locale();
+    const now = Date.now();
+    return {
+      shown: chips(quotaState, modelHost, now),
+      rows: popover_entries(quotaState, modelHost, now),
+      loading: quotaState.refreshing.size > 0,
+    };
+  });
+
+  return (
+    <View
+      style={{
+        width: "100%",
+        height: "100%",
+        minWidth: 0,
+        paddingLeft: insets().left,
+        paddingRight: insets().right,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "flex-end",
+      }}
+    >
+      <If when={data().rows.length > 0}>
+        <SmeltPopover
+          open={popoverOpen()}
+          onOpenChange={({ open }: any) => popoverOpen.set(Boolean(open))}
+          placement="top"
+          align="end"
+          offset={6}
+          style={{ minWidth: 0, flexShrink: 1, maxWidth: "100%" }}
+          popupClass="rounded-xl border border-border bg-popover p-1 shadow-md"
+          popupStyle={{ width: POPOVER_WIDTH }}
+          trigger={
+            <SmeltRow
+              selected={popoverOpen()}
+              style={{
+                minWidth: 0,
+                paddingHorizontal: 6,
+                paddingVertical: 4,
+                flexWrap: "wrap",
+                justifyContent: "flex-end",
+                alignItems: "center",
+                gap: 6,
+              }}
+              tooltip={
+                data().shown.length === 0 ? (
+                  <SmeltTooltip>
+                    <Text class="text-(length:--type-text-xsmall) text-foreground">
+                      {t(data().loading ? "loading" : "empty_trigger")}
+                    </Text>
+                  </SmeltTooltip>
+                ) : undefined
+              }
+            >
+              <If
+                when={data().shown.length === 0}
+                else={
+                  <Each of={data().shown} key={(chip: any) => chip.id}>
+                    {(chip: () => any) => {
+                      const p = () => look().palette;
+                      const tip = () =>
+                        chip().refreshing
+                          ? decorate_head(chip().hint, (h: string) => t("refreshing", { hint: h }))
+                          : chip().hint;
+                      const iconSize = () => (chip().rings.length > 1 ? 9 : 11);
+                      return (
+                        <View
+                          testID={`quota-chip-${chip().id}`}
+                          accessible={true}
+                          accessibilityLabel={chip().name}
+                          style={{
+                            flexDirection: "row",
+                            flexShrink: 0,
+                            alignItems: "center",
+                            gap: 4,
+                          }}
+                          tooltip={
+                            <SmeltTooltip>
+                              <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
+                                {tip()}
+                              </Text>
+                            </SmeltTooltip>
+                          }
+                        >
+                          <View
+                            style={{
+                              position: "relative",
+                              width: 26,
+                              height: 26,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <If when={chip().rings.length > 0}>
+                              <RingsCanvas rings={chip().rings} palette={p()} />
+                            </If>
+                            <SmeltIcon
+                              path={chip().refreshing ? undefined : chip().icon}
+                              spin={barVisible() && chip().refreshing}
+                              size={chip().refreshing ? 12 : iconSize()}
+                              color={chip().refreshing ? p()[chip().tone] : p().text}
+                            />
+                          </View>
+                          <If when={chip().rings.length === 0}>
+                            <Text
+                              class="text-(length:--type-text-xsmall) font-mono"
+                              style={{
+                                color: p().text,
+                              }}
+                            >
+                              {chip().text}
+                            </Text>
+                          </If>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                }
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <SmeltIcon path="icons/gauge.svg" size={14} color={look().palette.muted} />
+                  <If when={data().loading}>
+                    <Text
+                      class="text-(length:--type-text-xsmall) text-faint"
+                    >
+                      {t("loading")}
+                    </Text>
+                  </If>
+                </View>
+              </If>
+            </SmeltRow>
+          }
+        >
+          <View style={{ width: "100%" }}>
+            <View
+              style={{
+                height: ROW_SM,
+                paddingHorizontal: 8,
+                flexDirection: "row",
+                alignItems: "center",
+              }}
+            >
+              <Text
+                class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
+              >
+                {t("title")}
+              </Text>
+            </View>
+
+            <Each
+              of={data().rows}
+              key={(entry: any) => (entry.kind === "ready" ? entry.chip.id : entry.id)}
+            >
+              {(entry: () => any) => {
+                const p = () => look().palette;
+                const row = () => {
+                  const e = entry();
+                  const pal = p();
+                  return e.kind === "ready"
+                    ? {
+                        id: e.chip.id,
+                        name: e.chip.name,
+                        icon: e.chip.icon,
+                        color: pal[e.chip.tone],
+                        text: e.chip.text,
+                        used: e.chip.used,
+                        refreshing: e.chip.refreshing,
+                        nameColor: pal.text,
+                        tip: decorate_head(e.chip.hint, (hint: string) =>
+                          e.chip.refreshing
+                            ? t("refreshing", { hint })
+                            : t("click_to_refresh", { hint }),
+                        ),
+                      }
+                    : {
+                        id: e.id,
+                        name: e.name,
+                        icon: e.icon,
+                        color: e.error != null ? pal.bad : pal.faint,
+                        text: "—",
+                        used: 0,
+                        refreshing: e.refreshing,
+                        nameColor: pal.muted,
+                        tip: e.refreshing
+                          ? t("refreshing", { hint: e.name })
+                          : e.error != null
+                            ? t("click_to_retry", { error: e.error })
+                            : t("click_to_check"),
+                      };
+                };
+                const usedPct = () => Math.min(Math.max(row().used, 0), 100);
+                return (
+                  <SmeltRow
+                    style={{
+                      height: 30,
+                      paddingHorizontal: 8,
+                      gap: 8,
+                    }}
+                    tooltip={
+                      <SmeltTooltip>
+                        <Text class="text-(length:--type-text-xsmall)" style={{ color: p().text }}>
+                          {row().tip}
+                        </Text>
+                      </SmeltTooltip>
+                    }
+                    onPress={() => requestRefresh(row().id)}
+                  >
+                    <SmeltIcon path={row().icon} size={14} color={row().color} />
+                    <Text
+                      class="text-(length:--type-text-xsmall)"
+                      style={{
+                        width: NAME_WIDTH,
+                        flexShrink: 0,
+                        color: row().nameColor,
+                        numberOfLines: 1,
+                      }}
+                    >
+                      {row().name}
+                    </Text>
+                    <View
+                      class="rounded-full"
+                      style={{
+                        flex: 1,
+                        height: 4,
+                        overflow: "hidden",
+                        backgroundColor: p().hair,
+                      }}
+                    >
+                      {usedPct() > 0 ? (
+                        <View
+                          class="rounded-full"
+                          style={{
+                            height: "100%",
+                            width: `${usedPct()}%`,
+                            backgroundColor: row().color,
+                          }}
+                        />
+                      ) : null}
+                    </View>
+                    <View
+                      style={{
+                        width: 36,
+                        flexShrink: 0,
+                        flexDirection: "row",
+                        justifyContent: "flex-end",
+                        alignItems: "center",
+                      }}
+                    >
+                      {row().refreshing ? (
+                        <SmeltIcon spin={barVisible() && popoverOpen()} size={12} color={row().color} />
+                      ) : (
+                        <Text
+                          class="text-(length:--type-text-xsmall) font-mono"
+                          style={{
+                            color: row().color,
+                          }}
+                        >
+                          {row().text}
+                        </Text>
+                      )}
+                    </View>
+                  </SmeltRow>
+                );
+              }}
+            </Each>
+          </View>
+        </SmeltPopover>
+      </If>
+    </View>
+  );
+}
+
+export function settings() {
+  settingsWasShown = viewShown(SETTINGS_VIEW);
+  refreshSettings();
+  const look = theme;
+  const current = computed(() => {
+    version();
+    return settingsState();
+  });
+
+  return (
+    <SmeltPageScroll>
+      <SmeltSection>
+        <If when={current().error != null}>
+          <SmeltSectionCell>
+            <SmeltSettingRow title={t("read_failed")} description={current().error ?? undefined} />
+          </SmeltSectionCell>
+        </If>
+
+        <Each of={current().providers} key={(p: any) => p.target}>
+          {(provider: () => any, index: () => number) => {
+            const target = () => quotaTarget(provider().target);
+            const facts = () => {
+              version();
+              return setting_row(quotaState, provider());
+            };
+            const desc = () =>
+              facts().denied ? t("keychain_denied") : facts().enabled ? facts().error : null;
+            return target() ? (
+              <SmeltSectionCell divider={index() > 0 || current().error != null}>
+                <SmeltSettingRow
+                  title={target()!.name}
+                  description={desc()}
+                  clampDescription={2}
+                >
+                  {facts().denied ? (
+                    <SmeltButton
+                      variant="quiet"
+                      size="sm"
+                      loading={facts().refreshing}
+                      label={t("retry")}
+                      onPress={() => requestRefresh(facts().id)}
+                    />
+                  ) : facts().enabled ? (
+                    <SmeltButton
+                      variant="quiet"
+                      size="sm"
+                      loading={facts().refreshing}
+                      icon="icons/refresh.svg"
+                      tooltip={t("refresh_one", { name: target()!.name })}
+                      onPress={() => requestRefresh(facts().id)}
+                    />
+                  ) : null}
+
+                  <SmeltSwitch
+                    checked={facts().enabled}
+                    accessibilityLabel={t("enable_label", { name: target()!.name })}
+                    onChange={(checked: boolean) => setEnabled(facts().id, Boolean(checked))}
+                  />
+                </SmeltSettingRow>
+              </SmeltSectionCell>
+            ) : null;
+          }}
+        </Each>
+      </SmeltSection>
+    </SmeltPageScroll>
+  );
+}
+
+export default bar;

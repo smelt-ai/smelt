@@ -1,0 +1,267 @@
+// 点击改动标签弹出的文件差异弹窗：文件标签栏 + 一等 Rust `<SmeltDiffView>` +「在文件里打开」。
+import { computed, Scroll, signal, Text, View } from "nsh";
+import { DIALOG_SURFACE_CLASS, openFile, SmeltButton, SmeltDialog, SmeltDiffView, SmeltIcon, theme } from "smelt/sdk";
+import { ct } from "./i18n.ts";
+import { relativePathToCwd } from "./model.js";
+
+export interface EditChunk {
+  old: string | null;
+  new: string;
+}
+
+export interface EditFileItem {
+  path: string;
+  label: string;
+  added: number;
+  removed: number;
+  edits: EditChunk[];
+}
+
+export interface EditDiffDialogState {
+  files: EditFileItem[];
+  selected: number;
+  cwd: string | null;
+  machine: string | null;
+}
+
+function languageForPath(path: string): string | undefined {
+  const dot = path.lastIndexOf(".");
+  if (dot < 0) return undefined;
+  const ext = path.slice(dot + 1).toLowerCase();
+  const map: Record<string, string> = {
+    rs: "rust",
+    ts: "typescript",
+    tsx: "tsx",
+    js: "javascript",
+    jsx: "jsx",
+    mjs: "javascript",
+    json: "json",
+    yml: "yaml",
+    yaml: "yaml",
+    toml: "toml",
+    md: "markdown",
+    py: "python",
+    go: "go",
+    sh: "bash",
+    zsh: "bash",
+    css: "css",
+    html: "html",
+    sql: "sql",
+    swift: "swift",
+    dart: "dart",
+    c: "c",
+    h: "c",
+    cpp: "cpp",
+    hpp: "cpp",
+    java: "java",
+  };
+  return map[ext];
+}
+
+export function EditDiffDialog(props: {
+  dialog: () => EditDiffDialogState | null;
+  onClose: () => void;
+}) {
+  // 每打开一次是一份新状态：弹窗内容按它重建，选中的文件、打开失败的提示从这次的起点开始。
+  return (
+    <SmeltDialog
+      open={props.dialog() != null}
+      onOpenChange={({ open }: any) => {
+        if (!open) props.onClose();
+      }}
+      class="m-auto"
+    >
+      <Each of={props.dialog() ? [props.dialog()!] : []}>
+        {(d: () => EditDiffDialogState) => <EditDiffBody dialog={d()} onClose={props.onClose} />}
+      </Each>
+    </SmeltDialog>
+  );
+}
+
+function EditDiffBody(props: { dialog: EditDiffDialogState; onClose: () => void }) {
+  const look = theme;
+  const d = props.dialog;
+  const selectedIdx = signal(Math.max(0, Math.min(d.selected, d.files.length - 1)));
+  const openError = signal<string | null>(null);
+
+  const currentFile = computed(() => {
+    if (d.files.length === 0) return null;
+    const idx = Math.max(0, Math.min(selectedIdx(), d.files.length - 1));
+    return d.files[idx] ?? null;
+  });
+
+  const visibleEdits = computed(() => {
+    const f = currentFile();
+    if (!f) return [];
+    return f.edits.filter((e) => (e.old ?? "") !== e.new);
+  });
+
+  const handleOpenInFile = () => {
+    const f = currentFile();
+    if (!f) return;
+    openError.set(null);
+    openFile({ machine: d.machine, path: f.path, line: null }).catch((err: any) => {
+      openError.set(err?.message ?? String(err));
+    });
+  };
+
+  return (
+    <View
+      class={`flex-col ${DIALOG_SURFACE_CLASS} overflow-hidden`}
+      style={{
+        width: 920,
+        maxWidth: "92%",
+        height: 620,
+        maxHeight: "82%",
+      }}
+    >
+      {/* 顶栏：当前文件路径 + 在文件里打开 + 关闭 */}
+      <View
+        class="bg-card border-b border-b-border"
+        style={{
+          height: 44,
+          paddingHorizontal: 14,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          flexShrink: 0,
+        }}
+      >
+        <SmeltIcon path="icons/file.svg" size={14} color={look().palette.muted} />
+        <Text
+          class="text-(length:--type-ui) font-[530] text-foreground"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            numberOfLines: 1,
+          }}
+        >
+          {currentFile() ? relativePathToCwd(currentFile()!.path, d.cwd) : ct("diff.title")}
+        </Text>
+        <If when={Boolean(openError())}>
+          <Text class="text-(length:--type-text-xsmall) text-bad">
+            {openError() ?? ""}
+          </Text>
+        </If>
+        <SmeltButton
+          variant="quiet"
+          size="sm"
+          icon="icons/external-link.svg"
+          label={ct("action.open_in_file")}
+          onPress={handleOpenInFile}
+        />
+        <SmeltButton
+          variant="quiet"
+          size="sm"
+          icon="icons/close.svg"
+          accessibilityLabel={ct("action.close")}
+          onPress={props.onClose}
+        />
+      </View>
+
+      {/* 多文件标签条 */}
+      <If when={d.files.length > 1}>
+        <Scroll
+          horizontal
+          style={{
+            flexShrink: 0,
+            borderBottomWidth: 1,
+            borderBottomColor: look().palette.hair,
+            backgroundColor: look().palette.surface,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, padding: 6 }}>
+            <Each of={d.files}>
+              {(file, index) => {
+                const active = computed(() => selectedIdx() === index());
+                return (
+                  <SmeltButton
+                    variant="quiet"
+                    size="sm"
+                    selected={active()}
+                    label={file().label}
+                    onPress={() => selectedIdx.set(index())}
+                  >
+                    <If when={file().added > 0}>
+                      <Text class="text-(length:--type-text-xsmall) text-ok">
+                        +{file().added}
+                      </Text>
+                    </If>
+                    <If when={file().removed > 0}>
+                      <Text class="text-(length:--type-text-xsmall) text-bad">
+                        -{file().removed}
+                      </Text>
+                    </If>
+                  </SmeltButton>
+                );
+              }}
+            </Each>
+          </View>
+        </Scroll>
+      </If>
+
+      {/* 差异主体：一等 Rust <SmeltDiffView> */}
+      <If
+        when={visibleEdits().length > 0}
+        else={
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24 }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
+              {ct("diff.no_changes")}
+            </Text>
+          </View>
+        }
+      >
+        <If
+          when={visibleEdits().length === 1}
+          else={
+            <Scroll style={{ flex: 1, width: "100%", minHeight: 0 }}>
+              <View style={{ padding: 12, gap: 14 }}>
+                <Each of={visibleEdits()}>
+                  {(chunk, idx) => (
+                    <View
+                      class="rounded-(--radius-md) border border-border"
+                      style={{
+                        overflow: "hidden",
+                      }}
+                    >
+                      <View
+                        class="bg-card border-b border-b-border"
+                        style={{
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                        }}
+                      >
+                        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
+                          {ct("diff.nth_edit", { n: idx() + 1 })}
+                        </Text>
+                      </View>
+                      <View style={{ height: 280 }}>
+                        <SmeltDiffView
+                          oldValue={chunk().old ?? ""}
+                          newValue={chunk().new}
+                          language={currentFile() ? languageForPath(currentFile()!.path) : undefined}
+                          layout="unified"
+                          lineNumbers={false}
+                        />
+                      </View>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </Scroll>
+          }
+        >
+          <View style={{ flex: 1, minHeight: 0 }}>
+            <SmeltDiffView
+              oldValue={visibleEdits()[0]?.old ?? ""}
+              newValue={visibleEdits()[0]?.new ?? ""}
+              language={currentFile() ? languageForPath(currentFile()!.path) : undefined}
+              layout="unified"
+              lineNumbers={false}
+            />
+          </View>
+        </If>
+      </If>
+    </View>
+  );
+}

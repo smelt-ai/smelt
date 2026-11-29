@@ -2,7 +2,9 @@
 
 use crate::workspace_directory::WorkspaceAcp;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderSwitchParams {
     pub session_id: String,
@@ -32,6 +34,9 @@ mod tests {
             expected_provider: "codex".into(),
             agent_option_id: "claude".into(),
         };
+        let schema = serde_json::to_value(schemars::schema_for!(ProviderSwitchParams)).unwrap();
+        assert!(schema["properties"]["expected_provider"].is_object());
+        assert_eq!(schema["additionalProperties"], false);
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(
             serde_json::from_value::<ProviderSwitchParams>(value.clone()).unwrap(),

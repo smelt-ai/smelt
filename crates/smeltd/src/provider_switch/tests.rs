@@ -290,6 +290,20 @@ fn a_b_a_uses_separate_native_ids_and_only_hands_back_missed_context() {
         index.prompts.iter().map(|p| p.entry_ix).collect::<Vec<_>>(),
         [1, 4]
     );
+    let fork_error = crate::conversation_prompt_index::fork_cut(
+        smelt_core::control_api::ConversationForkCutParams {
+            session_id: a.sid.clone(),
+            entry_index: 4,
+            side: smelt_core::control_api::ForkSide::After,
+        },
+        &f.sessions,
+        &f.events,
+    )
+    .unwrap_err();
+    assert_eq!(
+        fork_error.code,
+        smelt_runtime_client::protocol::control::ControlErrorCode::FailedPrecondition
+    );
     assert_eq!(watch_offset(&slot.value, 3, Some(7), None), (7, 3));
     assert_eq!(watch_offset(&slot.value, 3, Some(4), None), (4, 2));
     let reopened = Store::open(f.temp.path().join("test.sqlite3")).unwrap();

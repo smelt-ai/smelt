@@ -342,7 +342,10 @@ mod tests {
         let path = temp.path().join("smelt.sqlite3");
         old_database(&path, false);
         let store = crate::Store::open(&path).unwrap();
-        assert_eq!(crate::Store::schema_version(&path), Some(41));
+        assert_eq!(
+            crate::Store::schema_version(&path),
+            Some(crate::STORE_SCHEMA_VERSION)
+        );
         assert_eq!(
             store.workspace_directory().unwrap().1.sessions[0]
                 .custom_title
@@ -400,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_v41_shape_check_rolls_back_tables_and_version() {
+    fn a_failed_provider_schema_shape_check_rolls_back_tables_and_version() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("smelt.sqlite3");
         old_database(&path, true);
@@ -427,6 +430,111 @@ mod tests {
             "keep me"
         );
     }
+    #[test]
+    fn upstream_v42_migrates_and_keeps_a_v42_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("smelt.sqlite3");
+        old_database(&path, false);
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", 42)
+            .unwrap();
+        let store = crate::Store::open(&path).unwrap();
+        assert_eq!(crate::Store::schema_version(&path), Some(43));
+        assert_eq!(
+            store.workspace_directory().unwrap().1.sessions[0]
+                .custom_title
+                .as_deref(),
+            Some("keep me")
+        );
+        assert_eq!(
+            store.provider_history("s").unwrap(),
+            ProviderHistory::default()
+        );
+        let backup = Connection::open(temp.path().join("smelt.sqlite3.bak-v42")).unwrap();
+        assert_eq!(
+            backup
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            42
+        );
+        assert_eq!(
+            backup
+                .query_row(
+                    "SELECT count(*) FROM sqlite_schema WHERE name = 'acp_provider_thread'",
+                    [],
+                    |r| r.get::<_, u32>(0)
+                )
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn preview_v41_keeps_native_threads_and_segments_while_merging_upstream_migrations() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("smelt.sqlite3");
+        old_database(&path, false);
+        let mut c = Connection::open(&path).unwrap();
+        c.execute_batch(include_str!("provider_schema.sql"))
+            .unwrap();
+        let tx = c.transaction().unwrap();
+        let mut expected = history();
+        expected.handoffs.push(ContextHandoffRecord {
+            delivery_id: "delivery".into(),
+            provider_key: "codex".into(),
+            history_session_id: Some("a".into()),
+            through_segment: 1,
+            status: "unknown".into(),
+        });
+        write(&tx, "s", &expected).unwrap();
+        tx.commit().unwrap();
+        // Frozen differences from the 6c0f49c6 preview: no quota scope, two old cache headers.
+        c.execute_batch("ALTER TABLE quota_cache_window DROP COLUMN scope;
+            CREATE TABLE quota_cache (id INTEGER PRIMARY KEY CHECK (id = 1), saved_at_ms INTEGER NOT NULL, schema_version INTEGER NOT NULL CHECK (schema_version >= 0));
+            CREATE TABLE quota_cache_provider (provider_id TEXT PRIMARY KEY) WITHOUT ROWID;
+            INSERT INTO quota_cache_status(provider_id, kind, checked_at_ms) VALUES ('codex', 'windows', 1);
+            INSERT INTO quota_cache_window VALUES ('codex', 0, 'week', 12, NULL, NULL);
+            PRAGMA user_version = 41;").unwrap();
+        drop(c);
+        let store = crate::Store::open(&path).unwrap();
+        assert_eq!(crate::Store::schema_version(&path), Some(43));
+        assert_eq!(store.provider_history("s").unwrap(), expected);
+        assert_eq!(
+            store.workspace_directory().unwrap().1.sessions[0]
+                .custom_title
+                .as_deref(),
+            Some("keep me")
+        );
+        let c = Connection::open(&path).unwrap();
+        assert_eq!(
+            c.query_row("SELECT scope FROM quota_cache_window", [], |r| r
+                .get::<_, Option<String>>(0))
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            c.query_row("SELECT used_percent FROM quota_cache_window", [], |r| r
+                .get::<_, f64>(0))
+                .unwrap(),
+            12.0
+        );
+        let backup = Connection::open(temp.path().join("smelt.sqlite3.bak-v41")).unwrap();
+        assert_eq!(
+            backup
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            41
+        );
+        assert_eq!(
+            backup
+                .query_row("SELECT count(*) FROM acp_provider_segment", [], |r| r
+                    .get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+    }
+
     #[test]
     fn directory_rewrites_preserve_provider_references_and_reject_stale_switches() {
         let temp = tempfile::tempdir().unwrap();

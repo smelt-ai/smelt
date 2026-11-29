@@ -227,7 +227,7 @@ Android 安装包是 Release 里的 `Smelt-<版本>-android-arm64.apk`。发版�
 
 ### 闲置挂起
 
-结构化对话闲置 20 分钟后，`smeltd` 停掉这场会话在同进程里的 runtime（agent 子进程），并丢掉内存里已经提交的历史前缀。会话还在列表里。
+`smeltd` 默认保留最近活动的 5 个结构化对话不回收；活会话超过 5 个时，按最近活动时间从旧到新，把超出部分里闲置满 20 分钟的 runtime（agent 子进程）停掉，并丢掉内存里已经提交的历史前缀。会话还在列表里。
 下次发消息、改配置、翻历史或跨智能体投递时先唤醒，并把挂起前的模型、权限模式和推理强度写回去。
 正在跑、等审批、排队、有后台任务，或属于自动化 / 插件驱动的会话，不会挂起。手机建的会话同样会挂起。
 
@@ -236,9 +236,6 @@ Android 安装包是 Release 里的 `Smelt-<版本>-android-arm64.apk`。发版�
 - **联机 review**、**任务认领池**、**会话移交**、**飞书卡片**：多人协作仍是设计，见
   [collaboration.md](https://github.com/smelt-ai/smelt/blob/main/docs/collaboration.md)
 - **应用商店上架**。Android 签名包已经随 Releases 发布，iOS 可以打 TestFlight 归档
-
-[`remote-ops-roadmap.md`](https://github.com/smelt-ai/smelt/blob/main/docs/archive/remote-ops-roadmap.md)
-是已删除的 JSON-WS 网关路线图，不是现行协议。
 
 明确不打算做的：在飞书里内嵌完整终端、自建 WebRTC 信令或 WireGuard 中转、重新做浏览器面板、
 把主 GUI 换成 Electron、做成一个完整的项目管理工具。

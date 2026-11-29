@@ -134,10 +134,17 @@ fn native_turns(
                 active.agent
             )
         })?;
-    smelt_core::history_service::detail(&active.agent, &source.path)
-        .map_err(message)?
-        .map(|detail| detail.turns)
-        .ok_or_else(|| "The provider history couldn't be read".into())
+    smelt_core::history_service::detail(
+        &smelt_runtime_client::protocol::history::HistoryDetailParams {
+            agent: active.agent.clone(),
+            path: source.path,
+            offset: 0,
+            limit: None,
+        },
+    )
+    .map_err(message)?
+    .map(|detail| detail.turns)
+    .ok_or_else(|| "The provider history couldn't be read".into())
 }
 
 fn assemble(

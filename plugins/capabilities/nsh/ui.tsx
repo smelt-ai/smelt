@@ -1,0 +1,468 @@
+// 能力库共享 UI 原语（严格遵循 docs/ui-design-language.md 与 smelt-ui::settings 视觉语言）。
+
+import { computed, signal, Text, View } from "nsh";
+import { Submenu } from "nsh/base";
+import {
+  clipboardWrite,
+  MENU_ITEM_CLASS,
+  SmeltButton,
+  SmeltCheckbox,
+  SmeltIcon,
+  SmeltInput,
+  SmeltMenu,
+  SmeltMenuItem,
+  SmeltPopover,
+  SmeltSegmented,
+  SmeltTooltip,
+  t,
+} from "smelt/sdk";
+import { agentUsesItem } from "../model.js";
+import {
+  agentSettingsOn,
+  allMachineList,
+  type CapabilitiesTab,
+  currentTheme,
+  type PageController,
+} from "./state.ts";
+
+export function Tip(props: { text: string; maxWidth?: number }) {
+  const look = currentTheme;
+  return (
+    <SmeltTooltip>
+      <Text
+        style={{
+          color: look().palette.text,
+          fontSize: look().type.text_xsmall.size,
+          lineHeight: look().type.text_xsmall.line_height,
+          ...(props.maxWidth != null ? { maxWidth: props.maxWidth } : {}),
+        }}
+      >
+        {props.text}
+      </Text>
+    </SmeltTooltip>
+  );
+}
+
+export function StatusLine(props: { text: string; error?: boolean; tone?: "muted" | "bad" | "ok" }) {
+  const look = currentTheme;
+  const color = () => {
+    const p = look().palette;
+    if (props.tone === "ok") return p.ok;
+    if (props.tone === "bad" || props.error) return p.bad;
+    return p.muted;
+  };
+  return (
+    <Text
+      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
+      style={{
+        color: color(),
+      }}
+    >
+      {props.text}
+    </Text>
+  );
+}
+
+export function BadgePill(props: { label: string; tone?: "neutral" | "ok" | "need" | "bad" }) {
+  const look = currentTheme;
+  const colors = computed(() => {
+    const p = look().palette;
+    if (props.tone === "ok") return { bg: p.soft, fg: p.ok, border: p.hair };
+    if (props.tone === "need") return { bg: p.soft, fg: p.need, border: p.hair };
+    if (props.tone === "bad") return { bg: p.soft, fg: p.bad, border: p.bad };
+    return { bg: p.soft, fg: p.muted, border: p.hair };
+  });
+  return (
+    <View
+      class="rounded-(--radius-sm)"
+      style={{
+        paddingHorizontal: 6,
+        height: 18,
+        backgroundColor: colors().bg,
+        borderWidth: 1,
+        borderColor: colors().border,
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+      }}
+    >
+      <Text
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
+        style={{
+          color: colors().fg,
+          numberOfLines: 1,
+        }}
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
+export function PageIntro(props: { text: string }) {
+  const look = currentTheme;
+  return (
+    <View style={{ paddingHorizontal: 16 }}>
+      <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
+      >
+        {props.text}
+      </Text>
+    </View>
+  );
+}
+
+export function TextField(props: {
+  label?: string;
+  value: string;
+  placeholder?: string;
+  masked?: boolean;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+}) {
+  const look = currentTheme;
+  return (
+    <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+      <If when={Boolean(props.label)}>
+        <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
+        >
+          {props.label ?? ""}
+        </Text>
+      </If>
+      <SmeltInput
+        value={props.value}
+        placeholder={props.placeholder ?? ""}
+        masked={Boolean(props.masked)}
+        disabled={Boolean(props.disabled)}
+        accessibilityLabel={props.label || props.placeholder || undefined}
+        onChange={({ value }) => props.onChange(value)}
+        onSubmit={props.onSubmit}
+        class="w-full"
+      />
+    </View>
+  );
+}
+
+export function CopyButton(props: { value: string; tooltip: string }) {
+  const copiedValue = signal<string | null>(null);
+  const isCopied = () => Boolean(props.value) && copiedValue() === props.value;
+
+  return (
+    <SmeltButton
+      variant="quiet"
+      size="sm"
+      icon={isCopied() ? "icons/check.svg" : "icons/copy.svg"}
+      accessibilityLabel={props.tooltip}
+      tooltip={isCopied() ? t("auth.copied") : props.tooltip}
+      onPress={() => {
+        const val = props.value;
+        if (!val) return;
+        void clipboardWrite(val).then(() => copiedValue.set(val));
+      }}
+    />
+  );
+}
+
+export function MenuSub(props: {
+  label: string;
+  checked?: boolean;
+  children?: any;
+}) {
+  const look = currentTheme;
+  return (
+    <Submenu
+      trigger={
+        <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: 8 }}>
+          <Text
+            class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
+            style={{
+              numberOfLines: 1,
+            }}
+          >
+            {props.label}
+          </Text>
+          <If when={Boolean(props.checked)}>
+            <SmeltIcon path="icons/check.svg" size={12} color={look().palette.text} />
+          </If>
+          <SmeltIcon path="icons/chevron-right.svg" size={12} color={look().palette.muted} />
+        </View>
+      }
+    >
+      {props.children}
+    </Submenu>
+  );
+}
+
+/** 带小箭头的下拉菜单触发器按钮（保持菜单打开态选中视觉）。 */
+export function DropdownMenuButton(props: {
+  label?: string;
+  iconOnly?: string;
+  accessibilityLabel?: string;
+  quiet?: boolean;
+  disabled?: boolean;
+  align?: "start" | "end";
+  minWidth?: number;
+  children?: any;
+}) {
+  const look = currentTheme;
+  const open = signal(false);
+
+  const bg = () => {
+    const p = look().palette;
+    if (open()) return p.soft_hover;
+    return props.quiet ? "transparent" : p.button_secondary[0];
+  };
+  const fg = () => {
+    const p = look().palette;
+    if (props.quiet) return open() ? p.text : p.muted;
+    return p.button_secondary_foreground;
+  };
+
+  const renderTrigger = () =>
+    props.iconOnly ? (
+      <SmeltButton
+        variant="quiet"
+        size="sm"
+        selected={open()}
+        disabled={props.disabled}
+        icon={props.iconOnly}
+        accessibilityLabel={props.accessibilityLabel}
+      />
+    ) : (
+      <View
+        role="button"
+        accessibilityLabel={props.accessibilityLabel || props.label}
+        class="hover:bg-accent rounded-(--radius-md)"
+        style={{
+          height: 24,
+          paddingLeft: 10,
+          paddingRight: 8,
+          backgroundColor: bg(),
+          opacity: props.disabled ? 0.45 : 1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          flexShrink: 0,
+          cursor: "default",
+        }}
+      >
+        <Text
+          class="text-(length:--type-small) leading-(--leading-small)"
+          style={{
+            fontWeight: props.quiet
+              ? look().type.small.weight
+              : look().type.small_medium.weight,
+            color: fg(),
+            numberOfLines: 1,
+          }}
+        >
+          {props.label ?? ""}
+        </Text>
+        <SmeltIcon path="icons/chevron-down.svg" size={12} color={look().palette.muted} />
+      </View>
+    );
+
+  return (
+    <If when={!props.disabled} else={renderTrigger()}>
+      <SmeltMenu
+        placement="bottom"
+        align={props.align ?? "end"}
+        popupStyle={{ minWidth: props.minWidth ?? 168 }}
+        onOpenChange={({ open: next }: { open: boolean }) => open.set(Boolean(next))}
+        trigger={renderTrigger()}
+      >
+        {props.children}
+      </SmeltMenu>
+    </If>
+  );
+}
+
+/** 技能 / 扩展 / MCP 行内的「给智能体用」弹层。 */
+export function UsesPopover(props: {
+  page: PageController;
+  usable: { kind: "plugin" | "mcp"; id: string };
+}) {
+  const look = currentTheme;
+  const open = signal(false);
+  const settings = computed(() => agentSettingsOn(props.page.machine()));
+  const agents = computed(() => settings()?.agents ?? []);
+
+  return (
+    <If when={settings() != null}>
+      <SmeltPopover
+        open={open()}
+        onOpenChange={({ open: next }: { open: boolean }) => open.set(Boolean(next))}
+        placement="bottom"
+        align="end"
+        offset={4}
+        popupClass="rounded-xl border border-border bg-popover p-2 shadow-md"
+        popupStyle={{ width: 240 }}
+        trigger={
+          <View
+            role="button"
+            accessibilityLabel={t("uses.button")}
+            class="hover:bg-accent rounded-(--radius-md)"
+            style={{
+              height: 24,
+              paddingLeft: 10,
+              paddingRight: 8,
+              backgroundColor: open()
+                ? look().palette.soft_hover
+                : look().palette.button_secondary[0],
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              flexShrink: 0,
+              cursor: "default",
+            }}
+          >
+            <Text
+              class="text-(length:--type-small) leading-(--leading-small) font-[530]"
+              style={{
+                color: look().palette.button_secondary_foreground,
+                numberOfLines: 1,
+              }}
+            >
+              {t("uses.button")}
+            </Text>
+            <SmeltIcon path="icons/chevron-down.svg" size={12} color={look().palette.muted} />
+          </View>
+        }
+      >
+        <View style={{ width: "100%", gap: 4 }}>
+          <Text
+            class="text-(length:--type-text-xsmall) text-muted-foreground"
+            style={{
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+            }}
+          >
+            {t("uses.title")}
+          </Text>
+          <If
+            when={agents().length > 0}
+            else={
+              <Text
+                class="text-(length:--type-text-xsmall) text-muted-foreground"
+                style={{
+                  paddingHorizontal: 6,
+                  paddingBottom: 4,
+                }}
+              >
+                {t("uses.no_agents")}
+              </Text>
+            }
+          >
+            <Each of={agents()} key={(a: any) => a.id}>
+              {(agent: () => any) => {
+                const checked = () => agentUsesItem(agent(), props.usable);
+                const pending = () => props.page.agentEditPending();
+                const p = () => look().palette;
+                return (
+                  <View style={{ paddingHorizontal: 6, paddingVertical: 3 }}>
+                    <SmeltCheckbox
+                      checked={checked()}
+                      disabled={pending()}
+                      accessibilityLabel={agent().name}
+                      onChange={(next) => props.page.setAgentUse(props.usable, agent().id, next)}
+                    >
+                      <Text
+                        class="text-(length:--type-small) leading-(--leading-small)"
+                        style={{
+                          color: p().text,
+                          numberOfLines: 1,
+                        }}
+                      >
+                        {agent().name}
+                      </Text>
+                    </SmeltCheckbox>
+                  </View>
+                );
+              }}
+            </Each>
+          </If>
+        </View>
+      </SmeltPopover>
+    </If>
+  );
+}
+
+function tabLabel(tab: CapabilitiesTab): string {
+  switch (tab) {
+    case "models":
+      return t("tab.models");
+    case "skills":
+      return t("tab.skills");
+    case "extensions":
+      return t("tab.extensions");
+    case "mcp":
+      return t("tab.mcp");
+    case "memory":
+      return t("tab.memory");
+  }
+}
+
+/** 页面顶部工具行：多页签分段切换 + 多机器时的机器选择器（对齐 smelt-ui::page_toolbar）。 */
+export function PageToolbar(props: { page: PageController }) {
+  const look = currentTheme;
+  const machineList = computed(() => allMachineList());
+  const severalMachines = computed(() => machineList().length > 1);
+  const showTabs = props.page.tabs.length > 1;
+  const showBar = computed(() => showTabs || severalMachines());
+  const tabOptions = computed(() =>
+    props.page.tabs.map((tab) => ({ value: tab, label: tabLabel(tab) })),
+  );
+
+  return (
+    <If when={showBar()}>
+      <View
+        class="border-b border-b-border"
+        style={{
+          width: "100%",
+          minHeight: 48,
+          paddingHorizontal: 20,
+          paddingVertical: 8,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          flexShrink: 0,
+        }}
+      >
+        <If when={showTabs}>
+          <SmeltSegmented
+            options={tabOptions()}
+            value={props.page.tab()}
+            onChange={(tab) => props.page.selectTab(tab)}
+          />
+        </If>
+
+        <View style={{ flex: 1 }} />
+
+        <If when={severalMachines()}>
+          <DropdownMenuButton
+            quiet={true}
+            align="end"
+            label={t("machine_picker", { name: props.page.currentMachineName() })}
+          >
+            <Each of={machineList()} key={(m: any) => m.machine ?? "__local__"}>
+              {(m: () => any) => {
+                const key = () => m().machine ?? null;
+                const label = () =>
+                  m().unavailable ? `${m().name}（${m().unavailable}）` : m().name;
+                return (
+                  <SmeltMenuItem
+                    label={label()}
+                    checked={props.page.machine() === key()}
+                    onSelect={() => props.page.selectMachine(key())}
+                  />
+                );
+              }}
+            </Each>
+          </DropdownMenuButton>
+        </If>
+      </View>
+    </If>
+  );
+}

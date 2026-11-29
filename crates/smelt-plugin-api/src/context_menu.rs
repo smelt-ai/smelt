@@ -22,13 +22,41 @@ use crate::{HostEvent, RuntimeKey, Text};
 pub struct ContextMenuItem {
     /// 菜单上的字，跟着界面语言变（见 [`crate::Text`]）。
     pub label: Text,
-    /// 彩色图标（如应用自己的图标），已经解码好：菜单直接画，不读文件。没有时画 `icon`。
-    pub image: Option<Arc<gpui::Image>>,
+    /// 彩色图标（如应用自己的图标）。没有时画 `icon`。
+    pub image: Option<MenuImage>,
     /// 线性图标的资源路径，如 `IconName::FolderOpen.path()`；都没有就不画图标。
     pub icon: Option<SharedString>,
     /// 只在这台机器的菜单里列（如只认本机目录的应用）；`None` 是哪台都列。
     pub machine: Option<RuntimeKey>,
     pub action: ContextMenuAction,
+}
+
+/// 菜单项的彩色图标。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuImage {
+    /// 解码好的图，如 Rust 插件从系统读到的应用图标。
+    Decoded(Arc<gpui::Image>),
+    /// 资源表里的路径：JS 插件经 `asset()` 取的，或 Smelt 自带的。画的时候才读。
+    Asset(SharedString),
+}
+
+impl MenuImage {
+    /// 交给 `img()` 的图源。
+    pub fn source(&self) -> gpui::ImageSource {
+        match self {
+            Self::Decoded(image) => image.clone().into(),
+            Self::Asset(path) => path.clone().into(),
+        }
+    }
+
+    /// 脚本拿的写法：资源路径，和 `asset()` 给的一样用。解码好的图经 [`crate::image_asset`]
+    /// 换成路径，字节不过插件桥。
+    pub fn asset_path(&self) -> String {
+        match self {
+            Self::Decoded(image) => crate::image_asset(image),
+            Self::Asset(path) => path.to_string(),
+        }
+    }
 }
 
 /// 点了做什么。
@@ -250,7 +278,6 @@ mod tests {
             title: "用其他应用打开".into(),
             key: None,
             context: "Workspace".to_string(),
-            palette: false,
             requires_args: true,
             args: None,
             cli: false,
@@ -405,7 +432,6 @@ mod tests {
                 title: name.to_string().into(),
                 key: None,
                 context: "Workspace".to_string(),
-                palette: false,
                 requires_args: false,
                 args: Some(fields.iter().map(|field| field.to_string()).collect()),
                 cli: false,

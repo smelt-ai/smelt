@@ -4,11 +4,15 @@ pub mod control;
 pub mod daemon;
 pub mod desktop;
 pub mod files;
+pub mod fs;
 pub mod forward;
 pub mod git;
 pub mod history;
+pub mod process;
 pub mod reason;
 pub mod runtime_upgrade;
+pub mod skills;
+pub mod terminal;
 pub mod workspace;
 
 use std::io::{self, Write};

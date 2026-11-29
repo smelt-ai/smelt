@@ -38,9 +38,6 @@ abstract interface class Backend {
   /// 网络变了：让传输层重新找路径，并确认每台机器的链路。
   Future<void> networkChanged();
 
-  /// 一次性迁移旧版钥匙串里的机器列表。
-  Future<List<RuntimeRecord>> importRuntimes(List<RuntimeImport> runtimes);
-
   /// 推送登记同步到每台机器；`null` 是关掉。见 `push.dart`。
   void setPushRegistration(PushRegistration? registration);
 
@@ -251,6 +248,16 @@ abstract interface class Backend {
     TerminalGeometry geometry,
   );
   void terminalInput(String runtimeId, String sessionId, String data);
+  void terminalInputSegments(
+    String runtimeId,
+    String sessionId,
+    List<String> segments,
+  );
+  Future<String> terminalStageImage(
+    String runtimeId,
+    String sessionId,
+    ImageInput image,
+  );
   void terminalDetach(String runtimeId, String sessionId);
 
   // 草稿 ---------------------------------------------------------------------
@@ -308,10 +315,6 @@ class FrbBackend implements Backend {
   Future<void> networkChanged() => fleet.networkChanged();
 
   @override
-  Future<List<RuntimeRecord>> importRuntimes(List<RuntimeImport> runtimes) =>
-      fleet.importRuntimes(runtimes: runtimes);
-
-  @override
   void setPushRegistration(PushRegistration? registration) =>
       push.setPushRegistration(registration: registration);
 
@@ -367,7 +370,7 @@ class FrbBackend implements Backend {
     String runtimeId, {
     required String root,
     required String dir,
-  }) => files.listProjectDir(runtimeId: runtimeId, root: root, dir: dir);
+  }) => files.listProjectDir(runtimeId: runtimeId, dir: dir);
 
   @override
   Future<FileSearch> searchProject(
@@ -723,6 +726,28 @@ class FrbBackend implements Backend {
         sessionId: sessionId,
         data: data,
       );
+
+  @override
+  void terminalInputSegments(
+    String runtimeId,
+    String sessionId,
+    List<String> segments,
+  ) => terminal.terminalInputSegments(
+    runtimeId: runtimeId,
+    sessionId: sessionId,
+    segments: segments,
+  );
+
+  @override
+  Future<String> terminalStageImage(
+    String runtimeId,
+    String sessionId,
+    ImageInput image,
+  ) => terminal.terminalStageImage(
+    runtimeId: runtimeId,
+    sessionId: sessionId,
+    image: image,
+  );
 
   @override
   void terminalDetach(String runtimeId, String sessionId) =>

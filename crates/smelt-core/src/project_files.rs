@@ -1,19 +1,17 @@
 //! 项目文件与文件查看器的运行时实现：`project.*`、`file.*` 控制方法背后的业务规则。
 //!
-//! 浏览、删除、搜索以项目为范围，越出项目根的路径一律拒绝；查看器按路径打开和
-//! 保存（见 `smelt_runtime_client::protocol::files`）。
+//! 搜索以项目为范围；查看器按路径打开和保存（见 `smelt_runtime_client::protocol::files`）。
+//! 列目录、删除是通用的 `fs.*`，见 [`crate::fs_ops`]。
 
-use std::path::{Component, Path};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 use smelt_runtime_client::protocol::files::{
-    Base64Bytes, CompleteFilesResult, FileContent, ProjectEntry, ProjectSearchHit,
-    ProjectSearchResult, is_previewable_image,
+    Base64Bytes, CompleteFilesResult, FileContent, ProjectSearchHit, ProjectSearchResult,
+    is_previewable_image,
 };
-
-use crate::fs::LocalFs;
 
 /// 查看器能打开的最大文本文件。再大的多半是日志或数据，编辑器也扛不住。
 pub const FILE_OPEN_LIMIT: u64 = 8 * 1024 * 1024;
@@ -22,8 +20,6 @@ pub const IMAGE_OPEN_LIMIT: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProjectFileError {
-    /// 路径不在项目根之内，或者不是规范的绝对路径。
-    OutsideProject(String),
     /// 保存时磁盘内容已经不是客户端打开时的那一版。
     Conflict,
     Io(String),
@@ -32,65 +28,74 @@ pub enum ProjectFileError {
 impl std::fmt::Display for ProjectFileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::OutsideProject(path) => write!(f, "{path} isn't in the project"),
             Self::Conflict => f.write_str("The file was changed elsewhere"),
             Self::Io(message) => f.write_str(message),
         }
     }
 }
 
-/// `path` 是否落在 `root` 之内（含 `root` 本身）。按路径组件比较，不跟随符号链接：
-/// 规则管的是客户端传来的路径长什么样，不是磁盘上指向哪里。
-fn within(root: &str, path: &str) -> bool {
-    let (root, path) = (Path::new(root), Path::new(path));
-    root.is_absolute()
-        && path.is_absolute()
-        && !path.components().any(|c| matches!(c, Component::ParentDir))
-        && path.starts_with(root)
-}
-
-fn require_within(root: &str, path: &str) -> Result<(), ProjectFileError> {
-    if within(root, path) {
-        Ok(())
-    } else {
-        Err(ProjectFileError::OutsideProject(path.to_string()))
+/// 图片按内容认出的实际格式（MIME），客户端照它解码：扩展名和编码对不上（`.jpg` 实为
+/// PNG）也不会解码失败。只认客户端能解的那几种；SVG 是文本、没有魔数，扩展名是 `.svg` 且
+/// 开头是 `<svg` 才算。认不出返回 `None`。文件查看器和对话里读图的预览共用这一条。
+pub(crate) fn image_mime(bytes: &[u8], path: &str) -> Option<&'static str> {
+    use image::ImageFormat;
+    match image::guess_format(bytes) {
+        Ok(
+            format @ (ImageFormat::Png
+            | ImageFormat::Jpeg
+            | ImageFormat::Gif
+            | ImageFormat::WebP
+            | ImageFormat::Bmp
+            | ImageFormat::Tiff),
+        ) => Some(format.to_mime_type()),
+        Ok(_) => None,
+        Err(_) => (has_svg_extension(path) && looks_like_svg(bytes)).then_some("image/svg+xml"),
     }
 }
 
-/// 项目里一个目录的直接子项。排序和噪音过滤沿用 [`crate::fs::list_dir`]。
-pub fn tree(root: &str, dir: &str) -> Result<Vec<ProjectEntry>, ProjectFileError> {
-    require_within(root, dir)?;
-    Ok(crate::fs::list_dir(&LocalFs, Path::new(dir))
-        .into_iter()
-        .map(|entry| ProjectEntry {
-            name: entry.name,
-            is_dir: entry.is_dir,
-        })
-        .collect())
+fn has_svg_extension(path: &str) -> bool {
+    path.rsplit(['/', '\\'])
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
 }
 
-/// 删除项目里的一个文件或目录。目录连同内容一起删；指向目录的符号链接只删链接本身。
-pub fn delete_entry(root: &str, path: &str) -> Result<(), ProjectFileError> {
-    require_within(root, path)?;
-    if Path::new(path) == Path::new(root) {
-        return Err(ProjectFileError::OutsideProject(path.to_string()));
-    }
-    let meta = std::fs::symlink_metadata(path).map_err(|e| ProjectFileError::Io(e.to_string()))?;
-    let result = if meta.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
+/// 开头（跳过 BOM 和空白、只看前 4 KB）是不是 SVG 标记。
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
     };
-    result.map_err(|e| ProjectFileError::Io(format!("couldn't delete {path}: {e}")))
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    if !trimmed.starts_with('<') {
+        return false;
+    }
+    let cap = trimmed.len().min(4096);
+    let head_end = (0..=cap)
+        .rev()
+        .find(|&idx| trimmed.is_char_boundary(idx))
+        .unwrap_or(0);
+    trimmed[..head_end].to_ascii_lowercase().contains("<svg")
 }
 
 fn content_version(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// 打开文件查看或编辑。可预览的图片按扩展名认，给原始字节。
+/// 打开文件查看或编辑。可预览的图片先按扩展名挑、再按内容认格式，给原始字节；扩展名像图片、
+/// 内容认不出的按二进制。
 pub fn open(path: &str) -> Result<FileContent, ProjectFileError> {
+    open_if_changed(path, None)
+}
+
+/// 按可选 `if_none_match`（sha256）打开文件：内容未变时只返回 `NotModified`，免去整份重传。
+pub fn open_if_changed(
+    path: &str,
+    if_none_match: Option<&str>,
+) -> Result<FileContent, ProjectFileError> {
     let meta = std::fs::metadata(path).map_err(|e| ProjectFileError::Io(e.to_string()))?;
+    if meta.is_dir() {
+        return Err(ProjectFileError::Io(format!("{path} is a directory")));
+    }
     let image = is_previewable_image(path);
     let limit = if image {
         IMAGE_OPEN_LIMIT
@@ -104,12 +109,20 @@ pub fn open(path: &str) -> Result<FileContent, ProjectFileError> {
         });
     }
     let bytes = std::fs::read(path).map_err(|e| ProjectFileError::Io(e.to_string()))?;
+    let version = content_version(&bytes);
+    if if_none_match.is_some_and(|expected| expected == version) {
+        return Ok(FileContent::NotModified { version });
+    }
     if image {
-        return Ok(FileContent::Image {
-            data: Base64Bytes(bytes),
+        return Ok(match image_mime(&bytes, path) {
+            Some(mime) => FileContent::Image {
+                data: Base64Bytes(bytes),
+                mime: Some(mime.to_owned()),
+                version: Some(version),
+            },
+            None => FileContent::Binary,
         });
     }
-    let version = content_version(&bytes);
     Ok(match String::from_utf8(bytes) {
         Ok(text) => FileContent::Text { text, version },
         Err(_) => FileContent::Binary,
@@ -409,6 +422,35 @@ pub fn browse_dirs(
 mod tests {
     use super::*;
 
+    /// PNG 文件头加 IHDR 开头：够 `image::guess_format` 认出来。
+    const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+
+    #[test]
+    fn image_mime_follows_content_and_only_known_formats() {
+        assert_eq!(image_mime(PNG_BYTES, "/a/shot.jpg"), Some("image/png"));
+        assert_eq!(
+            image_mime(&[0xFF, 0xD8, 0xFF, 0xE0], "C:\\a\\b.JPG"),
+            Some("image/jpeg")
+        );
+        let svg = [
+            b"\xef\xbb\xbf  ".as_slice(),
+            br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>"#,
+        ]
+        .concat();
+        assert_eq!(image_mime(&svg, "/a/icon.SVG"), Some("image/svg+xml"));
+        assert_eq!(
+            image_mime(&svg, "/a/icon.png"),
+            None,
+            "SVG 内容只在 .svg 上认"
+        );
+        assert_eq!(image_mime(b"not xml at all", "/a/broken.svg"), None);
+        assert_eq!(
+            image_mime(b"\x00\x00\x01\x00", "/a/app.ico"),
+            None,
+            "客户端解不了的格式不认"
+        );
+    }
+
     #[test]
     fn browsing_lists_visible_dirs_first_and_files_only_on_request() {
         use smelt_runtime_client::protocol::workspace::BrowseDirsParams;
@@ -477,80 +519,31 @@ mod tests {
     }
 
     #[test]
-    fn paths_outside_the_project_are_rejected() {
-        // Windows 上 `/repo` 不是绝对路径，用盘符路径测同一套规则。
-        let (root, child, cousin, escape, relative, outside) = if cfg!(windows) {
-            (
-                r"C:\repo",
-                r"C:\repo\src\main.rs",
-                r"C:\repository\x",
-                r"C:\repo\..\etc\passwd",
-                r"src\main.rs",
-                r"C:\etc",
-            )
-        } else {
-            (
-                "/repo",
-                "/repo/src/main.rs",
-                "/repository/x",
-                "/repo/../etc/passwd",
-                "src/main.rs",
-                "/etc",
-            )
-        };
-        assert!(within(root, root));
-        assert!(within(root, child));
-        assert!(!within(root, cousin), "前缀相同但不是子目录");
-        assert!(!within(root, escape));
-        assert!(!within(root, relative), "必须是绝对路径");
-        assert!(matches!(
-            tree(root, outside),
-            Err(ProjectFileError::OutsideProject(_))
-        ));
-    }
-
-    #[test]
-    fn deleting_the_project_root_itself_is_refused() {
-        let root = temp_dir("delete-root");
-        let r = root.to_str().unwrap();
-        assert!(matches!(
-            delete_entry(r, r),
-            Err(ProjectFileError::OutsideProject(_))
-        ));
-        assert!(root.exists());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn delete_entry_removes_files_and_whole_directories() {
-        let root = temp_dir("delete");
-        std::fs::create_dir_all(root.join("dir/nested")).unwrap();
-        std::fs::write(root.join("dir/nested/a.txt"), "a").unwrap();
-        std::fs::write(root.join("b.txt"), "b").unwrap();
-        let r = root.to_str().unwrap();
-
-        delete_entry(r, root.join("b.txt").to_str().unwrap()).unwrap();
-        delete_entry(r, root.join("dir").to_str().unwrap()).unwrap();
-
-        assert!(!root.join("b.txt").exists());
-        assert!(!root.join("dir").exists());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn open_reports_binary_and_oversized_files_without_content() {
         let root = temp_dir("open");
         let text = root.join("a.txt");
         let binary = root.join("b.bin");
         std::fs::write(&text, "hello").unwrap();
         std::fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
-        let picture = root.join("shot.png");
-        std::fs::write(&picture, [0x89, b'P', b'N', b'G']).unwrap();
+        let picture = root.join("shot.jpg");
+        std::fs::write(&picture, PNG_BYTES).unwrap();
+        assert!(
+            matches!(
+                open(picture.to_str().unwrap()).unwrap(),
+                FileContent::Image {
+                    data: Base64Bytes(ref bytes),
+                    mime: Some(ref mime),
+                    version: Some(_),
+                } if bytes == PNG_BYTES && mime == "image/png"
+            ),
+            "扩展名是 .jpg、内容是 PNG：按内容报 image/png"
+        );
+        let not_image = root.join("error-page.png");
+        std::fs::write(&not_image, "<html>404</html>").unwrap();
         assert_eq!(
-            open(picture.to_str().unwrap()).unwrap(),
-            FileContent::Image {
-                data: Base64Bytes(vec![0x89, b'P', b'N', b'G'])
-            }
+            open(not_image.to_str().unwrap()).unwrap(),
+            FileContent::Binary,
+            "扩展名像图片、内容认不出的不当图片给"
         );
 
         let FileContent::Text { text: body, .. } = open(text.to_str().unwrap()).unwrap() else {
@@ -566,6 +559,47 @@ mod tests {
             open(big.to_str().unwrap()).unwrap(),
             FileContent::TooLarge { .. }
         ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn open_if_changed_skips_unchanged_content_and_rejects_directories() {
+        let root = temp_dir("open-if-changed");
+        let text = root.join("doc.md");
+        std::fs::write(&text, "v1").unwrap();
+        let text_path = text.to_str().unwrap();
+        let FileContent::Text { version, .. } = open(text_path).unwrap() else {
+            panic!("expected text");
+        };
+        assert_eq!(
+            open_if_changed(text_path, Some(&version)).unwrap(),
+            FileContent::NotModified {
+                version: version.clone()
+            }
+        );
+        std::fs::write(&text, "v2").unwrap();
+        assert!(matches!(
+            open_if_changed(text_path, Some(&version)).unwrap(),
+            FileContent::Text { text, .. } if text == "v2"
+        ));
+
+        let img = root.join("pic.png");
+        std::fs::write(&img, PNG_BYTES).unwrap();
+        let img_path = img.to_str().unwrap();
+        let FileContent::Image {
+            version: Some(img_ver),
+            ..
+        } = open(img_path).unwrap()
+        else {
+            panic!("expected image with version");
+        };
+        assert_eq!(
+            open_if_changed(img_path, Some(&img_ver)).unwrap(),
+            FileContent::NotModified { version: img_ver }
+        );
+
+        let dir_err = open(root.to_str().unwrap()).unwrap_err();
+        assert!(dir_err.to_string().contains("directory"), "{dir_err}");
         let _ = std::fs::remove_dir_all(root);
     }
 
