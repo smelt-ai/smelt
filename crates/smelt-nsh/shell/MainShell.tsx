@@ -166,9 +166,10 @@ function StackView(props: { node: StackNodeSpec; style?: any }) {
   return (
     <View
       style={{
+        // 嵌套 `fit: true` 子栈靠父级传入的 `{ flexShrink: 0, flexGrow: 0, ... }` 保留 `flexBasis: "auto"`，
+        // 不能先铺 `flex: 1`（会展开出 `flexBasis: 0` 把底栏压成 0px 贴底截断）。
+        ...(props.style ?? { flex: 1 }),
         flexDirection: vertical ? "column" : "row",
-        flex: 1,
-        ...(props.style ?? {}),
       }}
     >
       {props.node.items.map((item) => {
