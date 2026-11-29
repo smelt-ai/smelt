@@ -260,16 +260,7 @@ pub struct QuotaProviderPref {
     pub keychain_denied: bool,
 }
 
-/// 跨启动的额度缓存。只缓存真正拿到额度的项。
-#[derive(Clone, Debug, PartialEq)]
-pub struct QuotaCacheSnapshot {
-    pub saved_at_ms: i64,
-    pub schema_version: u32,
-    /// 生成这份缓存时注册过的全部 provider，包括没拿到额度的。
-    pub provider_ids: Vec<String>,
-    pub statuses: Vec<QuotaCacheStatusRecord>,
-}
-
+/// 跨启动的额度缓存里的一家账户。只缓存拿到了额度的。
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuotaCacheStatusRecord {
     pub provider_id: String,
@@ -297,6 +288,8 @@ pub struct QuotaCacheWindowRecord {
     pub used_percent: f64,
     pub resets_at_ms: Option<i64>,
     pub reset_after_seconds: Option<i64>,
+    /// 只管哪组模型；整个账户的是 `None`。
+    pub scope: Option<String>,
 }
 
 /// 记忆召回的配置。空字符串表示没设。
@@ -353,6 +346,24 @@ pub struct PairedDevice {
     pub name: String,
     pub paired_at_ms: i64,
     pub last_seen_at_ms: Option<i64>,
+}
+
+/// 和本节点双向配对过的对端节点。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerNodeRecord {
+    /// 对方运行时永久不变的身份。
+    pub runtime_id: String,
+    /// 对方的 iroh endpoint id（公钥），连入时按它认。
+    pub endpoint_id: String,
+    /// 这边给它起的显示名。
+    pub name: String,
+    pub relay_url: Option<String>,
+    pub os: Option<String>,
+    /// 本机智能体会话能不能经本节点转发到它。
+    pub agent_access: bool,
+    /// 它能不能连进来操作本节点。不能时只收它回给本节点对话的消息。
+    pub inbound: bool,
+    pub added_at_ms: i64,
 }
 
 /// 一台已配对手机的推送登记。推给它的时候，带着句柄发到它登记的中继。

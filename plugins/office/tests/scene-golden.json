@@ -1,0 +1,122 @@
+{
+  "rear-0-0": {
+    "width": 96,
+    "height": 88,
+    "sha256": "62faeb1afdf6146794dffed640cdb5c343eb69cac232cdfd11d656a825086851"
+  },
+  "rear-0-1": {
+    "width": 96,
+    "height": 88,
+    "sha256": "657c126ccc7b10d33b81f2dfec6d16f0d51d6815fe32c3dcdc3ed5fe6c654d6c"
+  },
+  "rear-0-2": {
+    "width": 96,
+    "height": 88,
+    "sha256": "d4e6dbcd5093f419e26a4a3531bd35b73bb2b5b06c06ade2009cfb304f862364"
+  },
+  "rear-0-3": {
+    "width": 96,
+    "height": 88,
+    "sha256": "c987acec1527c80c59793633a1e912e1fb043a17f45b95e006d170ef8b2e8d2d"
+  },
+  "rear-0-4": {
+    "width": 96,
+    "height": 88,
+    "sha256": "63dbc75aa3c05c6569d64b8ae30cfb675d6de327bdc7edf8c862d2c8d3df2a00"
+  },
+  "rear-0-5": {
+    "width": 96,
+    "height": 88,
+    "sha256": "0350cc6606cbc4286b8dd91224f6aa310f5be0a1308c1049ac90e1805e309647"
+  },
+  "front-0": {
+    "width": 96,
+    "height": 88,
+    "sha256": "54ac5d854c47aed02f0edc345aa8542986a51cf32028b734be0e54dc7308c894"
+  },
+  "floor-0": {
+    "width": 464,
+    "height": 32,
+    "sha256": "03c6c406aa66d61d0eb355874846baea3320a75f94c609f098deeb2bcb36cd53"
+  },
+  "wall-0-1": {
+    "width": 122,
+    "height": 14,
+    "sha256": "f7548707acffca64bce3ba841802a9de4e045c81f9fb6d7c05b1260a237d165a"
+  },
+  "wall-0-2": {
+    "width": 236,
+    "height": 14,
+    "sha256": "e7746d48a7ec8522c32270984a6fd2fc66069d573867e57ebcedc16dd6afde52"
+  },
+  "wall-0-3": {
+    "width": 350,
+    "height": 14,
+    "sha256": "817f61ffb6702c80f79b1dd29ed713bff267bedf12281c313224013de43118aa"
+  },
+  "wall-0-4": {
+    "width": 464,
+    "height": 14,
+    "sha256": "aded5bef8bac75578fec200b9daa30d8487c9ebd0005694b225be541f92124a2"
+  },
+  "rear-1-0": {
+    "width": 96,
+    "height": 88,
+    "sha256": "b638500a73d882e393781be47a78be3b3dd1d5416856af7a5b09ea62c468e5b6"
+  },
+  "rear-1-1": {
+    "width": 96,
+    "height": 88,
+    "sha256": "a3dc2104623f9b903b396a2af4aecf24934b72b620e5b3ab1630b9cf392e966c"
+  },
+  "rear-1-2": {
+    "width": 96,
+    "height": 88,
+    "sha256": "4a21a3c781ffacb1fbd7804d075c559ea0e4cc4667192437b5c5eaa91f413b88"
+  },
+  "rear-1-3": {
+    "width": 96,
+    "height": 88,
+    "sha256": "203625c77afa1760626006cd72c3f0541f5f5c35e6135ce15c2c91b41695db72"
+  },
+  "rear-1-4": {
+    "width": 96,
+    "height": 88,
+    "sha256": "0776f0ca8db2145ac499b4238b9c55ccb7c78f80aa82986e4e94c0597bd1191c"
+  },
+  "rear-1-5": {
+    "width": 96,
+    "height": 88,
+    "sha256": "724806278f88d534cb4c561c6ce7e17a7122d8dc9e38a604d4a90a343f9f0160"
+  },
+  "front-1": {
+    "width": 96,
+    "height": 88,
+    "sha256": "4cdba901d21b3d77e0f1fdc90ea8f1134a43fa0e42d56e81649a43451368e1d5"
+  },
+  "floor-1": {
+    "width": 464,
+    "height": 32,
+    "sha256": "dd1555f32bb87c369c7f975d3d38c665d54b7b9a4cc260c9783e7a2602f2e132"
+  },
+  "wall-1-1": {
+    "width": 122,
+    "height": 14,
+    "sha256": "3474d6072a4bf02fa1344c0cd2274452a7f23957b39a0ee0ae905a6c8f8b7380"
+  },
+  "wall-1-2": {
+    "width": 236,
+    "height": 14,
+    "sha256": "fe41500085ab789c7ee112bd9782db7407c100c05eede4c13fc383e850972b4b"
+  },
+  "wall-1-3": {
+    "width": 350,
+    "height": 14,
+    "sha256": "aa4f3e4471ce546b0d76c05770740c66c002a0987b8114dc73246fc81f180fd2"
+  },
+  "wall-1-4": {
+    "width": 464,
+    "height": 14,
+    "sha256": "593b742d46e889d99184effc9694bbb7937bbcc8da77a08218bca03511d62c34"
+  }
+}

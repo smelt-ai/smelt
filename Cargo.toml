@@ -30,31 +30,12 @@ members = [
     "crates/smelt-git",
     "crates/smeltd",
     "crates/smelt-ui",
+    "crates/smelt-fps",
+    "crates/smelt-desktop",
+    "crates/smelt-terminal",
+    "crates/smelt-acp",
     "crates/smelt-plugin-api",
-    "crates/plugins/agents",
-    "crates/plugins/archive",
-    "crates/plugins/automations",
-    "crates/plugins/buddies",
-    "crates/plugins/capabilities",
-    "crates/plugins/conversation",
-    "crates/plugins/desktop",
-    "crates/plugins/files",
-    "crates/plugins/git",
-    "crates/plugins/history",
-    "crates/plugins/ide",
-    "crates/plugins/language",
-    "crates/plugins/launcher",
-    "crates/plugins/layouts",
-    "crates/plugins/machines",
-    "crates/plugins/maintenance",
-    "crates/plugins/notifications",
-    "crates/plugins/office",
-    "crates/plugins/resources",
-    "crates/plugins/sessions",
-    "crates/plugins/skills",
-    "crates/plugins/terminal",
-    "crates/plugins/themes",
-    "crates/plugins/updater",
+    "crates/smelt-nsh",
     "crates/smelt",
     "crates/smelt-iroh",
     "crates/smelt-mobile", # package 名是 smelt_mobile（cargokit 要求，见其 Cargo.toml）
@@ -75,7 +56,11 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
+dirs = "6"
+sha2 = "0.11"
+similar = "3"
 thiserror = "2"
 # 界面文案（docs/i18n.md）：插件、组件库、宿主各自带 locales/ui.yml。和 gpui-kit 同一套。
 rust-i18n = "4.2"
@@ -90,6 +75,34 @@ rust-i18n = "4.2"
 # netwatch 升到 netdev 0.47 后删掉这条，那时 cargo 会警告这条 patch 没用上。上游官方仓库，不是 fork。
 # libc 的上限另见 crates/smelt-mobile/Cargo.toml。
 netdev = { git = "https://github.com/shellrow/netdev", rev = "b3bfb0fb5595cd143bfa0b9f07d1ad6e0ef0c313" }
+
+# gpui-fast 用我们的 fork：源码长期单分支 `smelt/release`，发布态 Crate 工作区由
+# `bun script/prepare-release.ts --tag v0.1.19` 生成并推到 `smelt/crates` 分支。
+gpui-fast = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-apple = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-linux = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-macos = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-macros = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-platform = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-scheduler = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-web = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-wgpu = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+gpui-fast-windows = { git = "https://github.com/smelt-ai/gpui-fast", rev = "e4472c25560734532744dbfe703653c0c44e502c" }
+
+# NSH 用我们的 fork：统一单分支 `smelt/release`（与 smelt-gpui-fast 同名），基于上游发版 tag
+# 整理提交并按精确 rev 钉死。这里十个包一起换到同一个 rev。上游版本号变了要同时改
+# crates/smelt-nsh/Cargo.toml 里的 `=` 版本要求：对不上时 cargo 只警告「patch was not used」，
+# 悄悄退回 crates.io 的上游原版（没有我们的改动）。
+nsh-base = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-bundler = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-core = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-engine = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-i18n = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-js = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-macros = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-package = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-platform-gpui = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
+nsh-updater = { git = "https://github.com/smelt-ai/nsh", rev = "17f7e8d18f2ad7f2b1b74106ced6d32635ab68c6" }
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "allow" }
@@ -108,9 +121,21 @@ significant_drop_in_scrutinee = "warn"
 dbg_macro = "deny"
 todo = "deny"
 
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
+
+# `smelt-nsh` 的 build script 链接 nsh-bundler（Rolldown + OxC）与 QuickJS：
+# 默认 opt-level = 0 展开出的 `__eh_frame` 超过 macOS ld64 的 16MB 紧凑展开表上限且打包慢；
+# build-override 开 `opt-level = 1` 既消除链接器警告，也加快 `build.rs` 打包。
+[profile.dev.build-override]
+opt-level = 1
+
 # proc-macro 和 build script 只在构建机上用，不发布，不用 strip。
 # rustc 1.97 在 macOS 上用 `rust-objcopy --strip-debug` 实现默认的 strip=debuginfo，处理后的
 # dylib 有时 LINKEDIT 字符串表不对齐（跟产物内容有关），macOS 27 的 dyld 拒绝加载，rustc 就报
 # `can't find crate for rquickjs_macro`（2026-10-19 复现；系统 `strip -S` 处理同一文件没问题）。
 [profile.release.build-override]
+opt-level = 1
 strip = false

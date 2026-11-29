@@ -7,7 +7,7 @@ action:
     en: "Clear"
     zh-CN: "清除"
   never_mind:
-    en: "Never Mind"
+    en: "Never mind"
     zh-CN: "算了"
   reset:
     en: "Reset"
@@ -27,16 +27,16 @@ appearance:
     en: "Change…"
     zh-CN: "更换…"
   choose_image:
-    en: "Choose Image…"
+    en: "Choose image…"
     zh-CN: "选择图片…"
   choose_image_prompt:
-    en: "Choose a Background Image"
+    en: "Choose a background image"
     zh-CN: "选择背景图片"
   code:
     en: "Code"
     zh-CN: "代码"
   code_font:
-    en: "Code Font"
+    en: "Code font"
     zh-CN: "代码字体"
   code_font_hint:
     en: "Shared by the terminal, diffs and code blocks. Pick a monospaced font; missing glyphs fall back to the bundled Maple Mono NF"
@@ -45,19 +45,19 @@ appearance:
     en: "Default (%{name})"
     zh-CN: "默认（%{name}）"
   glass:
-    en: "Glass Tint"
+    en: "Glass tint"
     zh-CN: "毛玻璃底色"
   glass_hint:
     en: "How solid the theme color is behind translucent areas (like the sidebar): 100% is opaque, lower is more see-through"
     zh-CN: "布局里透明的地方（如左侧栏）主题底色铺多实：100% 不透，越低越透"
   image:
-    en: "Background Image"
+    en: "Background image"
     zh-CN: "背景图片"
   image_hint:
     en: "Fills the whole window, above the base color and below the content"
     zh-CN: "铺满整个窗口，叠在底色上、内容下面"
   image_opacity:
-    en: "Background Image Opacity"
+    en: "Background image opacity"
     zh-CN: "背景图透明度"
   image_opacity_hint:
     en: "Default 15%, at most 30% so text stays readable"
@@ -72,13 +72,13 @@ appearance:
     en: "How the views are arranged in the workbench. Plugins can bring their own layouts"
     zh-CN: "工作台里各个视图怎么摆；插件可以带自己的布局"
   layout_none_hint:
-    en: "All views sit in one group in the middle. Install a plugin with layouts to switch here"
-    zh-CN: "所有视图摆在中间一组；装了带布局的插件后可以在这里换"
+    en: "Install a plugin that provides a workbench layout to choose one here"
+    zh-CN: "装了带布局的插件后可以在这里选择"
   no_layouts:
     en: "No layouts available"
     zh-CN: "没有可选的布局"
   reset_layout:
-    en: "Reset Layout"
+    en: "Reset layout"
     zh-CN: "恢复布局"
   reset_layout_hint:
     en: "Discard dragged, split and collapsed changes and go back to this layout as shipped"
@@ -90,90 +90,90 @@ appearance:
     en: "Changes the interface and terminal colors together; light or dark follows the theme"
     zh-CN: "界面和终端配色一起换，明暗跟着主题走"
   ui_font:
-    en: "Interface Font"
+    en: "Interface font"
     zh-CN: "界面字体"
   ui_font_size:
-    en: "Interface Font Size"
+    en: "Interface font size"
     zh-CN: "界面字号"
   ui_font_size_hint:
     en: "Default 16px"
     zh-CN: "默认 16px"
 command:
   add_machine:
-    en: "Add Remote Machine"
+    en: "Add remote machine"
     zh-CN: "添加远程机器"
   debug_hud:
-    en: "Toggle Debug Panel"
+    en: "Toggle debug panel"
     zh-CN: "切换调试面板"
   group:
     app:
       en: "App"
       zh-CN: "应用"
   notify:
-    en: "Send System Notification"
+    en: "Send system notification"
     zh-CN: "发送系统通知"
   open_in_file_manager:
-    en: "Open in File Manager"
+    en: "Open in file manager"
     zh-CN: "用文件管理器打开"
   open_in_text_editor:
-    en: "Open in Text Editor"
+    en: "Open in text editor"
     zh-CN: "用系统文本编辑器打开"
   open_notification_settings:
-    en: "Open System Notification Settings"
+    en: "Open system notification settings"
     zh-CN: "打开系统通知设置"
   open_page:
-    en: "Open Page"
+    en: "Open page"
     zh-CN: "打开页"
   open_settings:
-    en: "Open Settings"
+    en: "Open settings"
     zh-CN: "打开设置"
   open_view:
-    en: "Open View"
+    en: "Open view"
     zh-CN: "打开视图"
-  palette:
-    en: "Open Command Palette"
-    zh-CN: "打开命令面板"
   pick_paths:
-    en: "Choose Paths"
+    en: "Choose paths"
     zh-CN: "选择路径"
   quit:
     en: "Quit Smelt"
     zh-CN: "退出 Smelt"
   quit_now:
-    en: "Quit Now"
+    en: "Quit now"
     zh-CN: "直接退出"
   reconnect_machine:
-    en: "Reconnect Remote Machine"
+    en: "Reconnect remote machine"
     zh-CN: "重新连接远程机器"
   refresh_connections:
-    en: "Refresh Remote Connection Status"
+    en: "Refresh remote connection status"
     zh-CN: "刷新远程连接状态"
   remove_machine:
-    en: "Remove Remote Machine"
+    en: "Remove remote machine"
     zh-CN: "移除远程机器"
   rename_machine:
-    en: "Rename Remote Machine"
+    en: "Rename remote machine"
     zh-CN: "重命名远程机器"
   request_notification_permission:
-    en: "Request Notification Permission"
+    en: "Request notification permission"
     zh-CN: "请求系统通知授权"
   set_dock_badge:
-    en: "Set Dock Badge"
+    en: "Set Dock badge"
     zh-CN: "设置 Dock 角标"
   set_machine_relay:
-    en: "Change Remote Machine Relay"
+    en: "Change remote machine relay"
     zh-CN: "改远程机器的中继"
+  set_machine_access:
+    en: "Change remote machine access"
+    zh-CN: "改远程机器的权限"
   set_view_badge:
-    en: "Set View Badge"
+    en: "Set view badge"
     zh-CN: "设视图角标"
   show_main_window:
-    en: "Show Main Window"
+    en: "Show main window"
     zh-CN: "显示主窗口"
   upgrade_machine:
-    en: "Upgrade Remote Machine Runtime"
+    en: "Upgrade remote machine runtime"
     zh-CN: "升级远程机器的运行时"
   withdraw_notification:
-    en: "Withdraw System Notification"
+    en: "Withdraw system notification"
     zh-CN: "撤回系统通知"
 daemon:
   exited:
@@ -202,16 +202,16 @@ daemon:
     zh-CN: "smeltd 不可用：%{error}"
 dock:
   collapse_left:
-    en: "Collapse Left Sidebar"
+    en: "Collapse left sidebar"
     zh-CN: "收起左侧"
   collapse_right:
-    en: "Collapse Right Sidebar"
+    en: "Collapse right sidebar"
     zh-CN: "收起右侧"
   expand_left:
-    en: "Expand Left Sidebar"
+    en: "Expand left sidebar"
     zh-CN: "展开左侧"
   expand_right:
-    en: "Expand Right Sidebar"
+    en: "Expand right sidebar"
     zh-CN: "展开右侧"
 error:
   cannot_upgrade:
@@ -233,12 +233,21 @@ error:
     en: "Couldn't save: %{error}"
     zh-CN: "保存失败：%{error}"
 layout:
+  empty_hint:
+    en: "No plugin has registered a home page layout. Check Panel plugins in Settings to inspect errors or install a layout plugin."
+    zh-CN: "当前没有插件登记首页布局。可在设置的「面板插件」里排查报错或安装布局插件。"
+  empty_title:
+    en: "No workbench layout available"
+    zh-CN: "没有可用的工作台布局"
   load_failed:
     en: "Couldn't load the layout: %{error}"
     zh-CN: "布局没装上：%{error}"
   no_outlet:
     en: "There's no outlet for the view \"%{id}\""
     zh-CN: "没有能放视图「%{id}」的出口"
+  open_plugins:
+    en: "Open panel plugins"
+    zh-CN: "打开面板插件"
   reset_failed:
     en: "Couldn't reset the layout: %{error}"
     zh-CN: "恢复布局失败：%{error}"
@@ -321,10 +330,10 @@ pane:
     zh-CN: "放大"
 picker:
   confirm_current:
-    en: "%{action} Current Folder"
+    en: "%{action} current folder"
     zh-CN: "%{action}当前目录"
   confirm_selected:
-    en: "%{action} Selection"
+    en: "%{action} selection"
     zh-CN: "%{action}所选项"
   deselect:
     en: "Deselect"
@@ -358,7 +367,7 @@ picker:
     en: "%{title} (%{machine})"
     zh-CN: "%{title}（%{machine}）"
   up:
-    en: "Parent Folder"
+    en: "Parent folder"
     zh-CN: "上一级"
 plugins:
   already_inside:
@@ -370,24 +379,57 @@ plugins:
   cli_app_not_running:
     en: "No running Smelt has reported its plugins: Smelt isn't open, or it's a version from before this command. smelt plugin check <dir> checks a plugin without the app"
     zh-CN: "没有开着的 Smelt 报过插件状态：Smelt 没开，或者开的是没有这个命令的旧版本。不开 App 也可以用 smelt plugin check <目录> 检查插件"
+  cli_bad_id:
+    en: "Invalid plugin id %{id}: use ASCII letters, digits, ., -, or _, and don't start with ."
+    zh-CN: "插件 id %{id} 不合法：只能含字母、数字和 .-_，且不能以 . 开头"
+  cli_fork_as_themes:
+    en: "%{id} comes with themes, and a renamed copy would reuse their names, so none of its themes would load. To change colors, create a theme plugin with smelt plugin init <id> --theme; to change %{id} itself, fork it without --as"
+    zh-CN: "%{id} 带主题，改名复制后主题名和原插件全撞，这一份的主题一个都装不上。要改配色用 smelt plugin init <id> --theme 新建主题插件；要改它本身，去掉 --as 原地覆写"
+  cli_fork_exists:
+    en: "%{path} already has a plugin"
+    zh-CN: "%{path} 已经有插件了"
+  cli_fork_no_source:
+    en: "Built-in plugin %{id} has no editable source entry (%{entry}) in the bundle"
+    zh-CN: "自带插件 %{id} 的打包目录里没有可编辑源码入口（%{entry}）"
+  cli_fork_not_found:
+    en: "No built-in plugin with id %{id}"
+    zh-CN: "找不到 id 为 %{id} 的自带插件"
+  cli_fork_usage:
+    en: "Usage: smelt plugin fork <builtin-id> [--as <new-id>] [--dir <dir>]"
+    zh-CN: "用法：smelt plugin fork <自带插件id> [--as <新id>] [--dir <目录>]"
+  cli_init_exists:
+    en: "%{path} already has a plugin"
+    zh-CN: "%{path} 已经有插件了"
+  cli_init_usage:
+    en: "Usage: smelt plugin init <id> [--theme] [--name <name>] [--dir <dir>]"
+    zh-CN: "用法：smelt plugin init <id> [--theme] [--name <名称>] [--dir <目录>]"
   cli_no_dir:
     en: "Can't open the plugin folder %{path}: %{error}"
     zh-CN: "打不开插件目录 %{path}：%{error}"
   cli_not_loaded:
-    en: "Smelt hasn't loaded a plugin with id %{id}. Check that its folder is in ~/.smelt/plugins/ and that gpui-shell.json has this id"
-    zh-CN: "Smelt 没有加载 id 为 %{id} 的插件。看看它的目录在不在 ~/.smelt/plugins/ 里、gpui-shell.json 里的 id 对不对"
+    en: "Smelt hasn't loaded a plugin with id %{id}. Check that its folder is in ~/.smelt/plugins/ and that smelt-plugin.json has this id"
+    zh-CN: "Smelt 没有加载 id 为 %{id} 的插件。看看它的目录在不在 ~/.smelt/plugins/ 里、smelt-plugin.json 里的 id 对不对"
+  cli_stale:
+    en: "%{id} changed after Smelt last loaded it; this is the result of an older version. Check again in a moment"
+    zh-CN: "%{id} 的源码在上次加载之后又改过，上面是旧版本的结果。稍等再查"
   cli_usage:
-    en: "Usage: smelt plugin check <dir> | status [<id>]"
-    zh-CN: "用法：smelt plugin check <目录> | status [<id>]"
+    en: "Usage: smelt plugin init <id> [--theme] [--name <name>] [--dir <dir>] | fork <builtin-id> [--as <new-id>] [--dir <dir>] | types <dir> | check <dir> | status [<id>]"
+    zh-CN: "用法：smelt plugin init <id> [--theme] [--name <名称>] [--dir <目录>] | fork <自带插件id> [--as <新id>] [--dir <目录>] | types <目录> | check <目录> | status [<id>]"
   bad_path:
     en: "The plugin path is invalid"
     zh-CN: "插件路径不对"
+  builtin_id:
+    en: "Smelt already comes with a plugin with ID %{id}. Use smelt plugin fork %{id} to override it, or pick another ID"
+    zh-CN: "Smelt 自带的插件里已经有 id %{id}；如果要修改自带插件请用 smelt plugin fork %{id}，否则请换个 id"
   cleanup_failed:
     en: "Couldn't clean up the folder from an unfinished import: %{error}"
     zh-CN: "清理上次没导完的目录失败：%{error}"
   confirm_delete:
-    en: "Confirm Delete"
+    en: "Confirm delete"
     zh-CN: "确认删除"
+  confirm_restore:
+    en: "Confirm restore"
+    zh-CN: "确认恢复"
   copy_failed:
     en: "Couldn't copy the plugin: %{error}"
     zh-CN: "复制插件失败：%{error}"
@@ -410,10 +452,10 @@ plugins:
     en: "No plugins yet."
     zh-CN: "还没有插件。"
   examples:
-    en: "Examples and Tutorials"
+    en: "Examples and tutorials"
     zh-CN: "示例和教程"
   examples_link:
-    en: "Examples and Tutorials ↗"
+    en: "Examples and tutorials ↗"
     zh-CN: "示例和教程 ↗"
   id_version:
     en: "%{id} · version %{version}"
@@ -422,29 +464,29 @@ plugins:
     en: "Import"
     zh-CN: "导入"
   import_button:
-    en: "Import Plugin…"
+    en: "Import plugin…"
     zh-CN: "导入插件…"
   import_hint:
-    en: "Pick a folder containing gpui-shell.json to copy into %{dir}. Plugins in %{dir} reload as soon as a file is saved."
-    zh-CN: "选一个含 gpui-shell.json 的目录，复制进 %{dir}。%{dir} 里的插件改完一保存就重新加载。"
+    en: "Pick a folder containing smelt-plugin.json to copy into %{dir}. Plugins in %{dir} reload as soon as a file is saved."
+    zh-CN: "选一个含 smelt-plugin.json 的目录，复制进 %{dir}。%{dir} 里的插件改完一保存就重新加载。"
   import_prompt:
-    en: "Import Plugin"
+    en: "Import plugin"
     zh-CN: "导入插件"
   imported:
     en: "Imported \"%{name}\""
     zh-CN: "已导入「%{name}」"
   installed:
-    en: "Installed Plugins"
+    en: "Installed plugins"
     zh-CN: "已装插件"
   installed_count:
-    en: "%{count} Installed"
+    en: "%{count} installed"
     zh-CN: "已装 %{count} 个"
   last_failed:
-    en: "Last Action Failed"
+    en: "Last action failed"
     zh-CN: "上一次操作失败"
   list_hint:
-    en: "Each plugin is a view: placed in the workbench layout it's a panel; otherwise it opens in the main area."
-    zh-CN: "每个插件是一个视图：摆进工作台布局的是面板，没摆进去的打开时显示在主区域。"
+    en: "A plugin's views placed in the workbench layout are panels; the others open in the main area."
+    zh-CN: "插件的视图摆进工作台布局的是面板，没摆进去的打开时显示在主区域。"
   load_failed:
     en: "Failed to load: %{error}"
     zh-CN: "加载失败：%{error}"
@@ -466,18 +508,27 @@ plugins:
   only_user:
     en: "Only plugins you installed can be deleted"
     zh-CN: "只能删除自己装的插件"
+  still_required:
+    en: "Still used by %{plugins}. Delete those first, or remove this module from their requires"
+    zh-CN: "%{plugins} 还在用它。先删掉它们，或者从它们的 requires 里去掉这个模块"
   open_dir:
-    en: "Open Plugin Folder"
+    en: "Open plugin folder"
     zh-CN: "打开插件目录"
   open_log:
-    en: "Open Log"
+    en: "Open log"
     zh-CN: "打开日志"
-  runtime_failed:
-    en: "Couldn't start the plugin runtime: %{error}"
-    zh-CN: "插件运行时启动失败：%{error}"
-  settings_failed:
-    en: "Couldn't load the settings page: %{error}"
-    zh-CN: "设置页加载失败：%{error}"
+  override_builtin:
+    en: "Overrides built-in plugin (delete to restore default)"
+    zh-CN: "正在覆写自带插件（删除即恢复默认）"
+  override_fallback:
+    en: "Your version didn't load; using the built-in one. %{error}"
+    zh-CN: "你的版本没装上，正在用自带版本。%{error}"
+  restore_default:
+    en: "Restore default…"
+    zh-CN: "恢复默认…"
+  restored:
+    en: "Restored built-in \"%{name}\"; your override is in the trash folder"
+    zh-CN: "已恢复自带「%{name}」，你的覆写目录在回收目录里"
   target_exists:
     en: "%{path} already exists"
     zh-CN: "%{path} 已经存在"
@@ -487,18 +538,12 @@ plugins:
   trust_warning:
     en: "Plugins can read and write any file and run any command, just like Smelt. Only import ones you trust. Deleted plugins move to ~/.smelt/trash/plugins so you can get them back."
     zh-CN: "插件和 Smelt 一样能读写任意文件、运行任意命令，只导入你信任的。删除的插件挪进 ~/.smelt/trash/plugins，需要时能找回。"
-  view_failed:
-    en: "Couldn't load the plugin: %{error}"
-    zh-CN: "插件加载失败：%{error}"
-  view_used:
-    en: "This plugin view was already used. Reload the plugin"
-    zh-CN: "插件视图已经用过，请重新加载插件"
   write:
-    en: "Write Your Own Plugin"
+    en: "Write your own plugin"
     zh-CN: "自己写插件"
   write_hint:
-    en: "gpui-shell scripts: JavaScript describes the interface and GPUI draws it natively. console.log output and script errors go to the log, tagged [plugin]."
-    zh-CN: "gpui-shell 脚本：JavaScript 描述界面，GPUI 原生绘制。console.log 和脚本错误写进日志，带 [plugin] 标记。"
+    en: "NSH TSX/JS plugins: JavaScript describes the interface and GPUI draws it natively. console.log output and script errors go to the log, tagged [plugin]."
+    zh-CN: "NSH TSX/JS 插件：JavaScript 描述界面，GPUI 原生绘制。console.log 和脚本错误写进日志，带 [plugin] 标记。"
 quit:
   body:
     en: "Background sessions keep running; the current connections will be closed."
@@ -558,18 +603,15 @@ reserved:
     en: "Redo"
     zh-CN: "重做"
   select_all:
-    en: "Select All"
+    en: "Select all"
     zh-CN: "全选"
   terminal_search:
-    en: "Search in Terminal"
+    en: "Search in terminal"
     zh-CN: "终端内搜索"
   undo:
     en: "Undo"
     zh-CN: "撤销"
 runtime:
-  bad_config:
-    en: "The runtime configuration is invalid"
-    zh-CN: "运行时配置无效"
   bad_endpoint:
     en: "The runtime's endpoint ID is invalid: %{id}"
     zh-CN: "运行时的 endpoint id 不合法：%{id}"
@@ -600,6 +642,9 @@ runtime:
   local:
     en: "This Mac"
     zh-CN: "本机"
+  not_migrated:
+    en: "This machine still connects the old way. It moves to this computer's runtime once both are updated and it's online."
+    zh-CN: "这台机器还在用旧方式直连，两边都更新、它在线后会自动迁到本机运行时。"
   offline:
     en: "Offline"
     zh-CN: "离线"
@@ -614,11 +659,11 @@ runtime:
     zh-CN: "升级中"
 settings:
   back:
-    en: "Back to App"
+    en: "Back to app"
     zh-CN: "返回应用"
   group:
     agents:
-      en: "Agents & Remote"
+      en: "Agents & remote"
       zh-CN: "Agent 与远程"
     general:
       en: "General"
@@ -630,14 +675,14 @@ settings:
       en: "System"
       zh-CN: "系统"
   nav:
-    en: "Settings Navigation"
+    en: "Settings navigation"
     zh-CN: "设置导航"
   page:
     appearance:
       en: "Appearance"
       zh-CN: "外观"
     panel_plugins:
-      en: "Panel Plugins"
+      en: "Panel plugins"
       zh-CN: "面板插件"
     shortcuts:
       en: "Shortcuts"
@@ -666,7 +711,7 @@ shortcuts:
     en: "Change the shortcut for \"%{title}\""
     zh-CN: "修改「%{title}」的快捷键"
   close_or_back:
-    en: "Close Preview or Go Back"
+    en: "Close preview or go back"
     zh-CN: "关闭预览或返回"
   hint:
     en: "Click a keycap to record a new shortcut: Esc cancels, ⌫ clears it. Include ⌘ or use an F key."
@@ -681,23 +726,381 @@ shortcuts:
     en: "If nothing happens, the system or another app may already use this key, such as a global shortcut"
     zh-CN: "按了没反应的话，这个键可能被系统或别的应用占用了，比如飞书的全局快捷键"
   reset:
-    en: "Reset to Default"
+    en: "Reset to default"
     zh-CN: "恢复默认"
   taken:
     en: "%{key} is already the shortcut for \"%{other}\". Reassigning leaves \"%{other}\" without a shortcut"
     zh-CN: "%{key} 已经是「%{other}」的快捷键。改绑后「%{other}」就没有快捷键了"
   terminal_complete:
-    en: "Terminal Completion / Reverse Completion"
+    en: "Terminal completion / reverse completion"
     zh-CN: "终端补全 / 反向补全"
   terminal_search:
-    en: "Search in Terminal"
+    en: "Search in terminal"
     zh-CN: "终端内搜索"
   unset:
     en: "Not set"
     zh-CN: "未设置"
   view_keys:
-    en: "Keys Inside Views"
+    en: "Keys inside views"
     zh-CN: "视图里的按键"
+language:
+  page:
+    title:
+      en: Language
+      zh-CN: 语言
+  section:
+    interface:
+      en: Interface
+      zh-CN: 界面
+  row:
+    language:
+      en: Display language
+      zh-CN: 显示语言
+    language_description:
+      en: Menus, settings and messages in the app. Conversations with agents are not translated.
+      zh-CN: App 里的菜单、设置和提示。和智能体的对话内容不翻译。
+  option:
+    system:
+      en: System (%{language})
+      zh-CN: 跟随系统（%{language}）
+maintenance:
+  cleanup:
+    title:
+      en: "Clean up"
+      zh-CN: "清理残留"
+    row:
+      en: "Leftover files"
+      zh-CN: "历史残留"
+    scanning:
+      en: "Checking ~/.smelt…"
+      zh-CN: "正在检查 ~/.smelt…"
+    scan_failed:
+      en: "Couldn't read ~/.smelt: %{error}"
+      zh-CN: "读不了 ~/.smelt：%{error}"
+    empty:
+      en: "Everything in ~/.smelt is in use"
+      zh-CN: "~/.smelt 里都是在用的文件"
+    summary:
+      en: "Files in ~/.smelt that Smelt no longer uses: %{count} items, %{size}"
+      zh-CN: "~/.smelt 里已经不再使用的文件：%{count} 项，共 %{size}"
+    action:
+      en: "Clean up…"
+      zh-CN: "清理…"
+    remove_failed:
+      en: "Couldn't delete: %{error}"
+      zh-CN: "删不掉：%{error}"
+    confirm:
+      title:
+        en: "Delete these %{count} items?"
+        zh-CN: "删除这 %{count} 项？"
+      description:
+        en: "Frees %{size}. They are deleted for good, not moved to the Trash."
+        zh-CN: "腾出 %{size}。直接删除，不进废纸篓，删了找不回来。"
+      action:
+        en: "Delete"
+        zh-CN: "删除"
+  cli:
+    title:
+      en: "Command line"
+      zh-CN: "命令行"
+    row:
+      en: "smelt command in Terminal"
+      zh-CN: "终端里的 smelt 命令"
+    status:
+      unknown:
+        en: "Not checked yet"
+        zh-CN: "还没检查"
+      installed:
+        en: "Installed: %{link} points to this app"
+        zh-CN: "已装好：%{link} 指向这个 App"
+      missing:
+        en: "Puts a smelt in /usr/local/bin that points to this app, so you can type smelt agent list right in Terminal. Usually asks for an administrator password once."
+        zh-CN: "在 /usr/local/bin 放一个指向这个 App 的 smelt，终端里就能直接敲 smelt agent list。一般要输一次管理员密码"
+      stale:
+        en: "%{link} doesn't point to this app. Install again to switch it over."
+        zh-CN: "%{link} 指向的不是这个 App，重新装一次就换过来"
+      taken:
+        en: "%{link} is another program and was left alone"
+        zh-CN: "%{link} 已经是别的程序，没有动它"
+    install:
+      action:
+        en: "Install"
+        zh-CN: "安装"
+      again:
+        en: "Reinstall"
+        zh-CN: "重新安装"
+      running:
+        en: "Installing…"
+        zh-CN: "安装中…"
+      done:
+        en: "The smelt command is installed. New Terminal windows can use it."
+        zh-CN: "已装好 smelt 命令，新开的终端里就能用"
+      failed:
+        en: "Couldn't install the smelt command: %{error}"
+        zh-CN: "装 smelt 命令失败：%{error}"
+      cancelled:
+        en: "Authorization was cancelled"
+        zh-CN: "已取消授权"
+      no_home:
+        en: "Can't find $HOME"
+        zh-CN: "找不到 $HOME"
+      link_failed:
+        en: "Couldn't place ~/.smelt/bin/smelt: %{error}"
+        zh-CN: "放 ~/.smelt/bin/smelt 失败：%{error}"
+      osascript_failed:
+        en: "Couldn't run osascript: %{error}"
+        zh-CN: "无法执行 osascript：%{error}"
+  notify:
+    done:
+      en: "Done"
+      zh-CN: "完成"
+    error:
+      en: "Error"
+      zh-CN: "错误"
+terminal:
+  title:
+    en: Terminal
+    zh-CN: 终端
+  settings:
+    display:
+      en: Display
+      zh-CN: 显示
+    font_size:
+      en: Font size
+      zh-CN: 字号
+    smaller:
+      en: Decrease terminal font size
+      zh-CN: 终端字号减小
+    larger:
+      en: Increase terminal font size
+      zh-CN: 终端字号增大
+updater:
+  group:
+    en: Updates & help
+    zh-CN: 更新与帮助
+  docs:
+    en: Documentation
+    zh-CN: 帮助文档
+  report_issue:
+    en: Report an issue
+    zh-CN: 反馈问题
+  check_menu:
+    en: Check for updates…
+    zh-CN: 检查更新…
+  badge:
+    en: New
+    zh-CN: 新
+  about:
+    title:
+      en: About
+      zh-CN: 关于
+  section:
+    update:
+      en: Updates
+      zh-CN: 更新
+    help:
+      en: Help & feedback
+      zh-CN: 帮助与反馈
+  help:
+    docs_row:
+      en: User guide
+      zh-CN: 使用文档
+    report_description:
+      en: Open the log first, then drag it into the feedback page
+      zh-CN: 先打开日志，再把它拖进反馈页
+    open_log:
+      en: Open log
+      zh-CN: 打开日志
+    source:
+      en: Source code
+      zh-CN: 源码
+  channel:
+    label:
+      en: Update channel
+      zh-CN: 更新通道
+    description:
+      en: Stable gets official releases; Beta gets test builds
+      zh-CN: 生产版接收正式发布；内测版接收测试构建
+    dev:
+      en: Beta
+      zh-CN: 内测版
+    prod:
+      en: Stable
+      zh-CN: 生产版
+  auto_install:
+    label:
+      en: Download and install automatically
+      zh-CN: 自动下载安装
+    description:
+      en: Download new versions in the background; when off, only notify
+      zh-CN: 发现新版本后在后台下载；关闭后仅提示
+  check:
+    idle:
+      en: Check for updates
+      zh-CN: 检查更新
+    checking:
+      en: Checking…
+      zh-CN: 检查中…
+    downloading:
+      en: Downloading…
+      zh-CN: 下载中…
+    installing:
+      en: Preparing…
+      zh-CN: 准备中…
+    quitting:
+      en: Quitting…
+      zh-CN: 正在退出…
+    again:
+      en: Check for newer version
+      zh-CN: 检查新版本
+  status:
+    idle:
+      en: Not checked yet
+      zh-CN: 尚未检查更新
+    idle_detail:
+      en: Click “Check for updates” to get the latest %{channel} installer
+      zh-CN: 点击“检查更新”获取%{channel}的最新安装包
+    checking:
+      en: Checking for updates
+      zh-CN: 正在检查更新
+    checking_detail:
+      en: Fetching the latest %{channel} version…
+      zh-CN: 正在获取%{channel}的最新版本信息…
+    up_to_date:
+      en: Up to date
+      zh-CN: 当前已是最新
+    up_to_date_detail:
+      en: No %{channel} updates available
+      zh-CN: "%{channel}暂无可用更新"
+    available:
+      en: New version available
+      zh-CN: 发现新版本
+    available_detail:
+      en: "%{channel} %{version} is out. Click “Download and update” to get it"
+      zh-CN: "%{channel}已发布 %{version}，点击“下载并更新”获取安装包"
+    downloading:
+      en: Downloading update
+      zh-CN: 正在下载更新
+    downloading_progress:
+      en: Downloading update %{version}… %{percent}% (%{received} / %{total} MB)
+      zh-CN: 正在下载更新包 %{version}… %{percent}%（%{received} / %{total} MB）
+    downloading_bytes:
+      en: Downloading update %{version}… (%{received} MB so far)
+      zh-CN: 正在下载更新包 %{version}…（已下载 %{received} MB）
+    installing:
+      en: Preparing update
+      zh-CN: 正在准备更新
+    installing_detail:
+      en: Verifying and preparing update %{version}…
+      zh-CN: 正在校验并准备更新包 %{version}…
+    applying:
+      en: Starting the installer
+      zh-CN: 正在启动更新安装器
+    applying_detail:
+      en: Starting the installer for update %{version}; the app quits only once it has started
+      zh-CN: 正在为更新包 %{version} 启动安装程序；启动成功后 App 才会退出
+    ready:
+      en: Update ready
+      zh-CN: 更新已准备就绪
+    ready_detail:
+      en: Update %{version} is downloaded. Click “Restart to update” to apply it
+      zh-CN: 更新包 %{version} 已下载完成，点击“立即重启更新”生效
+    install_failed:
+      en: Couldn't install the update
+      zh-CN: 安装更新失败
+    install_failed_detail:
+      en: Update %{version} is still kept safely; retry, or check whether a newer version replaces it
+      zh-CN: 更新包 %{version} 仍已安全保留；可直接重试，或检查是否已有替代版本
+  failure:
+    check:
+      en: Couldn't check for updates
+      zh-CN: 检查更新失败
+    check_detail:
+      en: Can't reach the update service right now. Check your network and try again.
+      zh-CN: 暂时无法连接更新服务，请检查网络后重试。
+    download:
+      en: Couldn't download the update
+      zh-CN: 下载更新失败
+    download_detail:
+      en: Downloading or preparing the update failed. Check your network and free storage, then try again.
+      zh-CN: 更新包下载或准备失败，请检查网络和可用存储空间后重试。
+    location:
+      en: Move to Applications first
+      zh-CN: 需要先移到「应用程序」
+    location_detail:
+      en: Smelt is running from a read-only location (such as the installer disk image), so automatic updates can't be installed. After moving it reopens automatically; background sessions aren't affected.
+      zh-CN: Smelt 正从只读位置（比如安装盘映像）运行，自动更新装不上。移过去后会自动重新打开，后台会话不受影响。
+    not_installed:
+      en: This Smelt can't update itself
+      zh-CN: 这个 Smelt 不能自动更新
+    not_installed_detail:
+      en: This copy wasn't installed from a release (a development build, for example). Download and install Smelt from the download page, then you can update here.
+      zh-CN: 这一份不是从发布包装好的（比如开发构建）。去下载页下载安装后，就能在这里更新。
+  action:
+    download:
+      en: Download and update
+      zh-CN: 下载并更新
+    restart:
+      en: Restart to update
+      zh-CN: 立即重启更新
+    retry_restart:
+      en: Retry restart to update
+      zh-CN: 重试重启更新
+    move:
+      en: Move to Applications and reopen
+      zh-CN: 移到「应用程序」并重新打开
+    manual_download:
+      en: Go to download page
+      zh-CN: 去下载页
+  move:
+    moving:
+      en: Moving…
+      zh-CN: 正在移动…
+    failed:
+      en: "Couldn't move: %{error}"
+      zh-CN: 没移成：%{error}
+    confirm_title:
+      en: Move Smelt to Applications?
+      zh-CN: 把 Smelt 移到「应用程序」？
+    confirm:
+      en: Move and reopen
+      zh-CN: 移过去并重新打开
+    read_only:
+      en: Smelt is running from a read-only location (such as the installer disk image), so automatic updates can't be installed. After moving it reopens automatically; background sessions aren't affected.
+      zh-CN: Smelt 正从只读位置（比如安装盘映像）运行，自动更新装不上。移过去后会自动重新打开，后台会话不受影响。
+    translocated:
+      en: Smelt was opened without being put in Applications, so macOS runs it from a temporary read-only location and automatic updates can't be installed. After moving it reopens automatically; background sessions aren't affected.
+      zh-CN: Smelt 没放进「应用程序」就打开了，macOS 让它在一个临时的只读位置运行，自动更新因此装不上。移过去后会自动重新打开，后台会话不受影响。
+  confirm:
+    restart_title:
+      en: Restart to finish updating?
+      zh-CN: 重启以完成更新？
+    restart:
+      en: Restart and update
+      zh-CN: 重启并更新
+    quit_title:
+      en: Quit and install the update?
+      zh-CN: 退出并安装更新？
+    quit:
+      en: Quit and update
+      zh-CN: 退出并更新
+  stop:
+    sentence:
+      en: Updating restarts the background daemon, which interrupts the current reply in running conversations (history is saved; you can continue after the restart)
+      zh-CN: 更新将重启后台守护进程，正在进行的对话本轮回复会被中断（历史记录已保存，重启后可继续对话）
+    separator:
+      en: ", "
+      zh-CN: 、
+    and_more:
+      en: " and others (%{count} in all)"
+      zh-CN: " 等 %{count} 个"
+    busy:
+      one:
+        en: "1 session is in progress: %{names}."
+        zh-CN: 当前有 1 个会话正在进行：%{names}。
+      other:
+        en: "%{count} sessions are in progress: %{names}."
+        zh-CN: 当前有 %{count} 个会话正在进行：%{names}。
 upgrade:
   auto_failed:
     en: "Automatic upgrade failed: %{error}"

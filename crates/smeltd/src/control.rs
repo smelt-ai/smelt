@@ -14,7 +14,7 @@ use smelt_core::control_api::{
     AgentDefinitionGetResult, AgentDefinitionIdParams, AgentDefinitionListResult,
     AgentDefinitionUpdateParams, AgentMemoryRecordReadParams, AgentMemoryRecordWriteParams,
     AgentMemorySessionParams, AutomationGetResult, AutomationListResult, AutomationRunOnceResult,
-    AutomationSetEnabledParams, SessionListResult,
+    AutomationSetEnabledParams, NewSessionCatalogParams, SessionListResult,
 };
 use smelt_runtime_client::protocol::control::{
     CONTROL_API_MIN_SUPPORTED_VERSION, CONTROL_API_VERSION, ControlError, ControlErrorCode,
@@ -171,17 +171,15 @@ fn dispatch_control(
         | ControlMethod::GitPull
         | ControlMethod::GitStashPush
         | ControlMethod::GitStashPop
+        | ControlMethod::GitDiffFiles
         | ControlMethod::GitFileDiff
-        | ControlMethod::GitAllDiff
         | ControlMethod::GitLog
         | ControlMethod::GitCommitFiles
         | ControlMethod::GitCommitFileDiff) => match super::git_control::dispatch(git, params) {
             Ok(result) => success_value(control_version, &request_id, result),
             Err(error) => error_value(control_version, request_id, error),
         },
-        files @ (ControlMethod::ProjectTree
-        | ControlMethod::ProjectSearch
-        | ControlMethod::ProjectDeleteEntry
+        files @ (ControlMethod::ProjectSearch
         | ControlMethod::FileOpen
         | ControlMethod::FileSave
         | ControlMethod::SessionCompleteFiles) => {
@@ -190,8 +188,38 @@ fn dispatch_control(
                 Err(error) => error_value(control_version, request_id, error),
             }
         }
+        fs @ (ControlMethod::FsStat
+        | ControlMethod::FsReadDir
+        | ControlMethod::FsDelete
+        | ControlMethod::FsVolume
+        | ControlMethod::FsKnownDirs
+        | ControlMethod::FsCreateDir
+        | ControlMethod::FsRename
+        | ControlMethod::FsCopy
+        | ControlMethod::FsRead
+        | ControlMethod::FsWrite
+        | ControlMethod::FsUsageScan
+        | ControlMethod::FsUsageChildren
+        | ControlMethod::FsUsageRelease) => {
+            match super::fs_control::dispatch(fs, params, event_hub) {
+                Ok(result) => success_value(control_version, &request_id, result),
+                Err(error) => error_value(control_version, request_id, error),
+            }
+        }
+        skills @ (ControlMethod::SkillsScan
+        | ControlMethod::SkillsInspectImport
+        | ControlMethod::SkillsPlan
+        | ControlMethod::SkillsApply) => match super::skills::dispatch(skills, params) {
+            Ok(result) => success_value(control_version, &request_id, result),
+            Err(error) => error_value(control_version, request_id, error),
+        },
+        ControlMethod::ProcessRun => match process_run(params) {
+            Ok(result) => success_value(control_version, &request_id, result),
+            Err(error) => error_value(control_version, request_id, error),
+        },
         history @ (ControlMethod::HistoryList
         | ControlMethod::HistoryDetail
+        | ControlMethod::HistoryHandoff
         | ControlMethod::HistoryDelete) => {
             match super::history_control::dispatch(history, params) {
                 Ok(result) => {
@@ -210,6 +238,7 @@ fn dispatch_control(
         | ControlMethod::PiConfigEnsureFile
         | ControlMethod::PiModelsSetThinkingLevel
         | ControlMethod::PiModelsSaveDefault
+        | ControlMethod::PiModelsClearDefault
         | ControlMethod::PiProvidersDiscoverModels
         | ControlMethod::PiProvidersSaveCustom
         | ControlMethod::PiProvidersRemoveCustom
@@ -245,18 +274,6 @@ fn dispatch_control(
                 smelt_core::agent_definition_store::prepare_launch(params),
             )
         }
-        ControlMethod::SessionLoadedSkills => {
-            let params: smelt_core::agent_definition_store::LoadedSkillsParams =
-                match params_or_error(control_version, &request_id, params) {
-                    Ok(params) => params,
-                    Err(response) => return response,
-                };
-            success_value(
-                control_version,
-                &request_id,
-                smelt_core::agent_definition_store::loaded_skills(params),
-            )
-        }
         ControlMethod::TerminalThemePublish => {
             let theme: smelt_core::terminal_theme::TerminalThemeSnapshot =
                 match params_or_error(control_version, &request_id, params) {
@@ -265,6 +282,17 @@ fn dispatch_control(
                 };
             smelt_core::terminal_theme::publish(&theme);
             success_value(control_version, &request_id, EmptyParams::default())
+        }
+        ControlMethod::TerminalStageImage => {
+            let params: smelt_runtime_client::protocol::terminal::TerminalStageImageParams =
+                match params_or_error(control_version, &request_id, params) {
+                    Ok(params) => params,
+                    Err(response) => return response,
+                };
+            match super::terminal_stage_image::stage_image(params, sessions) {
+                Ok(result) => success_value(control_version, &request_id, result),
+                Err(error) => error_value(control_version, request_id, error),
+            }
         }
         ControlMethod::DesktopTypeText => {
             let params: smelt_runtime_client::protocol::desktop::DesktopTypeTextParams =
@@ -298,11 +326,9 @@ fn dispatch_control(
                     Ok(params) => params,
                     Err(response) => return response,
                 };
-            success_value(
-                control_version,
-                &request_id,
-                smelt_core::new_session::toggle_pin(params),
-            )
+            let preferences = smelt_core::new_session::toggle_pin(params);
+            event_hub.refresh_new_session_catalog(false);
+            success_value(control_version, &request_id, preferences)
         }
         ControlMethod::RemoteConfigGet => {
             let _: EmptyParams = match params_or_error(control_version, &request_id, params) {
@@ -382,6 +408,76 @@ fn dispatch_control(
             event_hub.mark_attention_read(&params.session_id);
             success_value(control_version, &request_id, EmptyParams::default())
         }
+        message @ (ControlMethod::NodePeerDeliver
+        | ControlMethod::NodePeerList
+        | ControlMethod::NodePeerRead) => {
+            match peer_message_call(message, params, principal, acp_sessions, event_hub) {
+                Ok(result) => success_value(control_version, &request_id, result),
+                Err(error) => error_value(control_version, request_id, error),
+            }
+        }
+        local_peer @ (ControlMethod::PeerSessionList
+        | ControlMethod::PeerSessionRead
+        | ControlMethod::PeerSessionSend
+        | ControlMethod::PeerSessionSpawn) => {
+            let reply = if !matches!(principal, crate::Principal::Local) {
+                Err(ControlError::new(
+                    ControlErrorCode::PermissionDenied,
+                    "peer.session_* is only available to local agent session processes",
+                ))
+            } else if let Some(session_id) = peer_pid
+                .and_then(|pid| crate::memory_peer_auth::caller_session_id(acp_sessions, pid))
+            {
+                let op = match local_peer {
+                    ControlMethod::PeerSessionList => "session_list",
+                    ControlMethod::PeerSessionRead => "session_read",
+                    ControlMethod::PeerSessionSend => "session_send",
+                    ControlMethod::PeerSessionSpawn => "session_spawn",
+                    _ => unreachable!(),
+                };
+                crate::peer_messages::dispatch_local_peer_op(
+                    op,
+                    &session_id,
+                    &params,
+                    acp_sessions,
+                    event_hub,
+                )
+            } else {
+                Err(ControlError::new(
+                    ControlErrorCode::PermissionDenied,
+                    "smelt peer must be invoked from inside an active Smelt agent conversation",
+                ))
+            };
+            match reply {
+                Ok(result) => success_value(control_version, &request_id, result),
+                Err(error) => error_value(control_version, request_id, error),
+            }
+        }
+        peer @ (ControlMethod::NodePair
+        | ControlMethod::NodeUnpair
+        | ControlMethod::PeerList
+        | ControlMethod::PeerPair
+        | ControlMethod::PeerUpdate
+        | ControlMethod::PeerRemove
+        | ControlMethod::PeerLink
+        | ControlMethod::PeerReset) => {
+            // 认不出调用方是谁时按智能体处理：改对端设置要能证明不是智能体会话。
+            let caller_is_agent = || match peer_pid {
+                Some(pid) => {
+                    crate::memory_peer_auth::deny_agent_session_peer(acp_sessions, pid).is_err()
+                }
+                None => true,
+            };
+            let changed = || {
+                if let Err(error) = event_hub.publish_peers_changed() {
+                    crate::dlog(&format!("推送对端变化失败：{error}"));
+                }
+            };
+            match crate::peer_nodes::dispatch(peer, params, principal, caller_is_agent, changed) {
+                Ok(result) => success_value(control_version, &request_id, result),
+                Err(error) => error_value(control_version, request_id, error),
+            }
+        }
         device @ (ControlMethod::DevicePairBegin
         | ControlMethod::DevicePair
         | ControlMethod::DeviceList
@@ -447,11 +543,9 @@ fn dispatch_control(
                 Ok(params) => params,
                 Err(response) => return response,
             };
-            success_value(
-                control_version,
-                &request_id,
-                smelt_core::acp_conn::inspect_acp_runtime(),
-            )
+            let diagnostics = smelt_core::acp_conn::inspect_acp_runtime();
+            event_hub.update_runtime_diagnostics(diagnostics.clone());
+            success_value(control_version, &request_id, diagnostics)
         }
         ControlMethod::AgentCliInstall => {
             let params: smelt_core::control_api::AgentCliInstallParams =
@@ -473,14 +567,18 @@ fn dispatch_control(
                 );
             };
             match smelt_core::acp_conn::install_acp_cli(agent) {
-                Ok(report) => success_value(
-                    control_version,
-                    &request_id,
-                    smelt_core::control_api::AgentCliInstallResult {
-                        installer: report.installer.to_string(),
-                        diagnostics: smelt_core::acp_conn::inspect_acp_runtime(),
-                    },
-                ),
+                Ok(report) => {
+                    let diagnostics = smelt_core::acp_conn::inspect_acp_runtime();
+                    event_hub.update_runtime_diagnostics(diagnostics.clone());
+                    success_value(
+                        control_version,
+                        &request_id,
+                        smelt_core::control_api::AgentCliInstallResult {
+                            installer: report.installer.to_string(),
+                            diagnostics,
+                        },
+                    )
+                }
                 Err(error) => error_value(
                     control_version,
                     request_id,
@@ -534,14 +632,15 @@ fn dispatch_control(
             }
         }
         ControlMethod::NewSessionCatalog => {
-            let _: EmptyParams = match params_or_error(control_version, &request_id, params) {
-                Ok(params) => params,
-                Err(response) => return response,
-            };
+            let params: NewSessionCatalogParams =
+                match params_or_error(control_version, &request_id, params) {
+                    Ok(params) => params,
+                    Err(response) => return response,
+                };
             success_value(
                 control_version,
                 &request_id,
-                super::session_control::new_session_catalog(),
+                event_hub.new_session_catalog(params.refresh),
             )
         }
         ControlMethod::SessionCreate => {
@@ -597,6 +696,17 @@ fn dispatch_control(
                     Err(response) => return response,
                 };
             match super::conversation_prompt_index::prompt_index(params, acp_sessions, event_hub) {
+                Ok(result) => success_value(control_version, &request_id, result),
+                Err(error) => error_value(control_version, request_id, error),
+            }
+        }
+        ControlMethod::ConversationForkCut => {
+            let params: smelt_core::control_api::ConversationForkCutParams =
+                match params_or_error(control_version, &request_id, params) {
+                    Ok(params) => params,
+                    Err(response) => return response,
+                };
+            match super::conversation_prompt_index::fork_cut(params, acp_sessions, event_hub) {
                 Ok(result) => success_value(control_version, &request_id, result),
                 Err(error) => error_value(control_version, request_id, error),
             }
@@ -1124,7 +1234,10 @@ fn dispatch_control(
                     Err(response) => return response,
                 };
             match smelt_core::launch_settings::replace_entries(&params.base, params.entries) {
-                Ok(settings) => success_value(control_version, &request_id, settings),
+                Ok(settings) => {
+                    event_hub.refresh_new_session_catalog(false);
+                    success_value(control_version, &request_id, settings)
+                }
                 Err(error) => {
                     let code = match error {
                         smelt_core::launch_settings::LaunchError::Conflict => {
@@ -1748,6 +1861,79 @@ pub(crate) fn handle_control<C: ClientSocket + crate::protocol::PeerSource>(
     let _ = smelt_runtime_client::protocol::write_json_line(&mut conn, &response);
 }
 
+/// `process.run`：程序跑在控制连接这条线程上，等它退出再回包（每条连接一个线程，不堵别的调用）。
+fn process_run(params: serde_json::Value) -> Result<serde_json::Value, ControlError> {
+    use smelt_core::process_run::{self, ProcessRunError};
+    use smelt_runtime_client::protocol::process::ProcessRunParams;
+    let params = decode_params::<ProcessRunParams>(params)?;
+    let result = process_run::run(&params).map_err(|error| {
+        let code = match error {
+            ProcessRunError::Invalid(_) => ControlErrorCode::InvalidParams,
+            ProcessRunError::NotFound(_) => ControlErrorCode::NotFound,
+            ProcessRunError::PermissionDenied(_) => ControlErrorCode::PermissionDenied,
+            ProcessRunError::Io(_) => ControlErrorCode::OperationFailed,
+        };
+        ControlError::new(code, error.to_string())
+    })?;
+    serde_json::to_value(result)
+        .map_err(|error| ControlError::new(ControlErrorCode::Internal, error.to_string()))
+}
+
+/// 对端节点之间的对话消息（`node.peer_*`），只收对端节点：调用方是哪台机器取自连接。
+fn peer_message_call(
+    method: ControlMethod,
+    params: serde_json::Value,
+    principal: &crate::devices::Principal,
+    acp_sessions: &AcpSessions,
+    event_hub: &EventHubHandle,
+) -> Result<serde_json::Value, ControlError> {
+    use smelt_core::peer_node::{NodePeerDeliverParams, NodePeerListParams, NodePeerReadParams};
+    let crate::devices::Principal::Peer {
+        runtime_id,
+        inbound,
+        ..
+    } = principal
+    else {
+        return Err(ControlError::new(
+            ControlErrorCode::PermissionDenied,
+            "Only a paired machine can exchange conversation messages",
+        ));
+    };
+    let encode = |value: serde_json::Value| Ok(value);
+    match method {
+        ControlMethod::NodePeerDeliver => {
+            let params = decode_params::<NodePeerDeliverParams>(params)?;
+            crate::peer_messages::accept_remote(
+                runtime_id,
+                *inbound,
+                params,
+                acp_sessions,
+                event_hub,
+            )?;
+            encode(serde_json::json!({}))
+        }
+        ControlMethod::NodePeerList => {
+            let params = decode_params::<NodePeerListParams>(params)?;
+            encode(crate::peer_messages::list_for_peer(
+                acp_sessions,
+                params.query.as_deref(),
+            ))
+        }
+        ControlMethod::NodePeerRead => {
+            let params = decode_params::<NodePeerReadParams>(params)?;
+            encode(crate::peer_messages::read_for_peer(
+                acp_sessions,
+                &params.session_id,
+                params.limit,
+            ))
+        }
+        other => Err(ControlError::new(
+            ControlErrorCode::Internal,
+            format!("`{other}` is not a peer message method"),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use smelt_runtime_client::RuntimeStream;
@@ -1949,6 +2135,30 @@ mod tests {
     }
 
     #[test]
+    fn terminal_stage_image_is_dispatched_with_typed_errors() {
+        let missing = dispatch_for_test(
+            "terminal.stage_image",
+            serde_json::json!({
+                "session_id": "term-nope",
+                "mime": "image/png",
+                "data": "iVBORw0KGgo=",
+            }),
+        );
+        assert_eq!(missing["status"], "error");
+        assert_eq!(missing["error"]["code"], "not_found");
+
+        let bad = dispatch_for_test(
+            "terminal.stage_image",
+            serde_json::json!({
+                "session_id": "term-nope",
+                "mime": "image/png",
+            }),
+        );
+        assert_eq!(bad["status"], "error");
+        assert_eq!(bad["error"]["code"], "invalid_params");
+    }
+
+    #[test]
     fn conversation_prompt_index_is_dispatched() {
         let missing = dispatch_for_test(
             "conversation.prompt_index",
@@ -1956,6 +2166,21 @@ mod tests {
         );
         assert_eq!(missing["status"], "error");
         assert_eq!(missing["error"]["code"], "not_found");
+    }
+
+    #[test]
+    fn conversation_fork_cut_is_dispatched() {
+        let missing = dispatch_for_test(
+            "conversation.fork_cut",
+            serde_json::json!({"session_id": "acp-nope", "entry_index": 0, "side": "after"}),
+        );
+        assert_eq!(missing["error"]["code"], "not_found");
+
+        let bad_side = dispatch_for_test(
+            "conversation.fork_cut",
+            serde_json::json!({"session_id": "acp-nope", "entry_index": 0, "side": "middle"}),
+        );
+        assert_eq!(bad_side["error"]["code"], "invalid_params");
     }
 
     #[test]

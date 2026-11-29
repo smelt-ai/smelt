@@ -1,0 +1,506 @@
+// 归档（NSH A2 独立 VM 版本）：复用纯逻辑 model.js 与 contract.js。
+import { computed, Scroll, signal, Text, View } from "nsh";
+import { RadioGroup } from "nsh/base";
+import {
+  bootTask,
+  call,
+  DIALOG_SURFACE_CLASS,
+  initHost,
+  machineMeta as hostMachines,
+  onSlices,
+  pathClean,
+  pathParent,
+  pathStyle,
+  projectLabels,
+  projectRootOf,
+  registerViews,
+  run,
+  safeArea,
+  SmeltButton,
+  SmeltConfirmDialog,
+  SmeltContextMenu,
+  SmeltDialog,
+  SmeltIcon,
+  SmeltMenuItem,
+  SmeltPopover,
+  SmeltRadio,
+  SmeltTooltip,
+  t,
+  text,
+  theme,
+  workspaceDirectory,
+} from "smelt/sdk";
+
+import { BUTTON, BUTTON_NAME } from "./contract.js";
+import { busy_key, machine_group, same_state } from "./model.js";
+
+const ACTIVATE = "smelt.sessions/activate";
+const POPOVER_WIDTH = 320;
+const LIST_MAX_HEIGHT = 420;
+const CHOICES_MAX_HEIGHT = 240;
+const CONFIRM_WIDTH = 440;
+
+const pathHelper = {
+  clean: pathClean,
+  parent: pathParent,
+  project_root_of: projectRootOf,
+  labels: projectLabels,
+};
+
+const archivedMachines = signal<any[]>([]);
+const busySet = signal<Set<string>>(new Set());
+
+function setBusy(key: string, active: boolean) {
+  const next = new Set(busySet());
+  if (active) next.add(key);
+  else next.delete(key);
+  busySet.set(next);
+}
+
+function rebuild() {
+  const now = Math.floor(Date.now() / 1000);
+  const next: any[] = [];
+  for (const machine of hostMachines()) {
+    const dir = workspaceDirectory(machine.machine);
+    if (dir == null) continue;
+    const group = machine_group(pathHelper, t, machine, pathStyle(machine.machine), dir, now);
+    if (group != null) next.push(group);
+  }
+  if (!same_state(next, archivedMachines())) {
+    archivedMachines.set(next);
+  }
+}
+
+function msgOf(error: any): string {
+  return error?.message ?? String(error);
+}
+
+function notifyError(body: string) {
+  console.error(`[archive] ${body}`);
+  run("smelt.app/notify", { subtitle: t("notify.error"), body }).catch(() => {});
+}
+
+async function restoreRow(machine: string | null, row: any, targetWorksetId: string | null) {
+  const key = busy_key(machine, row.id);
+  if (busySet().has(key)) return;
+  setBusy(key, true);
+  let revision: any;
+  try {
+    revision = await call(machine, "workspace.conversation.archive", {
+      conversation_id: row.id,
+      archived: false,
+      target_workset_id: targetWorksetId,
+    });
+  } catch (error) {
+    notifyError(t("restore.failed", { title: row.title, error: msgOf(error) }));
+    return;
+  } finally {
+    setBusy(key, false);
+  }
+  if (row.session_id != null) {
+    run(ACTIVATE, { machine, session_id: row.session_id, after: revision }).catch((error) =>
+      notifyError(msgOf(error)),
+    );
+  }
+}
+
+async function removeRow(machine: string | null, row: any) {
+  const key = busy_key(machine, row.id);
+  if (busySet().has(key)) return;
+  setBusy(key, true);
+  try {
+    await call(machine, "workspace.conversation.delete", { conversation_id: row.id });
+  } catch (error) {
+    notifyError(t("delete.failed", { title: row.title, error: msgOf(error) }));
+  } finally {
+    setBusy(key, false);
+  }
+}
+
+onSlices(["machines_meta", "sessions_data", "locale"], () => rebuild());
+
+bootTask(async () => {
+  await initHost(["machines_meta", "sessions_data"]);
+  rebuild();
+  await registerViews([
+    {
+      name: BUTTON_NAME,
+      export: BUTTON_NAME,
+      title: text("view.title"),
+      icon: "icons/archive.svg",
+      draws_top_bar: true,
+    },
+  ]);
+});
+
+type DeleteState = { kind: "delete"; machine: string | null; row: any };
+type RestoreState = { kind: "restore"; machine: string | null; row: any; picked: string | null };
+type DialogState = DeleteState | RestoreState;
+
+export function button() {
+  const popoverOpen = signal(false);
+  const dialog = signal<DialogState | null>(null);
+  // 关上时框还在淡出：留着上一次的内容，不在淡出途中变样或变空。
+  const shownDelete = computed((prev: DeleteState | null | undefined) => {
+    const cur = dialog();
+    return cur?.kind === "delete" ? cur : (prev ?? null);
+  });
+  const shownRestore = computed((prev: RestoreState | null | undefined) => {
+    const cur = dialog();
+    return cur?.kind === "restore" ? cur : (prev ?? null);
+  });
+  const look = theme;
+  const insets = computed(() => safeArea(BUTTON).bar_insets);
+  const list = computed(() => archivedMachines());
+  const totalCount = computed(() => {
+    let n = 0;
+    for (const m of list()) for (const p of m.projects) n += p.rows.length;
+    return n;
+  });
+
+  const requestRestore = (machine: string | null, row: any) => {
+    popoverOpen.set(false);
+    if (row.closed_workset != null) {
+      dialog.set({
+        kind: "restore",
+        machine,
+        row,
+        picked: row.closed_workset.candidates[0]?.id ?? null,
+      });
+    } else {
+      void restoreRow(machine, row, null);
+    }
+  };
+
+  const requestDelete = (machine: string | null, row: any) => {
+    popoverOpen.set(false);
+    dialog.set({ kind: "delete", machine, row });
+  };
+
+  const confirmDialog = () => {
+    const cur = dialog();
+    if (!cur) return;
+    if (cur.kind === "delete") {
+      dialog.set(null);
+      void removeRow(cur.machine, cur.row);
+    } else if (cur.picked != null) {
+      dialog.set(null);
+      void restoreRow(cur.machine, cur.row, cur.picked);
+    }
+  };
+
+  return (
+    <View
+      style={{
+        height: "100%",
+        paddingLeft: list().length > 0 ? insets().left : 0,
+        paddingRight: list().length > 0 ? insets().right : 0,
+        flexDirection: "row",
+        alignItems: "center",
+      }}
+    >
+      <If when={list().length > 0}>
+        <SmeltPopover
+          open={popoverOpen()}
+          onOpenChange={({ open }: any) => popoverOpen.set(Boolean(open))}
+          placement="top"
+          align="start"
+          offset={6}
+          popupClass="rounded-xl border border-border bg-popover p-1 shadow-md"
+          popupStyle={{ width: POPOVER_WIDTH }}
+          trigger={
+            <SmeltButton
+              variant="quiet"
+              selected={popoverOpen()}
+              icon="icons/archive.svg"
+              accessibilityLabel={t("title")}
+              tooltip={t("title")}
+            />
+          }
+        >
+          <View style={{ width: "100%" }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                paddingHorizontal: 8,
+                paddingTop: 4,
+                paddingBottom: 6,
+              }}
+            >
+              <Text
+                class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
+              >
+                {t("title")}
+              </Text>
+              <Text
+                class="text-(length:--type-text-xsmall) text-muted-foreground"
+              >
+                {String(totalCount())}
+              </Text>
+            </View>
+            <Scroll style={{ maxHeight: LIST_MAX_HEIGHT, width: "100%" }}>
+              <View style={{ width: "100%", gap: 8 }}>
+                <Each of={list()} key={(m: any) => m.machine ?? "local"}>
+                  {(machine: () => any) => {
+                    const p = () => look().palette;
+                    const byMachine = () => list().length > 1;
+                    return (
+                      <View style={{ width: "100%", gap: 6 }}>
+                        {byMachine() ? (
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 8,
+                              paddingHorizontal: 8,
+                            }}
+                          >
+                            <Text
+                              class="text-(length:--type-text-xsmall) font-medium"
+                              style={{
+                                color: p().text,
+                              }}
+                            >
+                              {machine().name}
+                            </Text>
+                            {machine().unavailable != null ? (
+                              <Text class="text-(length:--type-text-xsmall)" style={{ color: p().faint }}>
+                                {machine().unavailable}
+                              </Text>
+                            ) : null}
+                          </View>
+                        ) : null}
+
+                        <Each of={machine().projects} key={(proj: any) => proj.root}>
+                          {(project: () => any) => (
+                            <View style={{ width: "100%", gap: 2 }}>
+                              <View
+                                style={{ paddingHorizontal: 8 }}
+                                tooltip={
+                                  <SmeltTooltip>
+                                    <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
+                                      {project().root}
+                                    </Text>
+                                  </SmeltTooltip>
+                                }
+                              >
+                                <Text
+                                  class="text-(length:--type-text-xsmall)"
+                                  style={{
+                                    color: p().muted,
+                                    numberOfLines: 1,
+                                  }}
+                                >
+                                  {project().label}
+                                </Text>
+                              </View>
+
+                              <Each of={project().rows} key={(r: any) => r.id}>
+                                {(row: () => any) => {
+                                  const isBusy = () => busySet().has(busy_key(machine().machine, row().id));
+                                  return (
+                                    <SmeltContextMenu
+                                      trigger={
+                                        <View
+                                          class="group hover:bg-accent rounded-(--radius-row)"
+                                          style={{
+                                            width: "100%",
+                                            paddingHorizontal: 8,
+                                            paddingVertical: 4,
+                                            flexDirection: "row",
+                                            alignItems: "center",
+                                            gap: 8,
+                                            opacity: isBusy() ? 0.5 : 1,
+                                          }}
+                                        >
+                                          <SmeltIcon
+                                            path={
+                                              row().is_conversation
+                                                ? "icons/message-square.svg"
+                                                : "icons/terminal.svg"
+                                            }
+                                            size={15}
+                                            color={p().muted}
+                                          />
+                                          <View style={{ flex: 1, minWidth: 0 }}>
+                                            <Text
+                                              class="text-(length:--type-ui) leading-(--leading-ui)"
+                                              style={{
+                                                color: p().text,
+                                                numberOfLines: 1,
+                                              }}
+                                            >
+                                              {row().title}
+                                            </Text>
+                                            {row().when ? (
+                                              <Text
+                                                class="text-(length:--type-text-xsmall)"
+                                                style={{
+                                                  color: p().muted,
+                                                  numberOfLines: 1,
+                                                }}
+                                              >
+                                                {row().when}
+                                              </Text>
+                                            ) : null}
+                                          </View>
+                                          {/* 悬停或键盘移到按钮上时出现；同样的操作在右键菜单里。 */}
+                                          <View
+                                            class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                                            style={{
+                                              flexDirection: "row",
+                                              alignItems: "center",
+                                              flexShrink: 0,
+                                              gap: 4,
+                                            }}
+                                          >
+                                            <SmeltButton
+                                              variant="quiet"
+                                              size="sm"
+                                              disabled={isBusy()}
+                                              icon="icons/restore.svg"
+                                              tooltip={t("action.restore")}
+                                              accessibilityLabel={t("action.restore")}
+                                              onPress={(e: any) => {
+                                                e?.stopPropagation?.();
+                                                if (!isBusy()) requestRestore(machine().machine, row());
+                                              }}
+                                            />
+                                            <SmeltButton
+                                              variant="danger-quiet"
+                                              size="sm"
+                                              disabled={isBusy()}
+                                              icon="icons/trash.svg"
+                                              tooltip={t("action.delete")}
+                                              accessibilityLabel={t("action.delete")}
+                                              onPress={(e: any) => {
+                                                e?.stopPropagation?.();
+                                                if (!isBusy()) requestDelete(machine().machine, row());
+                                              }}
+                                            />
+                                          </View>
+                                        </View>
+                                      }
+                                    >
+                                      <SmeltMenuItem
+                                        label={t("action.restore")}
+                                        icon="icons/restore.svg"
+                                        disabled={isBusy()}
+                                        onSelect={() => requestRestore(machine().machine, row())}
+                                      />
+                                      <SmeltMenuItem
+                                        label={t("action.delete")}
+                                        icon="icons/trash.svg"
+                                        danger={true}
+                                        disabled={isBusy()}
+                                        onSelect={() => requestDelete(machine().machine, row())}
+                                      />
+                                    </SmeltContextMenu>
+                                  );
+                                }}
+                              </Each>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                    );
+                  }}
+                </Each>
+              </View>
+            </Scroll>
+          </View>
+        </SmeltPopover>
+      </If>
+
+      <SmeltConfirmDialog
+        open={dialog()?.kind === "delete"}
+        title={t("delete.confirm")}
+        description={t("delete.description", { title: shownDelete()?.row.title ?? "" })}
+        confirmLabel={t("action.delete")}
+        cancelLabel={t("action.cancel")}
+        danger={true}
+        onConfirm={confirmDialog}
+        onCancel={() => dialog.set(null)}
+      />
+
+      {/* 恢复到已关闭的工作集：要先选一个去处，没有可选的时候确认不可点，不是单纯的确认框。 */}
+      <SmeltDialog
+        open={dialog()?.kind === "restore"}
+        role="alertdialog"
+        accessibilityLabel={t("restore.closed_title")}
+        onOpenChange={({ open }: any) => {
+          if (!open) dialog.set(null);
+        }}
+        class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
+        style={{ width: CONFIRM_WIDTH, gap: 12 }}
+      >
+        <If when={shownRestore() != null}>
+          <Text
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
+          >
+            {t("restore.closed_title")}
+          </Text>
+          <Text
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
+          >
+            {t("restore.closed_description", {
+              root: shownRestore()!.row.closed_workset.old_root,
+            })}
+          </Text>
+
+          {shownRestore()!.row.closed_workset.candidates.length === 0 ? (
+            <Text class="text-(length:--type-ui) text-muted-foreground">
+              {t("restore.no_worksets")}
+            </Text>
+          ) : (
+            <Scroll style={{ maxHeight: CHOICES_MAX_HEIGHT, width: "100%" }}>
+              <RadioGroup
+                accessibilityLabel={t("restore.closed_title")}
+                style={{ gap: 8 }}
+              >
+                <Each of={shownRestore()!.row.closed_workset.candidates} key={(c: any) => c.id}>
+                  {(candidate: () => any) => (
+                    <SmeltRadio
+                      checked={shownRestore()?.picked === candidate().id}
+                      accessibilityLabel={candidate().label}
+                      onChange={() => {
+                        const prev = dialog();
+                        if (prev?.kind === "restore") {
+                          dialog.set({ ...prev, picked: candidate().id });
+                        }
+                      }}
+                    >
+                      <Text class="text-(length:--type-ui) text-foreground">
+                        {candidate().label}
+                      </Text>
+                    </SmeltRadio>
+                  )}
+                </Each>
+              </RadioGroup>
+            </Scroll>
+          )}
+
+          <View class="flex-row items-center justify-end gap-2" style={{ marginTop: 4 }}>
+            <SmeltButton
+              variant="quiet"
+              size="sm"
+              label={t("action.cancel")}
+              onPress={() => dialog.set(null)}
+            />
+            <SmeltButton
+              variant="primary"
+              size="sm"
+              disabled={shownRestore()?.picked == null}
+              label={t("action.restore")}
+              onPress={confirmDialog}
+            />
+          </View>
+        </If>
+      </SmeltDialog>
+    </View>
+  );
+}
+
+export default button;

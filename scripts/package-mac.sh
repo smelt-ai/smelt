@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把 workspace GUI 打包成可分发的 Smelt.app（Apple Silicon / arm64）。
+# 把 workspace GUI 打包成可分发的 Smelt.app，架构跟编译机走（arm64 或 x86_64，不出 Universal）。
 # 内层二进制和 .app 都签名：本机用 Smelt Local Signing，发布用 Developer ID（再公证 dmg）。
 #
 # 用法：
@@ -12,7 +12,6 @@
 #   dist/Smelt.dmg     —— 分发件（定制拖拽安装窗口；--no-dmg 时不产生）
 #
 # 自己分发安装包时可设的环境变量：
-#   SMELT_UPDATE_URL            这个包本身的下载地址，写进包里，装好后不会把自己当成新版本
 #   SMELT_BUILD_NUMBER          Info.plist 的 CFBundleVersion（纯数字、只增不减），不设取打包时的 UTC 时间
 #   SMELT_CODESIGN_IDENTITY     签名身份（证书名或 SHA-1 指纹），不设用本机「Smelt Local Signing」；
 #                               发布给 "Developer ID Application"
@@ -21,7 +20,8 @@
 #                               用它提交公证；都不设就不公证，只设一部分直接失败
 #   以下几项在编译时生效，要配合 --build（或自己带着它们 cargo build --release）：
 #   SMELT_BUILD_VERSION         版本号；--build 时不设就由 scripts/version.sh 按 git tag 算
-#   SMELT_UPDATE_MANIFEST_URL   更新清单地址，`{channel}` 换成 dev / prod；不设则查 GitHub Releases
+#   SMELT_UPDATE_MANIFEST_URL   更新清单地址，`{channel}` 换成 dev / prod；不设则查 GitHub Releases。
+#                               清单是 {"version": "<版本号>", "url": "<zip 地址>"}，版本号比装着的新才装
 #   SMELT_FEEDBACK_URL          「反馈问题」的链接；不设则是 GitHub issues
 #   SMELT_DOCS_URL              「帮助文档」的链接；不设则是 smelt.onoo.io
 set -euo pipefail
@@ -32,7 +32,6 @@ EXEC_NAME="smelt"             # .app 内可执行文件名
 BUNDLE_ID="com.zzfn.smelt"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-UPDATE_URL="${SMELT_UPDATE_URL:-}"
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 MACOS="$APP/Contents/MacOS"
@@ -99,9 +98,11 @@ if [[ ! -f "$INSTALLER_BIN" ]]; then
   echo "✗ 找不到 ${INSTALLER_BIN}（App installer helper），先：cargo build --release --bin smelt-installer" >&2
   exit 1
 fi
-# 校验是 arm64，避免误把 Intel 产物发给 Apple Silicon 同事
-if ! file "$BIN" | grep -q "arm64"; then
-  echo "✗ $BIN 不是 arm64，同事的 Apple Silicon Mac 会闪退。请在 Apple Silicon 上编译。" >&2
+# 只打本机架构：release.yml 在 Apple Silicon 和 Intel runner 上各打一份。产物架构和本机
+# 不一致（比如 target/ 里留着另一种架构的旧产物）就拒绝，免得 Intel 包里装着 arm64 程序。
+ARCH="$(uname -m)"
+if ! file "$BIN" | grep -q "$ARCH"; then
+  echo "✗ $BIN 不是本机架构 ${ARCH}，重新 cargo build --release。" >&2
   exit 1
 fi
 PI_BIN="$ROOT/target/smelt-agent/smelt-agent"
@@ -119,8 +120,8 @@ if [[ -d "$ROOT/agent/src" ]]; then
     exit 1
   fi
 fi
-if ! file "$PI_BIN" | grep -q "arm64"; then
-  echo "✗ $PI_BIN 不是 arm64。" >&2
+if ! file "$PI_BIN" | grep -q "$ARCH"; then
+  echo "✗ $PI_BIN 不是本机架构 ${ARCH}。" >&2
   exit 1
 fi
 
@@ -198,20 +199,15 @@ fi
 if [[ -d "$ROOT/target/smelt-agent/skills" ]]; then
   cp -R "$ROOT/target/smelt-agent/skills" "$PI_DIR/skills"
 fi
+# 自带 JS 插件：预编译为 QuickJS 字节码随 App 签名，启动时零打包加载（crates/smelt/src/plugins/builtin.rs）。
+SMELT_BIN="$BIN" "$ROOT/scripts/stage-plugins.sh" "$RES/plugins"
 # LICENSE、NOTICE、THIRD_PARTY_LICENSES.txt 放 Resources 根。对外分发（CI 发版）必须带，
 # 缺 cargo-about 直接失败；本机 make install 只是自用，没装就跳过。
 if [[ -n "${CI:-}" ]] || command -v cargo-about >/dev/null; then
   "$ROOT/scripts/third-party-licenses.sh" "$RES"
 else
-  echo "⚠ 没装 cargo-about，App 里不带第三方许可证清单；自用可以，对外分发不行（cargo install cargo-about --locked）" >&2
+  echo "⚠ 没装 cargo-about，App 里不带第三方许可证清单；自用可以，对外分发不行（cargo install cargo-about --locked --features cli）" >&2
 fi
-# 可选：把当前包在 GitHub Release 上的更新包地址写进 App（release.yml 按 tag 拼好传进来），
-# 刚装好的包才不会把自己当成新版本再下一遍。updater 认这个地址优先于用户状态里记的。
-# 本地打包不设；这时 updater 退回用成功自更新后写入用户状态的 URL。
-if [[ -n "$UPDATE_URL" ]]; then
-  printf '%s\n' "$UPDATE_URL" >"$RES/SmeltUpdateURL"
-fi
-
 # 图标（可选）：存在 assets/AppIcon.icns 就带上
 ICON_LINE=""
 if [[ -f "$ROOT/assets/AppIcon.icns" ]]; then

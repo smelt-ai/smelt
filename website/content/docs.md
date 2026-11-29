@@ -1,6 +1,6 @@
 # 文档
 
-smelt 是跨机器、多智能体的原生 AI 编程指挥台：macOS（Apple Silicon）和 Windows 10 1803+（x86_64）上的 GPUI 桌面工作台，Linux 上的无头守护进程 `smeltd`，以及 iOS / Android 的手机和平板「出菜口」。
+smelt 是跨机器、多智能体的原生 AI 编程指挥台：macOS（Apple Silicon、Intel）和 Windows 10 1803+（x86_64）上的 GPUI 桌面工作台，Linux 上的无头守护进程 `smeltd`，以及 iOS / Android 的手机和平板「出菜口」。
 Windows 第一版是不签名的安装包。Linux 上可以只跑 `smeltd`，再用电脑或手机配对上去。
 这页文档只讲怎么用，架构细节不在这——接口和默认行为可能会变。
 
@@ -8,8 +8,8 @@ Windows 第一版是不签名的安装包。Linux 上可以只跑 `smeltd`，再
 
 ### macOS
 
-从 [GitHub Releases](https://github.com/smelt-ai/smelt/releases) 下载 `Smelt.dmg`，拖进
-应用程序文件夹，打开即可，只支持 Apple Silicon Mac。应用在启动时和手动检查更新
+从 [GitHub Releases](https://github.com/smelt-ai/smelt/releases) 下载 `Smelt.dmg`（Apple Silicon）
+或 `Smelt-x86_64.dmg`（Intel），拖进应用程序文件夹，打开即可。应用在启动时和手动检查更新
 （stable/beta 渠道），有新版本时会提示。
 
 ### Windows
@@ -227,7 +227,7 @@ Android 安装包是 Release 里的 `Smelt-<版本>-android-arm64.apk`。发版�
 
 ### 闲置挂起
 
-结构化对话闲置 20 分钟后，`smeltd` 停掉这场会话在同进程里的 runtime（agent 子进程），并丢掉内存里已经提交的历史前缀。会话还在列表里。
+`smeltd` 默认保留最近活动的 5 个结构化对话不回收；活会话超过 5 个时，按最近活动时间从旧到新，把超出部分里闲置满 20 分钟的 runtime（agent 子进程）停掉，并丢掉内存里已经提交的历史前缀。会话还在列表里。
 下次发消息、改配置、翻历史或跨智能体投递时先唤醒，并把挂起前的模型、权限模式和推理强度写回去。
 正在跑、等审批、排队、有后台任务，或属于自动化 / 插件驱动的会话，不会挂起。手机建的会话同样会挂起。
 
@@ -236,9 +236,6 @@ Android 安装包是 Release 里的 `Smelt-<版本>-android-arm64.apk`。发版�
 - **联机 review**、**任务认领池**、**会话移交**、**飞书卡片**：多人协作仍是设计，见
   [collaboration.md](https://github.com/smelt-ai/smelt/blob/main/docs/collaboration.md)
 - **应用商店上架**。Android 签名包已经随 Releases 发布，iOS 可以打 TestFlight 归档
-
-[`remote-ops-roadmap.md`](https://github.com/smelt-ai/smelt/blob/main/docs/archive/remote-ops-roadmap.md)
-是已删除的 JSON-WS 网关路线图，不是现行协议。
 
 明确不打算做的：在飞书里内嵌完整终端、自建 WebRTC 信令或 WireGuard 中转、重新做浏览器面板、
 把主 GUI 换成 Electron、做成一个完整的项目管理工具。
@@ -312,7 +309,7 @@ Android 安装包是 Release 里的 `Smelt-<版本>-android-arm64.apk`。发版�
 能。有 ACP 身份的来源可以选择「ACP 继续」或「CLI/TUI 继续」。
 
 **支持 Linux / Windows 吗？**
-支持。桌面有 macOS（Apple Silicon，`Smelt.dmg`）和 Windows 10 1803+ 的 x86_64 安装包（`smelt-<版本>-windows-x86_64-setup.exe`），都在应用内自动更新。Windows 这一版不签名，也没有 arm64 包；交互 shell 是 `cmd.exe`。Android 发版构建会在应用里查更新，下载 `Smelt-<版本>-android-arm64.apk`，对照 `SHA256SUMS` 校验后交给系统安装；开发构建和 iOS 不查。Linux 可以无头跑 `smeltd`，再用 macOS、Windows 或手机配对。
+支持。桌面有 macOS（Apple Silicon 是 `Smelt.dmg`，Intel 是 `Smelt-x86_64.dmg`）和 Windows 10 1803+ 的 x86_64 安装包（`smelt-<版本>-windows-x86_64-setup.exe`），都在应用内自动更新。Windows 这一版不签名，也没有 arm64 包；交互 shell 是 `cmd.exe`。Android 发版构建会在应用里查更新，下载 `Smelt-<版本>-android-arm64.apk`，对照 `SHA256SUMS` 校验后交给系统安装；开发构建和 iOS 不查。Linux 可以无头跑 `smeltd`，再用 macOS、Windows 或手机配对。
 
 **在哪反馈问题？**
 去 [GitHub Issues](https://github.com/smelt-ai/smelt/issues/new/choose) 提，有 Bug 反馈

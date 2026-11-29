@@ -217,6 +217,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  ImageInput dco_decode_box_autoadd_image_input(dynamic raw);
+
+  @protected
   ImageRef dco_decode_box_autoadd_image_ref(dynamic raw);
 
   @protected
@@ -538,12 +541,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
-  List<RuntimeImport> dco_decode_list_runtime_import(dynamic raw);
-
-  @protected
-  List<RuntimeRecord> dco_decode_list_runtime_record(dynamic raw);
-
-  @protected
   List<SessionSkill> dco_decode_list_session_skill(dynamic raw);
 
   @protected
@@ -744,9 +741,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PushRegistration dco_decode_push_registration(dynamic raw);
-
-  @protected
-  RuntimeImport dco_decode_runtime_import(dynamic raw);
 
   @protected
   RuntimeRecord dco_decode_runtime_record(dynamic raw);
@@ -1074,6 +1068,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImageInput sse_decode_box_autoadd_image_input(SseDeserializer deserializer);
 
   @protected
   ImageRef sse_decode_box_autoadd_image_ref(SseDeserializer deserializer);
@@ -1465,16 +1462,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
-  List<RuntimeImport> sse_decode_list_runtime_import(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<RuntimeRecord> sse_decode_list_runtime_record(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<SessionSkill> sse_decode_list_session_skill(
     SseDeserializer deserializer,
   );
@@ -1727,9 +1714,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PushRegistration sse_decode_push_registration(SseDeserializer deserializer);
-
-  @protected
-  RuntimeImport sse_decode_runtime_import(SseDeserializer deserializer);
 
   @protected
   RuntimeRecord sse_decode_runtime_record(SseDeserializer deserializer);
@@ -2123,6 +2107,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_image_input(
+    ImageInput self,
     SseSerializer serializer,
   );
 
@@ -2646,18 +2636,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_list_runtime_import(
-    List<RuntimeImport> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_runtime_record(
-    List<RuntimeRecord> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_session_skill(
     List<SessionSkill> self,
     SseSerializer serializer,
@@ -2978,9 +2956,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PushRegistration self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_runtime_import(RuntimeImport self, SseSerializer serializer);
 
   @protected
   void sse_encode_runtime_record(RuntimeRecord self, SseSerializer serializer);

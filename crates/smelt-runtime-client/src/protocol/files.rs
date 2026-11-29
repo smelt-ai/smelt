@@ -1,9 +1,8 @@
-//! 项目文件和文件查看器的业务方法。
+//! 项目和文件查看器的业务方法。
 //!
-//! 没有通用的读写原语（见设计文档 D4）：浏览、删除、搜索以项目为范围，运行时拒绝
-//! 越出项目根的路径；查看器按路径打开和保存，因为要打开的文件可能来自终端里的
-//! `smelt open`、对话中的链接，不一定在任何项目里。大小上限、二进制识别、保存冲突
-//! 这些规则都在运行时里执行。
+//! 搜索、监听以项目为范围（要按 ignore 规则、滤掉构建产物）；查看器按路径打开和保存，
+//! 大小上限、二进制识别、保存冲突这些规则都在运行时里执行。列目录、删除这些通用操作
+//! 见 [`super::fs`]。
 
 use serde::{Deserialize, Serialize};
 
@@ -26,12 +25,8 @@ macro_rules! file_calls {
 }
 
 file_calls! {
-    /// 项目里一个目录的直接子项。遵守噪音目录过滤，目录在前，按名字排序。
-    ProjectTreeCall => ProjectTree(ProjectDirParams) -> ProjectTreeResult;
     /// 按文件名和内容搜索项目，遵守 ignore 规则，命中数有上限。
     ProjectSearchCall => ProjectSearch(ProjectSearchParams) -> ProjectSearchResult;
-    /// 删除项目里的一个文件或目录（目录连同内容）。不能删项目根本身。
-    ProjectDeleteEntryCall => ProjectDeleteEntry(ProjectPathParams) -> EmptyParams;
     /// 打开文件查看或编辑。超过大小上限、不是 UTF-8 文本的，只说明原因不给内容。
     FileOpenCall => FileOpen(FilePathParams) -> FileOpenResult;
     /// 保存。`base_version` 和磁盘当前内容对不上时返回 `conflict`，不写入。
@@ -42,39 +37,20 @@ file_calls! {
     ProjectWatchCall => ProjectWatch(ProjectRootParams) -> EmptyParams;
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectRootParams {
     /// 项目根，绝对路径。
     pub root: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectDirParams {
-    /// 项目根，绝对路径。
-    pub root: String,
-    /// 要列的目录，绝对路径，必须在 `root` 之内（可以就是 `root`）。
-    pub dir: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectEntry {
-    pub name: String,
-    pub is_dir: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectTreeResult {
-    pub entries: Vec<ProjectEntry>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectSearchParams {
     pub root: String,
     /// 大小写不敏感。
     pub query: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectSearchHit {
     /// 命中文件的绝对路径。
     pub path: String,
@@ -84,7 +60,7 @@ pub struct ProjectSearchHit {
     pub line: Option<(usize, String)>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectSearchResult {
     /// 文件名命中在前、内容命中在后。
     pub hits: Vec<ProjectSearchHit>,
@@ -92,20 +68,25 @@ pub struct ProjectSearchResult {
     pub truncated: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectPathParams {
-    pub root: String,
-    /// 绝对路径，必须在 `root` 之内，且不能是 `root` 本身。
-    pub path: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FilePathParams {
     /// 运行时那台机器上的绝对路径。
     pub path: String,
+    /// 可选内容版本（sha256）；命中磁盘当前版本时服务端只回 [`FileContent::NotModified`]。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_none_match: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+impl FilePathParams {
+    pub fn new(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            if_none_match: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FileContent {
     Text {
@@ -113,20 +94,30 @@ pub enum FileContent {
         /// 内容版本，保存时原样带回来做冲突检测。客户端不解析它。
         version: String,
     },
-    /// 查看器能预览的图片（见 [`is_previewable_image`]），原始字节。
-    Image { data: Base64Bytes },
+    /// 查看器能预览的图片（扩展名见 [`is_previewable_image`]），原始字节。
+    Image {
+        data: Base64Bytes,
+        /// 按内容认出的实际格式（如 `image/png`），客户端照它解码、不再按扩展名猜。旧运行时
+        /// 不带。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mime: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+    /// 带 `if_none_match` 时磁盘内容未变化，不重复传正文。
+    NotModified { version: String },
     /// 不是 UTF-8 文本。
     Binary,
     /// 超过查看器的大小上限。
     TooLarge { size: u64, limit: u64 },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileOpenResult {
     pub content: FileContent,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileSaveParams {
     pub path: String,
     pub text: String,
@@ -134,19 +125,19 @@ pub struct FileSaveParams {
     pub base_version: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FileSaveResult {
     /// 写入后的新版本。
     pub version: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CompleteFilesParams {
     /// 会话的工作目录。
     pub cwd: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CompleteFilesResult {
     /// 相对 `cwd` 的文件，以及它们的上级目录（目录以 `/` 结尾），已排序。
     pub entries: Vec<String>,
@@ -161,12 +152,12 @@ pub const PREVIEWABLE_IMAGE_EXTENSIONS: &[&str] = &[
 ];
 
 pub fn is_previewable_image(path: &str) -> bool {
-    // 扩展名按运行时路径取，不用 `std::path`（Windows 上 `\` 会切错 POSIX 路径）。
-    let name = path
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(path);
+    // 扩展名按运行时路径取，不用 `std::path`（同时认 POSIX `/` 与 Windows `\` 分隔符）。
+    // 末尾带分隔符的是目录路径，不认作图片文件。
+    if path.ends_with(['/', '\\']) {
+        return false;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let Some((stem, ext)) = name.rsplit_once('.') else {
         return false;
     };
@@ -190,6 +181,20 @@ impl Serialize for Base64Bytes {
     }
 }
 
+impl schemars::JsonSchema for Base64Bytes {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Base64Bytes".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "contentEncoding": "base64" })
+    }
+}
+
 impl<'de> Deserialize<'de> for Base64Bytes {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use base64::Engine as _;
@@ -209,6 +214,8 @@ mod tests {
     fn image_bytes_travel_as_base64_text() {
         let content = FileContent::Image {
             data: Base64Bytes(vec![0x89, b'P', b'N', b'G']),
+            mime: None,
+            version: None,
         };
         let wire = serde_json::to_value(&content).unwrap();
         assert_eq!(
@@ -219,12 +226,76 @@ mod tests {
             serde_json::from_value::<FileContent>(wire).unwrap(),
             content
         );
+
+        let with_version = FileContent::Image {
+            data: Base64Bytes(vec![0x89, b'P', b'N', b'G']),
+            mime: Some("image/png".into()),
+            version: Some("abc".into()),
+        };
+        let wire = serde_json::to_value(&with_version).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({
+                "kind": "image",
+                "data": "iVBORw==",
+                "mime": "image/png",
+                "version": "abc"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<FileContent>(wire).unwrap(),
+            with_version
+        );
+    }
+
+    #[test]
+    fn conditional_file_open_wire_round_trips() {
+        let bare = FilePathParams::new("/a/b.md");
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            serde_json::json!({ "path": "/a/b.md" })
+        );
+        assert_eq!(
+            serde_json::from_value::<FilePathParams>(serde_json::json!({ "path": "/a/b.md" }))
+                .unwrap(),
+            bare
+        );
+
+        let cond = FilePathParams {
+            path: "/a/b.md".into(),
+            if_none_match: Some("deadbeef".into()),
+        };
+        let wire = serde_json::to_value(&cond).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({ "path": "/a/b.md", "if_none_match": "deadbeef" })
+        );
+        assert_eq!(
+            serde_json::from_value::<FilePathParams>(wire).unwrap(),
+            cond
+        );
+
+        let not_modified = FileContent::NotModified {
+            version: "deadbeef".into(),
+        };
+        let wire = serde_json::to_value(&not_modified).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({ "kind": "not_modified", "version": "deadbeef" })
+        );
+        assert_eq!(
+            serde_json::from_value::<FileContent>(wire).unwrap(),
+            not_modified
+        );
     }
 
     #[test]
     fn previewable_images_are_recognised_case_insensitively() {
         assert!(is_previewable_image("/a/shot.PNG"));
         assert!(is_previewable_image("/a/logo.svg"));
+        assert!(is_previewable_image(r"E:\AI\shot.png"));
+        assert!(!is_previewable_image(r"E:\AI\.png"));
+        assert!(!is_previewable_image(r"E:\dir.png\"));
         assert!(!is_previewable_image("/a/app.icns"));
         assert!(!is_previewable_image("/a/README"));
     }

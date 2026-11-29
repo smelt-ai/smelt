@@ -1,0 +1,291 @@
+// 会话列表的菜单：Smelt 的菜单、菜单项、提示（`smelt/sdk`）加 NSH 的 Submenu，
+// 外观跟着宿主主题走，零硬编码颜色。
+
+import { Image, signal, Text, View } from "nsh";
+import { Submenu } from "nsh/base";
+import {
+  MENU_ITEM_CLASS,
+  SmeltIcon,
+  SmeltMenu,
+  SmeltMenuItem,
+  SmeltMenuLabel,
+  SmeltMenuSeparator,
+  SmeltTooltip,
+} from "smelt/sdk";
+export { MENU_ITEM_CLASS };
+
+import { MACHINE_MENU } from "../contract.js";
+import { icon, message } from "../util.js";
+import {
+  ContributedMenuItem,
+  fetchContextMenuItems,
+  hostAdapter,
+  list,
+  space,
+  t,
+  theme,
+  tick,
+} from "./bridge.ts";
+
+export interface ConfirmRequest {
+  title: string;
+  action: string;
+  description: string;
+  danger: boolean;
+  confirm: () => void;
+}
+
+export function Tip(props: { text: string }) {
+  const look = () => theme();
+  return (
+    <SmeltTooltip>
+      <Text
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
+      >
+        {props.text}
+      </Text>
+    </SmeltTooltip>
+  );
+}
+
+/** 其它插件往右键菜单登记的项（含子菜单）。 */
+export function ContributedMenuItems(props: {
+  items: ContributedMenuItem[];
+  leadingDivider?: boolean;
+  onFail?: (command: string, err: unknown) => void;
+}) {
+  const look = () => theme();
+  return (
+    <>
+      {(props.leadingDivider ?? true) && props.items.length > 0 ? <SmeltMenuSeparator /> : null}
+      <Each of={props.items} key={(item: ContributedMenuItem, ix: number) => `${item.label}:${ix}`}>
+        {(item: () => ContributedMenuItem) =>
+          item().submenu && item().submenu!.length > 0 ? (
+            <Submenu
+              trigger={
+                <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: space(2) }}>
+                  {item().image ? (
+                    <View style={{ width: 14, height: 14, flexShrink: 0 }}>
+                      <Image
+                        src={item().image!}
+                        style={{ width: 14, height: 14, objectFit: "contain" }}
+                      />
+                    </View>
+                  ) : item().icon ? (
+                    <View style={{ width: 14, height: 14, flexShrink: 0 }}>
+                      <SmeltIcon path={item().icon!} size={14} color={look().palette.muted} />
+                    </View>
+                  ) : null}
+                  <Text
+                    class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
+                    style={{
+                      numberOfLines: 1,
+                    }}
+                  >
+                    {item().label}
+                  </Text>
+                  <SmeltIcon path={icon("chevron-right")} size={12} color={look().palette.muted} />
+                </View>
+              }
+            >
+              <ContributedMenuItems
+                items={item().submenu!}
+                leadingDivider={false}
+                onFail={props.onFail}
+              />
+            </Submenu>
+          ) : (
+            <SmeltMenuItem
+              label={item().label}
+              image={item().image}
+              icon={item().icon}
+              onSelect={() => {
+                const current = item();
+                if (!current.command) return;
+                hostAdapter.run(current.command, current.args ?? null).catch((err: unknown) => {
+                  props.onFail?.(current.command!, err);
+                });
+              }}
+            />
+          )
+        }
+      </Each>
+    </>
+  );
+}
+
+export interface MachineMenuGroup {
+  machine: string | null;
+  name: string;
+  os_icon: string;
+  light: string;
+  items: ContributedMenuItem[];
+}
+
+export function fetchMachinesMenuGroups(machines: any[]): Promise<MachineMenuGroup[]> {
+  return Promise.all(
+    machines.map((info: any) =>
+      fetchContextMenuItems(MACHINE_MENU, info.machine, { machine: info.machine }).then((items) => ({
+        machine: info.machine,
+        name: info.name,
+        os_icon: info.os_icon,
+        light: info.link?.light ?? "good",
+        items,
+      })),
+    ),
+  ).then((groups) => groups.filter((g) => g.items.length > 0));
+}
+
+function machineLightColor(light: string): string {
+  const p = theme().palette;
+  if (light === "good") return p.ok;
+  if (light === "degraded") return p.need;
+  return p.bad;
+}
+
+/** 渲染「项目」标题上的机器菜单内容：有远程机器时每台一个子菜单，只有本机时直接平铺。 */
+export function MachinesMenuEntries(props: {
+  groups: MachineMenuGroup[];
+  hasRemote: boolean;
+}) {
+  const look = () => theme();
+  const reportFail = (command: string, err: unknown) => {
+    list.notify_error(list.failed(t("action.run_command", { command }), message(err)));
+  };
+  return (
+    <If
+      when={props.hasRemote}
+      else={
+        <ContributedMenuItems
+          items={props.groups[0]?.items ?? []}
+          leadingDivider={false}
+          onFail={reportFail}
+        />
+      }
+    >
+      <Each of={props.groups} key={(g: MachineMenuGroup) => g.machine ?? "local"}>
+        {(g: () => MachineMenuGroup) => (
+          <Submenu
+            trigger={
+              <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: space(2) }}>
+                <View style={{ width: 14, height: 14, flexShrink: 0 }}>
+                  <SmeltIcon
+                    path={g().os_icon}
+                    size={14}
+                    color={machineLightColor(g().light)}
+                  />
+                </View>
+                <Text
+                  class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
+                  style={{
+                    numberOfLines: 1,
+                  }}
+                >
+                  {g().name}
+                </Text>
+                <SmeltIcon path={icon("chevron-right")} size={12} color={look().palette.muted} />
+              </View>
+            }
+          >
+            <ContributedMenuItems
+              items={g().items}
+              leadingDivider={false}
+              onFail={reportFail}
+            />
+          </Submenu>
+        )}
+      </Each>
+    </If>
+  );
+}
+
+/** 「筛选与分组」菜单。 */
+export function GroupingMenu(props: { onOpenChange?: (open: boolean) => void }) {
+  const look = () => theme();
+  const open = signal(false);
+  const grouping = () => {
+    tick();
+    return list.ui.grouping;
+  };
+  const hideEmpty = () => {
+    tick();
+    return list.ui.hide_empty_projects;
+  };
+  const byMachine = () => {
+    tick();
+    return list.ui.by_machine;
+  };
+  const hasRemote = () => {
+    tick();
+    return list.sidebar.has_remote();
+  };
+  const active = () => grouping() !== "project" || hideEmpty() || byMachine();
+
+  return (
+    <SmeltMenu
+      placement="bottom"
+      align="end"
+      popupStyle={{ minWidth: 176 }}
+      onOpenChange={({ open: next }) => {
+        open.set(next);
+        props.onOpenChange?.(next);
+      }}
+      trigger={
+        <View
+          role="button"
+          accessibilityLabel={t("list.grouping_menu")}
+          tooltip={<Tip text={t("list.grouping_menu")} />}
+          class={`items-center justify-center rounded-(--radius) ${
+            open() ? "bg-accent" : "hover:bg-accent"
+          }`}
+          style={{ width: 24, height: 24, cursor: "default" }}
+        >
+          <SmeltIcon
+            path={icon("sliders-horizontal")}
+            size={14}
+            color={active() ? look().palette.text : look().palette.muted}
+          />
+        </View>
+      }
+    >
+      <SmeltMenuLabel label={t("grouping.title")} />
+      <SmeltMenuItem
+        label={t("grouping.project")}
+        checked={grouping() === "project"}
+        onSelect={() => list.set_grouping("project")}
+      />
+      <SmeltMenuItem
+        label={t("grouping.status")}
+        checked={grouping() === "status"}
+        onSelect={() => list.set_grouping("status")}
+      />
+      <SmeltMenuItem
+        label={t("grouping.time")}
+        checked={grouping() === "last_updated"}
+        onSelect={() => list.set_grouping("last_updated")}
+      />
+      <SmeltMenuSeparator />
+      <SmeltMenuLabel label={t("grouping.show")} />
+      <SmeltMenuItem
+        label={t("grouping.all")}
+        checked={!hideEmpty()}
+        onSelect={() => list.set_hide_empty_projects(false)}
+      />
+      <SmeltMenuItem
+        label={t("grouping.with_sessions")}
+        checked={hideEmpty()}
+        onSelect={() => list.set_hide_empty_projects(true)}
+      />
+      {hasRemote() ? (
+        <>
+          <SmeltMenuSeparator />
+          <SmeltMenuItem
+            label={t("grouping.by_machine")}
+            checked={byMachine()}
+            onSelect={() => list.set_by_machine(!byMachine())}
+          />
+        </>
+      ) : null}
+    </SmeltMenu>
+  );
+}

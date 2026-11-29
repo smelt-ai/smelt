@@ -24,14 +24,14 @@ impl ControlCall for NotifySend {
     const METHOD: ControlMethod = ControlMethod::NotifySend;
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct NotifySendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub message: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct NotifySendResult {
     /// 有桌面客户端连着、收到了。
     pub desktop: bool,
@@ -50,7 +50,7 @@ impl ControlCall for AttentionMarkRead {
     const METHOD: ControlMethod = ControlMethod::AttentionMarkRead;
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AttentionMarkReadParams {
     pub session_id: String,
 }
@@ -95,7 +95,7 @@ impl ControlCall for LaunchReplace {
     const METHOD: ControlMethod = ControlMethod::LaunchReplace;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LaunchReplaceParams {
     /// 客户端看到的那份。
     pub base: Vec<LaunchEntry>,
@@ -113,7 +113,7 @@ impl ControlCall for MemoryTestEmbedding {
     const METHOD: ControlMethod = ControlMethod::MemoryTestEmbedding;
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MemoryTestParams {
     pub base_url: String,
     pub model: String,
@@ -121,7 +121,7 @@ pub struct MemoryTestParams {
     pub api_key: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MemoryTestResult {
     pub dimensions: usize,
     pub elapsed_ms: u64,
@@ -157,14 +157,14 @@ impl ControlCall for AgentMemoryApprove {
     const METHOD: ControlMethod = ControlMethod::AgentMemoryApprove;
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryFileParams {
     pub agent_id: String,
     pub layer: AgentMemoryLayer,
     pub file_name: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryDirParams {
     pub agent_id: String,
     pub layer: AgentMemoryLayer,
@@ -201,7 +201,7 @@ impl ControlCall for AutomationRunDetail {
     const METHOD: ControlMethod = ControlMethod::AutomationRunDetail;
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AutomationRunDetailParams {
     pub run_id: String,
     /// 客户端手上的运行缺输出或指令时才要归档那份。
@@ -216,7 +216,7 @@ fn first_entry_version() -> u32 {
     1
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AutomationRunDetailResult {
     pub archived_run: Option<crate::automation::AutomationRun>,
     pub transcript: Vec<crate::acp_chat::AcpEntry>,
@@ -233,7 +233,7 @@ impl ControlCall for AgentSpaceEnsure {
     const METHOD: ControlMethod = ControlMethod::AgentSpaceEnsure;
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentSpaceResult {
     pub path: String,
 }
@@ -248,13 +248,13 @@ impl ControlCall for AgentCliInspect {
     const METHOD: ControlMethod = ControlMethod::AgentCliInspect;
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentCliInstallParams {
     /// `ConversationAgentKind::id`。
     pub agent: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentCliInstallResult {
     /// 用的包管理器（`brew` / `npm`）。
     pub installer: String,
@@ -458,13 +458,13 @@ impl ControlCall for AutomationRunOnce {
     const METHOD: ControlMethod = ControlMethod::AutomationRunOnce;
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct SessionListResult {
     pub sessions: Vec<String>,
 }
 
 /// 一个进程或一棵进程树的资源占用。
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 pub struct ProcessUsage {
     /// 两次采样之间的平均 CPU，按单核计，多核可以超过 100。
     pub cpu_percent: f32,
@@ -473,7 +473,7 @@ pub struct ProcessUsage {
     pub process_count: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 pub struct SessionResourceUsage {
     pub session_id: String,
     /// 会话根进程的整棵树：终端是 shell 和它起的一切，对话是会话宿主、provider 和工具进程。
@@ -486,7 +486,7 @@ pub struct SessionResourceUsage {
 pub const SESSION_PROCESS_LIMIT: usize = 50;
 
 /// 会话进程树里的一个进程。
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 pub struct ProcessEntry {
     pub pid: u32,
     /// 进程名（`node`、`cargo`……）。
@@ -498,7 +498,7 @@ pub struct ProcessEntry {
 }
 
 /// 这台运行时此刻的资源占用。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 pub struct ResourceUsageResult {
     /// smeltd 进程本身，不含子进程。
     pub daemon: ProcessUsage,
@@ -508,13 +508,13 @@ pub struct ResourceUsageResult {
     pub total_memory_bytes: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemorySessionParams {
     pub session_id: String,
     pub token: String,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMemoryLayer {
     /// 这个智能体自己的记忆。
@@ -523,14 +523,14 @@ pub enum AgentMemoryLayer {
     User,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMemoryTrust {
     Trusted,
     Pending,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryRecordReadParams {
     pub session_id: String,
     pub token: String,
@@ -538,7 +538,7 @@ pub struct AgentMemoryRecordReadParams {
     pub file: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryRecordWriteParams {
     pub session_id: String,
     pub token: String,
@@ -551,14 +551,14 @@ pub struct AgentMemoryRecordWriteParams {
     pub overwrote_existing: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryUsageEntry {
     pub file: String,
     pub read_count: u64,
     pub last_read_at_ms: i64,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryLayerMeta {
     pub usage: Vec<AgentMemoryUsageEntry>,
     /// 待确认的文件名。
@@ -566,7 +566,7 @@ pub struct AgentMemoryLayerMeta {
 }
 
 /// 会话没有某一层记忆（普通会话）时，那一层为空。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryMetaResult {
     /// 智能体当前是否开着记忆。会话启动后用户可能关掉，关掉后不注入、不写入。
     pub enabled: bool,
@@ -580,14 +580,14 @@ pub struct AgentMemoryMetaResult {
     pub rerank_model: Option<AgentMemoryRerankModel>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryRerankModel {
     pub provider: String,
     pub id: String,
 }
 
 /// OpenAI 兼容的 `/embeddings` 服务。只发给通过认证的会话。
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentMemoryEmbedding {
     pub base_url: String,
     pub model: String,
@@ -595,45 +595,45 @@ pub struct AgentMemoryEmbedding {
     pub api_key: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentDefinitionListResult {
     pub agents: Vec<AgentDefinition>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentDefinitionIdParams {
     pub id: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentDefinitionGetResult {
     pub agent: AgentDefinition,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AgentDefinitionUpdateParams {
     pub id: String,
     #[serde(flatten)]
     pub patch: AgentDefinitionPatch,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AutomationListResult {
     pub automations: Vec<Automation>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AutomationGetResult {
     pub automation: Automation,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AutomationSetEnabledParams {
     pub id: String,
     pub enabled: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct AutomationRunOnceResult {
     pub result: AutomationCommandResult,
 }
@@ -862,6 +862,11 @@ mod tests {
             catalog.sections.terminal[1].target,
             crate::new_session::NewSessionTarget::BlankTerminal
         );
+        let empty = decode_params::<NewSessionCatalogParams>(serde_json::json!({})).unwrap();
+        assert!(!empty.refresh);
+        let refresh =
+            decode_params::<NewSessionCatalogParams>(serde_json::json!({"refresh": true})).unwrap();
+        assert!(refresh.refresh);
     }
 
     #[test]
@@ -891,7 +896,7 @@ mod tests {
 }
 
 /// 修改 Pi 配置的方法都返回改完之后的完整快照，客户端整份换掉缓存。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PiSaveCustomProviderResult {
     /// 模型目录是否由 Smelt 照端点维护。
     pub auto: bool,
@@ -924,6 +929,8 @@ pi_calls! {
         -> crate::pi_service::PiConfig;
     PiModelsSaveDefault => PiModelsSaveDefault(crate::pi_service::SaveDefaultModelParams)
         -> crate::pi_service::PiConfig;
+    /// 不再指定默认模型，交回 Pi 自己从已登录的 provider 里挑。
+    PiModelsClearDefault => PiModelsClearDefault(EmptyParams) -> crate::pi_service::PiConfig;
     /// 问端点它提供哪些模型。没现填 key 时用已存的那份，客户端看不到它。
     PiProvidersDiscoverModels => PiProvidersDiscoverModels(crate::pi_service::DiscoverModelsParams)
         -> crate::pi_service::DiscoverModelsResult;
@@ -992,6 +999,37 @@ pi_calls! {
     PushRegister => PushRegister(crate::remote_config::PushRegisterParams) -> EmptyParams;
     /// 取消调用方这台设备的推送登记。没有登记也算成功。
     PushUnregister => PushUnregister(EmptyParams) -> EmptyParams;
+    /// 另一个节点用本节点发的配对码双向配对，交回本节点的身份。未配对的连接可调。
+    NodePair => NodePair(crate::peer_node::NodePairParams) -> crate::peer_node::NodeInfo;
+    /// 对端请本节点删掉它。只收对端节点。
+    NodeUnpair => NodeUnpair(EmptyParams) -> EmptyParams;
+    /// 对端节点交来一条对话消息，投给本节点上的对话。只收对端节点。
+    NodePeerDeliver => NodePeerDeliver(crate::peer_node::NodePeerDeliverParams) -> EmptyParams;
+    /// 本节点上能收消息的对话。只收对端节点。
+    NodePeerList => NodePeerList(crate::peer_node::NodePeerListParams) -> serde_json::Value;
+    /// 本节点上一个对话最近的回复。只收对端节点。
+    NodePeerRead => NodePeerRead(crate::peer_node::NodePeerReadParams) -> serde_json::Value;
+    /// 活跃 ACP 会话经本机 CLI（`smelt peer`）兜底列可互发消息的对话和可用智能体。
+    /// 来源由守护按调用进程树认定，只收本机。
+    PeerSessionList => PeerSessionList(serde_json::Value) -> serde_json::Value;
+    /// 活跃 ACP 会话经本机 CLI 读另一个对话最近的回复。只收本机。
+    PeerSessionRead => PeerSessionRead(serde_json::Value) -> serde_json::Value;
+    /// 活跃 ACP 会话经本机 CLI 给另一个对话发消息。只收本机。
+    PeerSessionSend => PeerSessionSend(serde_json::Value) -> serde_json::Value;
+    /// 活跃 ACP 会话经本机 CLI 新建另一个对话并交代任务。只收本机。
+    PeerSessionSpawn => PeerSessionSpawn(serde_json::Value) -> serde_json::Value;
+    /// 本节点的对端。只收本机。
+    PeerList => PeerList(EmptyParams) -> crate::peer_node::PeerList;
+    /// 用对方的配对串双向配对。只收本机签过名的桌面。
+    PeerPair => PeerPair(crate::peer_node::PeerPairParams) -> crate::peer_node::PeerNode;
+    /// 改对端的显示名、中继、系统、智能体权限。只收本机签过名的桌面。
+    PeerUpdate => PeerUpdate(crate::peer_node::PeerUpdateParams) -> crate::peer_node::PeerNode;
+    /// 删掉一个对端，对方在线时请它也删掉本节点。只收本机签过名的桌面。
+    PeerRemove => PeerRemove(crate::peer_node::PeerIdParams) -> EmptyParams;
+    /// 到对端的当前路径和延迟，不为此拨号。只收本机。
+    PeerLink => PeerLink(crate::peer_node::PeerIdParams) -> crate::peer_node::PeerLinkResult;
+    /// 丢掉往外拨的连接重新拨（系统睡醒后）。只收本机。
+    PeerReset => PeerReset(EmptyParams) -> EmptyParams;
     /// 新建菜单里用户标为「常用」的动作。桌面和手机共用这一份。
     NewSessionPinsGet => NewSessionPinsGet(EmptyParams) -> crate::new_session::NewSessionPreferences;
     NewSessionPinsToggle => NewSessionPinsToggle(crate::new_session::PinParams)
@@ -1004,8 +1042,8 @@ pi_calls! {
     ConversationCreateForAgent => ConversationCreateForAgent(AgentDefinitionIdParams)
         -> crate::session_control::CreatedAgentConversation;
     /// 新建会话的选择目录：可开对话的 agent 选项，和按「常用 / 终端 / 对话」分好组的
-    /// 启动动作（含 Pin）。CLI 装没装由运行时每次现查 PATH 过滤。
-    NewSessionCatalog => NewSessionCatalog(EmptyParams) -> NewSessionCatalogResult;
+    /// 启动动作（含 Pin）。CLI 装没装由运行时按需探测或从后台热缓存直接交回。
+    NewSessionCatalog => NewSessionCatalog(NewSessionCatalogParams) -> NewSessionCatalogResult;
     /// 在运行时上新建一个会话（对话或终端）。起好之后写进工作区目录，桌面、手机都按目录看到它。
     SessionCreate => SessionCreate(SessionCreateParams) -> SessionCreateResult;
     /// 删除一个会话。运行时自己判断是终端还是对话；自动化运行的会话拒绝删除。
@@ -1063,6 +1101,10 @@ pi_calls! {
     /// 对话里的每一问（提问一行加回答开头），给提问导航用。挂起的对话先唤醒，和往上翻页一样。
     ConversationPromptIndex => ConversationPromptIndex(ConversationPromptIndexParams)
         -> ConversationPromptIndexResult;
+    /// 从对话的某一条分叉时的切点（`session.create` / 打开分叉副本时带上）。同文本提问的序号
+    /// 要数整段对话，客户端只加载了最近几页数不对，所以在运行时算。挂起的对话先唤醒。
+    ConversationForkCut => ConversationForkCut(ConversationForkCutParams)
+        -> ConversationForkCutResult;
     /// 以一次外部投递的身份往对话里发一轮话（插件驱动对话用）。正在跑就排在这一轮后面，
     /// 不插进去。挂起的对话先唤醒。
     ConversationPrompt => ConversationPrompt(ConversationPromptParams) -> EmptyParams;
@@ -1075,13 +1117,9 @@ pi_calls! {
     /// 这台运行时的资源占用：守护进程自己和每个活会话的进程树。CPU 是跟上一次调用比的，
     /// 第一次调用全是 0；隔一两秒调一次。
     ResourceUsage => ResourceUsage(EmptyParams) -> ResourceUsageResult;
-    /// 打开一段对话前补齐启动规格（智能体指令、插件、MCP、模型、记忆目录），顺带给出
-    /// 会加载的技能。
+    /// 打开一段对话前补齐启动规格（智能体指令、插件、MCP、模型、记忆目录）。
     SessionLaunchPrepare => SessionLaunchPrepare(crate::agent_definition_store::LaunchPrepareParams)
         -> crate::agent_definition_store::LaunchPrepareResult;
-    /// 一场 Pi 会话会加载哪些技能。
-    SessionLoadedSkills => SessionLoadedSkills(crate::agent_definition_store::LoadedSkillsParams)
-        -> crate::agent_definition_store::LoadedSkillsResult;
     /// 本机开着的 Smelt App 里开给命令行调用的命令（`smelt app commands`）。运行时转给
     /// App，只收本机调用。
     AppCommandList => AppCommandList(EmptyParams) -> AppCommandListResult;
@@ -1090,7 +1128,7 @@ pi_calls! {
 }
 
 /// 一条开给命令行调用的 App 命令。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AppCommandInfo {
     /// `<来源>/<名字>`。
     pub id: String,
@@ -1102,12 +1140,12 @@ pub struct AppCommandInfo {
     pub args: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AppCommandListResult {
     pub commands: Vec<AppCommandInfo>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AppCommandRunParams {
     pub command: String,
     /// 参数对象；不带参数是 `null`。
@@ -1115,13 +1153,20 @@ pub struct AppCommandRunParams {
     pub args: serde_json::Value,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AppCommandRunResult {
     /// 命令交回的值，没有就是 `null`。
     pub result: serde_json::Value,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct NewSessionCatalogParams {
+    /// 是否忽略守护内存缓存，重新扫一遍本机 `PATH` 里的 Agent CLI。
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct NewSessionCatalogResult {
     /// 产品智能体在前，裸引擎与 profile 在后，与桌面新建菜单同序。不按探测结果过滤：
     /// 历史列表等地方要靠它把 option id 还原成引擎和 profile。
@@ -1133,7 +1178,9 @@ pub struct NewSessionCatalogResult {
     pub restrictable_agent_ids: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionCreateKind {
     #[default]
@@ -1141,7 +1188,7 @@ pub enum SessionCreateKind {
     Terminal,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SessionCreateParams {
     /// 必须是工作区菜单里的项目。对话可以留空：给了 `cwd` 就开在那里；选项属于产品智能体时
     /// 开在智能体自己的 space；否则报错。
@@ -1182,24 +1229,24 @@ pub struct SessionCreateParams {
     pub request_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SessionCreateResult {
     pub session_id: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SessionIdParams {
     pub session_id: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SessionAgentBindingsResult {
     /// 会话 id → 智能体定义 id。
     pub bindings: std::collections::BTreeMap<String, String>,
 }
 
 /// `conversation.prompt`：以一次外部投递的身份往对话里发一轮话。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConversationPromptParams {
     pub session_id: String,
     /// 投递方给这一轮起的 id，在这段对话里唯一。同一个 id 再发不会再执行一次；这一轮结束后
@@ -1213,14 +1260,14 @@ pub struct ConversationPromptParams {
     pub disallowed_tools: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConversationTurnResultParams {
     pub session_id: String,
     pub delivery_id: String,
 }
 
 /// 一次外部投递那一轮现在怎样。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ConversationTurnStatus {
     /// 收下了，这一轮还没结束（可能还排在别的回合后面）。
@@ -1234,7 +1281,7 @@ pub enum ConversationTurnStatus {
     Unknown,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConversationImageParams {
     pub session_id: String,
     /// 引用里的全局条目下标（`AcpImageRef::entry`）。
@@ -1247,13 +1294,13 @@ pub struct ConversationImageParams {
     pub max_edge: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConversationImageResult {
     pub mime: String,
     pub data_b64: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConversationPromptIndexParams {
     pub session_id: String,
     /// 只要这一条（全局条目下标）之前的提问。客户端已加载的那一截自己算，只问前面没加载的。
@@ -1262,12 +1309,35 @@ pub struct ConversationPromptIndexParams {
     pub before: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ConversationPromptIndexResult {
     pub prompts: Vec<crate::acp_chat::PromptIndexItem>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ConversationForkCutParams {
+    pub session_id: String,
+    /// 从哪一条分叉（全局条目下标）。
+    pub entry_index: u64,
+    pub side: ForkSide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ForkSide {
+    /// 从这条回答分叉：新对话到这条回答为止（切在下一条提问之前）。
+    After,
+    /// 改这条提问重发：新对话到这条提问之前。
+    Before,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ConversationForkCutResult {
+    /// 没有切点时为空：从最后一条回答分叉（整段照抄），或这条不是能改的提问。
+    pub cut: Option<crate::acp_conn::AcpForkCut>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SubagentTranscriptParams {
     /// 会话宿主分的子智能体 id（`sa-` 加 12 位十六进制）。
     pub subagent_id: String,
@@ -1277,13 +1347,21 @@ pub struct SubagentTranscriptParams {
     /// 一页最多几条。运行时会把它夹到 1..=1000，不给是 200。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// 上次结果的 `cursor`：只要那以后变了的，从第一条不一样的起到末尾。已有的条目也会变
+    /// （工具结果回来、写到一半的那一轮收尾），所以按下标从 `offset` 起整段换掉。变了的多于
+    /// `limit` 条时只给最后 `limit` 条，`offset` 接不上手里的窗口，就整个换成这一页。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SubagentTranscriptResult {
     pub entries: Vec<crate::acp_chat::AcpEntry>,
     /// `entries` 第一条在整段子会话里的下标。大于 0 说明前面还有。
     pub offset: u64,
     /// 整段子会话一共多少条。
     pub total: u64,
+    /// 这次读到哪儿（子会话文件的字节数）。下次作 `since` 带上，只取变了的。
+    #[serde(default)]
+    pub cursor: u64,
 }

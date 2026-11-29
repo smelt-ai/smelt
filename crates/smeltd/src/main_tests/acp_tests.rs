@@ -41,6 +41,7 @@ fn test_acp_attachment(sess: &Arc<AcpSession>, stream: RuntimeStream, id: &str) 
         Vec::new(),
         nothing_sent(),
         tool_debug_generation_sent,
+        true,
         id,
         "acp-test",
         Arc::new(
@@ -77,12 +78,21 @@ fn test_acp_attachment(sess: &Arc<AcpSession>, stream: RuntimeStream, id: &str) 
 
 #[test]
 fn hot_attach_never_relaunches_or_replays_agent_history() {
+    let fresh = AcpRestoreState::Fresh;
     let mut idle = AcpSessionState::default();
     idle.phase = DaemonPhase::Idle;
-    assert!(!acp_open_needs_relaunch(false, true, true, None, &idle));
-    assert!(!acp_open_needs_relaunch(false, true, false, None, &idle));
-    assert!(acp_open_needs_relaunch(true, false, true, None, &idle));
-    assert!(acp_open_needs_relaunch(false, false, true, None, &idle));
+    assert!(!acp_open_needs_relaunch(
+        false, true, true, None, &fresh, &idle
+    ));
+    assert!(!acp_open_needs_relaunch(
+        false, true, false, None, &fresh, &idle
+    ));
+    assert!(acp_open_needs_relaunch(
+        true, false, true, None, &fresh, &idle
+    ));
+    assert!(acp_open_needs_relaunch(
+        false, false, true, None, &fresh, &idle
+    ));
 
     let mut starting = AcpSessionState::default();
     starting.phase = DaemonPhase::Connecting;
@@ -92,6 +102,7 @@ fn hot_attach_never_relaunches_or_replays_agent_history() {
         true,
         true,
         Some("history"),
+        &fresh,
         &starting,
     ));
     assert!(acp_open_needs_relaunch(
@@ -99,6 +110,7 @@ fn hot_attach_never_relaunches_or_replays_agent_history() {
         true,
         true,
         Some("other-history"),
+        &fresh,
         &starting,
     ));
     assert!(!acp_open_needs_relaunch(
@@ -106,8 +118,105 @@ fn hot_attach_never_relaunches_or_replays_agent_history() {
         true,
         true,
         Some("history"),
+        &fresh,
         &idle,
     ));
+    // 一个身份都没有的半启动 runtime：有历史可恢复就带着它重来。
+    let mut anonymous = AcpSessionState::default();
+    anonymous.phase = DaemonPhase::Connecting;
+    assert!(acp_open_needs_relaunch(
+        false,
+        true,
+        true,
+        Some("history"),
+        &fresh,
+        &anonymous,
+    ));
+}
+
+/// 拉起一个活着但一直不回话的 runtime：会话停在连接中，历史身份还没确认。
+fn connecting_open_request(id: &str, resume: &str) -> AcpOpenRequest {
+    parse_acp_open_request(&serde_json::json!({
+        "id": id,
+        "launch": { "command": "sleep 30" },
+        "resume_id": resume,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn reopening_a_connecting_session_keeps_the_restore_in_flight() {
+    let sessions = new_sessions();
+    let acp_sessions = new_test_acp_sessions();
+    let hub = new_event_hub();
+    let id = "acp-reopen-connecting";
+    let req = connecting_open_request(id, "history");
+
+    let slot = acp_open_slot(&req, &sessions, &acp_sessions, &hub).unwrap();
+    let launched = slot.value.connection_generation.load(Ordering::SeqCst);
+    assert_eq!(slot.value.reduced.lock().history_session_id, None);
+
+    // 切走再切回来：每次都是带着同一个历史身份再打开一次。
+    for _ in 0..3 {
+        acp_open_slot(&req, &sessions, &acp_sessions, &hub).unwrap();
+    }
+    let reopened = slot.value.connection_generation.load(Ordering::SeqCst);
+    retire_acp_runtime(&slot.value);
+    assert_eq!(reopened, launched, "正在恢复的 runtime 被再次打开杀掉了");
+}
+
+#[test]
+fn reopening_a_connecting_session_with_another_history_relaunches() {
+    let sessions = new_sessions();
+    let acp_sessions = new_test_acp_sessions();
+    let hub = new_event_hub();
+    let id = "acp-reopen-other-history";
+
+    let first = connecting_open_request(id, "history");
+    let slot = acp_open_slot(&first, &sessions, &acp_sessions, &hub).unwrap();
+    let launched = slot.value.connection_generation.load(Ordering::SeqCst);
+
+    let other = connecting_open_request(id, "other-history");
+    acp_open_slot(&other, &sessions, &acp_sessions, &hub).unwrap();
+    let reopened = slot.value.connection_generation.load(Ordering::SeqCst);
+    let restoring = slot.value.restore_state.lock().clone();
+    retire_acp_runtime(&slot.value);
+    assert!(reopened > launched, "换了历史身份却接在旧的上面");
+    assert!(matches!(
+        restoring,
+        AcpRestoreState::Pending { session_id, .. } if session_id == "other-history"
+    ));
+}
+
+#[test]
+fn reopening_while_starting_over_keeps_the_new_session() {
+    let sessions = new_sessions();
+    let acp_sessions = new_test_acp_sessions();
+    let hub = new_event_hub();
+    let id = "acp-reopen-abandoned";
+    let req = connecting_open_request(id, "missing-history");
+
+    let slot = acp_open_slot(&req, &sessions, &acp_sessions, &hub).unwrap();
+    // 历史确认读不出来：放弃它，改走 session/new。
+    assert!(retire_acp_runtime(&slot.value));
+    acp_sessions.release_resume_for(id);
+    acp_relaunch(
+        &slot,
+        id,
+        req.launch.clone(),
+        None,
+        None,
+        None,
+        Arc::clone(&acp_sessions),
+        &hub,
+        true,
+    );
+    let launched = slot.value.connection_generation.load(Ordering::SeqCst);
+
+    acp_open_slot(&req, &sessions, &acp_sessions, &hub).unwrap();
+    let reopened = slot.value.connection_generation.load(Ordering::SeqCst);
+    retire_acp_runtime(&slot.value);
+    assert_eq!(reopened, launched, "窗口里的旧身份把新会话杀掉了");
 }
 
 #[test]
@@ -767,6 +876,112 @@ fn switching_model_does_not_stop_the_current_turn() {
     }
     assert!(cmd_rx.try_recv().is_err());
     assert!(slot.value.pending_prompts.lock().is_empty());
+}
+
+#[test]
+fn enter_during_a_pi_started_turn_steers_instead_of_holding_the_gate() {
+    // 后台任务结果带 triggerTurn 时 Pi 自己起一轮，不占闸门。此时回车若当 prompt 发，
+    // 驱动会改成 steer：气泡写两遍，回执永远不来，下一条消息一直排队。
+    let acp_sessions = new_test_acp_sessions();
+    let mut reduced = AcpSessionState::default();
+    reduced.phase = DaemonPhase::ExecutingTool;
+    reduced.turn_started_at_ms = Some(1);
+    let (slot, _) = acp_sessions.reserve_with("acp-provider-turn-steer", || {
+        make_acp_session_value("acp-provider-turn-steer", reduced)
+    });
+    let (cmd_tx, cmd_rx) = smol::channel::unbounded();
+    let (_event_tx, event_rx) = smol::channel::unbounded();
+    *slot.value.handle.lock() = Some(smelt_core::acp_conn::ConversationHandle {
+        cmd_tx,
+        event_rx,
+        stdio: Arc::new(Mutex::new(None)),
+        in_flight_rpc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        shutdown_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        supports_mid_turn_input: true,
+        supports_compaction: false,
+        supports_native_queue: true,
+        supports_rewind: false,
+    });
+
+    let (server, client) = RuntimeStream::pair().unwrap();
+    handle_acp_submit_input(
+        server,
+        &serde_json::json!({
+            "id": "acp-provider-turn-steer",
+            "input": {"text": "要这么久吗", "images": []},
+        }),
+        &acp_sessions,
+        &new_test_workspace_directory(),
+        &new_event_hub(),
+    );
+    let mut response = String::new();
+    BufReader::new(client).read_line(&mut response).unwrap();
+    let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(response["ok"], true, "{response}");
+
+    match cmd_rx.try_recv().unwrap() {
+        smelt_core::acp_conn::ConversationCommand::Steer { text, .. } => {
+            assert_eq!(text, "要这么久吗");
+        }
+        _ => panic!("Pi 自己起的回合里回车也该插进当前回合"),
+    }
+    assert!(cmd_rx.try_recv().is_err());
+    assert!(!slot.value.prompt_in_flight.load(Ordering::SeqCst));
+    assert!(slot.value.unaccepted_prompt.lock().is_none());
+    assert!(slot.value.pending_prompts.lock().is_empty());
+    let state = slot.value.reduced.lock();
+    assert_eq!(state.queued_steering, ["要这么久吗"]);
+    assert!(
+        state.entries().is_empty(),
+        "气泡等 Pi 吃掉这条时再写，不能提前写一遍"
+    );
+}
+
+#[test]
+fn follow_up_during_a_pi_started_turn_queues_behind_it() {
+    // ⌥Enter 同理：Pi 自己起的回合不占闸门，按闸门判断会当成新 prompt 发出去，
+    // 驱动见回合在跑只能拒收，排到本轮之后的语义就丢了。
+    let acp_sessions = new_test_acp_sessions();
+    let mut reduced = AcpSessionState::default();
+    reduced.phase = DaemonPhase::ExecutingTool;
+    reduced.turn_started_at_ms = Some(1);
+    let (slot, _) = acp_sessions.reserve_with("acp-provider-turn-follow-up", || {
+        make_acp_session_value("acp-provider-turn-follow-up", reduced)
+    });
+    let (cmd_tx, cmd_rx) = smol::channel::unbounded();
+    let (_event_tx, event_rx) = smol::channel::unbounded();
+    *slot.value.handle.lock() = Some(smelt_core::acp_conn::ConversationHandle {
+        cmd_tx,
+        event_rx,
+        stdio: Arc::new(Mutex::new(None)),
+        in_flight_rpc: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        shutdown_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        supports_mid_turn_input: true,
+        supports_compaction: false,
+        supports_native_queue: true,
+        supports_rewind: false,
+    });
+
+    apply_acp_user_action(
+        &slot.value,
+        smelt_core::acp_session::AcpUserAction::FollowUp {
+            text: "做完再总结".into(),
+            images: Vec::new(),
+            delivery_id: None,
+        },
+        &new_event_hub(),
+    )
+    .unwrap();
+
+    match cmd_rx.try_recv().unwrap() {
+        smelt_core::acp_conn::ConversationCommand::FollowUp { text, .. } => {
+            assert_eq!(text, "做完再总结");
+        }
+        _ => panic!("回合在跑时 ⌥Enter 应排到它后面"),
+    }
+    assert!(!slot.value.prompt_in_flight.load(Ordering::SeqCst));
+    assert!(slot.value.unaccepted_prompt.lock().is_none());
+    assert!(slot.value.reduced.lock().entries().is_empty());
 }
 
 #[test]
@@ -2648,68 +2863,44 @@ fn skills_on_a_session_that_is_not_running_are_reported_as_unsupported() {
     assert_eq!(response["skills"].as_array().unwrap().len(), 0);
 }
 
-#[test]
-fn skills_are_only_a_pi_concept() {
+fn session_skills(commands: Vec<(String, String)>) -> serde_json::Value {
     let acp_sessions = new_test_acp_sessions();
-    acp_sessions.reserve_with("acp-claude", || {
-        let session = make_acp_session_value("acp-claude", AcpSessionState::default());
-        *session.launch_spec.lock() =
-            Some(smelt_core::agent_kind::ConversationLaunchSpec::from_command("claude --acp"));
-        session
+    let mut reduced = AcpSessionState::default();
+    reduced.available_commands = commands;
+    acp_sessions.reserve_with("acp-skills", || {
+        make_acp_session_value("acp-skills", reduced)
     });
     let (server, client) = RuntimeStream::pair().unwrap();
-
     handle_acp_skills(
         server,
-        &serde_json::json!({"id": "acp-claude"}),
+        &serde_json::json!({"id": "acp-skills"}),
         &acp_sessions,
     );
-
     let mut response = String::new();
     BufReader::new(client).read_line(&mut response).unwrap();
-    let response: serde_json::Value = serde_json::from_str(&response).unwrap();
-    assert_eq!(response["ok"], true);
-    assert_eq!(response["agent"], "claude");
-    assert_eq!(response["supported"], false);
+    serde_json::from_str(&response).unwrap()
 }
 
+/// 技能取自会话自己报的命令：Pi 的 `skill:` 条目去掉前缀，别的命令不算。
 #[test]
-fn pi_skills_come_from_the_launch_spec_plugin_args() {
-    let temp = std::env::temp_dir().join(format!("smelt-daemon-skills-{}", uuid::Uuid::new_v4()));
-    let skill_dir = temp.join("deploy");
-    std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(
-        skill_dir.join("SKILL.md"),
-        "---\nname: deploy\ndescription: 把构建推上去\n---\n",
-    )
-    .unwrap();
-
-    let acp_sessions = new_test_acp_sessions();
-    acp_sessions.reserve_with("acp-pi", || {
-        let session = make_acp_session_value("acp-pi", AcpSessionState::default());
-        *session.launch_spec.lock() = Some(
-            smelt_core::agent_kind::ConversationLaunchSpec::from_command("pi acp").with_env(
-                smelt_core::agent_kind::SMELT_AGENT_PLUGIN_ARGS_ENV,
-                serde_json::json!(["--no-skills", "--skill", skill_dir.to_str().unwrap()])
-                    .to_string(),
-            ),
-        );
-        session
-    });
-    let (server, client) = RuntimeStream::pair().unwrap();
-
-    handle_acp_skills(server, &serde_json::json!({"id": "acp-pi"}), &acp_sessions);
-
-    let mut response = String::new();
-    BufReader::new(client).read_line(&mut response).unwrap();
-    let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+fn skills_are_the_skill_commands_the_session_reported() {
+    let response = session_skills(vec![
+        ("compact".into(), "压缩上下文".into()),
+        ("skill:deploy".into(), "把构建推上去".into()),
+    ]);
     assert_eq!(response["supported"], true);
-    let skills = response["skills"].as_array().unwrap();
-    assert_eq!(skills.len(), 1);
-    assert_eq!(skills[0]["name"], "deploy");
-    assert_eq!(skills[0]["description"], "把构建推上去");
+    assert_eq!(
+        response["skills"],
+        serde_json::json!([{ "name": "deploy", "description": "把构建推上去" }])
+    );
+}
 
-    std::fs::remove_dir_all(&temp).ok();
+/// 报不出技能的引擎（命令里没有 `skill:`）收起入口。
+#[test]
+fn sessions_without_skill_commands_hide_the_entry() {
+    let response = session_skills(vec![("review".into(), "Review".into())]);
+    assert_eq!(response["supported"], false);
+    assert_eq!(response["skills"], serde_json::json!([]));
 }
 
 fn read_watch_unavailable(client: RuntimeStream) -> String {

@@ -142,6 +142,14 @@ impl AcpRestoreState {
         Some(policy)
     }
 
+    /// 这次连接拿哪个历史身份去恢复。
+    fn session_id(&self) -> Option<&str> {
+        match self {
+            Self::Pending { session_id, .. } | Self::Restored { session_id } => Some(session_id),
+            Self::Fresh => None,
+        }
+    }
+
     pub(crate) fn mark_restored(&mut self, session_id: Option<&str>) {
         let session_id = match self {
             Self::Pending { session_id, .. } | Self::Restored { session_id } => {
@@ -232,6 +240,22 @@ pub(crate) struct AcpSession {
     pub(crate) disallowed_tools: SessionLock<Vec<String>>,
     /// 最近结束的外部投递各自的结果，`conversation.turn_result` 按投递 id 取。只在内存里。
     pub(crate) delivery_results: SessionLock<VecDeque<DeliveryResult>>,
+    /// 非 Pi ACP 的来信收件箱（Pi 走 `background_tasks::peers`）。同步投影到 `reduced.peer_inbox`。
+    pub(crate) non_pi_peer_inbox: SessionLock<Vec<smelt_core::acp_session::PeerMessageView>>,
+    /// 当前正在处理的跨对话 `Task` 来信：回合结束若未显式 `session_send` 回报，自动兜底回传。
+    pub(crate) active_peer_task: SessionLock<Option<ActivePeerTask>>,
+    /// 这条非 Pi ACP 会话是否已经连上内置的 `smelt-peers` MCP Server（决定引导语用工具还是 CLI）。
+    pub(crate) peer_mcp_connected: Arc<AtomicBool>,
+}
+
+/// 正在处理的跨对话 `Task` 来信上下文。
+#[derive(Clone, Debug)]
+pub(crate) struct ActivePeerTask {
+    pub(crate) message_id: String,
+    pub(crate) source_session_id: String,
+    pub(crate) source_title: String,
+    pub(crate) hops: u32,
+    pub(crate) replied: bool,
 }
 
 /// 每段对话留几条投递结果。取结果的一方在回合结束后马上就取，留多了没用。
@@ -245,13 +269,16 @@ pub(crate) struct DeliveryResult {
     pub(crate) text: String,
 }
 
-/// 这一轮最后一段助手正文（不算思考）。从最后一条用户消息往后找。
+fn is_turn_start_entry(entry: &smelt_core::acp_chat::AcpEntry) -> bool {
+    use smelt_core::acp_chat::{AcpEntry, TaskNoteKind};
+    matches!(entry, AcpEntry::User(_) | AcpEntry::UserWithImages { .. })
+        || matches!(entry, AcpEntry::TaskNote(note) if note.kind == TaskNoteKind::PeerMessage)
+}
+
+/// 这一轮最后一段助手正文（不算思考）。从最后一条用户或跨对话来信往后找。
 pub(crate) fn last_turn_reply(entries: &[smelt_core::acp_chat::AcpEntry]) -> String {
     use smelt_core::acp_chat::AcpEntry;
-    let turn_start = entries
-        .iter()
-        .rposition(|entry| matches!(entry, AcpEntry::User(_) | AcpEntry::UserWithImages { .. }))
-        .unwrap_or(0);
+    let turn_start = entries.iter().rposition(is_turn_start_entry).unwrap_or(0);
     entries[turn_start..]
         .iter()
         .rev()
@@ -294,9 +321,13 @@ pub(crate) fn remember_delivery_result(
     });
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) enum AcpPromptOrigin {
     User,
+    Peer {
+        delivery: smelt_core::acp_session::PeerDelivery,
+        source_agent_label: Option<String>,
+    },
 }
 
 /// 原生排队「立即发送」的单槽。clear_queue 还回这一条才发；没还回来就不能再发。
@@ -321,15 +352,17 @@ pub(crate) struct QueuedAcpPrompt {
 }
 
 impl QueuedAcpPrompt {
-    /// 用户自己在输入框里发的、气泡还没写出来的那种才能撤回。外部投递归守护进程；
+    /// 用户自己在输入框里发的、气泡还没写出来的那种才能撤回。外部投递和跨对话来信归守护进程；
     /// 已回显的那条撤回要连气泡一起撤，那是 Pi 拒收的路径，不走这里。
     fn withdrawable(&self) -> bool {
-        self.delivery_id.is_none() && !self.echoed
+        self.delivery_id.is_none()
+            && !self.echoed
+            && matches!(self.origin, AcpPromptOrigin::User)
     }
 }
 
 /// 改 daemon 排队并重写快照里的展示投影。两份必须一起变，所以队列只从这里改。
-/// 已回显的那条气泡就在消息流里，排队条不再列一遍。
+/// 已回显的那条气泡就在消息流里，排队条不再列一遍；跨对话来信由 `peer_inbox` 单独展示。
 pub(crate) fn edit_pending_prompts<R>(
     sess: &AcpSession,
     edit: impl FnOnce(&mut VecDeque<QueuedAcpPrompt>) -> R,
@@ -338,7 +371,7 @@ pub(crate) fn edit_pending_prompts<R>(
     let result = edit(&mut queue);
     sess.reduced.lock().pending_prompts = queue
         .iter()
-        .filter(|prompt| !prompt.echoed)
+        .filter(|prompt| !prompt.echoed && matches!(prompt.origin, AcpPromptOrigin::User))
         .map(|prompt| smelt_core::acp_session::PendingPromptView {
             id: prompt.id,
             text: prompt.text.clone(),
@@ -552,26 +585,31 @@ pub(crate) fn live_acp_owner_ids(
     ids
 }
 
+/// `resume_id` 是这次若拉起会用的身份（[`resolve_resume_id`] 选好的），不是窗口带来的原值。
 pub(crate) fn acp_open_needs_relaunch(
     created: bool,
     alive: bool,
     has_launch_command: bool,
-    requested_resume_id: Option<&str>,
+    resume_id: Option<&str>,
+    restore: &AcpRestoreState,
     reduced: &smelt_core::acp_session::AcpSessionState,
 ) -> bool {
     created
         || (!alive && has_launch_command)
-        // A reconnect can leave a live handle in Starting without a
-        // canonical id.  Do not hot-attach that half-started runtime when the
-        // GUI still has the persisted history identity; relaunch it with that
-        // identity so the normal load/new supervisor runs again.
+        // A reconnect can leave a live handle in Starting without any history
+        // identity. Do not hot-attach that half-started runtime when there is
+        // one to restore; relaunch it with that identity so the normal load/new
+        // supervisor runs again. `history_session_id` stays empty until Ready,
+        // so a restore in flight is known by its restore state. A session that
+        // gave up its history is starting over on purpose.
         || (alive
-            && requested_resume_id.is_some()
+            && resume_id.is_some()
+            && !reduced.history_abandoned
             && matches!(
                 reduced.phase,
                 smelt_core::daemon_state::DaemonPhase::Connecting
             )
-            && reduced.history_session_id.as_deref() != requested_resume_id)
+            && reduced.history_session_id.as_deref().or(restore.session_id()) != resume_id)
 }
 
 /// 已有 ACP 控制会话仍活着时，默认请求只是 attach；但启动命令或临时环境变了，
@@ -711,7 +749,7 @@ fn last_reply_line(entries: &[smelt_core::acp_chat::AcpEntry]) -> Option<String>
     use smelt_core::acp_chat::AcpEntry;
     let turn_start = entries
         .iter()
-        .rposition(|entry| matches!(entry, AcpEntry::User(_) | AcpEntry::UserWithImages { .. }))
+        .rposition(is_turn_start_entry)
         .map_or(0, |index| index + 1);
     entries[turn_start..]
         .iter()
@@ -969,6 +1007,8 @@ struct SnapshotLinkInner {
     snapshots_sent: AtomicU64,
     /// 这张连接已经写出去的工具参数代表。没变就不再把整表放进下一帧。
     tool_debug_generation_sent: AtomicU64,
+    /// 连接是否订阅了调试 sidecar（`include_debug`）。为 false 时丢弃完整调试体且不绕过 16ms 合并。
+    include_debug: bool,
 }
 
 pub(crate) struct AcpSnapshotLink {
@@ -995,6 +1035,11 @@ impl AcpSnapshotLink {
         include_envelope: bool,
         runtime_debug: Option<Arc<smelt_core::acp_session::RuntimeDebug>>,
     ) {
+        let (include_runtime_debug, runtime_debug) = if self.inner.include_debug {
+            (include_runtime_debug, runtime_debug)
+        } else {
+            (false, None)
+        };
         let mut mailbox = self.inner.mailbox.lock().unwrap();
         match mailbox.dirty.as_mut() {
             Some(existing) => {
@@ -1115,6 +1160,7 @@ pub(crate) fn spawn_acp_snapshot_link<C: ClientSocket>(
     initial: Vec<u8>,
     mirror: FrameMirror,
     tool_debug_generation_sent: u64,
+    include_debug: bool,
     id: &str,
     kind: &'static str,
     encode: SnapshotEncode,
@@ -1135,6 +1181,7 @@ pub(crate) fn spawn_acp_snapshot_link<C: ClientSocket>(
         flush_done: AtomicBool::new(false),
         snapshots_sent: AtomicU64::new(0),
         tool_debug_generation_sent: AtomicU64::new(tool_debug_generation_sent),
+        include_debug,
     });
     let writer_inner = Arc::clone(&inner);
     let writer_id = id.to_string();
@@ -1237,6 +1284,7 @@ pub(crate) fn acp_snapshot_link_for_slot<C: ClientSocket>(
         initial,
         mirror,
         tool_debug_generation_sent,
+        projection.debug,
         id,
         kind,
         Arc::new(
@@ -1301,6 +1349,7 @@ fn acp_snapshot_writer(writer: SnapshotWriter) {
         note_snapshot_writer_stopped(&inner, &detach, &id, kind, fd, &error);
         return;
     }
+    let mut last_sent: Option<std::time::Instant> = None;
     loop {
         let job = {
             let mut mailbox = inner.mailbox.lock().unwrap();
@@ -1316,7 +1365,7 @@ fn acp_snapshot_writer(writer: SnapshotWriter) {
                     mailbox = inner.cv.wait(mailbox).unwrap();
                     continue;
                 }
-                break take_coalesced_snapshot(&inner, mailbox);
+                break take_coalesced_snapshot(&inner, mailbox, last_sent);
             }
         };
         if inner.closed.load(Ordering::SeqCst) && !inner.finishing.load(Ordering::SeqCst) {
@@ -1352,6 +1401,7 @@ fn acp_snapshot_writer(writer: SnapshotWriter) {
             note_snapshot_writer_stopped(&inner, &detach, &id, kind, fd, &error);
             return;
         }
+        last_sent = Some(std::time::Instant::now());
         if encoded.included_tool_debug {
             inner
                 .tool_debug_generation_sent
@@ -1361,15 +1411,20 @@ fn acp_snapshot_writer(writer: SnapshotWriter) {
     }
 }
 
-/// 非紧急脏标记再等一个很短的窗口，让随后到达的 token 并进同一帧。
-/// 等待期间若变成落盘/调试帧，或连接正在关闭，立刻取出。
+/// 非紧急脏标记采用 Leading-Edge + 16ms 节流合并：
+/// 距上一帧发出已满 `ACP_SNAPSHOT_COALESCE`（或此前空闲）时立刻取出（首帧 0ms 延迟）；
+/// 若距上一帧不足 16ms，则最多等到 `last_sent + ACP_SNAPSHOT_COALESCE`，把紧随到达的 token 并进同一帧。
+/// 等待期间若变成落盘/调试/信封帧，或连接正在关闭，立刻取出。
 fn take_coalesced_snapshot(
     inner: &SnapshotLinkInner,
     mut mailbox: std::sync::MutexGuard<'_, SnapshotMailbox>,
+    last_sent: Option<std::time::Instant>,
 ) -> Option<SnapshotDirty> {
     let urgent = mailbox.dirty.as_ref().is_some_and(snapshot_dirty_is_urgent);
-    if !urgent && mailbox.dirty.is_some() {
-        let deadline = std::time::Instant::now() + ACP_SNAPSHOT_COALESCE;
+    if !urgent
+        && mailbox.dirty.is_some()
+        && let Some(deadline) = last_sent.map(|t| t + ACP_SNAPSHOT_COALESCE)
+    {
         while std::time::Instant::now() < deadline {
             if mailbox.dirty.as_ref().is_some_and(snapshot_dirty_is_urgent)
                 || inner.closed.load(Ordering::SeqCst)
@@ -1705,10 +1760,11 @@ pub(crate) fn settle_acp_turn_locked(
     provider_idle: bool,
     subscribers: &EventHubHandle,
 ) {
-    let idle = matches!(
-        sess.reduced.lock().phase,
-        smelt_core::daemon_state::DaemonPhase::Idle
-    );
+    let idle = {
+        let reduced = sess.reduced.lock();
+        matches!(reduced.phase, smelt_core::daemon_state::DaemonPhase::Idle)
+            && !reduced.replaying_history
+    };
     if !idle {
         return;
     }
@@ -1807,6 +1863,9 @@ pub(crate) fn start_acp_event_drain(
                     let mut offsets = Vec::with_capacity(batch.len());
                     let mut should_persist = false;
                     let mut runtime_debug_changed = false;
+                    let mut pending_runtime_debug: Option<
+                        Arc<smelt_core::acp_session::RuntimeDebug>,
+                    > = None;
                     let mut envelope_changed = false;
                     let mut turn_ended = false;
                     let mut ready = false;
@@ -1914,6 +1973,16 @@ pub(crate) fn start_acp_event_drain(
                         {
                             resend = Some((text.clone(), images.clone()));
                         }
+                        // 父镜像里只留裁剪后的账本（`RuntimeDebug::ledger()`），避免把多 MB 原始
+                        // systemPrompt / tools / modelCalls 常驻留在 `smeltd` 堆上；完整调试体仅随本帧
+                        // 一次性发给订阅了 `include_debug` 的调试窗口，写完即释放。
+                        if let smelt_core::acp_conn::ConversationEvent::RuntimeDebug(debug) =
+                            &mut ev
+                        {
+                            let full = std::mem::take(debug.as_mut());
+                            *debug.as_mut() = full.ledger();
+                            pending_runtime_debug = Some(Arc::new(full));
+                        }
                         let (outcome, owner_ids) = {
                             let mut st = sess.reduced.lock();
                             let outcome = smelt_core::acp_session::apply_event(&mut st, ev);
@@ -1966,7 +2035,7 @@ pub(crate) fn start_acp_event_drain(
                             coalesce_snapshot_offset(offsets.iter().copied()),
                             runtime_debug_changed,
                             envelope_changed,
-                            None,
+                            pending_runtime_debug.take(),
                         );
                         update_acp_daemon_state(sess, &subscribers);
                         if let Some((text, images)) = resend.take() {
@@ -1988,6 +2057,30 @@ pub(crate) fn start_acp_event_drain(
                                 subscribers.clone(),
                             );
                         }
+                        // 非 Pi 对话执行跨对话 `Task` 结束时先取出本轮任务上下文，再放闸派发下一条排队消息，
+                        // 避免 `flush_pending_acp_prompt_locked` 把下一条任务写进来覆盖掉刚刚结束的那一条。
+                        let auto_complete = if turn_ended && !session_uses_pi_admission(sess) {
+                            let reduced = sess.reduced.lock();
+                            let done = matches!(
+                                reduced.phase,
+                                smelt_core::daemon_state::DaemonPhase::Idle
+                                    | smelt_core::daemon_state::DaemonPhase::Succeeded
+                                    | smelt_core::daemon_state::DaemonPhase::Failed
+                            ) && !reduced.background_work_running();
+                            if done {
+                                sess.active_peer_task.lock().take().map(|task| {
+                                    (
+                                        task,
+                                        last_turn_reply(reduced.entries()),
+                                        reduced.turn_outcome,
+                                    )
+                                })
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
                         // 其它 agent 在回合结束时放闸。Pi 还要等它自己声明空闲。
                         settle_acp_turn_locked(
                             sess,
@@ -1996,6 +2089,20 @@ pub(crate) fn start_acp_event_drain(
                             provider_idle,
                             &subscribers,
                         );
+                        if let Some((task, reply_text, outcome)) = auto_complete
+                            && !task.replied
+                            && task.hops > 0
+                        {
+                            crate::peer_messages::auto_complete_task(
+                                &session_id,
+                                sess,
+                                task,
+                                reply_text,
+                                outcome,
+                                &acp_sessions,
+                                &subscribers,
+                            );
+                        }
                         // 闸门本来就开着时 settle 不进 flush 分支。还原刚落地的立即发送仍要发出去。
                         try_flush_immediate_delivery(sess, &subscribers);
                         // 交给这个 runtime 的 peer 消息靠它的 `peer_inbox` 结算。
@@ -2152,7 +2259,6 @@ pub(crate) fn acp_relaunch(
     abandon_history: bool,
 ) {
     let sess = &slot.value;
-    sess.idle.mark_running();
     let relaunch_config;
     let (generation, restore_policy) = {
         let _turn_completion = sess.turn_completion.lock();
@@ -2194,6 +2300,24 @@ pub(crate) fn acp_relaunch(
             }
             restore_policy
         };
+        // 跨代重启时清理已不在排队队列里的旧 Pending 来信，避免 Outbox 重投被旧代记录吞掉。
+        let pending_ids: std::collections::HashSet<String> = sess
+            .pending_prompts
+            .lock()
+            .iter()
+            .filter_map(|prompt| prompt.delivery_id.clone())
+            .collect();
+        let inbox_snapshot = {
+            let mut inbox = sess.non_pi_peer_inbox.lock();
+            inbox.retain(|item| {
+                item.status != smelt_core::acp_session::PeerMessageStatus::Pending
+                    || pending_ids.contains(&item.id)
+            });
+            inbox.clone()
+        };
+        if !inbox_snapshot.is_empty() || !sess.reduced.lock().peer_inbox.is_empty() {
+            sync_non_pi_peer_inbox(sess, &inbox_snapshot);
+        }
         (generation, restore_policy)
     };
     crate::acp_supervise::remember_relaunch_config(sess, relaunch_config);
@@ -2211,9 +2335,15 @@ pub(crate) fn acp_relaunch(
     let agent_token = sess.state.lock().agent_token.clone();
     sess.state.lock().launch = Some(launch.command.clone());
 
-    // 来源会话 id 绑在这次启动上。Pi 的 session_* 请求由主进程直接回答，
-    // 请求体里的字段不能改这个来源。
-    let peer_handler = smelt_core::pi_rpc::is_smelt_pi_launch(&launch).then(|| {
+    // 来源会话 id 绑在这次启动上。所有非自动化 ACP 会话都能跨对话协作，
+    // 请求体里的来源字段一律不算。
+    let is_automation = crate::peer_messages::is_automation(id)
+        || matches!(
+            *sess.conversation_binding.lock(),
+            Some(smelt_core::conversation::ConversationBinding::Automation { .. })
+        );
+    sess.peer_mcp_connected.store(false, Ordering::SeqCst);
+    let peer_handler = (!is_automation).then(|| {
         crate::peer_messages::bind_peer_handler(
             id.to_string(),
             Arc::downgrade(slot),
@@ -2235,12 +2365,16 @@ pub(crate) fn acp_relaunch(
         fork_session_id: fork_id.map(agent_client_protocol::v1::schema::SessionId::new),
         fork_cut,
         peer_handler,
+        peer_mcp_command: crate::daemon_executable_path().ok(),
+        peer_mcp_connected: Some(Arc::clone(&sess.peer_mcp_connected)),
         disallowed_tools,
     };
     let handle =
         smelt_core::acp_conn::spawn_agent_runtime(app_launch, Some(acp_sessions.spawn_gate()));
     let event_rx = handle.event_rx.clone();
     *sess.handle.lock() = Some(handle);
+    // handle、启动闸与补做配置都就位后再结束挂起并响回收门铃，避免短暂状态空窗和空唤醒。
+    sess.idle.mark_running();
     push_acp_snapshot(sess, false); // 刚 spawn，还没有新内容，不用触发落盘
     update_acp_daemon_state(sess, subscribers);
     start_acp_event_drain(
@@ -2371,6 +2505,9 @@ pub(crate) fn make_acp_session(
         reconnect: SessionLock::new(Default::default()),
         disallowed_tools: SessionLock::new(Vec::new()),
         delivery_results: SessionLock::new(VecDeque::new()),
+        non_pi_peer_inbox: SessionLock::new(Vec::new()),
+        active_peer_task: SessionLock::new(None),
+        peer_mcp_connected: Arc::new(AtomicBool::new(false)),
     }
 }
 
@@ -2478,6 +2615,7 @@ pub(crate) fn park_unaccepted_after_cancel(sess: &AcpSession) {
     };
     match prompt.origin {
         AcpPromptOrigin::User => restore_prompt_to_composer(sess, prompt),
+        AcpPromptOrigin::Peer { .. } => {}
     }
 }
 
@@ -2517,14 +2655,54 @@ pub(crate) fn send_acp_prompt_reserved(
         *sess.unaccepted_prompt.lock() = None;
         return Err("ACP session is not running");
     };
-    let shown_images = images.clone();
-    let shown_text = text.clone();
+    let text = match &origin {
+        AcpPromptOrigin::User => text,
+        AcpPromptOrigin::Peer {
+            delivery,
+            source_agent_label,
+        } => {
+            // 在真正派发这一刻再检查 MCP 握手状态，避免入队时 MCP 尚未连上导致误写 CLI 引导。
+            let reply_channel = if sess.peer_mcp_connected.load(Ordering::SeqCst) {
+                smelt_core::acp_chat::PeerReplyChannel::Tool
+            } else {
+                smelt_core::acp_chat::PeerReplyChannel::Cli
+            };
+            smelt_core::acp_chat::format_peer_message_text(
+                delivery,
+                source_agent_label.as_deref(),
+                reply_channel,
+            )
+        }
+    };
+    let is_peer = matches!(origin, AcpPromptOrigin::Peer { .. });
+    // 用户消息先记下再发：驱动发现回合在跑会立刻报拒收，回执不能抢在 `unaccepted_prompt` 之前。
+    // 非 Pi 跨对话来信不走 `unaccepted_prompt`，等真正入队成功后再落盘和结算 `peer_inbox`。
+    let mut peer_pending = None;
+    let wrote_echo = if is_peer {
+        peer_pending = Some((text.clone(), images.clone(), delivery_id, origin));
+        false
+    } else {
+        remember_outgoing_prompt(
+            sess,
+            text.clone(),
+            images.clone(),
+            delivery_id,
+            origin,
+            echoed,
+        )
+    };
     in_flight_rpc.fetch_add(1, Ordering::SeqCst);
     if cmd_tx
         .try_send(smelt_core::acp_conn::ConversationCommand::Prompt { text, images })
         .is_ok()
     {
-        if remember_outgoing_prompt(sess, shown_text, shown_images, delivery_id, origin, echoed) {
+        let wrote_echo = if let Some((shown_text, shown_images, delivery_id, origin)) = peer_pending
+        {
+            remember_outgoing_prompt(sess, shown_text, shown_images, delivery_id, origin, echoed)
+        } else {
+            wrote_echo
+        };
+        if wrote_echo {
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
         }
@@ -2533,6 +2711,9 @@ pub(crate) fn send_acp_prompt_reserved(
         in_flight_rpc.fetch_sub(1, Ordering::SeqCst);
         sess.prompt_in_flight.store(false, Ordering::SeqCst);
         *sess.unaccepted_prompt.lock() = None;
+        if wrote_echo {
+            smelt_core::acp_session::undo_prompt_sent(&mut sess.reduced.lock());
+        }
         Err("ACP command channel is busy or closed")
     }
 }
@@ -2556,7 +2737,7 @@ fn remember_outgoing_prompt(
             text: text.clone(),
             images: images.clone(),
             delivery_id: delivery_id.clone(),
-            origin,
+            origin: origin.clone(),
             echoed: true,
         });
     }
@@ -2564,13 +2745,95 @@ fn remember_outgoing_prompt(
         // 重发：气泡上一次就写过了，这一轮只是把它真正送进 provider。
         return false;
     }
-    smelt_core::acp_session::note_prompt_sent_with_delivery(
-        &mut sess.reduced.lock(),
-        text,
-        images,
-        delivery_id,
-    );
+    match origin {
+        AcpPromptOrigin::User => {
+            smelt_core::acp_session::note_prompt_sent_with_delivery(
+                &mut sess.reduced.lock(),
+                text,
+                images,
+                delivery_id,
+            );
+        }
+        AcpPromptOrigin::Peer { delivery, .. } => {
+            smelt_core::acp_session::note_peer_message_sent(&mut sess.reduced.lock(), &delivery);
+            mark_non_pi_peer_delivered(sess, &delivery);
+        }
+    }
     true
+}
+
+/// 非 Pi 收件箱保留最近这么多条已送达记录，与 `background_tasks::peers::KEEP_DELIVERED` 一致。
+const NON_PI_KEEP_DELIVERED: usize = 64;
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn sync_non_pi_peer_inbox(sess: &AcpSession, views: &[smelt_core::acp_session::PeerMessageView]) {
+    sess.reduced.lock().peer_inbox = views.to_vec();
+}
+
+fn mark_non_pi_peer_delivered(
+    sess: &AcpSession,
+    delivery: &smelt_core::acp_session::PeerDelivery,
+) {
+    use smelt_core::acp_session::{PeerMessageKind, PeerMessageStatus};
+    let snapshot = {
+        let mut inbox = sess.non_pi_peer_inbox.lock();
+        if let Some(entry) = inbox.iter_mut().find(|item| item.id == delivery.id) {
+            entry.status = PeerMessageStatus::Delivered;
+            entry.delivered_at_ms = Some(now_ms());
+        } else {
+            let now = now_ms();
+            inbox.push(smelt_core::acp_session::PeerMessageView {
+                id: delivery.id.clone(),
+                source_session_id: delivery.source_session_id.clone(),
+                source_title: delivery.source_title.clone(),
+                kind: delivery.kind,
+                status: PeerMessageStatus::Delivered,
+                queued_at_ms: now,
+                delivered_at_ms: Some(now),
+            });
+        }
+        let delivered = inbox
+            .iter()
+            .filter(|item| item.status == PeerMessageStatus::Delivered)
+            .count();
+        let mut excess = delivered.saturating_sub(NON_PI_KEEP_DELIVERED);
+        inbox.retain(|item| {
+            if excess > 0 && item.status == PeerMessageStatus::Delivered {
+                excess -= 1;
+                return false;
+            }
+            true
+        });
+        inbox.clone()
+    };
+    sync_non_pi_peer_inbox(sess, &snapshot);
+    if delivery.kind == PeerMessageKind::Task {
+        *sess.active_peer_task.lock() = Some(ActivePeerTask {
+            message_id: delivery.id.clone(),
+            source_session_id: delivery.source_session_id.clone(),
+            source_title: delivery.source_title.clone(),
+            hops: delivery.hops,
+            replied: false,
+        });
+    }
+    let session_id = sess.state.lock().id.clone();
+    let generation = sess.connection_generation.load(Ordering::SeqCst);
+    if let Some(server) = SERVER.get()
+        && crate::peer_messages::awaiting_inbox(&session_id)
+    {
+        crate::peer_messages::observe_inbox(
+            &session_id,
+            generation,
+            &snapshot,
+            &server.acp_sessions,
+            &server.event_hub,
+        );
+    }
 }
 
 /// Pi 的会话命令在进入 Prompt / Steer / FollowUp 之前处理。
@@ -2647,8 +2910,8 @@ fn send_driver_command(
 }
 
 /// 把一条消息插进正在跑的回合。只有 `supports_mid_turn_input` 的驱动能走这里：
-/// 不占 `prompt_in_flight` 闸门（当前回合仍归上一条 prompt），不进 daemon 队列。
-/// 先进入 steering 队列，等 Pi 吃掉后再写入消息流。
+/// 不占 `prompt_in_flight` 闸门，不进 daemon 队列。先挂在输入框上方，Pi 吃掉后
+/// 再写入消息流；Pi 其实已经空了的话，它会直接开新一轮，由 `QueuedInputSettled` 改写。
 /// 返回 `Ok(false)` 表示这条会话不支持插入，调用方应回退到排队。
 pub(crate) fn send_acp_mid_turn_input(
     sess: &AcpSession,
@@ -2720,7 +2983,9 @@ fn send_acp_follow_up(
             true,
         );
     }
-    if !sess.prompt_in_flight.load(Ordering::SeqCst) {
+    // 只有回合在跑才排到它后面，不看闸门：Pi 自己起的回合不占闸门。回合已经结束、
+    // 驱动还没察觉时，Pi 会把这条直接开成新一轮，经 `QueuedInputSettled` 报回。
+    if !smelt_core::acp_session::accepts_mid_turn_steer(&sess.reduced.lock()) {
         return apply_acp_user_action_inner(
             sess,
             smelt_core::acp_session::AcpUserAction::Prompt {
@@ -2872,10 +3137,11 @@ pub(crate) fn note_immediate_queue_restore(
 
 /// 闸门开着、界面空闲、还原已经证明这一条还在队列里，才发一次。再调用不会再发。
 pub(crate) fn try_flush_immediate_delivery(sess: &AcpSession, subscribers: &EventHubHandle) {
-    let idle = matches!(
-        sess.reduced.lock().phase,
-        smelt_core::daemon_state::DaemonPhase::Idle
-    );
+    let idle = {
+        let reduced = sess.reduced.lock();
+        matches!(reduced.phase, smelt_core::daemon_state::DaemonPhase::Idle)
+            && !reduced.replaying_history
+    };
     if !idle || sess.unaccepted_prompt.lock().is_some() || sess.startup_hold.load(Ordering::SeqCst)
     {
         return;
@@ -2948,15 +3214,99 @@ fn send_acp_stop_subagent(sess: &AcpSession, id: String) -> Result<(), &'static 
     )
 }
 
-/// 把门卫放行的消息直接交给这个对话的驱动。
+/// 把门卫放行的消息交给这个对话：Pi 走会话宿主的 `smelt.peer_message`，非 Pi ACP 走
+/// 守护侧回合闸门和排队（并在派发成功时直接结算 `peer_inbox`）。
 pub(crate) fn deliver_peer_message(
     sess: &AcpSession,
     message: smelt_core::acp_session::PeerDelivery,
+    source_agent_label: Option<&str>,
+    subscribers: &EventHubHandle,
 ) -> Result<(), &'static str> {
-    send_acp_command(
+    if session_uses_pi_admission(sess) {
+        return send_acp_command(
+            sess,
+            smelt_core::acp_conn::ConversationCommand::DeliverPeerMessage(message),
+        );
+    }
+    let _turn_completion = sess.turn_completion.lock();
+    if sess.handle.lock().is_none() {
+        return Err("ACP session is not running");
+    }
+    // 同一个 id 只收一次：已送达，或仍在当前排队队列里，才视为重复；
+    // 旧代崩溃残留的 Pending（已不在排队队列里）允许重投。
+    let queued_in_pending = sess
+        .pending_prompts
+        .lock()
+        .iter()
+        .any(|prompt| prompt.delivery_id.as_deref() == Some(message.id.as_str()));
+    let inbox_snapshot = {
+        let mut inbox = sess.non_pi_peer_inbox.lock();
+        if let Some(existing) = inbox.iter_mut().find(|item| item.id == message.id) {
+            if existing.status == smelt_core::acp_session::PeerMessageStatus::Delivered
+                || queued_in_pending
+            {
+                return Ok(());
+            }
+            existing.queued_at_ms = now_ms();
+            existing.delivered_at_ms = None;
+        } else {
+            inbox.push(smelt_core::acp_session::PeerMessageView {
+                id: message.id.clone(),
+                source_session_id: message.source_session_id.clone(),
+                source_title: message.source_title.clone(),
+                kind: message.kind,
+                status: smelt_core::acp_session::PeerMessageStatus::Pending,
+                queued_at_ms: now_ms(),
+                delivered_at_ms: None,
+            });
+        }
+        inbox.clone()
+    };
+    sync_non_pi_peer_inbox(sess, &inbox_snapshot);
+    let delivery_id = Some(message.id.clone());
+    let origin = AcpPromptOrigin::Peer {
+        delivery: message.clone(),
+        source_agent_label: source_agent_label.map(ToOwned::to_owned),
+    };
+    let starting = sess.startup_hold.load(Ordering::SeqCst);
+    let busy = {
+        let reduced = sess.reduced.lock();
+        reduced.replaying_history
+            || !matches!(reduced.phase, smelt_core::daemon_state::DaemonPhase::Idle)
+    };
+    if starting || busy || sess.prompt_in_flight.swap(true, Ordering::SeqCst) {
+        let id = next_pending_prompt_id(sess);
+        edit_pending_prompts(sess, |queue| {
+            queue.push_back(QueuedAcpPrompt {
+                id,
+                text: String::new(),
+                images: Vec::new(),
+                delivery_id,
+                origin,
+                echoed: false,
+            })
+        });
+        push_acp_snapshot_since(sess, false, None);
+        return Ok(());
+    }
+    let result = send_acp_prompt_reserved(
         sess,
-        smelt_core::acp_conn::ConversationCommand::DeliverPeerMessage(message),
-    )
+        String::new(),
+        Vec::new(),
+        delivery_id,
+        origin,
+        false,
+        subscribers,
+    );
+    if result.is_err() {
+        let snapshot = {
+            let mut inbox = sess.non_pi_peer_inbox.lock();
+            inbox.retain(|item| item.id != message.id);
+            inbox.clone()
+        };
+        sync_non_pi_peer_inbox(sess, &snapshot);
+    }
+    result
 }
 
 fn send_acp_command(
@@ -3092,7 +3442,7 @@ pub(crate) fn queue_retry_prompt(
 /// 回合结束后只释放一条 daemon 队列中的 prompt。调用方必须持有 `turn_completion`；
 /// 剩余消息等下一次 TurnEnded，保证 provider 永远不会看到并发回合。
 pub(crate) fn flush_pending_acp_prompt_locked(sess: &AcpSession, subscribers: &EventHubHandle) {
-    if sess.startup_hold.load(Ordering::SeqCst) {
+    if sess.startup_hold.load(Ordering::SeqCst) || sess.reduced.lock().replaying_history {
         return;
     }
     if sess.prompt_in_flight.swap(true, Ordering::SeqCst) {
@@ -3107,7 +3457,7 @@ pub(crate) fn flush_pending_acp_prompt_locked(sess: &AcpSession, subscribers: &E
         prompt.text.clone(),
         prompt.images.clone(),
         prompt.delivery_id.clone(),
-        prompt.origin,
+        prompt.origin.clone(),
         prompt.echoed,
         subscribers,
     )
@@ -3298,17 +3648,20 @@ fn apply_acp_user_action_inner(
                     return Err(error);
                 }
             }
-            // 启动闸关着：配置还没写回、首条消息还没走，先排队，就绪后补做完按序放。
+            // 启动闸关着或仍在重放历史：配置还没写回、草稿还没提交，先排队，就绪后按序放。
             // 不碰回合闸门，否则放闸时会当成有一轮在跑。
-            let starting = sess.startup_hold.load(Ordering::SeqCst);
-            if starting || sess.prompt_in_flight.swap(true, Ordering::SeqCst) {
-                // 只有回合还在跑才 steer。取消已经把界面收成 Idle、闸门却还握着等 Pi 空闲时，
-                // 再插进当前回合会把「立即发送」的消息退回队列；再点一次就会连发两遍。
+            let starting =
+                sess.startup_hold.load(Ordering::SeqCst) || sess.reduced.lock().replaying_history;
+            // 回合在跑不等于闸门握着：Pi 自己起的回合（后台任务结果带 triggerTurn）
+            // 不占闸门。此时当 prompt 发，驱动会改成 steer，daemon 却记成一条等回执的
+            // prompt：气泡先写一遍、Pi 吃掉时又写一遍，回执永远不来，闸门再也放不开。
+            // 只有回合还在跑才 steer。取消已经把界面收成 Idle、闸门却还握着等 Pi 空闲时，
+            // 再插进当前回合会把「立即发送」的消息退回队列；再点一次就会连发两遍。
+            let turn_running =
+                !starting && smelt_core::acp_session::accepts_mid_turn_steer(&sess.reduced.lock());
+            if starting || turn_running || sess.prompt_in_flight.swap(true, Ordering::SeqCst) {
                 // 带投递 id 的是自成一轮的外部投递，结果按它的回合取，不插进别人的回合。
-                let steer = !starting
-                    && delivery_id.is_none()
-                    && smelt_core::acp_session::accepts_mid_turn_steer(&sess.reduced.lock());
-                if steer {
+                if turn_running && delivery_id.is_none() {
                     match send_acp_mid_turn_input(sess, text.clone(), images.clone(), subscribers) {
                         Ok(true) => return Ok(()),
                         Ok(false) => {}
@@ -4236,7 +4589,14 @@ fn ensure_acp_session_inner(
             adopt_unknown_conversation_binding(&slot.value, req.conversation_binding.clone());
         }
         let alive = acp_runtime_alive(&slot.value);
-        let (needs_relaunch, known_history) = {
+        let known_history = known_acp_resume_id(&slot.value.reduced.lock());
+        let resume_id = resolve_resume_id(
+            &req.id,
+            req.resume_id.clone(),
+            known_history,
+            req.fork_id.is_none(),
+        );
+        let needs_relaunch = {
             let reduced = slot.value.reduced.lock();
             let current_launch = slot.value.launch_spec.lock().clone();
             let current_ephemeral_env = slot.value.ephemeral_env.lock().clone();
@@ -4247,21 +4607,15 @@ fn ensure_acp_session_inner(
                 &req.launch,
                 &req.ephemeral_env,
             );
-            let needs_relaunch = acp_open_needs_relaunch(
+            acp_open_needs_relaunch(
                 created,
                 alive,
                 !req.launch.command.is_empty(),
-                req.resume_id.as_deref(),
+                resume_id.as_deref(),
+                &slot.value.restore_state.lock(),
                 &reduced,
-            ) || runtime_spec_changed;
-            (needs_relaunch, known_acp_resume_id(&reduced))
+            ) || runtime_spec_changed
         };
-        let resume_id = resolve_resume_id(
-            &req.id,
-            req.resume_id.clone(),
-            known_history,
-            req.fork_id.is_none(),
-        );
         if needs_relaunch {
             // provider session 独占：同一 resume_id 同一时刻只允许一个 ACP 会话
             // 持有。占用者还活着（即使正在重连）就拒绝后来的会话做 session/load，
@@ -4593,6 +4947,7 @@ pub(crate) fn handle_acp_debug<C: ClientSocket>(
     let _ = smelt_runtime_client::protocol::write_json_line(&mut conn, &reply);
 }
 
+#[derive(Debug)]
 pub(crate) enum HistoryReadError {
     /// 没有这个会话，或者读的过程中它被换掉了。
     SessionMissing,
@@ -4614,16 +4969,39 @@ pub(crate) fn read_history_page(
     let Some(slot) = acp_sessions.get(id) else {
         return Err(HistoryReadError::SessionMissing);
     };
-    let needs_wake = acp_sessions
+    enum PrefixPrep {
+        None,
+        Wake,
+        WaitReady,
+    }
+    let prep = acp_sessions
         .with_current(id, &slot, |session| {
             let reduced = session.reduced.lock();
             let end = before.min(reduced.entries_total());
-            end.saturating_sub(limit) < reduced.entries_base() && session.idle.is_suspended()
+            if end.saturating_sub(limit) >= reduced.entries_base() {
+                PrefixPrep::None
+            } else if session.idle.is_suspended() {
+                PrefixPrep::Wake
+            } else if crate::acp_idle::acp_ready_outcome(&reduced).is_none() {
+                PrefixPrep::WaitReady
+            } else {
+                PrefixPrep::None
+            }
         })
-        .unwrap_or(false);
-    if needs_wake {
-        crate::acp_idle::wake_suspended_acp_session(id, &slot, acp_sessions, subscribers)
+        .unwrap_or(PrefixPrep::None);
+    match prep {
+        PrefixPrep::None => {}
+        PrefixPrep::Wake => {
+            crate::acp_idle::wake_suspended_acp_session(id, &slot, acp_sessions, subscribers)
+                .map_err(HistoryReadError::Failed)?;
+        }
+        PrefixPrep::WaitReady => {
+            crate::acp_idle::wait_for_acp_ready(
+                &slot.value,
+                crate::acp_idle::ACP_WAKE_READY_TIMEOUT,
+            )
             .map_err(HistoryReadError::Failed)?;
+        }
     }
     acp_sessions
         .with_current(id, &slot, |session| {
@@ -4642,58 +5020,35 @@ pub(crate) fn read_history_page(
         .ok_or(HistoryReadError::SessionMissing)
 }
 
-/// 按需列出这场对话实际加载的技能。
-///
-/// 故意不塞进会话快照：快照每次状态变化都要推给所有观察者，而技能得扫一遍
-/// 磁盘；两者的频率和代价对不上。手机打开对话时问一次即可，和桌面每次渲染
-/// 输入栏重算是同一份来源（`loaded_skills_for_launch`）。
+/// 按需列出这场对话实际加载的技能：会话自己报的命令里 `skill:` 开头的那些（Pi 的约定）。
+/// 报不出技能的引擎回 `supported: false`，让客户端收起入口，而不是画一个永远空的列表。
 pub(crate) fn handle_acp_skills<C: ClientSocket>(
     mut conn: C,
     v: &serde_json::Value,
     acp_sessions: &AcpSessions,
 ) {
     let id = v["id"].as_str().unwrap_or_default();
-    let launch = acp_sessions.get(id).and_then(|slot| {
-        acp_sessions.with_current(id, &slot, |session| {
-            (session.launch_spec.lock().clone(), session.cwd.clone())
-        })
-    });
-    let Some((Some(launch), cwd)) = launch else {
-        // 会话没在运行（已结束 / 仅历史）就没有「这场对话加载了什么」可言。这不是错误，
-        // 回 supported=false 让客户端收起入口，而不是弹一个用户无法处理的报错。
-        let _ = smelt_runtime_client::protocol::write_json_line(
-            &mut conn,
-            &serde_json::json!({ "ok": true, "supported": false, "skills": [] }),
-        );
-        return;
-    };
-    // 技能是 Pi 的概念。别家 agent 如实回 `supported: false`，让客户端不画这个入口，
-    // 而不是画一个永远空的列表。
-    let agent = smelt_core::agent_kind::ConversationAgentKind::from_command_loose(&launch.command);
-    let supported = agent == Some(smelt_core::agent_kind::ConversationAgentKind::Pi);
-    let skills = if supported {
-        smelt_core::pi_plugin_catalog::loaded_skills_for_launch(
-            &launch,
-            cwd.as_deref().map(std::path::Path::new),
-        )
-    } else {
-        Vec::new()
-    };
-    let skills: Vec<_> = skills
-        .into_iter()
-        .map(|skill| {
-            serde_json::json!({
-                "name": skill.name,
-                "description": skill.description,
+    // 会话没在运行（已结束 / 仅历史）就没有「这场对话加载了什么」可言，同样回空。
+    let commands = acp_sessions
+        .get(id)
+        .and_then(|slot| {
+            acp_sessions.with_current(id, &slot, |session| {
+                session.reduced.lock().available_commands.clone()
             })
+        })
+        .unwrap_or_default();
+    let skills: Vec<_> = commands
+        .iter()
+        .filter_map(|(name, description)| {
+            let name = name.strip_prefix(smelt_core::pi_plugin_catalog::PI_SKILL_COMMAND_PREFIX)?;
+            Some(serde_json::json!({ "name": name, "description": description }))
         })
         .collect();
     let _ = smelt_runtime_client::protocol::write_json_line(
         &mut conn,
         &serde_json::json!({
             "ok": true,
-            "agent": agent.map(|kind| kind.id()),
-            "supported": supported,
+            "supported": !skills.is_empty(),
             "skills": skills,
         }),
     );
@@ -4795,7 +5150,7 @@ pub(crate) fn handle_acp_restart<C: ClientSocket>(
     let _ = smelt_runtime_client::protocol::write_json_line(&mut c, &response);
 }
 
-fn restart_acp_session_from_client(
+pub(crate) fn restart_acp_session_from_client(
     id: &str,
     slot: &Arc<AcpSlot<AcpSession>>,
     acp_sessions: &AcpSessions,
@@ -4812,21 +5167,6 @@ fn restart_acp_session_from_client(
         return Err(error);
     }
     relaunch_recorded_acp_runtime(id, slot, acp_sessions, subscribers)
-}
-
-/// ACP runtime 的进程级重启原语。socket handler 和 daemon Task Runtime 共用，
-/// 否则后台任务只能伪造一条本地状态，真正失联的 provider 永远不会被拉起。
-pub(crate) fn restart_acp_session(
-    id: &str,
-    acp_sessions: &AcpSessions,
-    subscribers: &EventHubHandle,
-) -> Result<(), &'static str> {
-    let slot = acp_sessions.get(id).ok_or("ACP session not found")?;
-    let _lifecycle = slot.lifecycle.lock();
-    if !acp_sessions.is_current(id, &slot) {
-        return Err("ACP session was replaced");
-    }
-    relaunch_recorded_acp_runtime(id, &slot, acp_sessions, subscribers)
 }
 
 /// 按槽位里记录的启动规格重新拉起 runtime，带上自己的历史身份。调用方必须持有
@@ -4988,5 +5328,80 @@ mod snapshot_link_tests {
         );
         let sent = slot.value.out.lock().clients[0].snapshots_sent();
         assert_eq!(sent, 1, "写线程恢复后只应序列化一次");
+    }
+
+    #[test]
+    fn non_urgent_burst_after_first_frame_coalesces() {
+        use std::io::{BufRead, BufReader};
+
+        let slot = Arc::new(AcpSlot {
+            lifecycle: SessionLock::new(()),
+            value: make_acp_session("acp-leading", None, None, None),
+        });
+        let (server, client) = RuntimeStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let (_, mirror) = full_frame(&serde_json::json!({ "snapshot": { "entries": [] } }));
+        let link = acp_snapshot_link_for_slot(
+            &slot,
+            server,
+            Vec::new(),
+            mirror,
+            0,
+            "acp-leading",
+            "acp-client",
+            SnapshotProjection::FULL,
+        )
+        .unwrap();
+        slot.value.out.lock().clients.push(link);
+
+        let mut reader = BufReader::new(client);
+        slot.value
+            .reduced
+            .lock()
+            .entries_mut()
+            .push(smelt_core::acp_chat::AcpEntry::Assistant {
+                text: "first-delta".into(),
+                thought: false,
+            });
+        push_acp_snapshot_since_with_runtime_debug(&slot.value, false, Some(0), false, false, None);
+
+        let mut first_line = String::new();
+        reader.read_line(&mut first_line).unwrap();
+        assert!(first_line.contains("first-delta"));
+
+        // 紧随 16ms 窗内的连续非紧急增量应合并，不会一帧发一次
+        for i in 0..10 {
+            let mut st = slot.value.reduced.lock();
+            st.entries_mut()[0] = smelt_core::acp_chat::AcpEntry::Assistant {
+                text: format!("burst-{i}"),
+                thought: false,
+            };
+            drop(st);
+            push_acp_snapshot_since_with_runtime_debug(
+                &slot.value,
+                false,
+                Some(0),
+                false,
+                false,
+                None,
+            );
+        }
+
+        let mut last_line = String::new();
+        let mut lines_after_first = 0;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !last_line.contains("burst-9") {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            lines_after_first += 1;
+            last_line = line;
+        }
+        assert!(last_line.contains("burst-9"));
+        assert!(
+            lines_after_first <= 2,
+            "16ms 窗口内的 10 次突发 delta 应被合并，实际发出 {lines_after_first} 帧"
+        );
     }
 }

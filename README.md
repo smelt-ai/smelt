@@ -15,7 +15,7 @@ Claude Code, GitHub Copilot, Codex, Grok, Cursor, OpenCode, Kiro, Pi, Crush — 
 [![Release](https://img.shields.io/github/v/release/smelt-ai/smelt)](https://github.com/smelt-ai/smelt/releases)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%2B%20Windows%20desktop%20%2B%20Linux%20runtime-lightgrey)](https://github.com/smelt-ai/smelt/releases)
 
-> **Status**: working prototype, under active development. The desktop app runs on macOS (Apple Silicon) and Windows 10 1803+ (x86_64). The runtime (`smeltd`) also runs headless on Linux. The Windows build is an unsigned installer.
+> **Status**: working prototype, under active development. The desktop app runs on macOS (Apple Silicon and Intel) and Windows 10 1803+ (x86_64). The runtime (`smeltd`) also runs headless on Linux. The Windows build is an unsigned installer.
 
 </div>
 
@@ -29,9 +29,9 @@ What is needed then is not a smarter editor, but a **cockpit** for keeping an ey
 
 ## Installation
 
-### macOS (Apple Silicon)
+### macOS
 
-Download `Smelt.dmg` from [Releases](https://github.com/smelt-ai/smelt/releases) and drag it into Applications.
+Download `Smelt.dmg` (Apple Silicon) or `Smelt-x86_64.dmg` (Intel) from [Releases](https://github.com/smelt-ai/smelt/releases) and drag it into Applications.
 The app checks for updates on launch and on demand (stable/beta channel), showing a prompt when a newer version is available.
 
 ### Windows (x86_64)
@@ -78,7 +78,7 @@ smeltd mcp add <id>          # playwright, figma, rea, browser-mcp, chrome-devto
 - **Usage and history**: Account usage is queried per provider (Claude, Copilot, Codex, Cursor, Grok) and is not read from transcripts. Historical sessions read each agent's local transcripts; Claude Code is not the only source
 - **Remote access** (off by default): Pair another Smelt desktop or the Smelt mobile app to this machine's runtime over iroh. Peers on the same network connect directly; otherwise the connection hole-punches and then uses a relay. Leave the relay blank to use n0's public relay, or fill in your own. The pairing string is `smelt+iroh://<endpoint_id>/?code=<one-time code>` and works once, within 10 minutes. There is no long-lived shared token and no separate "allow write" switch: pairing hands this user's shell to that device. Revoke a device from Settings, or with `smeltd devices revoke`. The app does not open a regular LAN listener.
   **The pairing code grants access. Read the [relay notes](docs/iroh-relay-deployment.md) before turning it on.**
-- **More**: Terminal sessions survive GUI exits and crashes and reattach on restart. Upgrading or restarting the local `smeltd` stops it on every platform: running terminal sessions close and in-progress turns are interrupted; conversation history is kept. A terminal cell can stack several terminals (a dock) as well as split. An idle structured conversation suspends its in-process runtime after 20 minutes and wakes with the previous model, permission mode, and reasoning effort. One window can attach several runtimes, including a headless Linux machine, and open that machine's desktop through noVNC. Details are in [`docs/workspace.md`](docs/workspace.md).
+- **More**: Terminal sessions survive GUI exits and crashes and reattach on restart. Upgrading or restarting the local `smeltd` stops it on every platform: running terminal sessions close and in-progress turns are interrupted; conversation history is kept. A terminal cell can stack several terminals (a dock) as well as split. `smeltd` keeps the 5 most recently active structured conversations warm; beyond 5 live conversations, the least recently active idle runtimes suspend after 20 minutes and wake with the previous model, permission mode, and reasoning effort. One window can attach several runtimes, including a headless Linux machine, and open that machine's desktop through noVNC. Details are in [`docs/workspace.md`](docs/workspace.md).
 
 See [`docs/workspace.md`](docs/workspace.md) for the complete feature list, keyboard shortcuts, and architecture details.
 See [`docs/product-roadmap.md`](docs/product-roadmap.md) for the product direction.

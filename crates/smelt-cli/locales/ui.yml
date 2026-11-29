@@ -5,6 +5,10 @@ help.text:
 
     Usage (stdout is JSON; smeltd must be running):
     %{gui}
+    Other machines (paired in Smelt's machine settings):
+      smelt machine list                     paired machines
+      smelt --machine <name|runtime id> <command> ...   run any command below on that machine
+
     Agents (saved definitions, not running conversations):
       smelt agent list | get <id> | delete <id>
       smelt agent create --name <name> [options]
@@ -54,7 +58,7 @@ help.text:
       smelt mcp list | presets | add <preset id> | enable|disable|remove <server name>
       smelt pi skill list | import <directory> | remove <name>
       smelt pi extension list | import <path> | remove <name>
-      smelt model list | default <provider>/<model id> | thinking off|minimal|low|medium|high|xhigh
+      smelt model list | default <provider>/<model id> | thinking off|minimal|low|medium|high|xhigh|max
       smelt quota | quota refresh [<account id>] | quota settings | quota enable|disable <account id>
 
     Agent engines:
@@ -78,6 +82,10 @@ help.text:
 
     用法（stdout 为 JSON，都需要 smeltd 在跑）：
     %{gui}
+    其它机器（在 Smelt 的机器设置里配对）：
+      smelt machine list                     配对过的机器
+      smelt --machine <名字|runtime id> <命令> ...   在那台机器上执行下面任一命令
+
     智能体（长期定义，不是正在跑的对话）：
       smelt agent list | get <id> | delete <id>
       smelt agent create --name <名称> [选项]
@@ -127,7 +135,7 @@ help.text:
       smelt mcp list | presets | add <预设id> | enable|disable|remove <服务器名>
       smelt pi skill list | import <目录> | remove <名字>
       smelt pi extension list | import <路径> | remove <名字>
-      smelt model list | default <provider>/<模型id> | thinking off|minimal|low|medium|high|xhigh
+      smelt model list | default <provider>/<模型id> | thinking off|minimal|low|medium|high|xhigh|max
       smelt quota | quota refresh [<账户id>] | quota settings | quota enable|disable <账户id>
 
     Agent 引擎：
@@ -273,8 +281,8 @@ help.gui:
   en: "Open the app"
   zh-CN: "启动图形界面"
 help.plugins:
-  en: "\nSmelt plugins (the app's own UI plugins, written in ~/.smelt/plugins/<id>/; no smeltd needed):\n  smelt plugin check <dir>      load and render once without the app; exits 1 on errors\n  smelt plugin status [<id>]    what the running app loaded and why a plugin failed\n"
-  zh-CN: "\nSmelt 插件（App 自己的界面插件，写在 ~/.smelt/plugins/<id>/；不需要 smeltd）：\n  smelt plugin check <目录>     不开 App 加载并渲染一次，有错退出码 1\n  smelt plugin status [<id>]    开着的 App 加载了哪些插件、失败的原因\n"
+  en: "\nSmelt plugins (the app's own NSH TSX/JS UI plugins in ~/.smelt/plugins/<id>/; no smeltd needed):\n  smelt plugin init <id> [--theme] [--name <name>] [--dir <dir>]   create a starter TSX plugin (or pure theme plugin with --theme)\n  smelt plugin fork <builtin-id> [--as <new-id>] [--dir <dir>]     copy a built-in plugin to override it (or rename with --as)\n  smelt plugin types <dir>                                         generate or refresh .nsh/types and tsconfig.json\n  smelt plugin check <dir>                                         validate manifest, locales, themes, bundle, imports and QuickJS compile; exits 1 on errors\n  smelt plugin status [<id>]                                       what the running app loaded, registered views, override/fallback state and errors\n"
+  zh-CN: "\nSmelt 插件（App 自己的 NSH TSX/JS 界面插件，写在 ~/.smelt/plugins/<id>/；不需要 smeltd）：\n  smelt plugin init <id> [--theme] [--name <名称>] [--dir <目录>]   创建起步 TSX 插件（加 --theme 创建纯主题插件）\n  smelt plugin fork <自带id> [--as <新id>] [--dir <目录>]          拷贝自带插件到用户目录（同 id 覆写自带，--as 改名并存）\n  smelt plugin types <目录>                                        生成或刷新 .nsh/types 和 tsconfig.json\n  smelt plugin check <目录>                                        离线校验清单、文案、主题、TSX 打包、import 与 QuickJS 编译，有错退出码 1\n  smelt plugin status [<id>]                                       开着的 App 加载了哪些插件、登记视图、覆写/回退状态及失败原因\n"
 history.not_found:
   en: "No history %{id} under %{cwd} (see smelt history list)"
   zh-CN: "%{cwd} 下没有历史 %{id}（smelt history list 查看）"
@@ -365,3 +373,18 @@ main.gui_launch_failed:
 main.unknown_command:
   en: "Unknown command: %{command}"
   zh-CN: "未知命令：%{command}"
+machine.missing:
+  en: "--machine needs a machine name or runtime id (see smelt machine list)"
+  zh-CN: "--machine 后面要跟机器名或 runtime id（smelt machine list 查看）"
+machine.not_found:
+  en: "No paired machine named %{name} (see smelt machine list)"
+  zh-CN: "没有叫 %{name} 的机器（smelt machine list 查看）"
+machine.ambiguous:
+  en: "Several machines are named %{name}; use its runtime id (see smelt machine list)"
+  zh-CN: "有好几台机器叫 %{name}，改用 runtime id（smelt machine list 查看）"
+machine.usage:
+  en: "smelt machine list"
+  zh-CN: "smelt machine list"
+machine.unreachable:
+  en: "Couldn't reach that machine through this computer's smeltd: %{error}"
+  zh-CN: "经本机 smeltd 连不上那台机器：%{error}"

@@ -301,15 +301,28 @@ fn file_save_with_a_stale_version_is_a_conflict() {
     let runtime = in_process_runtime();
 
     let opened = runtime
-        .call::<FileOpenCall>(
-            &FilePathParams { path: path.clone() },
-            DEFAULT_REQUEST_TIMEOUT,
-        )
+        .call::<FileOpenCall>(&FilePathParams::new(path.clone()), DEFAULT_REQUEST_TIMEOUT)
         .unwrap();
     let FileContent::Text { text, version } = opened.content else {
         panic!("应作为文本打开");
     };
     assert_eq!(text, "v1");
+
+    let not_modified = runtime
+        .call::<FileOpenCall>(
+            &FilePathParams {
+                path: path.clone(),
+                if_none_match: Some(version.clone()),
+            },
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+        .unwrap();
+    assert_eq!(
+        not_modified.content,
+        FileContent::NotModified {
+            version: version.clone()
+        }
+    );
 
     std::fs::write(&file, "changed elsewhere").unwrap();
     let error = runtime
@@ -331,14 +344,14 @@ fn file_save_with_a_stale_version_is_a_conflict() {
 }
 
 #[test]
-fn project_tree_rejects_a_directory_outside_the_project() {
-    use smelt_runtime_client::protocol::files::{ProjectDirParams, ProjectTreeCall};
+fn fs_read_dir_reports_a_missing_directory_instead_of_listing_it_empty() {
+    use smelt_runtime_client::protocol::files::FilePathParams;
+    use smelt_runtime_client::protocol::fs::FsReadDirCall;
+    // 要绝对路径：Windows 上 `/no/such/dir` 不算绝对，先报 InvalidParams。
+    let missing = std::env::temp_dir().join(format!("smeltd-missing-{}", uuid::Uuid::new_v4()));
     let error = in_process_runtime()
-        .call::<ProjectTreeCall>(
-            &ProjectDirParams {
-                root: "/no/such/project".to_string(),
-                dir: "/etc".to_string(),
-            },
+        .call::<FsReadDirCall>(
+            &FilePathParams::new(missing.to_string_lossy()),
             DEFAULT_REQUEST_TIMEOUT,
         )
         .unwrap_err();
@@ -346,7 +359,140 @@ fn project_tree_rejects_a_directory_outside_the_project() {
     let ControlClientError::Protocol(error) = error else {
         panic!("expected a protocol error, got {error}");
     };
-    assert_eq!(error.code, ControlErrorCode::InvalidParams);
+    assert_eq!(error.code, ControlErrorCode::NotFound);
+}
+
+/// 写进去的能原样读回来；已存在时只新建的写法报 `conflict`。
+#[test]
+fn fs_write_then_read_round_trips_and_create_refuses_an_existing_file() {
+    use smelt_runtime_client::protocol::fs::{
+        FsEncoding, FsReadCall, FsReadParams, FsWriteCall, FsWriteMode, FsWriteParams,
+    };
+    let dir = std::env::temp_dir().join(format!("smeltd-fs-rw-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("a.txt").to_str().unwrap().to_string();
+    let runtime = in_process_runtime();
+    let write = |mode| {
+        runtime.call::<FsWriteCall>(
+            &FsWriteParams {
+                path: path.clone(),
+                content: "你好".into(),
+                encoding: FsEncoding::Utf8,
+                mode,
+            },
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+    };
+    write(FsWriteMode::Create).unwrap();
+    let ControlClientError::Protocol(error) = write(FsWriteMode::Create).unwrap_err() else {
+        panic!("expected a protocol error");
+    };
+    assert_eq!(error.code, ControlErrorCode::Conflict);
+
+    let read = runtime
+        .call::<FsReadCall>(
+            &FsReadParams {
+                path: path.clone(),
+                encoding: FsEncoding::Utf8,
+                ..Default::default()
+            },
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+        .unwrap();
+    assert_eq!(read.content, "你好");
+    assert_eq!(read.size, 6);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `process.run` 跑完交回退出码和输出；程序不存在报 `not_found`。
+#[cfg(unix)]
+#[test]
+fn process_run_returns_exit_code_and_output() {
+    use smelt_runtime_client::protocol::process::{ProcessRunCall, ProcessRunParams};
+    let runtime = in_process_runtime();
+    let result = runtime
+        .call::<ProcessRunCall>(
+            &ProcessRunParams {
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), "printf hi; printf no >&2; exit 4".into()],
+                ..Default::default()
+            },
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+        .unwrap();
+    assert_eq!(result.code, Some(4));
+    assert_eq!(result.stdout, "hi");
+    assert_eq!(result.stderr, "no");
+
+    let error = runtime
+        .call::<ProcessRunCall>(
+            &ProcessRunParams {
+                program: "/no/such/smelt-program".into(),
+                ..Default::default()
+            },
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+        .unwrap_err();
+    let ControlClientError::Protocol(error) = error else {
+        panic!("expected a protocol error, got {error}");
+    };
+    assert_eq!(error.code, ControlErrorCode::NotFound);
+}
+
+#[test]
+fn fs_usage_scan_rolls_up_sizes_and_is_released() {
+    use smelt_runtime_client::protocol::control::EmptyParams;
+    use smelt_runtime_client::protocol::files::FilePathParams;
+    use smelt_runtime_client::protocol::fs::{
+        FsUsageChildrenCall, FsUsageChildrenParams, FsUsageReleaseCall, FsUsageScanCall,
+        FsUsageScanParams,
+    };
+    let dir = std::env::temp_dir().join(format!("smeltd-fs-usage-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("big")).unwrap();
+    std::fs::write(dir.join("big/a.bin"), vec![1u8; 200 * 1024]).unwrap();
+    std::fs::write(dir.join("small.txt"), "x").unwrap();
+    let root = dir.to_str().unwrap().to_string();
+    let runtime = in_process_runtime();
+
+    let scan = runtime
+        .call::<FsUsageScanCall>(&FilePathParams::new(root.clone()), DEFAULT_REQUEST_TIMEOUT)
+        .unwrap()
+        .scan;
+    let children = |path: &str| {
+        runtime.call::<FsUsageChildrenCall>(
+            &FsUsageChildrenParams {
+                scan: scan.clone(),
+                path: path.to_string(),
+            },
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+    };
+    // 测试里没有事件订阅，扫完前隔一会儿再问；几个文件转眼就扫完。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let result = loop {
+        let result = children(&root).unwrap();
+        if result.done {
+            break result;
+        }
+        assert!(std::time::Instant::now() < deadline, "扫描没结束");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(result.progress.files, 2);
+    assert_eq!(result.entry.unwrap().files, 2);
+    let names: Vec<_> = result.children.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, vec!["big", "small.txt"]);
+
+    let _: EmptyParams = runtime
+        .call::<FsUsageReleaseCall>(
+            &FsUsageScanParams { scan: scan.clone() },
+            DEFAULT_REQUEST_TIMEOUT,
+        )
+        .unwrap();
+    let ControlClientError::Protocol(error) = children(&root).unwrap_err() else {
+        panic!("expected a protocol error");
+    };
+    assert_eq!(error.code, ControlErrorCode::NotFound);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

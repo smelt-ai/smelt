@@ -1,172 +1,98 @@
 # 像素办公室插件
 
-状态：2026-11-21 实现。来源 `smelt.office`，视图 `smelt.office/main`，代码在
-`crates/plugins/office`。启动栏自动从视图注册表列出「像素办公室」，不在宿主增加专用入口。
+状态：2026-11-29 随上游 NSH 架构迁移。实现位于 `plugins/office/`，清单 id 为
+`smelt.office`，视图仍为 `smelt.office/main`。保留原有布局和入口身份，插件由发现机制加载；
+宿主不添加专用注册、依赖或分支，不修改数据库。
 
 ## 使用与范围
 
-打开「像素办公室」后，当前 smelt 工作区里的会话按机器和项目分房间，每个未归档会话一个角色。
-显示会话标题、provider 图标和状态；悬停可看完整标题、工作目录及运行时上报的工具或问题。
-点击角色打开已有会话，Tab 和回车也能操作。长标题省略，工位在窄窗口自动换行，页面可滚动。
-每个工位带矮隔断和朝向公共走道的门口，休息椅位于隔间外。房间有后墙和窗户，宽度按实际
-工位数收拢、最多四列；窄窗口自动换行。人物经门口进出，不穿隔断，状态中断后也从当前位置续走。
+打开「像素办公室」，当前 smelt 管理的未归档会话按机器和项目分房间，一个对话对应一个角色。
+每个工位有矮隔断、朝向公共通道的门口、桌椅、电脑、盆栽和隔间外的休息椅。
+角色沿门口和走道进出，点击整个工位打开相应机器上的已有会话；键盘 Tab 和回车同样可操作。
+标题、provider、活动状态保持可见，悬停显示目录和运行时问题。窄窗口为一列，宽窗口最多四列。
 
-名册来自 smelt 已管理的会话，不扫描机器上其它应用私有目录。已归档会话和自动化后台运行不出现在
-办公室里：后者由自动化插件承载，不是会话视图能选择的普通会话。分屏终端合成一个角色，状态取
-最需要处理的一格；不同终端 provider 的名字合并显示。空房间不保留，机器移除后其房间一起移除。
+名册来自 SDK `machines()` 的只读目录及 `facts`，不扫描其它应用的私有目录。
+归档、自动化后台任务不展示；终端分屏聚合为一个角色，保留各 provider 标签，以最需处理的相位显示。
+Provider 标签与图标优先使用宿主派生事实及完整 `agentCatalog()`，自定义或未知 provider 保留原身份，
+普通 shell 在没有权威回合事件时显示空闲。
 
-provider 身份直接使用共享目录，不另列支持白名单：
+## 数据与跳转
 
-- 结构化会话：`ConversationAgentKind::ALL` 的 Claude Code、GitHub Copilot、Codex、Grok、
-  Antigravity、Cursor、OpenCode、Kiro、Pi、Oh My Pi，以及 Custom ACP。
-- 终端会话：`TerminalAgentKind::ALL`，包含上面的内置 CLI 和终端专用的 Crush。
-- 自定义或未来的 provider：身份原样显示，仍有角色和跳转，不会因为没有内置图标而被过滤掉。
-- 任意 shell 会话仍能展示；没有权威结构化事件时只显示空闲，不能凭终端标题推断智能体在工作。
-
-## Pixel Agents 实现研究
-
-核对的上游提交：
-[`4dd14d612fd37d89ffbbc977959f572395c4eec8`](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8)。
-以下结论来自代码，而非只看 README 的功能描述。
-
-| 部分 | 上游做法 | smelt 的落地 |
-| --- | --- | --- |
-| 采集 | Claude hooks 归一化为 provider 事件；没有 hooks 时解析 JSONL 推断 | 复用 smeltd 的会话目录和结构化状态推送，所有 provider 使用同一入口 |
-| 角色 | `OfficeState` 管角色、座位、布局；`characters.ts` 是 TYPE / IDLE / WALK 状态机，按工具分类切阅读或打字 | 七种活动驱动入场、走回工位、思考、打字、提醒、完成庆祝和回休息椅；状态中断时从当前位置重新规划 |
-| 绘制 | Canvas 2D，关闭图片平滑，`requestAnimationFrame` 驱动，限制大帧间隔 | GPUI canvas 原生绘制 2pt 像素格；不嵌浏览器、不复制 JS 引擎 |
-| 跳转 | `OfficeCanvas.performTap` 命中角色后调用 `onClick(agentId)` 聚焦终端 | 使用公开 `OPEN_VIEW` 命令和会话插件的 `SessionArgs`，保留机器与对话身份 |
-| 布局 | 格子地图、家具阻挡、BFS 寻路、编辑和持久化布局 | 按项目分房间、按可见行虚拟化，1–4 列响应窗口；静态场景共享纹理，无需布局数据库或寻路引擎 |
-
-对应源码：
-
-- [Claude 事件归一化](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/server/src/providers/hook/claude/claude.ts)
-- [JSONL 解析](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/server/src/transcriptParser.ts)
-- [角色状态机](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/webview-ui/src/office/engine/characters.ts)
-- [办公室状态](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/webview-ui/src/office/engine/officeState.ts)
-- [帧循环](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/webview-ui/src/office/engine/gameLoop.ts)
-- [点击与坐标命中](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/webview-ui/src/office/components/OfficeCanvas.tsx)
-
-借鉴的是状态与交互思路。`scene.rs` 的人物、桌椅、电脑、盆栽和地板全部是原创代码像素画，
-没有复制上游源码或素材，不新增外部素材下载及许可依赖。
-
-## 数据和接口边界
-
-`Host::workspace_directory` 是名册来源，`Host::session_states` 是状态来源。
-插件只存显示投影，不持久化运行时镜像，不改 SQLite 表结构，不增加 provider 的接入路径。
-
-订阅 `SessionsChanged`、`MachinesChanged` 和 `LocaleChanged`，在事件里重建房间和角色；
-`ShownViewsChanged` 管可见性，`WindowActivated` 恢复显示。render 只读已缓存的投影。
-
-相位可信度、已结束运行时和终端分屏的聚合优先级使用共享模型：
-`WorkspaceConversation::status`、`AgentStatus::from_daemon_state`、`effective_phase`。
-机器断线时显示离线，不继续播放上次缓存的工作动作。状态对应：
+初始化订阅 `machines_meta`、`sessions_data`、`views`、`window_active`、`locale`，
+响应 `sessions_changed`、`machines_changed`、`locale_changed` 重建显示投影。
+不持久化运行时镜像。运行状态可信度复用 SDK `daemonStateStatus()`（底层共享 Rust 模型）；
+只有有运行时且有权威回合事件的最新成功状态能触发完成动作。
 
 | 权威事实 | 办公室显示 |
 | --- | --- |
-| Thinking | 思考中 |
-| ExecutingTool | 执行工具 |
-| AwaitingApproval | 等待批准 |
-| WaitingForUser | 等待输入 |
-| Failed | 出错了 |
-| 已结束、未启动、Connecting 或缺少回合级结构化来源 | 空闲 |
-| 机器不可用 | 离线 |
+| Thinking | 工位前思考，思考气泡 |
+| ExecutingTool | 打字，屏幕代码变化 |
+| AwaitingApproval / WaitingForUser | 走到提醒位，感叹号 / 问号 |
+| Failed | 短暂摇动，叉号 |
+| Idle / 无权威回合状态 / 运行时结束 | 回休息椅，静态 Z |
+| 机器不可用或 `online: false` | 当前位置冻结，人物变灰 |
 
-不把工具名字符串当成状态事实。阅读与写代码等更细的动作需要运行时有足够结构化的信息后再扩展。
+改名、无变化状态重推不会重放入场；状态途中改变时从当前坐标规划新路线。
+明确成功后庆祝约 0.65 秒，再穿过门口回休息位。普通空闲、断连不能冒充成功。
 
-点击走 `smelt.app/open-view`，目标 `smelt.sessions/session`，参数：
+点击调用 `smelt.app/open-view`，沿用提供方 `plugins/sessions/contract.js` 约定：
 
 ```json
-{"machine": null, "conversation_id": "<workspace conversation id>"}
+{"view":"smelt.sessions/session","args":{"machine":null,"conversation_id":"<id>"}}
 ```
 
-远程机器的 `machine` 为 runtime id 字符串。这是会话插件的公开约定，权威在
-`crates/plugins/sessions/src/contract.rs`；办公室不依赖会话插件 crate，不创建或重启会话。
-命令或会话视图不可用时在办公室内显示错误。
+远程机器的 `machine` 是其 runtime id。不创建或重启会话。失败在本视图显示。
 
-## 动画与成本
+## 动画、虚拟化与缓存
 
-`actors.rs` 管有限动作和沿通道走动的路线，`scene.rs` 只画取样后的帧。新角色从工位侧边入场；
-工作时回到电脑前，思考时抬手并显示思考气泡，执行时打字、屏幕代码滚动。批准、输入、错误分别用
-感叹号、问号和叉号区分，初次提醒有短暂弹出/挥手/摇头。明确成功后举手庆祝，再沿通道回休息椅。
-休息角色闭眼并显示静态 Z；离线角色在当前位置定格并变灰。
+`actors.js` 是纯数据状态机，按时间取样入场、通道行走、打字、思考、提醒、完成和休息。
+原生 `requestAnimationFrame` 以 12fps 更新有限的可见角色；休息、提醒和错误动作收尾后停帧。
+帧循环只在原生 List 报告的可见工位还有动作时存在。视图隐藏、窗口失焦、应用后台或减弱动态效果时
+取消帧回调，不用 timer 查询状态，不积压屏幕外帧。
 
-状态中途变化时先取当前动作的位置，从那里走向新位置；不会跳回前一动作的起点。改名、普通状态
-重推和语言切换不会重放入场。注册表按机器和会话 id 记角色，归档或移除后删掉对应动作状态。
-只有运行时最新的权威成功终态才允许庆祝；普通空闲、失去运行时或离线不显示成功。
+`layout.js` 在目录、列数或字号变化时生成标题行与工位行。原生 NSH `List` 虚拟化并回收行，
+每帧不构建全部对话。调整宽度或字号时保留原工位锚点；同列数的状态更新保留原生滚动位置。
+角色状态在 List 外按机器和对话 id 保留，回收行不会重放角色入场。
 
-经显示器下一帧回调按 12fps 取样，没有 timer、sleep 或定时状态查询。prepaint 确认角色与
-滚动裁剪区相交后才申请下一帧；多个工位共用一个节拍。入场、走动、提醒和坐下均为有限动作，
-结束后的空闲、待处理、离线保持静态；只有正在工作时持续播放动作。视图隐藏、应用在后台、窗口
-失焦或启用减弱动态效果时停止申请帧，并显示稳定姿势。
-人物外观由会话 id 稳定派生，其它会话的增删与排序不改变它。
+`scene.js` 一次生成 24 张共享静态 SVG：12 张工位后景、2 张前隔断、2 张地板条带、8 张后墙。
+NSH 一等矢量节点复用几何和绘制缓存。人物轮廓先合并同色矩形，动画 SVG 使用最多 256 项 LRU；
+坐标走原生布局，不进入图形缓存键。缓存上限不随对话数增加，不再使用旧 Rust 版的位图 atlas。
 
 ## 验证
 
-在独立 worktree 中运行，不调用真实 agent，不消耗模型配额：
-
 ```sh
+bun test plugins/office/tests
+cargo test -j 2 -p smelt-nsh --test office -- --nocapture
 cargo check -j 2 -p smelt
-cargo test -j 2 -p smelt-office
-cargo test -j 2 -p smelt-plugin-api --test catalogs
-cargo clippy -j 2 -p smelt-office --all-targets --no-deps -- -D warnings
+cargo clippy -j 2 -p smelt-nsh --test office --no-deps
 bash scripts/lint-crate-deps.sh
 ```
 
-原生 Metal / CoreText 截图覆盖完整 provider 目录、全部状态、离线、深浅主题和窄宽窗口：
+纯逻辑单测覆盖 provider 目录、自定义与终端、归档与自动化过滤、状态可信度、断连、远程跳转身份、
+100 / 1000 对话的可见行上限、字号和宽度后的锚点、动画中断、权威完成、离线冻结和动作收尾。
+24 层静态场景与迁移前 Rust painter 的像素哈希逐一比对；人物合并矩形与原始 sprite 像素对比。
 
-```sh
-cargo test -j 2 -p smelt-office office_snapshots -- --ignored --nocapture
-```
+`crates/smelt-nsh/tests/office.rs` 将真实插件加载进 QuickJS / NSH：以 100 个模拟远程对话检查
+首屏不挂载全部工位、滚到底部能点击第 100 个对话、缩窄后仍打开正确远程会话，同时验证真实 SDK
+状态更新、归档时的过渡帧和打开失败提示。测试不启动 provider。
+当前上游 `smelt-nsh` 库有 8 条现存 Clippy 告警，本插件新增的 Rust 集成测试没有告警。
 
-输出位于该 worktree 的 `target/tmp/snapshots/office`。普通测试覆盖目录投影、状态可信度、
-终端聚合、完整 provider 目录、自定义类型、跨平台路径、归档和机器移除、事件更新、鼠标与键盘跳转、
-打开失败。截图是演示快照，不代表本机此刻正在运行这些 provider。
+### 历史性能基线
 
-连续动画演示复用同一个 GPUI 视图、动作状态机和像素绘制代码，时钟和状态输入为演示数据：
+2026-11-21 的 **旧 Rust 实现**在 M5 Max / 64GB、开发构建、1080×800pt 上，工作中
+100 对话重绘 CPU P95 从 76.9ms 降到 5.5ms，持续滚动和状态变化 P95 7.4ms；这些数字不代表
+迁移后的 NSH 整窗性能，也不包含 GPU 和同时运行 100 个真实 agent 的资源竞争。
+本次适配通过原生虚拟列表和固定缓存上限保留容量设计，不复用旧实现的性能数字作为当前测量。
 
-```sh
-# 需要本机 ffmpeg。导出 16 秒、12fps 的原生渲染录像，不启动任何 provider。
-cargo test -j 2 -p smelt-office office_animation_demo -- --ignored --nocapture
-```
+## Pixel Agents 实现研究
 
-视频在 `target/tmp/snapshots/office/office-demo.mp4`，关键帧在同目录的 `animation/`。
-演示使用 100 个显示会话并覆盖完整 agent 目录，从入场、思考、执行，到批准/输入/错误/离线，
-滚动到最后一批工位后，再回到工作、完成和休息。
-导出测试同时断言镜头静止时工作画面确实变化、确实滚到最后几行、最后休息帧保持一致。演示时钟只在测试构建里存在，不向插件
-的正式运行路径添加模拟状态、额外服务或开关。
+参考上游固定提交：
+[`4dd14d612fd37d89ffbbc977959f572395c4eec8`](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8)。
 
-会话数量的手动容量测量（不启动 provider、不消耗模型配额）：
+- [事件采集](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/server/src/providers/hook/claude/claude.ts)：上游通过 Claude hooks 归一化事件；这里复用 smelt 多 provider 状态推送。
+- [角色状态机](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/webview-ui/src/office/engine/characters.ts)：借鉴 TYPE / IDLE / WALK 的活动映射，保留通道行走与有限收尾。
+- [办公室布局](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/webview-ui/src/office/engine/officeState.ts)：这里按机器/项目自动分房间，原生行虚拟化，无需布局数据库和通用寻路引擎。
+- [点击跳转](https://github.com/pixel-agents-hq/pixel-agents/blob/4dd14d612fd37d89ffbbc977959f572395c4eec8/webview-ui/src/office/components/OfficeCanvas.tsx)：上游聚焦终端，这里经公开会话视图命令打开已有对话。
 
-```sh
-cargo test -j 2 -p smelt-office office_capacity_benchmark -- --ignored --nocapture
-cargo test -j 2 -p smelt-office office_interaction_benchmark -- --ignored --nocapture
-```
-
-同一项目分别放入 12、50、100、200、500、1000 个空闲或执行中的显示会话，视口为
-1080×800pt。每组预热 5 帧，再测 25 次完整重绘的 CPU P50/P95。使用真实 CoreText，
-关闭离屏 GPU renderer，逐帧清理元素 arena；不把 GPU present 或截图回读算作 CPU 时间。
-输出保存在 `target/tmp/snapshots/office/capacity.json`。这测的是插件绘制开销，不包含
-整个桌面、状态推送、GPU 和真实 agent 的资源竞争，不能据此承诺一个「不卡」的会话上限。
-
-## 100 对话性能优化
-
-房间在目录或列数变化时转换成标题行与工位行，GPUI `ListState` 只构建可见行。
-1–4 列随视图实际宽度变化，调整宽度时锚定原工位；状态更新保持滚动位置，字号或语言变化重测行高。
-工位中的人物仍按机器和会话 id 追踪，滚入视口后按当前时刻取样，不积压屏幕外的动画帧。
-
-地板条带、后墙、桌椅和隔断在创建视图时生成 24 张共享纹理，原始像素约 11MiB，与会话数无关。
-同时缓存人物轮廓的同色矩形，逐像素对比测试保证镜像、行走、抖动的像素不变；提示字形按同色行合并。
-深浅主题纹理一次备齐，render 只读缓存，视图释放时经 `drop_image` 释放 atlas 条目。
-
-2026-11-21 在 M5 Max / 64GB 上、同一开发构建与视口的重绘 CPU P95：
-
-| 显示会话 | 优化前（工作中） | 优化后 | 构建工位数 |
-| --- | --- | --- | --- |
-| 100 | 76.9ms | 约 6ms | 16 |
-| 1000 | 406.6ms | 约 6ms | 16 |
-
-100 对话另测 100 帧持续滚动与批量状态切换，CPU P95 约 8ms，最多构建 20 个工位，
-结果在 `interaction.json`。两个手动压测对 100 对话断言 CPU P95 < 16.7ms；性能结果依赖机器和负载，
-不作为普通 CI 单测运行。基线保存在本 worktree 的 `capacity-before.json`，优化后结果在 `capacity.json`。
-普通测试覆盖屏幕外工位不全量构建、滚到底部点击第 100 段会话、缩窄窗口、字号改变、状态变化保持
-滚动位置，以及归档后移除旧的点击目标。以上验收针对 UI 显示数据，不代表同时运行 100 个真实 agent。
+只借鉴活动和交互思路。人物、桌椅、电脑、盆栽、隔断和地板均为本插件原创代码像素画，
+不复制上游源码或素材，不新增外部素材下载与许可依赖。
