@@ -808,7 +808,7 @@ function DeleteAgentRow(props: { ref: () => AgentRef | null }) {
 // ---- 记忆页签 ----
 
 function MemorySection(props: {
-  ref: () => AgentRef | null;
+  agentRef: () => AgentRef | null;
   layer: MemoryLayer;
   title: string;
   emptyHint: string;
@@ -818,7 +818,7 @@ function MemorySection(props: {
   narrowed: () => boolean;
 }) {
   const look = currentTheme;
-  const isLocal = () => props.ref()?.machine == null;
+  const isLocal = () => props.agentRef()?.machine == null;
   const rows = computed(() =>
     visibleMemories(props.listing().entries, props.query(), props.filter()),
   );
@@ -858,7 +858,7 @@ function MemorySection(props: {
             icon="icons/folder-open.svg"
             tooltip={t("memory.open_folder")}
             onPress={() => {
-              const r = props.ref();
+              const r = props.agentRef();
               if (r) openAgentMemoryFolder(r.id, props.layer);
             }}
           />
@@ -1037,7 +1037,7 @@ function MemorySection(props: {
                         accessibilityLabel={t("memory.accept")}
                         tooltip={t("memory.accept_tooltip")}
                         onPress={() => {
-                          const r = props.ref();
+                          const r = props.agentRef();
                           if (r) approveAgentMemory(r.id, props.layer, entry().file_name);
                         }}
                       />
@@ -1049,7 +1049,7 @@ function MemorySection(props: {
                       icon="icons/close.svg"
                       tooltip={t("memory.delete_tooltip")}
                       onPress={() => {
-                        const r = props.ref();
+                        const r = props.agentRef();
                         if (!r) return;
                         requestDeleteMemory({
                           agent_id: r.id,
@@ -1070,7 +1070,7 @@ function MemorySection(props: {
   );
 }
 
-function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | null }) {
+function MemoryTabPanel(props: { agentRef: () => AgentRef | null; agent: () => any | null }) {
   const look = currentTheme;
   const query = () => memoryQuery();
   const filter = () => memoryFilter();
@@ -1183,7 +1183,7 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
       </View>
 
       <MemorySection
-        ref={props.ref}
+        agentRef={props.agentRef}
         layer="agent"
         title={t("memory.agent_title")}
         emptyHint={t("memory.agent_empty")}
@@ -1193,7 +1193,7 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
         narrowed={narrowed}
       />
       <MemorySection
-        ref={props.ref}
+        agentRef={props.agentRef}
         layer="user"
         title={t("memory.user_title")}
         emptyHint={t("memory.user_empty")}
@@ -1485,7 +1485,7 @@ export function AgentEditorView() {
               <If when={errorBanner() != null}>
                 <ErrorAlert message={errorBanner() ?? ""} />
               </If>
-              <MemoryTabPanel ref={() => ref()} agent={() => agent()} />
+              <MemoryTabPanel agentRef={() => ref()} agent={() => agent()} />
             </View>
           </Scroll>
         </If>
