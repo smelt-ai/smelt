@@ -34,6 +34,8 @@ import { EditDiffDialog, type EditDiffDialogState } from "./edit_diff_dialog.tsx
 import { ct } from "./i18n.ts";
 import {
   applyPendingConfigSelection,
+  canSwitchProvider,
+  providerKey,
   buildAcpLaunchPayload,
   buildConversationLayout,
   buildDisplayRows,
@@ -229,8 +231,69 @@ export function SmeltConversation(props: SmeltConversationProps) {
   let reconnectFailures = 0;
   let usableSince: number | null = null;
 
+  const providerOptions = signal<any[]>([]);
+  const providerSwitchPending = signal(false);
+  const providerSwitchError = signal<string | null>(null);
+  let providerSwitchDisposed = false;
+  cleanup(() => { providerSwitchDisposed = true; });
+  const currentProvider = computed(() =>
+    snapshot()?.conversation_state?.provider ?? props.directoryAcp ?? props.spec,
+  );
+  const providerSwitchAllowed = computed(() => canSwitchProvider(snapshot(), {
+    readOnly: Boolean(props.readOnly),
+    pending: providerSwitchPending(),
+    provider: currentProvider(),
+  }));
+
+  effect(() => {
+    const machine = props.machine ?? null;
+    const sessionId = props.sessionId;
+    const reconnectVersion = reconnectSeq();
+    let cancelled = false;
+    providerOptions.set([]);
+    providerSwitchPending.set(false);
+    providerSwitchError.set(null);
+    void call(machine, "new_session.catalog", {}).then((catalog) => {
+      if (!cancelled && props.sessionId === sessionId && reconnectSeq() === reconnectVersion) {
+        providerOptions.set(catalog?.agents ?? []);
+      }
+    }).catch((error) => {
+      if (!cancelled && props.sessionId === sessionId && reconnectSeq() === reconnectVersion) {
+        providerSwitchError.set(String(error));
+      }
+    });
+    cleanup(() => { cancelled = true; });
+  });
+
+  const switchProvider = async (target: string) => {
+    const expected = providerKey(currentProvider());
+    if (!providerSwitchAllowed() || expected === target) return;
+    const machine = props.machine ?? null;
+    const sessionId = props.sessionId;
+    providerSwitchPending.set(true);
+    providerSwitchError.set(null);
+    try {
+      await call(machine, "conversation.switch_provider", {
+        session_id: sessionId,
+        expected_provider: expected,
+        agent_option_id: target,
+      }, 60_000);
+      if (providerSwitchDisposed || props.sessionId !== sessionId || (props.machine ?? null) !== machine) return;
+      // The subscription supplies the authoritative provider and its new model/config state.
+      pendingConfigs.set([]);
+    } catch (error) {
+      if (!providerSwitchDisposed && props.sessionId === sessionId && (props.machine ?? null) === machine) {
+        providerSwitchError.set(String(error));
+      }
+    } finally {
+      if (!providerSwitchDisposed && props.sessionId === sessionId && (props.machine ?? null) === machine) {
+        providerSwitchPending.set(false);
+      }
+    }
+  };
+
   const agentId = computed(() => {
-    const dir = props.directoryAcp;
+    const dir = currentProvider();
     if (dir?.agent) return String(dir.agent);
     if (props.spec?.agent) return String(props.spec.agent);
     return "claude";
@@ -248,7 +311,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
   const turnActive = computed(() => isTurnActive(phase()));
   const settled = computed(() => !connecting() && !turnActive());
   const dead = computed(() => phase() === "dead");
-  const capabilitiesByAgent = computed(() => Boolean(props.directoryAcp?.agent_definition_id));
+  const capabilitiesByAgent = computed(() => Boolean(currentProvider()?.agent_definition_id));
 
   const effectiveModel = computed(() =>
     overlayModelState(snapshot()?.model ?? null, pendingConfigs()),
@@ -311,7 +374,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
   });
 
   const canFork = computed(() =>
-    Boolean(props.onFork && snapshot()?.acp_session_id && !props.embedded),
+    Boolean(props.onFork && snapshot()?.acp_session_id && !props.embedded && !snapshot()?.conversation_state?.provider),
   );
 
   const applyIncomingSnapshot = (rawSnap: any, initial: boolean) => {
@@ -506,14 +569,15 @@ export function SmeltConversation(props: SmeltConversationProps) {
     if (!targetKey) return;
     const machine = props.machine ?? null;
     const sessionId = props.sessionId;
-    const dirAcp = latestDirAcp;
+    const sessionKey = `${machine ?? ""}\0${sessionId}`;
+    const dirAcp = (activeSessionKey === sessionKey
+      ? latestSnapshot?.conversation_state?.provider : null) ?? latestDirAcp;
     const directSpec = latestSpec;
     const start = latestStart;
     const initialConfig = latestInitialConfig;
     const reuseKey = latestReuseKey;
     if (!dirAcp && !directSpec) return;
 
-    const sessionKey = `${machine ?? ""}\0${sessionId}`;
     if (activeSessionKey !== null && activeSessionKey !== sessionKey) {
       latestSnapshot = null;
       snapshot.set(null);
@@ -1291,7 +1355,16 @@ export function SmeltConversation(props: SmeltConversationProps) {
           machine={() => props.machine ?? null}
           cwd={cwd}
           visible={visible}
-          readOnly={() => Boolean(props.readOnly)}
+          readOnly={() => Boolean(props.readOnly) || providerSwitchPending()}
+          providerOptions={providerOptions}
+          providerKey={() => providerKey(currentProvider())}
+          providerLabel={() => providerOptions().find(
+            (option) => option.id === providerKey(currentProvider()),
+          )?.label ?? agentShortLabel(agentId())}
+          providerSwitchAllowed={providerSwitchAllowed}
+          providerSwitchPending={providerSwitchPending}
+          providerSwitchError={providerSwitchError}
+          onSwitchProvider={(target) => void switchProvider(target)}
           turnActive={turnActive}
           dead={dead}
           supportsImage={() => snapshot()?.supports_image !== false}

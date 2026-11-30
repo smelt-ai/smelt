@@ -41,6 +41,7 @@ import {
   stopRingMode,
 } from "./model.js";
 import { CapabilitiesPopover, ModelConfigPopover, UsagePopover } from "./model_popover.tsx";
+import { ProviderPopover } from "./provider_popover.tsx";
 import { BackgroundTasksControl, SubagentsControl } from "./subagents.tsx";
 
 export interface AttachedImage {
@@ -77,6 +78,13 @@ export function Composer(props: {
   model: () => any | null;
   configs: () => any[];
   pendingConfigCount: () => number;
+  providerOptions: () => any[];
+  providerKey: () => string;
+  providerLabel: () => string;
+  providerSwitchAllowed: () => boolean;
+  providerSwitchPending: () => boolean;
+  providerSwitchError: () => string | null;
+  onSwitchProvider: (target: string) => void;
   availableCommands: () => any[];
   skills: () => { command: string; name: string; description: string }[];
   mcpServers: () => string[];
@@ -792,6 +800,16 @@ export function Composer(props: {
                 onPress={() => void handlePickFiles()}
               />
             </If>
+
+            <ProviderPopover
+              options={props.providerOptions}
+              currentKey={props.providerKey}
+              label={props.providerLabel}
+              allowed={props.providerSwitchAllowed}
+              pending={props.providerSwitchPending}
+              error={props.providerSwitchError}
+              onSelect={props.onSwitchProvider}
+            />
 
             <ModelConfigPopover
               model={props.model}

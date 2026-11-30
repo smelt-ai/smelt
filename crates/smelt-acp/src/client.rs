@@ -120,6 +120,8 @@ pub struct ConversationClientLaunch {
     #[serde(default)]
     pub resume_id: Option<String>,
     #[serde(default)]
+    pub provider_key: Option<String>,
+    #[serde(default)]
     pub fork_id: Option<String>,
     #[serde(default)]
     pub fork_cut: Option<AcpForkCut>,
@@ -144,6 +146,7 @@ fn acp_open_request(launch: &ConversationClientLaunch) -> serde_json::Value {
         "agent": launch.engine_kind.id(),
         "ephemeral_env": &launch.ephemeral_env,
         "resume_id": &launch.resume_id,
+        "provider_key": &launch.provider_key,
         "fork_id": &launch.fork_id,
         "fork_cut": &launch.fork_cut,
         "tail_limit": ACP_INITIAL_TAIL_LIMIT,
@@ -677,6 +680,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             resume_id: Some("resume-1".into()),
+            provider_key: Some("agent:work".into()),
             fork_id: None,
             fork_cut: None,
             retained_entries_end: 0,
@@ -688,6 +692,7 @@ mod tests {
 
         assert_eq!(req["op"], "acp_open");
         assert_eq!(req["resume_id"], "resume-1");
+        assert_eq!(req["provider_key"], "agent:work");
         assert!(req["fork_id"].is_null());
         assert_eq!(req["tail_limit"], ACP_INITIAL_TAIL_LIMIT);
         assert_eq!(req["include_debug"], false);
@@ -703,6 +708,7 @@ mod tests {
             engine_kind: ConversationAgentKind::Pi,
             ephemeral_env: BTreeMap::new(),
             resume_id: None,
+            provider_key: None,
             fork_id: None,
             fork_cut: None,
             retained_entries_end: 0,

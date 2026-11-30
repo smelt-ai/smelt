@@ -1105,6 +1105,9 @@ pi_calls! {
     /// 要数整段对话，客户端只加载了最近几页数不对，所以在运行时算。挂起的对话先唤醒。
     ConversationForkCut => ConversationForkCut(ConversationForkCutParams)
         -> ConversationForkCutResult;
+    /// 切换空闲对话的活动 provider，保留应用会话身份与混合历史。
+    ConversationSwitchProvider => ConversationSwitchProvider(crate::provider_switch::ProviderSwitchParams)
+        -> crate::workspace_directory::WorkspaceAcp;
     /// 以一次外部投递的身份往对话里发一轮话（插件驱动对话用）。正在跑就排在这一轮后面，
     /// 不插进去。挂起的对话先唤醒。
     ConversationPrompt => ConversationPrompt(ConversationPromptParams) -> EmptyParams;
