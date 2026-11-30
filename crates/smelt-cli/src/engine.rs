@@ -1,7 +1,8 @@
 //! 各家 agent 引擎本身：命令行工具装没装（`smelt engine`）、给它们装的提醒钩子
 //! （`smelt hooks`）、账户用量（`smelt quota`）。都在运行时那台机器上查和改。
 
-use crate::{control, control_within, id_arg, respond, usage};
+use crate::{control, control_within, respond};
+use clap::{Args, Subcommand};
 use rust_i18n::t;
 use smelt_model::control_api::{
     AgentCliInspect, AgentCliInstall, AgentCliInstallParams, AgentHooksInstall, AgentHooksStatus,
@@ -16,61 +17,97 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// 查一轮用量是每家一次网络往返，和桌面一样等两分钟。
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
 
-pub(crate) fn run(args: &[String]) -> i32 {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first().map(String::as_str) {
-        Some("list") => respond(control::<AgentCliInspect>(EmptyParams::default())),
-        Some("install") => match id_arg(rest) {
-            Some(agent) => respond(control_within::<AgentCliInstall>(
-                AgentCliInstallParams {
-                    agent: agent.to_string(),
-                },
-                INSTALL_TIMEOUT,
-            )),
-            None => usage("smelt engine install <id>"),
-        },
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
-        None => usage("smelt engine list|install"),
+#[derive(Subcommand, Debug)]
+pub(crate) enum EngineCommand {
+    /// Inspect installed agent CLI tools
+    List,
+    /// Install an agent CLI tool (brew or npm)
+    Install {
+        /// Agent engine id
+        id: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum HooksCommand {
+    /// Check notification hooks in each agent's config
+    Status,
+    /// Install notification hooks
+    Install,
+    /// Uninstall notification hooks
+    Uninstall,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct QuotaArgs {
+    #[command(subcommand)]
+    command: Option<QuotaCommand>,
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum QuotaCommand {
+    /// Refresh quota for all accounts or one account id
+    Refresh {
+        /// Optional account id (see `smelt quota settings`)
+        #[arg(value_parser = target)]
+        account: Option<QuotaTarget>,
+    },
+    /// Show quota account settings
+    Settings,
+    /// Enable quota polling for one account
+    Enable {
+        /// Account id (see `smelt quota settings`)
+        #[arg(value_parser = target)]
+        account: QuotaTarget,
+    },
+    /// Disable quota polling for one account
+    Disable {
+        /// Account id (see `smelt quota settings`)
+        #[arg(value_parser = target)]
+        account: QuotaTarget,
+    },
+}
+
+pub(crate) fn run(command: EngineCommand) -> i32 {
+    match command {
+        EngineCommand::List => respond(control::<AgentCliInspect>(EmptyParams::default())),
+        EngineCommand::Install { id } => respond(control_within::<AgentCliInstall>(
+            AgentCliInstallParams { agent: id },
+            INSTALL_TIMEOUT,
+        )),
     }
 }
 
-pub(crate) fn run_hooks(args: &[String]) -> i32 {
-    match args.first().map(String::as_str) {
-        Some("status") => respond(control::<AgentHooksStatus>(EmptyParams::default())),
-        Some("install") => respond(control::<AgentHooksInstall>(EmptyParams::default())),
-        Some("uninstall") => respond(control::<AgentHooksUninstall>(EmptyParams::default())),
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
-        None => usage("smelt hooks status|install|uninstall"),
+pub(crate) fn run_hooks(command: HooksCommand) -> i32 {
+    match command {
+        HooksCommand::Status => respond(control::<AgentHooksStatus>(EmptyParams::default())),
+        HooksCommand::Install => respond(control::<AgentHooksInstall>(EmptyParams::default())),
+        HooksCommand::Uninstall => respond(control::<AgentHooksUninstall>(EmptyParams::default())),
     }
 }
 
-pub(crate) fn run_quota(args: &[String]) -> i32 {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first().map(String::as_str) {
+pub(crate) fn run_quota(args: QuotaArgs) -> i32 {
+    match args.command {
         None => respond(control::<QuotaGet>(EmptyParams::default())),
-        Some("refresh") => {
-            let target = match rest.first() {
-                None => None,
-                Some(id) => match target(id) {
-                    Ok(target) => Some(target),
-                    Err(message) => return usage(&message),
-                },
-            };
-            respond(control_within::<QuotaRefresh>(
-                QuotaRefreshParams { target },
-                REFRESH_TIMEOUT,
-            ))
+        Some(QuotaCommand::Refresh { account }) => respond(control_within::<QuotaRefresh>(
+            QuotaRefreshParams { target: account },
+            REFRESH_TIMEOUT,
+        )),
+        Some(QuotaCommand::Settings) => {
+            respond(control::<QuotaSettingsGet>(EmptyParams::default()))
         }
-        Some("settings") => respond(control::<QuotaSettingsGet>(EmptyParams::default())),
-        Some(verb @ ("enable" | "disable")) => match id_arg(rest).map(target) {
-            Some(Ok(target)) => respond(control::<QuotaSetEnabled>(QuotaSetEnabledParams {
-                target,
-                enabled: verb == "enable",
-            })),
-            Some(Err(message)) => usage(&message),
-            None => usage(&format!("smelt quota {verb} <id>")),
-        },
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
+        Some(QuotaCommand::Enable { account }) => {
+            respond(control::<QuotaSetEnabled>(QuotaSetEnabledParams {
+                target: account,
+                enabled: true,
+            }))
+        }
+        Some(QuotaCommand::Disable { account }) => {
+            respond(control::<QuotaSetEnabled>(QuotaSetEnabledParams {
+                target: account,
+                enabled: false,
+            }))
+        }
     }
 }
 

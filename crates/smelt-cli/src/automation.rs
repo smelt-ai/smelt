@@ -1,12 +1,14 @@
 //! `smelt automation …`：自动化的增删改查、手动运行和运行记录。
 
-use crate::{control, fail, flag_value, id_arg, json_id, on_off, respond, usage};
+use crate::{OnOff, control, fail, json_id, respond, usage};
+use clap::{Args, Subcommand};
 use rust_i18n::t;
 use smelt_model::automation::{
-    Automation, AutomationAction, AutomationCommand, AutomationRun, AutomationSchedule,
-    AutomationSink, AutomationTrigger, EventIngress, SCHEDULE_ALL_DAYS_MASK, SCHEDULE_DAY_FRI,
-    SCHEDULE_DAY_MON, SCHEDULE_DAY_SAT, SCHEDULE_DAY_SUN, SCHEDULE_DAY_THU, SCHEDULE_DAY_TUE,
-    SCHEDULE_DAY_WED, SCHEDULE_WEEKDAYS_MASK, redact_automation_credentials, validate_event_filter,
+    Automation, AutomationAction, AutomationCommand as ModelAutomationCommand, AutomationRun,
+    AutomationSchedule, AutomationSink, AutomationTrigger, EventIngress, SCHEDULE_ALL_DAYS_MASK,
+    SCHEDULE_DAY_FRI, SCHEDULE_DAY_MON, SCHEDULE_DAY_SAT, SCHEDULE_DAY_SUN, SCHEDULE_DAY_THU,
+    SCHEDULE_DAY_TUE, SCHEDULE_DAY_WED, SCHEDULE_WEEKDAYS_MASK, redact_automation_credentials,
+    validate_event_filter,
 };
 use smelt_model::control_api::{
     AgentDefinitionIdParams, AutomationGet, AutomationList, AutomationRunDetail,
@@ -14,82 +16,291 @@ use smelt_model::control_api::{
 };
 use smelt_runtime_client::protocol::control::EmptyParams;
 
-pub(crate) fn run(args: &[String]) -> i32 {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first().map(String::as_str) {
-        Some("list") => respond(
+#[derive(Subcommand, Debug)]
+pub(crate) enum AutomationCommand {
+    /// List automations
+    List,
+    /// Show one automation
+    Get {
+        /// Automation id
+        id: String,
+    },
+    /// Create a new automation
+    Create(AutomationCreateArgs),
+    /// Update an existing automation
+    Update(AutomationUpdateArgs),
+    /// Enable an automation
+    Enable {
+        /// Automation id
+        id: String,
+    },
+    /// Disable an automation
+    Disable {
+        /// Automation id
+        id: String,
+    },
+    /// Run an automation once immediately
+    Run {
+        /// Automation id
+        id: String,
+    },
+    /// Cancel a running automation run
+    Cancel {
+        /// Run id
+        run_id: String,
+    },
+    /// Delete an automation
+    Delete {
+        /// Automation id
+        id: String,
+    },
+    /// List recent automation runs
+    Runs(RunsArgs),
+    /// Show output and transcript of one run
+    #[command(name = "run-log")]
+    RunLog {
+        /// Run id
+        run_id: String,
+    },
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub(crate) struct RunsArgs {
+    /// Optional automation id to filter by
+    automation_id: Option<String>,
+    /// Maximum number of runs to return
+    #[arg(long, default_value_t = 20, value_parser = parse_positive_limit)]
+    limit: usize,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct AutomationCreateArgs {
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long)]
+    agent: Option<String>,
+    #[arg(long)]
+    prompt: Option<String>,
+    #[arg(long)]
+    shell: Option<String>,
+    #[command(flatten)]
+    triggers: TriggerArgs,
+    #[arg(long, value_enum)]
+    notify: Option<OnOff>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct AutomationUpdateArgs {
+    /// Automation id
+    id: String,
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long)]
+    agent: Option<String>,
+    #[arg(long)]
+    prompt: Option<String>,
+    #[arg(long)]
+    shell: Option<String>,
+    #[command(flatten)]
+    triggers: TriggerArgs,
+    /// Remove all schedule triggers
+    #[arg(long = "no-schedule")]
+    no_schedule: bool,
+    /// Remove webhook triggers
+    #[arg(long = "no-webhook")]
+    no_webhook: bool,
+    /// Remove event triggers
+    #[arg(long = "no-event")]
+    no_event: bool,
+    #[arg(long, value_enum)]
+    notify: Option<OnOff>,
+}
+
+#[derive(Clone, Debug)]
+struct EventFilterArg(Option<String>);
+
+#[derive(Args, Debug, Default)]
+struct TriggerRawArgs {
+    /// Run every N minutes
+    #[arg(long = "every-minutes", value_name = "N", value_parser = parse_every_minutes)]
+    every_minutes: Vec<AutomationSchedule>,
+    /// Run every N hours
+    #[arg(long = "every-hours", value_name = "N", value_parser = parse_every_hours)]
+    every_hours: Vec<AutomationSchedule>,
+    /// Run daily at HH:MM
+    #[arg(long = "daily", value_name = "HH:MM", value_parser = parse_daily)]
+    daily: Vec<AutomationSchedule>,
+    /// Run weekly, e.g. mon,wed,fri@09:30
+    #[arg(long = "weekly", value_name = "DAYS@HH:MM", value_parser = parse_weekly)]
+    weekly: Vec<AutomationSchedule>,
+    /// Run periodically inside a daily window, e.g. 30@09:00-18:00@weekdays
+    #[arg(long = "during", value_name = "SPEC", value_parser = parse_during)]
+    during: Vec<AutomationSchedule>,
+    /// Enable (or keep existing) webhook trigger
+    #[arg(long)]
+    webhook: bool,
+    /// Subscribe to an event bus topic
+    #[arg(long = "event", value_name = "TOPIC", value_parser = parse_event_topic)]
+    event: Vec<String>,
+    /// Attach a JSON filter object to the preceding --event
+    #[arg(long = "event-filter", value_name = "JSON", value_parser = parse_event_filter)]
+    event_filter: Vec<EventFilterArg>,
+}
+
+/// 保留多个定时项在命令行中的先后顺序，以及 `--event-filter` 与前一个 `--event` 的配对关系。
+#[derive(Debug, Default)]
+pub(crate) struct TriggerArgs {
+    schedules: Vec<AutomationSchedule>,
+    events: Vec<EventIngress>,
+    webhook: bool,
+}
+
+impl clap::FromArgMatches for TriggerArgs {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        let mut out = Self::default();
+        out.update_from_arg_matches(matches)?;
+        Ok(out)
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        let mut schedules: Vec<(usize, AutomationSchedule)> = Vec::new();
+        for id in ["every_minutes", "every_hours", "daily", "weekly", "during"] {
+            if let (Some(indices), Some(values)) = (
+                matches.indices_of(id),
+                matches.get_many::<AutomationSchedule>(id),
+            ) {
+                schedules.extend(indices.zip(values.cloned()));
+            }
+        }
+        schedules.sort_by_key(|(index, _)| *index);
+        self.schedules = schedules
+            .into_iter()
+            .map(|(_, schedule)| schedule)
+            .collect();
+
+        enum EventToken {
+            Topic(String),
+            Filter(Option<String>),
+        }
+        let mut tokens: Vec<(usize, EventToken)> = Vec::new();
+        if let (Some(indices), Some(topics)) = (
+            matches.indices_of("event"),
+            matches.get_many::<String>("event"),
+        ) {
+            tokens.extend(indices.zip(topics.cloned().map(EventToken::Topic)));
+        }
+        if let (Some(indices), Some(filters)) = (
+            matches.indices_of("event_filter"),
+            matches.get_many::<EventFilterArg>("event_filter"),
+        ) {
+            tokens.extend(indices.zip(filters.cloned().map(|filter| EventToken::Filter(filter.0))));
+        }
+        tokens.sort_by_key(|(index, _)| *index);
+
+        let mut events = Vec::new();
+        for (_, token) in tokens {
+            match token {
+                EventToken::Topic(topic) => events.push(EventIngress {
+                    topic,
+                    filter: None,
+                }),
+                EventToken::Filter(filter) => {
+                    let Some(event) = events.last_mut() else {
+                        return Err(clap::Error::raw(
+                            clap::error::ErrorKind::ValueValidation,
+                            format!("{}\n", t!("automation.event_filter_order")),
+                        ));
+                    };
+                    event.filter = filter;
+                }
+            }
+        }
+        self.events = events;
+        self.webhook = matches.get_flag("webhook");
+        Ok(())
+    }
+}
+
+impl clap::Args for TriggerArgs {
+    fn augment_args(cmd: clap::Command) -> clap::Command {
+        TriggerRawArgs::augment_args(cmd)
+    }
+
+    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+        TriggerRawArgs::augment_args_for_update(cmd)
+    }
+}
+
+impl AutomationUpdateArgs {
+    fn has_any_change(&self) -> bool {
+        self.name.is_some()
+            || self.agent.is_some()
+            || self.prompt.is_some()
+            || self.shell.is_some()
+            || !self.triggers.schedules.is_empty()
+            || !self.triggers.events.is_empty()
+            || self.triggers.webhook
+            || self.no_schedule
+            || self.no_webhook
+            || self.no_event
+            || self.notify.is_some()
+    }
+}
+
+pub(crate) fn run(command: AutomationCommand) -> i32 {
+    match command {
+        AutomationCommand::List => respond(
             control::<AutomationList>(EmptyParams::default())
                 .map(|result| serde_json::json!({ "automations": result.automations })),
         ),
-        Some("get") => match id_arg(rest) {
-            Some(id) => respond(load(id)),
-            None => usage("smelt automation get <id>"),
-        },
-        Some("create") => match parse_flags(rest).and_then(create_from) {
+        AutomationCommand::Get { id } => respond(load(&id)),
+        AutomationCommand::Create(args) => match create_from(args) {
             Ok(automation) => respond(upsert(automation)),
             Err(message) => usage(&message),
         },
-        Some("update") => {
-            let Some(id) = id_arg(rest) else {
-                return usage("smelt automation update <id> [--name ...] [--prompt ...]");
-            };
-            let flags = match parse_flags(&rest[1..]) {
-                Ok(flags) => flags,
-                Err(message) => return usage(&message),
-            };
-            let current = match load(id) {
+        AutomationCommand::Update(args) => {
+            if let Err(message) = validate_update_args(&args) {
+                return usage(&message);
+            }
+            let current = match load(&args.id) {
                 Ok(automation) => automation,
                 Err(error) => return fail(&error),
             };
-            match apply_update(current, flags) {
+            match apply_update(current, args) {
                 Ok(automation) => respond(upsert(automation)),
                 Err(message) => usage(&message),
             }
         }
-        Some(verb @ ("enable" | "disable")) => match id_arg(rest) {
-            Some(id) => respond(submit(AutomationCommand::SetEnabled {
-                automation_id: id.to_string(),
-                enabled: verb == "enable",
-            })),
-            None => usage("smelt automation enable|disable <id>"),
-        },
-        Some("run") => match id_arg(rest) {
-            Some(id) => respond(submit(AutomationCommand::RunOnce {
-                automation_id: id.to_string(),
-            })),
-            None => usage("smelt automation run <id>"),
-        },
-        Some("cancel") => match id_arg(rest) {
-            Some(run_id) => respond(submit(AutomationCommand::CancelRun {
-                run_id: run_id.to_string(),
-            })),
-            None => usage("smelt automation cancel <run_id>"),
-        },
-        Some("delete") => match id_arg(rest) {
-            Some(id) => respond(
-                submit(AutomationCommand::Delete {
-                    automation_id: id.to_string(),
-                })
-                .map(|_| json_id(id)),
-            ),
-            None => usage("smelt automation delete <id>"),
-        },
-        Some("runs") => match parse_runs_args(rest) {
-            Ok((automation_id, limit)) => respond(list_runs(automation_id.as_deref(), limit)),
-            Err(message) => usage(&message),
-        },
-        Some("run-log") => match id_arg(rest) {
-            Some(run_id) => respond(control::<AutomationRunDetail>(AutomationRunDetailParams {
-                run_id: run_id.to_string(),
+        AutomationCommand::Enable { id } => respond(submit(ModelAutomationCommand::SetEnabled {
+            automation_id: id,
+            enabled: true,
+        })),
+        AutomationCommand::Disable { id } => respond(submit(ModelAutomationCommand::SetEnabled {
+            automation_id: id,
+            enabled: false,
+        })),
+        AutomationCommand::Run { id } => respond(submit(ModelAutomationCommand::RunOnce {
+            automation_id: id,
+        })),
+        AutomationCommand::Cancel { run_id } => {
+            respond(submit(ModelAutomationCommand::CancelRun { run_id }))
+        }
+        AutomationCommand::Delete { id } => respond(
+            submit(ModelAutomationCommand::Delete {
+                automation_id: id.clone(),
+            })
+            .map(|_| json_id(&id)),
+        ),
+        AutomationCommand::Runs(args) => {
+            respond(list_runs(args.automation_id.as_deref(), args.limit))
+        }
+        AutomationCommand::RunLog { run_id } => {
+            respond(control::<AutomationRunDetail>(AutomationRunDetailParams {
+                run_id,
                 include_archived_run: true,
                 entry_version: smelt_model::acp_chat::ACP_ENTRY_VERSION,
-            })),
-            None => usage("smelt automation run-log <run_id>"),
-        },
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
-        None => usage(
-            "smelt automation list|get|create|update|enable|disable|run|cancel|delete|runs|run-log",
-        ),
+            }))
+        }
     }
 }
 
@@ -100,16 +311,14 @@ fn load(id: &str) -> Result<Automation, String> {
 }
 
 fn upsert(automation: Automation) -> Result<serde_json::Value, String> {
-    submit(AutomationCommand::Upsert {
+    submit(ModelAutomationCommand::Upsert {
         automation: Box::new(automation),
     })
 }
 
-fn submit(command: AutomationCommand) -> Result<serde_json::Value, String> {
-    let (result, snapshot) = smelt_client::session_ops::submit_automation_command(
-        &crate::runtime(),
-        &command,
-    )?;
+fn submit(command: ModelAutomationCommand) -> Result<serde_json::Value, String> {
+    let (result, snapshot) =
+        smelt_client::session_ops::submit_automation_command(&crate::runtime(), &command)?;
     let snapshot = redact_automation_credentials(snapshot);
     Ok(serde_json::json!({
         "result": result,
@@ -118,9 +327,7 @@ fn submit(command: AutomationCommand) -> Result<serde_json::Value, String> {
 }
 
 fn list_runs(automation_id: Option<&str>, limit: usize) -> Result<serde_json::Value, String> {
-    let snapshot = smelt_client::session_ops::automations_snapshot(
-        &crate::runtime(),
-    )?;
+    let snapshot = smelt_client::session_ops::automations_snapshot(&crate::runtime())?;
     Ok(serde_json::json!({ "runs": recent_runs(snapshot.runs, automation_id, limit) }))
 }
 
@@ -136,136 +343,18 @@ fn recent_runs(
     runs
 }
 
-fn parse_runs_args(args: &[String]) -> Result<(Option<String>, usize), String> {
-    let mut automation_id = None;
-    let mut limit = 20;
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--limit" => {
-                limit = flag_value(args, index)?
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|limit| *limit > 0)
-                    .ok_or_else(|| t!("automation.positive", flag = "--limit").into_owned())?;
-                index += 2;
-            }
-            flag if flag.starts_with('-') => {
-                return Err(t!("unknown_argument", arg = flag).into_owned());
-            }
-            id if automation_id.is_none() => {
-                automation_id = Some(id.to_string());
-                index += 1;
-            }
-            extra => return Err(t!("extra_argument", arg = extra).into_owned()),
-        }
-    }
-    Ok((automation_id, limit))
-}
-
-#[derive(Default)]
-struct Flags {
-    /// 写了任何参数。
-    touched: bool,
-    name: Option<String>,
-    agent: Option<String>,
-    prompt: Option<String>,
-    shell: Option<String>,
-    schedules: Vec<AutomationSchedule>,
-    events: Vec<EventIngress>,
-    webhook: bool,
-    no_schedule: bool,
-    no_webhook: bool,
-    no_event: bool,
-    notify: Option<bool>,
-}
-
-fn parse_flags(args: &[String]) -> Result<Flags, String> {
-    let mut flags = Flags {
-        touched: !args.is_empty(),
-        ..Flags::default()
-    };
-    let mut index = 0;
-    while index < args.len() {
-        let flag = args[index].as_str();
-        let switch = match flag {
-            "--webhook" => Some(&mut flags.webhook),
-            "--no-schedule" => Some(&mut flags.no_schedule),
-            "--no-webhook" => Some(&mut flags.no_webhook),
-            "--no-event" => Some(&mut flags.no_event),
-            _ => None,
-        };
-        if let Some(switch) = switch {
-            *switch = true;
-            index += 1;
-            continue;
-        }
-        if !flag.starts_with('-') {
-            return Err(t!("extra_argument", arg = flag).into_owned());
-        }
-        let value = flag_value(args, index)?;
-        match flag {
-            "--name" => flags.name = Some(value),
-            "--agent" => flags.agent = Some(value),
-            "--prompt" => flags.prompt = Some(value),
-            "--shell" => flags.shell = Some(value),
-            "--every-minutes" => flags.schedules.push(AutomationSchedule::EveryMinutes {
-                minutes: positive(flag, &value)?,
-            }),
-            "--every-hours" => flags.schedules.push(AutomationSchedule::EveryHours {
-                hours: positive(flag, &value)?,
-            }),
-            "--daily" => {
-                let (hour, minute) = parse_clock(&value)?;
-                flags
-                    .schedules
-                    .push(AutomationSchedule::Daily { hour, minute });
-            }
-            "--weekly" => flags.schedules.push(parse_weekly(&value)?),
-            "--during" => flags.schedules.push(parse_during(&value)?),
-            "--event" => {
-                let topic = value.trim();
-                if topic.is_empty() {
-                    return Err(t!("automation.event_topic_missing").into_owned());
-                }
-                flags.events.push(EventIngress {
-                    topic: topic.to_string(),
-                    filter: None,
-                });
-            }
-            "--event-filter" => {
-                let Some(event) = flags.events.last_mut() else {
-                    return Err(t!("automation.event_filter_order").into_owned());
-                };
-                event.filter =
-                    validate_event_filter(Some(&value)).map_err(|problem| problem.to_string())?;
-            }
-            "--notify" => flags.notify = Some(on_off(flag, &value)?),
-            other => return Err(t!("unknown_argument", arg = other).into_owned()),
-        }
-        index += 2;
-    }
-    for schedule in &flags.schedules {
-        schedule.validate().map_err(|problem| problem.to_string())?;
-    }
-    Ok(flags)
-}
-
-fn create_from(flags: Flags) -> Result<Automation, String> {
-    if flags.no_schedule || flags.no_webhook || flags.no_event {
-        return Err(t!("automation.removal_flags_update_only").into_owned());
-    }
-    let name = flags
+fn create_from(args: AutomationCreateArgs) -> Result<Automation, String> {
+    let name = args
         .name
         .filter(|name| !name.trim().is_empty())
         .ok_or_else(|| t!("automation.name_missing").into_owned())?;
-    let action = automation_action(flags.agent, flags.shell, flags.prompt)?;
+    let action = automation_action(args.agent, args.shell, args.prompt)?;
     let mut trigger = AutomationTrigger {
-        schedules: flags.schedules,
+        schedules: args.triggers.schedules,
         webhooks: Vec::new(),
-        events: flags.events,
+        events: args.triggers.events,
     };
-    if flags.webhook {
+    if args.triggers.webhook {
         trigger = trigger.with_webhook_secret(new_webhook_secret());
     }
     if is_untriggered(&trigger) {
@@ -278,28 +367,60 @@ fn create_from(flags: Flags) -> Result<Automation, String> {
         workspace_dir: None,
         trigger,
         action,
-        sinks: notify_sinks(Vec::new(), flags.notify),
+        sinks: notify_sinks(Vec::new(), args.notify.map(bool::from)),
     })
+}
+
+fn validate_update_args(args: &AutomationUpdateArgs) -> Result<(), String> {
+    if !args.has_any_change() {
+        return Err(t!("automation.update_empty").into_owned());
+    }
+    if args.no_schedule && !args.triggers.schedules.is_empty() {
+        return Err(t!(
+            "automation.conflict",
+            given = "--every-minutes/--every-hours/--daily/--weekly/--during",
+            removal = "--no-schedule"
+        )
+        .into_owned());
+    }
+    if args.no_webhook && args.triggers.webhook {
+        return Err(t!(
+            "automation.conflict",
+            given = "--webhook",
+            removal = "--no-webhook"
+        )
+        .into_owned());
+    }
+    if args.no_event && !args.triggers.events.is_empty() {
+        return Err(t!(
+            "automation.conflict",
+            given = "--event",
+            removal = "--no-event"
+        )
+        .into_owned());
+    }
+    Ok(())
 }
 
 /// 只改写了的那几项。触发条件按类别合并：给了定时就整组换掉定时，webhook 和事件不动；
 /// `--webhook` 已经有了就保留原来的地址（换令牌等于让对方的调用全部失效）。
-fn apply_update(mut automation: Automation, flags: Flags) -> Result<Automation, String> {
-    if !flags.touched {
-        return Err(t!("automation.update_empty").into_owned());
-    }
-    if let Some(name) = flags.name.filter(|name| !name.trim().is_empty()) {
+fn apply_update(
+    mut automation: Automation,
+    args: AutomationUpdateArgs,
+) -> Result<Automation, String> {
+    validate_update_args(&args)?;
+    if let Some(name) = args.name.filter(|name| !name.trim().is_empty()) {
         automation.name = name;
     }
-    if flags.agent.is_some() || flags.shell.is_some() {
+    if args.agent.is_some() || args.shell.is_some() {
         let current_agent = automation.agent_definition_id().map(str::to_string);
         let current_prompt = automation.prompt().map(str::to_string);
         // 换成 Shell 时不沿用原来的智能体。
-        let agent = flags
+        let agent = args
             .agent
-            .or(current_agent.filter(|_| flags.shell.is_none()));
-        automation.action = automation_action(agent, flags.shell, flags.prompt.or(current_prompt))?;
-    } else if let Some(prompt) = flags.prompt {
+            .or(current_agent.filter(|_| args.shell.is_none()));
+        automation.action = automation_action(agent, args.shell, args.prompt.or(current_prompt))?;
+    } else if let Some(prompt) = args.prompt {
         match &mut automation.action {
             AutomationAction::Agent { prompt: slot, .. } => *slot = Some(prompt),
             AutomationAction::Shell { .. } => {
@@ -308,47 +429,26 @@ fn apply_update(mut automation: Automation, flags: Flags) -> Result<Automation, 
         }
     }
 
-    if flags.no_schedule && !flags.schedules.is_empty() {
-        return Err(t!(
-            "automation.conflict",
-            given = "--every-minutes/--every-hours/--daily/--weekly/--during",
-            removal = "--no-schedule"
-        )
-        .into_owned());
-    }
-    if flags.no_webhook && flags.webhook {
-        return Err(t!(
-            "automation.conflict",
-            given = "--webhook",
-            removal = "--no-webhook"
-        )
-        .into_owned());
-    }
-    if flags.no_event && !flags.events.is_empty() {
-        return Err(t!(
-            "automation.conflict",
-            given = "--event",
-            removal = "--no-event"
-        )
-        .into_owned());
-    }
     let trigger = &mut automation.trigger;
-    if flags.no_schedule || !flags.schedules.is_empty() {
-        trigger.schedules = flags.schedules;
+    if args.no_schedule || !args.triggers.schedules.is_empty() {
+        trigger.schedules = args.triggers.schedules;
     }
-    if flags.no_webhook {
+    if args.no_webhook {
         trigger.webhooks.clear();
-    } else if flags.webhook && trigger.webhooks.is_empty() {
+    } else if args.triggers.webhook && trigger.webhooks.is_empty() {
         *trigger = std::mem::take(trigger).with_webhook_secret(new_webhook_secret());
     }
-    if flags.no_event || !flags.events.is_empty() {
-        trigger.events = flags.events;
+    if args.no_event || !args.triggers.events.is_empty() {
+        trigger.events = args.triggers.events;
     }
     if is_untriggered(trigger) {
         return Err(t!("automation.trigger_all_removed").into_owned());
     }
 
-    automation.sinks = notify_sinks(std::mem::take(&mut automation.sinks), flags.notify);
+    automation.sinks = notify_sinks(
+        std::mem::take(&mut automation.sinks),
+        args.notify.map(bool::from),
+    );
     Ok(automation)
 }
 
@@ -387,12 +487,56 @@ fn automation_action(
     }
 }
 
+fn parse_positive_limit(value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .ok()
+        .filter(|limit| *limit > 0)
+        .ok_or_else(|| t!("automation.positive", flag = "--limit").into_owned())
+}
+
 fn positive(flag: &str, value: &str) -> Result<u32, String> {
     value
         .parse::<u32>()
         .ok()
         .filter(|value| *value > 0)
         .ok_or_else(|| t!("automation.positive", flag = flag).into_owned())
+}
+
+fn validated_schedule(schedule: AutomationSchedule) -> Result<AutomationSchedule, String> {
+    schedule.validate().map_err(|problem| problem.to_string())?;
+    Ok(schedule)
+}
+
+fn parse_every_minutes(value: &str) -> Result<AutomationSchedule, String> {
+    validated_schedule(AutomationSchedule::EveryMinutes {
+        minutes: positive("--every-minutes", value)?,
+    })
+}
+
+fn parse_every_hours(value: &str) -> Result<AutomationSchedule, String> {
+    validated_schedule(AutomationSchedule::EveryHours {
+        hours: positive("--every-hours", value)?,
+    })
+}
+
+fn parse_daily(value: &str) -> Result<AutomationSchedule, String> {
+    let (hour, minute) = parse_clock(value)?;
+    validated_schedule(AutomationSchedule::Daily { hour, minute })
+}
+
+fn parse_event_topic(value: &str) -> Result<String, String> {
+    let topic = value.trim();
+    if topic.is_empty() {
+        return Err(t!("automation.event_topic_missing").into_owned());
+    }
+    Ok(topic.to_string())
+}
+
+fn parse_event_filter(value: &str) -> Result<EventFilterArg, String> {
+    validate_event_filter(Some(value))
+        .map(EventFilterArg)
+        .map_err(|problem| problem.to_string())
 }
 
 fn parse_clock(value: &str) -> Result<(u8, u8), String> {
@@ -412,7 +556,7 @@ fn parse_weekly(value: &str) -> Result<AutomationSchedule, String> {
         .split_once('@')
         .ok_or_else(|| t!("automation.weekly_format").into_owned())?;
     let (hour, minute) = parse_clock(clock)?;
-    Ok(AutomationSchedule::Weekly {
+    validated_schedule(AutomationSchedule::Weekly {
         days: parse_days(days)?,
         hour,
         minute,
@@ -432,7 +576,7 @@ fn parse_during(value: &str) -> Result<AutomationSchedule, String> {
     let (start, end) = window.split_once('-').ok_or_else(format)?;
     let (start_hour, start_minute) = parse_clock(start)?;
     let (end_hour, end_minute) = parse_clock(end)?;
-    Ok(AutomationSchedule::During {
+    validated_schedule(AutomationSchedule::During {
         minutes: positive("--during", minutes)?,
         days,
         start_hour,
@@ -474,15 +618,40 @@ fn parse_days(value: &str) -> Result<u8, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::args;
+    use crate::test_parse;
     use smelt_model::automation::{AutomationNotify, WebhookIngress};
 
     fn create(list: &[&str]) -> Result<Automation, String> {
-        parse_flags(&args(list)).and_then(create_from)
+        let mut argv = vec!["smelt", "automation", "create"];
+        argv.extend_from_slice(list);
+        match test_parse(&argv)? {
+            crate::Command::Automation {
+                command: AutomationCommand::Create(args),
+            } => create_from(args),
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 
     fn update(automation: &Automation, list: &[&str]) -> Result<Automation, String> {
-        apply_update(automation.clone(), parse_flags(&args(list))?)
+        let mut argv = vec!["smelt", "automation", "update", "auto-1"];
+        argv.extend_from_slice(list);
+        match test_parse(&argv)? {
+            crate::Command::Automation {
+                command: AutomationCommand::Update(args),
+            } => apply_update(automation.clone(), args),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    fn parse_runs(list: &[&str]) -> Result<RunsArgs, String> {
+        let mut argv = vec!["smelt", "automation", "runs"];
+        argv.extend_from_slice(list);
+        match test_parse(&argv)? {
+            crate::Command::Automation {
+                command: AutomationCommand::Runs(args),
+            } => Ok(args),
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 
     /// 运行时给 CLI 的投影：令牌位是占位，提交回去时按位置换回。
@@ -538,16 +707,16 @@ mod tests {
     }
 
     #[test]
-    fn create_combines_triggers_and_requires_one() {
+    fn create_combines_triggers_and_preserves_order() {
         let automation = create(&[
-            "--name",
-            "巡检",
+            "--name=巡检",
             "--shell",
             "make check",
-            "--daily",
-            "09:00",
             "--weekly",
             "mon,fri@18:00",
+            "--daily=09:00",
+            "--event",
+            "ci.done",
             "--event",
             "git.push",
             "--event-filter",
@@ -558,16 +727,20 @@ mod tests {
         assert_eq!(
             automation.trigger.schedules,
             [
-                AutomationSchedule::Daily { hour: 9, minute: 0 },
                 AutomationSchedule::Weekly {
                     days: SCHEDULE_DAY_MON | SCHEDULE_DAY_FRI,
                     hour: 18,
                     minute: 0
                 },
+                AutomationSchedule::Daily { hour: 9, minute: 0 },
             ]
         );
+        assert_eq!(automation.trigger.events.len(), 2);
+        assert_eq!(automation.trigger.events[0].topic, "ci.done");
+        assert_eq!(automation.trigger.events[0].filter, None);
+        assert_eq!(automation.trigger.events[1].topic, "git.push");
         assert_eq!(
-            automation.trigger.events[0].filter.as_deref(),
+            automation.trigger.events[1].filter.as_deref(),
             Some(r#"{"branch":"main"}"#)
         );
         assert_eq!(automation.trigger.webhooks.len(), 1);
@@ -586,6 +759,19 @@ mod tests {
             .is_err()
         );
         assert!(create(&["--name", "x", "--agent", "w", "--event-filter", "{}"]).is_err());
+        assert!(
+            create(&[
+                "--name",
+                "x",
+                "--agent",
+                "w",
+                "--event-filter",
+                "{}",
+                "--event",
+                "a",
+            ])
+            .is_err()
+        );
         assert!(
             create(&[
                 "--name",
@@ -720,12 +906,9 @@ mod tests {
         assert!(parse_weekly("09:30").is_err());
         assert!(parse_weekly("someday@09:30").is_err());
         assert!(parse_during("30@09:00").is_err());
-        assert!(
-            parse_flags(&args(&["--during", "30@18:00-09:00"])).is_err(),
-            "结束要晚于开始"
-        );
-        assert!(parse_flags(&args(&["--every-minutes", "0"])).is_err());
-        assert!(parse_flags(&args(&["--daily", "24:00"])).is_err());
+        assert!(parse_during("30@18:00-09:00").is_err(), "结束要晚于开始");
+        assert!(parse_every_minutes("0").is_err());
+        assert!(parse_daily("24:00").is_err());
     }
 
     #[test]
@@ -764,10 +947,20 @@ mod tests {
         assert_eq!(ids(recent_runs(runs, None, 2)), ["3", "2"]);
 
         assert_eq!(
-            parse_runs_args(&args(&["a", "--limit", "5"])).unwrap(),
-            (Some("a".into()), 5)
+            parse_runs(&["a", "--limit", "5"]).unwrap(),
+            RunsArgs {
+                automation_id: Some("a".into()),
+                limit: 5,
+            }
         );
-        assert!(parse_runs_args(&args(&["--limit", "0"])).is_err());
-        assert!(parse_runs_args(&args(&["a", "b"])).is_err());
+        assert_eq!(
+            parse_runs(&["--limit=5", "a"]).unwrap(),
+            RunsArgs {
+                automation_id: Some("a".into()),
+                limit: 5,
+            }
+        );
+        assert!(parse_runs(&["--limit", "0"]).is_err());
+        assert!(parse_runs(&["a", "b"]).is_err());
     }
 }

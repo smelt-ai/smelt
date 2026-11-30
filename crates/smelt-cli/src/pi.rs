@@ -4,7 +4,9 @@
 //! Pi 的技能和扩展放在 `smelt pi` 下，不叫插件：`smelt plugin` 是 Smelt 自己的界面插件
 //! （桌面程序里的命令，见 `smelt` 的 `plugins::cli`）。
 
-use crate::{control, id_arg, respond, usage};
+use crate::{control, respond, usage};
+use clap::Subcommand;
+use clap::builder::PossibleValuesParser;
 use rust_i18n::t;
 use smelt_model::control_api::{
     PiConfigGet, PiMcpAddPreset, PiMcpRemove, PiMcpSetEnabled, PiModelsSaveDefault,
@@ -19,42 +21,107 @@ use smelt_model::pi_service::{
 };
 use smelt_runtime_client::protocol::control::EmptyParams;
 
-/// Pi 认的推理强度。
+#[derive(Subcommand, Debug)]
+pub(crate) enum McpCommand {
+    /// List configured MCP servers
+    List,
+    /// List built-in MCP server presets
+    Presets,
+    /// Add an MCP server from a preset id
+    Add {
+        /// Preset id (see `smelt mcp presets`)
+        id: String,
+    },
+    /// Enable an MCP server
+    Enable {
+        /// Server name
+        name: String,
+    },
+    /// Disable an MCP server
+    Disable {
+        /// Server name
+        name: String,
+    },
+    /// Remove an MCP server
+    Remove {
+        /// Server name
+        name: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum PiCommand {
+    /// Manage Pi skills
+    Skill {
+        #[command(subcommand)]
+        command: PiCatalogCommand,
+    },
+    /// Manage Pi extensions
+    Extension {
+        #[command(subcommand)]
+        command: PiCatalogCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum PiCatalogCommand {
+    /// List installed items
+    List,
+    /// Import from a local directory or file path
+    Import {
+        /// Local path to import
+        path: String,
+    },
+    /// Remove an installed item by name or id
+    Remove {
+        /// Item name or catalog id
+        name: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum ModelCommand {
+    /// List default model, thinking level, and available models
+    List,
+    /// Set the default model (<provider>/<model id>)
+    Default {
+        /// Model specified as <provider>/<model id>
+        model: String,
+    },
+    /// Set the default thinking level
+    Thinking {
+        /// Thinking level
+        #[arg(value_parser = PossibleValuesParser::new(PI_THINKING_LEVELS))]
+        level: String,
+    },
+}
 
 fn config() -> Result<PiConfig, String> {
     control::<PiConfigGet>(EmptyParams::default())
 }
 
-pub(crate) fn run_mcp(args: &[String]) -> i32 {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first().map(String::as_str) {
-        Some("list") => respond(config().and_then(mcp_json)),
-        Some("presets") => respond(Ok(presets_json())),
-        Some("add") => match id_arg(rest) {
-            Some(id) => respond(add_preset(id)),
-            None => usage(&t!("mcp.add_usage")),
-        },
-        Some(verb @ ("enable" | "disable")) => match id_arg(rest) {
-            Some(name) => respond(
-                control::<PiMcpSetEnabled>(McpEnabledParams {
-                    name: name.to_string(),
-                    enabled: verb == "enable",
-                })
-                .and_then(mcp_json),
-            ),
-            None => usage(&t!("mcp.toggle_usage")),
-        },
-        Some("remove") => match id_arg(rest) {
-            Some(name) => respond(
-                control::<PiMcpRemove>(McpServerParams {
-                    name: name.to_string(),
-                })
-                .and_then(mcp_json),
-            ),
-            None => usage(&t!("mcp.remove_usage")),
-        },
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
-        None => usage("smelt mcp list|presets|add|enable|disable|remove"),
+pub(crate) fn run_mcp(command: McpCommand) -> i32 {
+    match command {
+        McpCommand::List => respond(config().and_then(mcp_json)),
+        McpCommand::Presets => respond(Ok(presets_json())),
+        McpCommand::Add { id } => respond(add_preset(&id)),
+        McpCommand::Enable { name } => respond(
+            control::<PiMcpSetEnabled>(McpEnabledParams {
+                name,
+                enabled: true,
+            })
+            .and_then(mcp_json),
+        ),
+        McpCommand::Disable { name } => respond(
+            control::<PiMcpSetEnabled>(McpEnabledParams {
+                name,
+                enabled: false,
+            })
+            .and_then(mcp_json),
+        ),
+        McpCommand::Remove { name } => {
+            respond(control::<PiMcpRemove>(McpServerParams { name }).and_then(mcp_json))
+        }
     }
 }
 
@@ -97,33 +164,25 @@ fn add_preset(id: &str) -> Result<serde_json::Value, String> {
 
 /// `smelt pi skill|extension …`：Pi 的技能（带 SKILL.md 的目录）和扩展（注册工具、命令的
 /// TypeScript 模块）。两类分开管，各自只列、只删自己那类。
-pub(crate) fn run(args: &[String]) -> i32 {
-    let kind = match args.first().map(String::as_str) {
-        Some("skill") => PiPluginKind::Skill,
-        Some("extension") => PiPluginKind::Extension,
-        Some(command) => return usage(&t!("unknown_subcommand", command = command)),
-        None => return usage("smelt pi skill|extension list|import|remove"),
+pub(crate) fn run(command: PiCommand) -> i32 {
+    let (kind, subcommand) = match command {
+        PiCommand::Skill { command } => (PiPluginKind::Skill, command),
+        PiCommand::Extension { command } => (PiPluginKind::Extension, command),
     };
-    let rest = args.get(2..).unwrap_or_default();
-    match args.get(1).map(String::as_str) {
-        Some("list") => respond(config().map(|config| catalog_json(config, kind))),
-        Some("import") => match import_params(kind, rest) {
+    match subcommand {
+        PiCatalogCommand::List => respond(config().map(|config| catalog_json(config, kind))),
+        PiCatalogCommand::Import { path } => match import_params(kind, &path) {
             Ok(params) => {
                 respond(control::<PiPluginsImport>(params).map(|config| catalog_json(config, kind)))
             }
             Err(message) => usage(&message),
         },
-        Some("remove") => match id_arg(rest) {
-            Some(name) => respond(
-                control::<PiPluginsRemove>(PluginIdParams {
-                    id: catalog_id(kind, name),
-                })
-                .map(|config| catalog_json(config, kind)),
-            ),
-            None => usage(&format!("smelt pi {} remove <name>", kind.as_str())),
-        },
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
-        None => usage(&format!("smelt pi {} list|import|remove", kind.as_str())),
+        PiCatalogCommand::Remove { name } => respond(
+            control::<PiPluginsRemove>(PluginIdParams {
+                id: catalog_id(kind, &name),
+            })
+            .map(|config| catalog_json(config, kind)),
+        ),
     }
 }
 
@@ -162,10 +221,7 @@ fn catalog_json(config: PiConfig, kind: PiPluginKind) -> serde_json::Value {
 }
 
 /// 运行时在本机，相对路径按当前目录补全（运行时的工作目录不是这里）。
-fn import_params(kind: PiPluginKind, args: &[String]) -> Result<ImportPluginParams, String> {
-    let [source] = args else {
-        return Err(format!("smelt pi {} import <path>", kind.as_str()));
-    };
+fn import_params(kind: PiPluginKind, source: &str) -> Result<ImportPluginParams, String> {
     let source = std::path::absolute(source)
         .map_err(|error| t!("pi.invalid_path", path = source, error = error).into_owned())?;
     Ok(ImportPluginParams {
@@ -174,28 +230,14 @@ fn import_params(kind: PiPluginKind, args: &[String]) -> Result<ImportPluginPara
     })
 }
 
-pub(crate) fn run_model(args: &[String]) -> i32 {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first().map(String::as_str) {
-        Some("list") => respond(config().and_then(models_json)),
-        Some("default") => match id_arg(rest) {
-            Some(model) => respond(set_default(model)),
-            None => usage(&t!("model.default_usage")),
-        },
-        Some("thinking") => match id_arg(rest) {
-            Some(level) if PI_THINKING_LEVELS.contains(&level) => respond(
-                control::<PiModelsSetThinkingLevel>(ThinkingLevelParams {
-                    level: level.to_string(),
-                })
+pub(crate) fn run_model(command: ModelCommand) -> i32 {
+    match command {
+        ModelCommand::List => respond(config().and_then(models_json)),
+        ModelCommand::Default { model } => respond(set_default(&model)),
+        ModelCommand::Thinking { level } => respond(
+            control::<PiModelsSetThinkingLevel>(ThinkingLevelParams { level })
                 .and_then(models_json),
-            ),
-            _ => usage(&format!(
-                "smelt model thinking {}",
-                PI_THINKING_LEVELS.join("|")
-            )),
-        },
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
-        None => usage("smelt model list|default|thinking"),
+        ),
     }
 }
 
@@ -247,16 +289,16 @@ fn set_default(value: &str) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::args;
+    use crate::test_parse;
 
     #[test]
     fn import_resolves_relative_paths_here() {
-        let params = import_params(PiPluginKind::Skill, &args(&["skills/writer"])).unwrap();
+        let params = import_params(PiPluginKind::Skill, "skills/writer").unwrap();
         assert_eq!(params.kind, PiPluginKind::Skill);
         assert!(std::path::Path::new(&params.source).is_absolute());
         assert!(params.source.ends_with("writer"));
-        assert!(import_params(PiPluginKind::Skill, &args(&[])).is_err());
-        assert!(import_params(PiPluginKind::Extension, &args(&["a", "b"])).is_err());
+        assert!(test_parse(&["smelt", "pi", "skill", "import"]).is_err());
+        assert!(test_parse(&["smelt", "pi", "extension", "import", "a", "b"]).is_err());
     }
 
     #[test]
@@ -278,5 +320,13 @@ mod tests {
         for preset in presets["presets"].as_array().unwrap() {
             assert!(find_preset(preset["id"].as_str().unwrap()).is_some());
         }
+    }
+
+    #[test]
+    fn model_thinking_validates_against_pi_levels() {
+        for level in PI_THINKING_LEVELS {
+            assert!(test_parse(&["smelt", "model", "thinking", level]).is_ok());
+        }
+        assert!(test_parse(&["smelt", "model", "thinking", "turbo"]).is_err());
     }
 }

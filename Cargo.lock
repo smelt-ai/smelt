@@ -11757,6 +11757,7 @@ dependencies = [
 name = "smelt-cli"
 version = "0.0.0"
 dependencies = [
+ "clap",
  "dunce",
  "rust-i18n",
  "serde",
