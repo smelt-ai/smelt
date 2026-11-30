@@ -11037,16 +11037,12 @@ version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
 dependencies = [
- "chrono",
  "dyn-clone",
  "indexmap 2.14.2",
  "ref-cast",
  "schemars_derive",
- "semver",
  "serde",
  "serde_json",
- "url",
- "uuid",
 ]
 
 [[package]]
@@ -11884,7 +11880,6 @@ name = "smelt-event-protocol"
 version = "0.0.0"
 dependencies = [
  "rust-i18n",
- "schemars 1.2.3",
  "serde",
  "serde_json",
 ]
@@ -11948,7 +11943,6 @@ dependencies = [
  "dirs 6.0.0",
  "percent-encoding",
  "rust-i18n",
- "schemars 1.2.3",
  "semver",
  "serde",
  "serde_json",
@@ -12070,7 +12064,6 @@ dependencies = [
  "libc",
  "rust-embed",
  "rust-i18n",
- "schemars 1.2.3",
  "serde",
  "serde_json",
  "similar",

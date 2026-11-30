@@ -33,14 +33,14 @@ skills_calls! {
     SkillsApplyCall => SkillsApply(SkillsApplyParams) -> SkillsApplyResult;
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillsScanParams {
     /// 目标机器上当前项目的绝对路径；缺省或 `None` 时只扫用户级。
     #[serde(default)]
     pub project: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillAgentInfo {
     pub label: String,
     pub has_user_dir: bool,
@@ -48,7 +48,7 @@ pub struct SkillAgentInfo {
     pub reads_agents_dir: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SkillPlacement {
     Universal,
@@ -56,7 +56,7 @@ pub enum SkillPlacement {
     Agent { label: String },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkillAccess {
     Reads,
@@ -65,13 +65,13 @@ pub enum SkillAccess {
     Missing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillCoverage {
     pub agent: String,
     pub access: SkillAccess,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillCopyInfo {
     pub name: String,
     pub description: String,
@@ -81,7 +81,7 @@ pub struct SkillCopyInfo {
     pub modified_ms: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillInfo {
     pub name: String,
     pub description: String,
@@ -97,13 +97,13 @@ pub struct SkillInfo {
     pub conflicts: Vec<SkillCopyInfo>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrokenSkillLink {
     pub path: String,
     pub project_scope: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillsScanResult {
     pub home: String,
     pub trash: String,
@@ -115,21 +115,21 @@ pub struct SkillsScanResult {
     pub broken: Vec<BrokenSkillLink>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillsInspectImportParams {
     #[serde(default)]
     pub project: Option<String>,
     pub source: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillsSourceInfo {
     pub name: String,
     pub description: String,
     pub has_global: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillScopeRequest {
     pub universal: bool,
     #[serde(default)]
@@ -137,7 +137,7 @@ pub struct SkillScopeRequest {
     pub project_scope: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillsPlanParams {
     #[serde(default)]
     pub project: Option<String>,
@@ -145,7 +145,7 @@ pub struct SkillsPlanParams {
     pub kind: SkillPlanKind,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SkillPlanKind {
     Scope {
@@ -158,7 +158,7 @@ pub enum SkillPlanKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SkillAction {
     Install {
@@ -185,13 +185,13 @@ pub enum SkillAction {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillsPlanResult {
     pub actions: Vec<SkillAction>,
     pub replaces: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillsApplyParams {
     #[serde(default)]
     pub project: Option<String>,
@@ -199,7 +199,7 @@ pub struct SkillsApplyParams {
     pub op: SkillApplyOp,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum SkillApplyOp {
     Scope {
@@ -226,13 +226,13 @@ pub enum SkillApplyOp {
     EnsureTrash,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillMigrationResult {
     pub migrated: Vec<String>,
     pub skipped: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillsApplyResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<String>,
