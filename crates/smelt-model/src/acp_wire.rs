@@ -352,6 +352,12 @@ impl FrameMirror {
         }
     }
 
+    /// 对方手里条目窗口的起点：最近一次整段帧的 `entries_offset`，之后随增量帧丢掉的前缀后移。
+    /// 镜像作废后仍是作废前的位置，对方要重发整段帧时也拿它当界。
+    pub fn window_start(&self) -> usize {
+        self.entries.offset
+    }
+
     /// 发送方：`frame` 是这一帧完整的快照头（条目不必带），`entries` 是从绝对下标 `base`
     /// 起的当前条目。算出相对镜像的变化，并应用到镜像上。增量帧表达不了时见
     /// [`EntryMirror::encode`]。

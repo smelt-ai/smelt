@@ -3695,6 +3695,96 @@ fn window_link_carries_entries_written_as_the_turn_closes() {
     );
 }
 
+/// 窗口连接只订阅当前一轮，更早的由窗口自己翻页。恢复会话回放完、回退这类从 0 记脏的
+/// 变化，也只补到窗口手里已有的起点，不能把整段历史一帧推过去：长对话一次全进 JS 堆，
+/// 内置插件 VM 会被撑爆。增量帧和整段帧（对方要了重发）都一样。
+#[test]
+fn window_link_never_resends_history_before_its_window() {
+    for resync in [false, true] {
+        let acp_sessions = new_test_acp_sessions();
+        let (slot, _) = acp_sessions.reserve_with("acp-replayed", || {
+            make_acp_session_value("acp-replayed", AcpSessionState::default())
+        });
+        {
+            let mut reduced = slot.value.reduced.lock();
+            for i in 0..50 {
+                reduced.entries_mut().push(AcpEntry::User(format!("q{i}")));
+                reduced.entries_mut().push(AcpEntry::Assistant {
+                    text: format!("a{i}"),
+                    thought: false,
+                });
+            }
+        }
+        // 像连上时那样：窗口拿到的是空的当前一轮，起点在历史末尾。
+        let (attach, mirror) = full_frame(&serde_json::json!({
+            "snapshot": { "entries_offset": 100, "entries": [] }
+        }));
+        let mut receiver = smelt_core::acp_wire::FrameMirror::default();
+        receiver.full(&serde_json::from_slice(&attach).unwrap());
+        let (server, client) = RuntimeStream::pair().unwrap();
+        slot.value.out.lock().clients.push(
+            acp_snapshot_link_for_slot(
+                &slot,
+                server,
+                Vec::new(),
+                mirror,
+                0,
+                "acp-replayed",
+                "acp-client",
+                SnapshotProjection {
+                    history: false,
+                    debug: false,
+                    image_refs: false,
+                    entry_version: smelt_core::acp_chat::ACP_ENTRY_VERSION,
+                },
+            )
+            .unwrap(),
+        );
+        if resync {
+            request_full_snapshot_frames(&slot.value);
+        }
+        // 回放结束：整份正文换过，从 0 记脏。
+        slot.value
+            .reduced
+            .lock()
+            .entries_mut()
+            .push(AcpEntry::User("after replay".into()));
+        push_acp_snapshot_since(&slot.value, false, Some(0));
+
+        let mut client_reader = BufReader::new(client);
+        let mut line = String::new();
+        client_reader.read_line(&mut line).unwrap();
+        let frame = decode_frame(&mut receiver, &line);
+        assert_eq!(frame["snapshot"]["entries_total"], 101, "resync={resync}");
+        assert_eq!(
+            frame["snapshot"]["entries_reset"], true,
+            "resync={resync}：整窗替换：{line}"
+        );
+        assert_eq!(
+            frame["snapshot"]["entries_offset"], 101,
+            "resync={resync}：和刚连上一样只带当前一轮：{line}"
+        );
+        assert!(
+            frame["snapshot"]["entries"].as_array().unwrap().is_empty(),
+            "resync={resync}：{line}"
+        );
+
+        // 之后的普通帧照常按下标拼，不再带重置。
+        slot.value
+            .reduced
+            .lock()
+            .entries_mut()
+            .push(AcpEntry::User("next".into()));
+        push_acp_snapshot_since(&slot.value, false, Some(101));
+        let mut line = String::new();
+        client_reader.read_line(&mut line).unwrap();
+        let frame = decode_frame(&mut receiver, &line);
+        assert_eq!(frame["snapshot"]["entries_reset"], false, "{line}");
+        assert_eq!(frame["snapshot"]["entries_offset"], 101, "{line}");
+        assert_eq!(frame["snapshot"]["entries"].as_array().unwrap().len(), 1);
+    }
+}
+
 /// 不带 `entry_version` 的旧客户端不认得 `TurnFailed`：发给它的是英文的助手正文，
 /// 外层标签是它认得的。
 #[test]

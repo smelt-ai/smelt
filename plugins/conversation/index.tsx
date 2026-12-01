@@ -333,6 +333,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
     const tailGlobalIndex = prevWin.offset + prevLen - 1;
     const fastTailOnly =
       !initial &&
+      !incWin.reset &&
       active &&
       prevLen > 0 &&
       incWin.history_session_id === prevWin.history_session_id &&
@@ -411,8 +412,10 @@ export function SmeltConversation(props: SmeltConversationProps) {
       }
     }
 
-    // 窗口停在末尾却是空的（`acp_open` 默认 `omit_history: true` 的首帧、对面回退到窗口之前），
-    // 自动向守护拉一页历史，避免空白。每个起点只补一次，拉不到也不反复拉。
+    // 窗口停在末尾却是空的（`acp_open` 默认 `omit_history: true` 的首帧、对面回退到窗口之前、
+    // 整份正文换过后的整窗替换），自动向守护拉一页历史，避免空白。每个起点只补一次，拉不到也不
+    // 反复拉；整窗替换后手里的都作废了，同一起点也要重新补。
+    if (incWin.reset) backfilledAt = null;
     if (
       !merged.replaying_history &&
       nextEs.window.offset > 0 &&

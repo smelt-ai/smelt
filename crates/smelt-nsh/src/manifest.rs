@@ -1261,7 +1261,12 @@ fn try_load_precompiled_builtins(
 
 pub(crate) enum LiveInput {
     Changed(Option<PathBuf>),
-    FallbackBuiltin { id: String, reason: String },
+    FallbackBuiltin {
+        id: String,
+        reason: String,
+    },
+    /// 共享内置 VM 运行中被判致命（内存超限等）：成员都没变，也要重建一遍。
+    RestartBuiltins,
 }
 
 /// 后台发现与热重载句柄：释放后自动停止文件监听与后台线程。
@@ -1315,6 +1320,7 @@ impl ShellLive {
                         standalone_module_ids: BTreeMap::new(),
                         cached_modules: BTreeMap::new(),
                         failed_user_overrides: BTreeMap::new(),
+                        restart_builtins: false,
                     }
                     .run(&received),
                     Err(error) => eprintln!("[smelt-nsh] 主壳打包失败：{error}"),
@@ -1334,6 +1340,10 @@ impl ShellLive {
 
     pub(crate) fn request_builtin_fallback(&self, id: String, reason: String) {
         let _ = self.inputs.send(LiveInput::FallbackBuiltin { id, reason });
+    }
+
+    pub(crate) fn request_builtins_restart(&self) {
+        let _ = self.inputs.send(LiveInput::RestartBuiltins);
     }
 }
 
@@ -1367,6 +1377,8 @@ struct Worker {
     cached_modules: BTreeMap<String, (PathBuf, ModulePackage)>,
     /// 编译/校验/启动失败且已回退到自带版本的用户覆写插件：`id -> (failed_user_root, error)`。
     failed_user_overrides: BTreeMap<String, (PathBuf, String)>,
+    /// 下一次扫描强制重建共享内置 VM（见 [`LiveInput::RestartBuiltins`]）。
+    restart_builtins: bool,
 }
 
 struct CompileJob {
@@ -1508,6 +1520,7 @@ impl Worker {
             let mut changed_roots = BTreeSet::new();
             let mut full_rescan = false;
             let mut fallback_requests = BTreeMap::new();
+            let restart_builtins = std::cell::Cell::new(false);
             let push = |ev: LiveInput,
                         changed: &mut BTreeSet<PathBuf>,
                         full: &mut bool,
@@ -1519,8 +1532,12 @@ impl Worker {
                 LiveInput::FallbackBuiltin { id, reason } => {
                     fb.insert(id, reason);
                 }
+                LiveInput::RestartBuiltins => restart_builtins.set(true),
             };
-            let wait_quiet = !matches!(first, LiveInput::FallbackBuiltin { .. });
+            let wait_quiet = !matches!(
+                first,
+                LiveInput::FallbackBuiltin { .. } | LiveInput::RestartBuiltins
+            );
             push(
                 first,
                 &mut changed_roots,
@@ -1554,6 +1571,7 @@ impl Worker {
                 links.sync();
             }
             let filter = (!full_rescan).then_some(&changed_roots);
+            self.restart_builtins |= restart_builtins.get();
             let update = self.scan(filter, full_rescan, fallback_requests, false);
             if self.updates.send(update).is_err() {
                 return;
@@ -2668,6 +2686,7 @@ impl Worker {
 
         // Phase 3：协调共享 `__builtins__` VM —— 仅当成员集合、各自目录内容或依赖模块指纹变化时重建。
         let prev_has_builtins = self.plugins.installed().any(|id| id == BUILTINS_VM_ID);
+        let restart_builtins = std::mem::take(&mut self.restart_builtins);
         let mut builtins_install: Option<Compiled> = None;
         let mut remove_builtins_vm = false;
         let mut builtin_texts: BTreeMap<String, serde_json::Value> = BTreeMap::new();
@@ -2699,6 +2718,7 @@ impl Worker {
                     .is_some_and(|m| m.fingerprint == *fp)
             });
             let builtins_unchanged = prev_has_builtins
+                && !restart_builtins
                 && !initial
                 && !full_rescan
                 && same_members
@@ -3734,6 +3754,18 @@ export function Main() { return <Text>user-alpha-v2</Text>; }
                     && p.members() == ["alpha", "beta"]
                     && p.source_text().is_some_and(|s| s.contains("builtin-alpha"))
         )));
+
+        // 3b. 共享内置 VM 运行中被判致命（内存超限等）：成员都没变，也要重建 __builtins__，别的不动。
+        live.request_builtins_restart();
+        let restarted = wait_update(&sync_rx, "重建内置 VM", |u| {
+            u.changes
+                .iter()
+                .any(|c| matches!(c, Change::Install(p) if p.id() == BUILTINS_VM_ID))
+        });
+        assert!(matches!(
+            restarted.changes.as_slice(),
+            [Change::Install(p)] if p.members() == ["alpha", "beta"]
+        ));
 
         // 4. 删掉用户覆写目录：自动回到纯内置状态（alpha 已在 __builtins__ 中，无需重启 VM）。
         fs::remove_dir_all(user.join("alpha")).unwrap();

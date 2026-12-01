@@ -6,6 +6,7 @@
 //! - 恢复身份（`history_session_id`，没有时 `acp_session_id`）两边都有且不同：换了一段对话，
 //!   整个换成新的。
 //! - 快照头（相位、审批、模型……）取修订号较新的那份。
+//! - 新来的标了 `reset`（整份正文换过，见 `ConversationSnapshot::entries_reset`）：整个换成新的。
 //! - 两个窗口相交或相接就按下标拼接；不相接时，新的一份若到末尾就以它为准（实时尾部），
 //!   否则丢掉它的条目（孤立的旧页拼上去会留下空洞），只更新快照头。
 //! - 拼好后按较新快照头的 `entries_total` 截掉多出来的尾巴（对面删了条目）。窗口起点已经超过
@@ -38,11 +39,15 @@ pub struct EntryWindow {
     pub history_session_id: Option<String>,
     #[serde(default)]
     pub acp_session_id: Option<String>,
+    /// 快照的 `entries_reset`：整窗替换，不和手里的窗口拼。只在新来的那份上有意义。
+    #[serde(default)]
+    pub reset: bool,
 }
 
 impl EntryWindow {
     pub fn of(snapshot: &ConversationSnapshot) -> Self {
         Self {
+            reset: snapshot.entries_reset,
             offset: snapshot.entries_offset,
             len: snapshot.entries.len(),
             total: snapshot.entries_total,
@@ -106,7 +111,10 @@ pub fn merge(current: &EntryWindow, next: &EntryWindow) -> WindowMerge {
     let current = current.normalized();
     let next = next.normalized();
     let replace = WindowMerge {
-        window: next.clone(),
+        window: EntryWindow {
+            reset: false,
+            ..next.clone()
+        },
         keep: 0,
         take_next: true,
         resume: current.len,
@@ -122,6 +130,9 @@ pub fn merge(current: &EntryWindow, next: &EntryWindow) -> WindowMerge {
             ..replace
         };
         return with_changed(&current, &next, plan);
+    }
+    if next.reset {
+        return with_changed(&current, &next, replace);
     }
     let (current_start, current_end) = (current.offset, current.end());
     let (next_start, next_end) = (next.offset, next.end());
@@ -145,6 +156,7 @@ pub fn merge(current: &EntryWindow, next: &EntryWindow) -> WindowMerge {
     let window = EntryWindow {
         offset: start.min(newer.total),
         len: assembled.min(newer.total.saturating_sub(start)),
+        reset: false,
         ..newer.clone()
     };
     with_changed(
@@ -186,6 +198,7 @@ mod tests {
             revision,
             history_session_id: Some("h".into()),
             acp_session_id: None,
+            reset: false,
         }
     }
 
@@ -268,6 +281,22 @@ mod tests {
         assert!(entries.is_empty());
         assert_eq!(plan.window, window(2, 0, 2, 2));
         assert_eq!(plan.changed_from, Some(0));
+    }
+
+    /// 整份正文换过：只订阅当前一轮的窗口收到的是空尾巴，和手里的窗口相接也不拼，
+    /// 整个换掉，由调用方往前补页。
+    #[test]
+    fn reset_frame_replaces_window_even_when_adjacent() {
+        let current = window(80, 20, 100, 5);
+        let next = EntryWindow {
+            reset: true,
+            ..window(100, 0, 100, 6)
+        };
+        let (plan, entries) = apply(&current, &next);
+        assert!(entries.is_empty());
+        assert_eq!(plan.window, window(100, 0, 100, 6), "合并结果不带重置标记");
+        assert_eq!(plan.changed_from, Some(0));
+        assert!(!plan.conversation_changed);
     }
 
     #[test]

@@ -46,6 +46,8 @@ struct UrgentDigest {
     phase: DaemonPhase,
     replaying_history: bool,
     entries_offset: usize,
+    /// 整窗替换帧被后一帧顶掉，窗口就收不到重置，只能立刻发。
+    entries_reset: bool,
     pending_permissions_len: usize,
     has_elicitation: bool,
     has_memory_changes: bool,
@@ -69,6 +71,7 @@ impl UrgentDigest {
             phase: snap.phase,
             replaying_history: snap.replaying_history,
             entries_offset: snap.entries_offset,
+            entries_reset: snap.entries_reset,
             pending_permissions_len: snap.pending_permissions.len(),
             has_elicitation: snap.pending_elicitation.is_some(),
             has_memory_changes: snap.memory_changes.is_some(),

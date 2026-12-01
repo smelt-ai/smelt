@@ -1071,6 +1071,9 @@ pub struct ConversationSnapshot {
     /// 生成快照时服务端持有的完整历史长度。旧快照缺少该字段时由客户端根据
     /// `entries_offset + entries.len()` 推导。
     pub entries_total: usize,
+    /// 整窗替换：对方手里的条目窗口作废，换成这一帧（只订阅当前一轮的窗口，在整份正文换过、
+    /// 而它手里的窗口不在 0 起时收到）。更早的条目由对方自己往前翻页，不随这一帧整段推过去。
+    pub entries_reset: bool,
     /// Monotonic version assigned by smeltd whenever it publishes this session.
     pub snapshot_revision: u64,
     /// Agent 通过通用 ACP 上报的标题优先，否则从完整历史首条用户消息生成稳定
@@ -1305,6 +1308,8 @@ pub struct ConversationSnapshotDe {
     #[serde(default)]
     pub entries_total: usize,
     #[serde(default)]
+    pub entries_reset: bool,
+    #[serde(default)]
     pub snapshot_revision: u64,
     #[serde(default)]
     pub session_title: Option<String>,
@@ -1406,6 +1411,7 @@ impl From<ConversationSnapshotDe> for ConversationSnapshot {
         Self {
             entries_offset: de.entries_offset,
             entries_total: de.entries_total,
+            entries_reset: de.entries_reset,
             snapshot_revision: de.snapshot_revision,
             session_title: de.session_title,
             replaying_history: de.replaying_history,
@@ -1473,6 +1479,7 @@ impl From<ConversationSnapshot> for ConversationSnapshotDe {
         Self {
             entries_offset: snap.entries_offset,
             entries_total: snap.entries_total,
+            entries_reset: snap.entries_reset,
             snapshot_revision: snap.snapshot_revision,
             session_title: snap.session_title,
             replaying_history: snap.replaying_history,
