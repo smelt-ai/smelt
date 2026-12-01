@@ -24,6 +24,7 @@ ignore = [
     { id = "RUSTSEC-2026-0391", reason = "zstd 0.13.x 经 llrt_compression 引入（llrt 要求 zstd 0.13）；修复要 >=0.14.3，需上游 llrt 改版本约束" },
     { id = "RUSTSEC-2026-0398", reason = "zstd-safe 随 zstd 0.13 锁在 7.x；修复要 >=8.2.0，同上受 llrt_compression 约束" },
     { id = "RUSTSEC-2026-0403", reason = "同 RUSTSEC-2026-0398：zstd-safe 7.x / llrt_compression，需上游升级" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 只有 AVX-512 后端算错：4.x 要 nightly 编译才会选它，5.0 要显式 --cfg/target-feature 开启；我们 stable 编译、不开 AVX-512，走 serial/simd 后端不受影响。全部 1.1–5.0 均受影响且无修复版，ed25519-dalek 2.2 也锁在 ^4" },
 ]
 
 # 许可证闸门。商业版用同一棵依赖树、闭源发布，所以只收不传染闭源代码的许可：
