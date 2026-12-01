@@ -400,6 +400,7 @@ impl AcpSessionState {
         let ConversationSnapshot {
             entries_offset,
             entries_total,
+            entries_reset: _,
             snapshot_revision: _,
             session_title,
             replaying_history,
@@ -829,6 +830,7 @@ impl AcpSessionState {
         ConversationSnapshot {
             entries_offset,
             entries_total,
+            entries_reset: false,
             snapshot_revision: 0,
             session_title: include_envelope
                 .then(|| self.resolved_session_title())

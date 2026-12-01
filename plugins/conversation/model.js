@@ -169,6 +169,7 @@ export function entryWindowOf(snap) {
     revision: snap?.snapshot_revision ?? 0,
     history_session_id: snap?.history_session_id ?? null,
     acp_session_id: snap?.acp_session_id ?? null,
+    reset: snap?.entries_reset === true,
   };
 }
 

@@ -1526,11 +1526,16 @@ pub(crate) fn encode_acp_snapshot(
                 include_envelope,
             )
         };
+        // 只订阅当前一轮的窗口：从 0 记脏是整份正文换过（回放完、回退），增量接不上时也只能
+        // 从 0 补。对方窗口已不从 0 起时不把整段历史推过去（长对话一帧就能撑爆插件 VM），
+        // 改发整窗替换：和刚连上一样只带当前一轮，更早的由对方自己往前翻页。
+        let window_start = mirror.window_start();
+        let resets = |from: usize| !include_history && from == 0 && window_start > 0;
         // 条目不进快照，只发相对对方镜像的变化。已收尾的回合不会再长，
         // 双方都不必再为它留镜像。
         // 要图片引用的连接，镜像记的是替换后的条目：只有含大图的条目才克隆替换，
         // 摘要缓存在原图上，同一张图不会每帧重算。
-        let delta = if full {
+        let delta = if full || resets(from) {
             None
         } else {
             let encoded = mirror.encode_entries_with(
@@ -1571,18 +1576,23 @@ pub(crate) fn encode_acp_snapshot(
             None => {
                 // 增量补不上时不知道对方停在哪，从头要：起点会被抬到父镜像还留着的
                 // 前缀，能给的都给，窗口再按漏帧接上最新的后缀。
-                let from = if full { from } else { 0 };
+                let from = if full || resets(from) { from } else { 0 };
+                let reset = resets(from);
                 // 窗口只订阅当前一轮，但收尾那一步改到的条目已经划进历史。从记脏的
                 // `from` 起一起带上，窗口才接得上，不会当成漏帧把对话清空。
                 let start = if include_history {
                     from
+                } else if reset {
+                    history_len
                 } else {
                     from.min(history_len)
                 };
                 if image_refs {
                     prepare_image_refs(&reduced, start, window_end);
                 }
-                (range(start), None)
+                let mut snapshot = range(start);
+                snapshot.entries_reset = reset;
+                (snapshot, None)
             }
         };
         if let Some(runtime_debug) =
@@ -1701,7 +1711,7 @@ fn push_acp_snapshot_since_with_runtime_debug(
 }
 
 /// 对方要了完整快照：各连接下一帧改发整段帧，发送方镜像跟着重建。
-fn request_full_snapshot_frames(sess: &AcpSession) {
+pub(crate) fn request_full_snapshot_frames(sess: &AcpSession) {
     let out = sess.out.lock();
     for link in out.clients.iter().chain(out.watchers.iter()) {
         link.request_full_frame();

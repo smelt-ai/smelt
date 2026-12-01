@@ -851,8 +851,16 @@ type CallHandler = Arc<dyn Fn(Caller<'_>, HostCall) + Send + Sync>;
 /// 插件 VM 生命周期事件（在引擎线程触发，经 channel 转主线程处理）。
 #[derive(Clone, Debug)]
 pub enum PluginLifecycle {
-    Ready { plugin: String, views: Vec<String> },
-    Fatal { plugin: String, message: String },
+    Ready {
+        plugin: String,
+        views: Vec<String>,
+    },
+    /// `vm` 是它所在的 VM：独立插件就是自己，内置插件共用 [`BUILTINS_VM_ID`]。
+    Fatal {
+        plugin: String,
+        vm: String,
+        message: String,
+    },
 }
 
 type LifecycleObserver = Arc<dyn Fn(PluginLifecycle) + Send + Sync>;
@@ -1143,6 +1151,7 @@ impl PluginHost {
             if let Some(observer) = observer.as_ref() {
                 observer(PluginLifecycle::Fatal {
                     plugin: member,
+                    vm: vm_id.to_owned(),
                     message: message.clone(),
                 });
             }

@@ -47,7 +47,9 @@ describe("entryWindowOf / spliceEntries", () => {
       revision: 7,
       history_session_id: null,
       acp_session_id: null,
+      reset: false,
     });
+    expect(entryWindowOf({ entries_offset: 9, entries: [], entries_reset: true }).reset).toBe(true);
   });
 
   test("手里前 keep 条 + 新来的 + 手里从 resume 起的，截到窗口条数", () => {

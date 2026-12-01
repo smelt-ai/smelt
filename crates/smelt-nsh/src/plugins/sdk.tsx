@@ -184,6 +184,8 @@ export interface EntryWindow {
   revision: number;
   history_session_id: string | null;
   acp_session_id: string | null;
+  /** 快照的 `entries_reset`：整窗替换，不和手里的窗口拼。 */
+  reset?: boolean;
 }
 
 /**
