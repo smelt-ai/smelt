@@ -349,8 +349,9 @@ jobs:
   # 提交 App Store 审核仍在 App Store Connect 里手动做，不是每次发版都要发手机，见 docs/release.md 的「移动端」。
   # 不挂 Release，也不进 SHA256SUMS：ipa 只能经 App Store 分发。
   ios:
-    # App Store 要求用当前大版本的 iOS SDK 出包，macos-26 带 Xcode 26。
-    runs-on: macos-26
+    # App Store 要求用当前大版本的 iOS SDK 出包（ITMS-90725：2027 年 4 月起必须 iOS 27 SDK）。
+    # macos-26 只带 Xcode 26；Xcode 27 在单独的 xcode-27 镜像（macOS 27）上。
+    runs-on: xcode-27
     # 平时 15 分钟，含上传 App Store Connect。
     timeout-minutes: 45
     steps:

@@ -317,7 +317,8 @@ jobs:
   ios-check:
     needs: changes
     if: needs.changes.outputs.android == 'true'
-    runs-on: macos-26
+    # 和发版出 iOS 包的 job 用同一个镜像（Xcode 27 / macOS 27），工具链问题提前在这里暴露。
+    runs-on: xcode-27
     steps:
       - name: Checkout
         uses: actions/checkout@v7
