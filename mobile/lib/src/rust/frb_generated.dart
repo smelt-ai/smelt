@@ -4205,15 +4205,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FileFetch dco_decode_file_fetch(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return FileFetch(
       path: dco_decode_String(arr[0]),
       size: dco_decode_u_64(arr[1]),
       modified: dco_decode_opt_box_autoadd_i_64(arr[2]),
       fetched: dco_decode_u_64(arr[3]),
-      done: dco_decode_bool(arr[4]),
-      localPath: dco_decode_String(arr[5]),
+      chunk: dco_decode_u_64(arr[4]),
+      done: dco_decode_bool(arr[5]),
+      localPath: dco_decode_String(arr[6]),
     );
   }
 
@@ -6796,6 +6797,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_size = sse_decode_u_64(deserializer);
     var var_modified = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_fetched = sse_decode_u_64(deserializer);
+    var var_chunk = sse_decode_u_64(deserializer);
     var var_done = sse_decode_bool(deserializer);
     var var_localPath = sse_decode_String(deserializer);
     return FileFetch(
@@ -6803,6 +6805,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       size: var_size,
       modified: var_modified,
       fetched: var_fetched,
+      chunk: var_chunk,
       done: var_done,
       localPath: var_localPath,
     );
@@ -9801,6 +9804,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.size, serializer);
     sse_encode_opt_box_autoadd_i_64(self.modified, serializer);
     sse_encode_u_64(self.fetched, serializer);
+    sse_encode_u_64(self.chunk, serializer);
     sse_encode_bool(self.done, serializer);
     sse_encode_String(self.localPath, serializer);
   }

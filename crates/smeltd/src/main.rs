@@ -119,6 +119,7 @@ mod desktop;
 mod devices;
 mod app_requests;
 mod event_hub;
+mod file_read;
 mod files_control;
 mod fs_control;
 mod git_control;

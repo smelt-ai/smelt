@@ -1356,6 +1356,8 @@ export interface FileFetchProgress {
   size: number;
   modified: number | null;
   fetched: number;
+  /** 下一段要多少字节（按上一段的速度定），原样交回。 */
+  chunk: number;
   done: boolean;
   local: string;
 }
@@ -1369,10 +1371,10 @@ export async function fetchFile(
   options?.onProgress?.(state);
   while (!state.done) {
     if (options?.cancelled?.()) return null;
-    const { size, modified, fetched } = state;
+    const { size, modified, fetched, chunk } = state;
     state = await host.call("fs.fetch_step", {
       machine,
-      state: { path: state.path, size, modified, fetched },
+      state: { path: state.path, size, modified, fetched, chunk },
     });
     options?.onProgress?.(state);
   }

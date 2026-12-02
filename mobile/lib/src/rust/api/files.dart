@@ -129,6 +129,9 @@ class FileFetch {
   final BigInt size;
   final PlatformInt64? modified;
   final BigInt fetched;
+
+  /// 下一段要多少字节（按上一段的速度定），原样交回。
+  final BigInt chunk;
   final bool done;
 
   /// 下完后在手机上的路径（保留原文件名，系统预览靠扩展名认类型）。
@@ -139,6 +142,7 @@ class FileFetch {
     required this.size,
     this.modified,
     required this.fetched,
+    required this.chunk,
     required this.done,
     required this.localPath,
   });
@@ -149,6 +153,7 @@ class FileFetch {
       size.hashCode ^
       modified.hashCode ^
       fetched.hashCode ^
+      chunk.hashCode ^
       done.hashCode ^
       localPath.hashCode;
 
@@ -161,6 +166,7 @@ class FileFetch {
           size == other.size &&
           modified == other.modified &&
           fetched == other.fetched &&
+          chunk == other.chunk &&
           done == other.done &&
           localPath == other.localPath;
 }

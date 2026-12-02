@@ -2394,7 +2394,7 @@ fn execute_file_fetch(
         };
         let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
         return call.resolve(json!({
-            "path": path, "size": size, "modified": null, "fetched": size,
+            "path": path, "size": size, "modified": null, "fetched": size, "chunk": 0,
             "done": true, "local": path,
         }));
     };

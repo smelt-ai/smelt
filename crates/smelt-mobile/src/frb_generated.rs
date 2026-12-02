@@ -4120,6 +4120,7 @@ impl SseDecode for crate::api::files::FileFetch {
         let mut var_size = <u64>::sse_decode(deserializer);
         let mut var_modified = <Option<i64>>::sse_decode(deserializer);
         let mut var_fetched = <u64>::sse_decode(deserializer);
+        let mut var_chunk = <u64>::sse_decode(deserializer);
         let mut var_done = <bool>::sse_decode(deserializer);
         let mut var_localPath = <String>::sse_decode(deserializer);
         return crate::api::files::FileFetch {
@@ -4127,6 +4128,7 @@ impl SseDecode for crate::api::files::FileFetch {
             size: var_size,
             modified: var_modified,
             fetched: var_fetched,
+            chunk: var_chunk,
             done: var_done,
             local_path: var_localPath,
         };
@@ -7836,6 +7838,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::files::FileFetch {
             self.size.into_into_dart().into_dart(),
             self.modified.into_into_dart().into_dart(),
             self.fetched.into_into_dart().into_dart(),
+            self.chunk.into_into_dart().into_dart(),
             self.done.into_into_dart().into_dart(),
             self.local_path.into_into_dart().into_dart(),
         ]
@@ -10284,6 +10287,7 @@ impl SseEncode for crate::api::files::FileFetch {
         <u64>::sse_encode(self.size, serializer);
         <Option<i64>>::sse_encode(self.modified, serializer);
         <u64>::sse_encode(self.fetched, serializer);
+        <u64>::sse_encode(self.chunk, serializer);
         <bool>::sse_encode(self.done, serializer);
         <String>::sse_encode(self.local_path, serializer);
     }

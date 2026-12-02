@@ -221,6 +221,8 @@ pub struct FileFetch {
     pub size: u64,
     pub modified: Option<i64>,
     pub fetched: u64,
+    /// 下一段要多少字节（按上一段的速度定），原样交回。
+    pub chunk: u64,
     pub done: bool,
     /// 下完后在手机上的路径（保留原文件名，系统预览靠扩展名认类型）。
     pub local_path: String,
@@ -248,6 +250,7 @@ fn to_fetch(
         size: state.size,
         modified: state.modified,
         fetched: state.fetched,
+        chunk: state.chunk,
     }
 }
 
@@ -279,6 +282,7 @@ pub fn fetch_file_step(
         size: fetch.size,
         modified: fetch.modified,
         fetched: fetch.fetched,
+        chunk: fetch.chunk,
     };
     let state =
         crate::fleet::fleet()

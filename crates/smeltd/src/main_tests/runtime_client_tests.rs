@@ -532,11 +532,11 @@ fn history_list_rejects_an_unknown_source_and_lists_an_empty_project() {
 /// 下完的再开直接命中。
 #[test]
 fn file_fetch_pulls_a_file_in_chunks_resumes_and_detects_changes() {
-    use smelt_runtime_client::file_fetch::{self, CHUNK_BYTES, FetchCache, FetchError};
+    use smelt_runtime_client::file_fetch::{self, FIRST_CHUNK_BYTES, FetchCache, FetchError};
     let dir = std::env::temp_dir().join(format!("smeltd-fetch-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let source = dir.join("clip.mp4");
-    let bytes: Vec<u8> = (0..(CHUNK_BYTES * 2 + 123))
+    let bytes: Vec<u8> = (0..(FIRST_CHUNK_BYTES * 3 + 123))
         .map(|i| (i * 31 % 251) as u8)
         .collect();
     std::fs::write(&source, &bytes).unwrap();
@@ -551,9 +551,10 @@ fn file_fetch_pulls_a_file_in_chunks_resumes_and_detects_changes() {
     let first = file_fetch::begin(&runtime, &cache, "m", &path).unwrap();
     assert_eq!((first.fetched, first.size), (0, bytes.len() as u64));
     let after_one = file_fetch::step(&runtime, &cache, "m", first).unwrap();
-    assert_eq!(after_one.fetched, CHUNK_BYTES);
+    assert_eq!(after_one.fetched, FIRST_CHUNK_BYTES);
+    assert!(after_one.chunk > 0, "next chunk follows the measured speed");
     let mut state = file_fetch::begin(&runtime, &cache, "m", &path).unwrap();
-    assert_eq!(state.fetched, CHUNK_BYTES);
+    assert_eq!(state.fetched, FIRST_CHUNK_BYTES);
     while !state.done() {
         state = file_fetch::step(&runtime, &cache, "m", state).unwrap();
     }
@@ -573,6 +574,22 @@ fn file_fetch_pulls_a_file_in_chunks_resumes_and_detects_changes() {
     std::fs::write(&other, vec![b'a'; 20]).unwrap();
     let error = file_fetch::step(&runtime, &cache, "m", state).unwrap_err();
     assert!(matches!(error, FetchError::Changed), "{error}");
+
+    // 长度没变、内容改了（修改时间变了）也认得出。
+    std::fs::write(&other, vec![b'b'; 20]).unwrap();
+    let state = file_fetch::begin(&runtime, &cache, "m", &other_path).unwrap();
+    std::fs::File::options()
+        .append(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+    let error = file_fetch::step(&runtime, &cache, "m", state).unwrap_err();
+    assert!(matches!(error, FetchError::Changed), "{error}");
+
+    // 不存在的文件：运行时的原话。
+    let error = file_fetch::begin(&runtime, &cache, "m", "/no/such/file").unwrap_err();
+    assert!(matches!(error, FetchError::Refused(_)), "{error}");
 
     // 目录不是文件。
     let error = file_fetch::begin(&runtime, &cache, "m", dir.to_str().unwrap()).unwrap_err();

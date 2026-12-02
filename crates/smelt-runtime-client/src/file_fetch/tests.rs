@@ -13,6 +13,7 @@ fn state(path: &str, size: u64, modified: Option<i64>) -> FetchState {
         size,
         modified,
         fetched: 0,
+        chunk: 0,
     }
 }
 
@@ -104,4 +105,19 @@ fn finish_renames_the_part_or_creates_an_empty_file() {
     finish(&root.join("empty.txt.part"), &empty).unwrap();
     assert_eq!(fs::read(&empty).unwrap(), b"");
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn chunk_size_follows_the_last_chunk_speed() {
+    // 2 秒左右收完一段：1 MB/s 下一段 2 MB。
+    assert_eq!(
+        next_chunk(1024 * 1024, Duration::from_secs(1)),
+        2 * 1024 * 1024
+    );
+    // 很慢也不低于 1 MB，很快也不超过 64 MB。
+    assert_eq!(next_chunk(10, Duration::from_secs(10)), MIN_CHUNK_BYTES);
+    assert_eq!(
+        next_chunk(u64::MAX / 4, Duration::from_millis(1)),
+        MAX_CHUNK_BYTES
+    );
 }

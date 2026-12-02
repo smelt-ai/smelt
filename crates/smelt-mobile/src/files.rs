@@ -16,7 +16,7 @@ use rust_i18n::t;
 use smelt_model::runtime_path::PathStyle;
 use smelt_runtime_client::CallCancel;
 use smelt_runtime_client::file_fetch::{self, FetchCache, FetchError, FetchState};
-use smelt_runtime_client::protocol::control::ControlClientError;
+use smelt_runtime_client::protocol::control::{ControlClientError, ControlErrorCode};
 use smelt_runtime_client::protocol::files::{
     FileContent, FileOpenCall, FilePathParams, ProjectSearchCall, ProjectSearchParams,
 };
@@ -406,7 +406,16 @@ impl Files {
 
 fn fetch_error(fetch_error: FetchError) -> SmeltError {
     match fetch_error {
+        FetchError::Control(ControlClientError::Protocol(protocol_error))
+            if protocol_error.code == ControlErrorCode::MethodNotFound =>
+        {
+            error(
+                SmeltErrorKind::RuntimeOutdated,
+                t!("error.runtime_unsupported"),
+            )
+        }
         FetchError::Control(call_error) => control_error(call_error),
+        FetchError::Refused(message) => error(SmeltErrorKind::Other, message),
         FetchError::Changed => error(SmeltErrorKind::Other, t!("error.file_changed")),
         FetchError::NotAFile => error(SmeltErrorKind::Other, t!("error.not_a_file")),
         FetchError::Io(message) => error(SmeltErrorKind::Other, message),
