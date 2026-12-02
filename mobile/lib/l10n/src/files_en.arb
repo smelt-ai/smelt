@@ -33,6 +33,7 @@
   "@filesFetchProgress": {"placeholders": {"done": {"type": "String"}, "total": {"type": "String"}}},
   "filesPartial": "Showing only the beginning of this {total} file",
   "@filesPartial": {"placeholders": {"total": {"type": "String"}}},
+  "filesOpenInSystem": "Open in another app",
   "filesFetchFailed": "Download failed",
   "filesSystemOpenFailed": "No app on this phone can open this file"
 }

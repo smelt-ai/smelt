@@ -1411,6 +1411,9 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get filesOpenInSystem => 'Open in another app';
+
+  @override
   String get filesFetchFailed => 'Download failed';
 
   @override

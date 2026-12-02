@@ -389,6 +389,7 @@
   "filesOpenDownloaded": "打开",
   "filesFetchProgress": "正在下载 {done} / {total}",
   "filesPartial": "文件有 {total}，只显示开头",
+  "filesOpenInSystem": "用系统打开",
   "filesFetchFailed": "下载失败",
   "filesSystemOpenFailed": "手机上没有能打开这个文件的应用",
   "launchTitle": "新建会话",
