@@ -596,6 +596,10 @@ export interface ClipboardImageInput {
 export declare function clipboardWriteImage(image: ClipboardImageInput): Promise<void>;
 export declare function clipboardRead(): Promise<string | null>;
 export declare function revealPath(path: string): Promise<void>;
+/** 本机文件交给系统快速查看（macOS Quick Look）；其它系统用默认应用打开。 */
+export declare function quickLook(path: string): Promise<void>;
+/** 本机文件用系统默认应用打开。 */
+export declare function openPath(path: string): Promise<void>;
 
 export interface ProcessMemoryBreakdown {
   total: number;
@@ -957,6 +961,13 @@ export declare function SmeltSettingRow(props: {
 
 export declare function SmeltWindowBar(props: { view: string }): JSX.Element;
 
+export interface FileLinkPress {
+  machine: string | null;
+  path: string;
+  line: number | null;
+  modifiers: { control?: boolean; alt?: boolean; shift?: boolean; platform?: boolean };
+}
+
 export declare function SmeltMarkdown(props: {
   /** 二选一：正文，或 blob 里正文的 `blob:` 地址（大文件不进插件的 JS 堆）。 */
   markdown?: string;
@@ -968,6 +979,10 @@ export declare function SmeltMarkdown(props: {
   style?: StyleProp<ViewStyle>;
   styles?: Record<string, any>;
   onLinkError?: (error: unknown) => void;
+  /**
+   * 接管文件链接的点按（默认交给 `openFile`）。`modifiers` 是按下时按住的键（`platform` 在 macOS 是 ⌘）。
+   */
+  onFileLinkPress?: (link: FileLinkPress) => void;
 }): JSX.Element;
 
 export declare function SmeltEditor(props: {

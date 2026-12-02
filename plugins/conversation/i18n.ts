@@ -139,6 +139,25 @@ const TABLE: Record<string, { en: string; zh: string }> = {
   "asked.waiting": { en: "Waiting for your answer…", zh: "等待你的回答…" },
   "asked.skipped": { en: "Skipped", zh: "已跳过" },
   "image.preview": { en: "Image preview", zh: "图片预览" },
+  "file.loading": { en: "Loading…", zh: "正在读取…" },
+  "file.locate": { en: "Show in Files", zh: "在文件视图中定位" },
+  "file.quick_look": { en: "Quick Look", zh: "快速查看" },
+  "file.open_default": { en: "Open with default app", zh: "用默认应用打开" },
+  "file.reveal_finder": { en: "Show in Finder", zh: "在 Finder 中显示" },
+  "file.reveal_manager": { en: "Show in file manager", zh: "在文件管理器中显示" },
+  "file.show_source": { en: "Source", zh: "源码" },
+  "file.show_preview": { en: "Preview", zh: "预览" },
+  "file.too_large": {
+    en: "Too large to preview here (%{size} MB, limit %{limit} MB)",
+    zh: "文件太大，这里预览不了（%{size} MB，上限 %{limit} MB）",
+  },
+  "file.binary": { en: "Not a text file, can't be previewed here", zh: "不是文本文件，这里预览不了" },
+  "file.bad_image": { en: "This image format can't be previewed", zh: "这种图片格式预览不了" },
+  "file.error": { en: "Can't read: %{error}", zh: "读取失败：%{error}" },
+  "file.remote_hint": {
+    en: "Files on other machines can only be opened in Files for now",
+    zh: "其它机器上的文件暂时只能在文件视图中打开",
+  },
 };
 
 export function ct(key: string, params?: Record<string, string | number>): string {

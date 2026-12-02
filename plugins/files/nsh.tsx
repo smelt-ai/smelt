@@ -21,6 +21,7 @@ import {
   onCommand,
   onEvent,
   onSlices,
+  openPath,
   openUrl,
   pathFileName,
   pathJoin,
@@ -28,6 +29,7 @@ import {
   pathStartsWith,
   pathStripPrefix,
   pathStyle,
+  quickLook,
   registerCommands,
   registerFileOpener,
   registerViews,
@@ -994,6 +996,15 @@ function openFileInBrowser() {
   });
 }
 
+/** 本机文件交给系统快速查看 / 默认应用；失败用通知说明。 */
+function quickLookLocal(path: string) {
+  void quickLook(path).catch((error: any) => notifyError(error?.message ?? String(error)));
+}
+
+function openLocalWithDefaultApp(path: string) {
+  void openPath(path).catch((error: any) => notifyError(error?.message ?? String(error)));
+}
+
 // ---- 发送到会话 / 删除 ----
 
 function sendToSession(message: string) {
@@ -1201,7 +1212,8 @@ function handleTreeKeyDown(e: any) {
     key !== "ArrowDown" &&
     key !== "ArrowLeft" &&
     key !== "ArrowRight" &&
-    key !== "Enter"
+    key !== "Enter" &&
+    key !== " "
   ) {
     return;
   }
@@ -1259,6 +1271,13 @@ function handleTreeKeyDown(e: any) {
       }
     } else if (row.kind === "entry") {
       viewFileOn(treeMachine(), path, null);
+    }
+    return;
+  }
+  // 空格和 Finder 一样快速查看选中的文件（只有本机的）。
+  if (key === " ") {
+    if (row.kind === "entry" && !row.isDir && treeMachine() == null) {
+      quickLookLocal(path);
     }
     return;
   }
@@ -1523,6 +1542,10 @@ function UnreadableBody() {
     const st = openFile()?.status;
     return st?.kind === "unreadable" ? st : null;
   });
+  const localPath = computed(() => {
+    const of = openFile();
+    return of && of.machine == null ? of.path : null;
+  });
   return (
     <View
       style={{
@@ -1544,9 +1567,28 @@ function UnreadableBody() {
       >
         {status()?.message ?? ""}
       </Text>
-      <If when={Boolean(status()?.canRetry)}>
-        <SmeltButton size="sm" label={t("retry")} onPress={retryOpenFile} />
-      </If>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <If when={Boolean(status()?.canRetry)}>
+          <SmeltButton size="sm" label={t("retry")} onPress={retryOpenFile} />
+        </If>
+        {/* 视频、超大文件这类这里看不了的本机文件：交给系统看。 */}
+        <If when={localPath() != null}>
+          <If when={localOs() === "darwin"}>
+            <SmeltButton
+              size="sm"
+              icon="icons/eye.svg"
+              label={t("quick_look")}
+              onPress={() => quickLookLocal(localPath()!)}
+            />
+          </If>
+          <SmeltButton
+            size="sm"
+            icon="icons/external-link.svg"
+            label={t("open_default")}
+            onPress={() => openLocalWithDefaultApp(localPath()!)}
+          />
+        </If>
+      </View>
     </View>
   );
 }
@@ -2114,6 +2156,18 @@ export function Main() {
                                               onSelect={() => void clipboardWrite(row().path)}
                                             />
                                             <If when={isLocalTree()}>
+                                              <If when={!row().isDir}>
+                                                <If when={isMac}>
+                                                  <SmeltMenuItem
+                                                    label={t("quick_look")}
+                                                    onSelect={() => quickLookLocal(row().path)}
+                                                  />
+                                                </If>
+                                                <SmeltMenuItem
+                                                  label={t("open_default")}
+                                                  onSelect={() => openLocalWithDefaultApp(row().path)}
+                                                />
+                                              </If>
                                               <SmeltMenuItem
                                                 label={isMac ? t("reveal.finder") : t("reveal.file_manager")}
                                                 onSelect={() => void revealPath(row().path)}

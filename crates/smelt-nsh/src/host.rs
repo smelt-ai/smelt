@@ -1,7 +1,7 @@
 //! 给外壳和所有独立插件 VM 的通用宿主桥：一份只读通用状态（宿主变了广播整份）、离散宿主事件转发
 //! （`smelt.event`）、双向命令派发（`smelt.command` / `command.reply`），以及通用宿主调用
 //! （`state`、`run`、`call`、`request`、`context_menu_items`、`clipboard.write`、
-//! `fs.reveal_path`、`sys.process_usage`、`os.discover_apps`、`os.launch_path`、`set_active_context`、`open_file`、`open_url`、`register_views`、
+//! `fs.reveal_path`、`fs.quick_look`、`fs.open_path`、`sys.process_usage`、`os.discover_apps`、`os.launch_path`、`set_active_context`、`open_file`、`open_url`、`register_views`、
 //! `register_commands`、`register_topics`、`register_layouts`、`register_pages`、
 //! `register_context_menu_items`、`register_menu_items`、`register_file_opener`）。
 //!
@@ -93,6 +93,14 @@ pub(crate) enum Action {
     },
     OpenUrl {
         url: String,
+        call: HostCall,
+    },
+    QuickLook {
+        path: String,
+        call: HostCall,
+    },
+    OpenPath {
+        path: String,
         call: HostCall,
     },
     EmitEvent {
@@ -1331,6 +1339,26 @@ impl Bridge {
                     return call.reject("open_url：缺 url 字符串");
                 };
                 send_action(&actions, Action::OpenUrl { url, call });
+            });
+        }
+
+        {
+            let actions = actions.clone();
+            plugins.handle("fs.quick_look", move |_plugin, call| {
+                let Some(path) = call.data()["path"].as_str().map(str::to_owned) else {
+                    return call.reject("fs.quick_look：缺 path 字符串");
+                };
+                send_action(&actions, Action::QuickLook { path, call });
+            });
+        }
+
+        {
+            let actions = actions.clone();
+            plugins.handle("fs.open_path", move |_plugin, call| {
+                let Some(path) = call.data()["path"].as_str().map(str::to_owned) else {
+                    return call.reject("fs.open_path：缺 path 字符串");
+                };
+                send_action(&actions, Action::OpenPath { path, call });
             });
         }
 
@@ -2582,6 +2610,19 @@ pub(crate) fn handle_action(action: Action, bridge: &Bridge, plugins: &PluginHos
             cx.open_url(&url);
             call.resolve(Value::Null);
         }
+        // 本机文件交给系统快速查看；没有快速查看的系统用默认应用打开。
+        Action::QuickLook { path, call } => {
+            if cfg!(target_os = "macos") {
+                call.reply(crate::quick_look::show(&path).map(|()| Value::Null));
+            } else {
+                cx.open_with_system(std::path::Path::new(&path));
+                call.resolve(Value::Null);
+            }
+        }
+        Action::OpenPath { path, call } => {
+            cx.open_with_system(std::path::Path::new(&path));
+            call.resolve(Value::Null);
+        }
         Action::EmitEvent {
             name,
             payload,
@@ -3057,6 +3098,8 @@ fn send_action(sender: &mpsc::UnboundedSender<Action>, action: Action) {
             | Action::SetActiveContext { call, .. }
             | Action::OpenFile { call, .. }
             | Action::OpenUrl { call, .. }
+            | Action::QuickLook { call, .. }
+            | Action::OpenPath { call, .. }
             | Action::EmitEvent { call, .. }
             | Action::RegisterTopics { call, .. }
             | Action::RegisterViews { call, .. }

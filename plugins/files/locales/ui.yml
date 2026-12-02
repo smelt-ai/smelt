@@ -11,6 +11,12 @@ cancel:
 retry:
   en: Retry
   zh-CN: 重试
+quick_look:
+  en: Quick Look
+  zh-CN: 快速查看
+open_default:
+  en: Open with Default App
+  zh-CN: 用默认应用打开
 readonly:
   edit:
     en: Edit
