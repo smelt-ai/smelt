@@ -29,15 +29,20 @@ pub(crate) fn handle_file_read<C: ClientSocket>(mut conn: C, payload: &serde_jso
     if !Path::new(&request.path).is_absolute() {
         return reply(&mut conn, format!("not an absolute path: {}", request.path));
     }
-    let mut file = match File::open(&request.path) {
-        Ok(file) => file,
-        Err(error) => return reply(&mut conn, format!("{}: {error}", request.path)),
-    };
-    let meta = match file.metadata() {
+    // 先看是不是文件再打开：Windows 上打开目录直接报「拒绝访问」。
+    let meta = match std::fs::metadata(&request.path) {
         Ok(meta) => meta,
         Err(error) => return reply(&mut conn, format!("{}: {error}", request.path)),
     };
     let is_file = meta.is_file();
+    let mut file = if is_file {
+        match File::open(&request.path) {
+            Ok(file) => Some(file),
+            Err(error) => return reply(&mut conn, format!("{}: {error}", request.path)),
+        }
+    } else {
+        None
+    };
     let size = if is_file { meta.len() } else { 0 };
     if write_json_line(
         &mut conn,
@@ -54,10 +59,9 @@ pub(crate) fn handle_file_read<C: ClientSocket>(mut conn: C, payload: &serde_jso
         return;
     }
     let length = request.length.min(size.saturating_sub(request.offset));
-    if length == 0 {
-        return;
+    if let (Some(file), true) = (file.as_mut(), length > 0) {
+        let _ = send_range(file, request.offset, length, &mut conn);
     }
-    let _ = send_range(&mut file, request.offset, length, &mut conn);
 }
 
 /// 从 `offset` 起原样写 `length` 字节。文件中途变短就少写，客户端按收到的长度认出来。
