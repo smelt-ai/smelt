@@ -158,6 +158,9 @@ const TABLE: Record<string, { en: string; zh: string }> = {
   "file.fetch_quick_look": { en: "Download and Quick Look", zh: "下载并快速查看" },
   "file.fetch_open_default": { en: "Download and open", zh: "下载并用默认应用打开" },
   "file.fetch_cancel": { en: "Cancel", zh: "取消" },
+  "file.fetch_download": { en: "Download", zh: "下载" },
+  "file.fetch_confirm": { en: "This file is %{size}. Download it?", zh: "这个文件有 %{size}，确定下载吗？" },
+  "file.partial": { en: "Showing the first %{shown} of %{total}", zh: "只显示开头 %{shown}（共 %{total}）" },
   "file.fetch_starting": { en: "Preparing download…", zh: "准备下载…" },
   "file.fetch_progress": { en: "Downloading %{done} / %{total}", zh: "正在下载 %{done} / %{total}" },
 };

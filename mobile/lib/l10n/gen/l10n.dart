@@ -2425,6 +2425,12 @@ abstract class L10n {
   /// **'Downloading {done} of {total}'**
   String filesFetchProgress(String done, String total);
 
+  /// No description provided for @filesPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Showing only the beginning of this {total} file'**
+  String filesPartial(String total);
+
   /// No description provided for @filesFetchFailed.
   ///
   /// In en, this message translates to:

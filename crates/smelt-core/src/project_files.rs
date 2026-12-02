@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use smelt_runtime_client::protocol::files::{
     Base64Bytes, CompleteFilesResult, FileContent, ProjectSearchHit, ProjectSearchResult,
-    is_previewable_image,
+    TOO_LARGE_HEAD_BYTES, is_previewable_image,
 };
 
 /// 查看器能打开的最大文本文件。再大的多半是日志或数据，编辑器也扛不住。
@@ -106,6 +106,7 @@ pub fn open_if_changed(
         return Ok(FileContent::TooLarge {
             size: meta.len(),
             limit,
+            head: if image { None } else { text_head(path) },
         });
     }
     let bytes = std::fs::read(path).map_err(|e| ProjectFileError::Io(e.to_string()))?;
@@ -127,6 +128,35 @@ pub fn open_if_changed(
         Ok(text) => FileContent::Text { text, version },
         Err(_) => FileContent::Binary,
     })
+}
+
+/// 过大文件的开头：读 [`TOO_LARGE_HEAD_BYTES`]，截在最后一个换行处（没有换行就整段）。
+/// 不是 UTF-8 文本（含 NUL，或在截断处之前就有非法字节）给 `None`。
+fn text_head(path: &str) -> Option<String> {
+    use std::io::Read as _;
+    let mut bytes = Vec::with_capacity(TOO_LARGE_HEAD_BYTES);
+    std::fs::File::open(path)
+        .ok()?
+        .take(TOO_LARGE_HEAD_BYTES as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    if let Some(newline) = bytes.iter().rposition(|&b| b == b'\n') {
+        bytes.truncate(newline + 1);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        // 只容忍截断在最后一个字符中间（一行太长、没截在换行处）。
+        Err(error) if error.as_bytes().len() - error.utf8_error().valid_up_to() < 4 => {
+            let valid = error.utf8_error().valid_up_to();
+            let mut bytes = error.into_bytes();
+            bytes.truncate(valid);
+            String::from_utf8(bytes).ok()
+        }
+        Err(_) => None,
+    }
 }
 
 /// 保存。带了 `base_version` 就先比对磁盘当前内容，对不上返回冲突、不写入；文件
@@ -555,10 +585,44 @@ mod tests {
         let big = root.join("big.log");
         let file = std::fs::File::create(&big).unwrap();
         file.set_len(FILE_OPEN_LIMIT + 1).unwrap();
-        assert!(matches!(
-            open(big.to_str().unwrap()).unwrap(),
-            FileContent::TooLarge { .. }
-        ));
+        assert!(
+            matches!(
+                open(big.to_str().unwrap()).unwrap(),
+                FileContent::TooLarge { head: None, .. }
+            ),
+            "全是 NUL 的大文件不是文本，不给开头"
+        );
+
+        // 过大的文本给出开头，截在整行处。
+        let log = root.join("huge.log");
+        let line = "第 n 行：some log line\n";
+        let repeat = (FILE_OPEN_LIMIT as usize) / line.len() + 2;
+        std::fs::write(&log, line.repeat(repeat)).unwrap();
+        let FileContent::TooLarge {
+            size,
+            head: Some(head),
+            ..
+        } = open(log.to_str().unwrap()).unwrap()
+        else {
+            panic!("过大的文本应带开头");
+        };
+        assert_eq!(size, (line.len() * repeat) as u64);
+        assert!(
+            head.len() <= TOO_LARGE_HEAD_BYTES && head.len() > TOO_LARGE_HEAD_BYTES - line.len()
+        );
+        assert!(head.ends_with('\n') && head.starts_with(line));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn text_head_cuts_inside_a_long_line_on_a_char_boundary() {
+        let root = temp_dir("text-head");
+        let path = root.join("one-line.txt");
+        // 没有换行、全是三字节的汉字：截在字符边界上，不当成二进制。
+        std::fs::write(&path, "字".repeat(TOO_LARGE_HEAD_BYTES)).unwrap();
+        let head = text_head(path.to_str().unwrap()).unwrap();
+        assert!(head.chars().all(|c| c == '字'));
+        assert!(TOO_LARGE_HEAD_BYTES - head.len() < 3);
         let _ = std::fs::remove_dir_all(root);
     }
 

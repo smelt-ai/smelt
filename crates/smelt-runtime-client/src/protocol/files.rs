@@ -109,8 +109,18 @@ pub enum FileContent {
     /// 不是 UTF-8 文本。
     Binary,
     /// 超过查看器的大小上限。
-    TooLarge { size: u64, limit: u64 },
+    TooLarge {
+        size: u64,
+        limit: u64,
+        /// 是文本时的开头一段（约 [`TOO_LARGE_HEAD_BYTES`]，截在整行处），日志这类看开头就够；
+        /// 不是 UTF-8 文本、或旧运行时不带。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head: Option<String>,
+    },
 }
+
+/// 过大的文本给出的开头有多长。
+pub const TOO_LARGE_HEAD_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileOpenResult {

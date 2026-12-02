@@ -618,7 +618,12 @@ export interface FileFetchProgress {
 export declare function fetchFile(
   machine: string | null,
   path: string,
-  options?: { onProgress?: (progress: FileFetchProgress) => void; cancelled?: () => boolean },
+  options?: {
+    onProgress?: (progress: FileFetchProgress) => void;
+    cancelled?: () => boolean;
+    /** 问清大小、还没开始下时问一句要不要下（大文件先确认）；回 false 就不下，回 null。 */
+    confirm?: (progress: FileFetchProgress) => boolean | Promise<boolean>;
+  },
 ): Promise<string | null>;
 
 export interface ProcessMemoryBreakdown {

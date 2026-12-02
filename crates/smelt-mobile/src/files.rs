@@ -393,12 +393,20 @@ impl Files {
                     .remove(path);
                 FilePreview::binary()
             }
-            FileContent::TooLarge { size, limit } => {
+            FileContent::TooLarge { size, limit, head } => {
                 self.cache
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(path);
-                FilePreview::too_large(size, limit)
+                FilePreview::too_large(
+                    size,
+                    limit,
+                    head.map(|head| {
+                        TextDocument::from_arc(Arc::new(crate::highlight::Document::new(
+                            path, head,
+                        )))
+                    }),
+                )
             }
         })
     }

@@ -88,7 +88,7 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
         context,
       ).backend.openFile(widget.runtimeId, widget.path);
       if (!mounted) {
-        if (file case OpenedText(:final text)) text.dispose();
+        _release(file);
         return;
       }
       setState(() => _file = file);
@@ -99,9 +99,16 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
 
   @override
   void dispose() {
-    if (_file case OpenedText(:final text)) text.dispose();
+    _release(_file);
     super.dispose();
   }
+
+  /// 文本在内核里，离开时释放。
+  static void _release(OpenedFile? file) => switch (file) {
+    OpenedText(:final text) => text.dispose(),
+    OpenedTooLarge(head: final head?) => head.dispose(),
+    _ => null,
+  };
 
   String get _name {
     final cut = widget.path.lastIndexOf(RegExp(r'[/\\]'));
@@ -127,9 +134,10 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
     final t = GalleyText.of(context);
     final text = switch (_file) {
       OpenedText(:final text) => text,
+      OpenedTooLarge(:final head) => head,
       _ => null,
     };
-    final markdown = text != null && _markdown(widget.path);
+    final markdown = _file is OpenedText && _markdown(widget.path);
     return Scaffold(
       backgroundColor: c.ground,
       appBar: AppBar(
@@ -273,6 +281,23 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
         title: l10n.filesBinary,
         body: l10n.filesBinaryBody,
       ),
+      // 太大的文本：看开头，整个文件下载后交给系统。
+      OpenedTooLarge(:final size, head: final head?) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SystemOpen(
+            runtimeId: widget.runtimeId,
+            path: widget.path,
+            icon: LucideIcons.fileWarning,
+            title: l10n.filesPartial(formatBytes(size)),
+            body: '',
+            compact: true,
+          ),
+          Expanded(
+            child: CodeView(text: head, wrap: _wrap, initialLine: widget.line),
+          ),
+        ],
+      ),
       OpenedTooLarge(:final size, :final limit) => _SystemOpen(
         runtimeId: widget.runtimeId,
         path: widget.path,
@@ -313,6 +338,7 @@ class _SystemOpen extends StatefulWidget {
     required this.icon,
     required this.title,
     required this.body,
+    this.compact = false,
   });
 
   final String runtimeId;
@@ -320,6 +346,9 @@ class _SystemOpen extends StatefulWidget {
   final IconData icon;
   final String title;
   final String body;
+
+  /// 一行条幅（放在只显示开头的正文上面），不是占满正文的说明。
+  final bool compact;
 
   @override
   State<_SystemOpen> createState() => _SystemOpenState();
@@ -454,6 +483,25 @@ class _SystemOpenState extends State<_SystemOpen> {
             ),
           ],
         ],
+      );
+    }
+    if (widget.compact) {
+      return Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: Space.page,
+          vertical: Space.sm,
+        ),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: c.hairline)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.title, style: t.caption.copyWith(color: c.inkMuted)),
+            const SizedBox(height: Space.sm),
+            action,
+          ],
+        ),
       );
     }
     return EmptyNote(
