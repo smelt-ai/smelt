@@ -3,6 +3,12 @@ error:
   not_connected:
     en: Not connected to this machine yet
     zh-CN: 还没有连上这台机器
+  file_changed:
+    en: The file changed while downloading. Try again
+    zh-CN: 下载途中文件变了，再试一次
+  not_a_file:
+    en: This isn't a regular file
+    zh-CN: 这不是普通文件
   unreachable:
     en: "Can't reach the runtime: %{error}"
     zh-CN: "连不上运行时：%{error}"

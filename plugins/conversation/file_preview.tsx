@@ -1,10 +1,11 @@
 // 对话里的文件链接：单击预览（本机的视频、PDF 这类直接交给系统快速查看，其余在弹窗里只读看），
 // ⌘ 单击（其它系统 Ctrl）在文件视图里定位。弹窗挂在每段 Markdown 自己身上，同一时刻只开一个。
-import { computed, Image, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, Image, Scroll, signal, Text, View } from "nsh";
 import {
   blobUrl,
   callDetail,
   DIALOG_SURFACE_CLASS,
+  fetchFile,
   localOs,
   openFile,
   openPath,
@@ -21,7 +22,14 @@ import {
 } from "smelt/sdk";
 import type { BlobAt, FileLinkPress } from "smelt/sdk";
 import { ct } from "./i18n.ts";
-import { fileLinkIntent, isMarkdownFile, previewLanguageForPath, relativePathToCwd } from "./model.js";
+import {
+  fileLinkIntent,
+  formatFetchProgress,
+  isMarkdownFile,
+  prefersQuickLook,
+  previewLanguageForPath,
+  relativePathToCwd,
+} from "./model.js";
 
 /** 远程拉大文件、大图比一般调用慢，和文件视图一样给两分钟。 */
 const FILE_OPEN_TIMEOUT_MS = 120_000;
@@ -140,8 +148,50 @@ function FilePreviewBody(props: {
   // Markdown 默认看渲染结果；链接带了行号就是要看那一行，给源码。
   const showSource = signal(!markdown || target.line != null);
   const actionError = signal<string | null>(null);
+  /** 远程文件正往本机拉：已下 / 总字节。 */
+  const fetching = signal<{ fetched: number; size: number } | null>(null);
+  // 每次开始下载加一：取消后再点，上一轮还在路上的那段回来时认得出自己作废了。
+  let fetchSeq = 0;
+  cleanup(() => {
+    fetchSeq += 1;
+  });
 
-  void callDetail(
+  /**
+   * 交给系统看：快速查看（macOS）或默认应用。远程的先拉进本机缓存，下载进度显示在正文里；
+   * 打开了就关掉弹窗，系统的窗口接着显示。
+   */
+  const openWithSystem = (how: "quick_look" | "default") => {
+    if (fetching()) return;
+    actionError.set(null);
+    const seq = ++fetchSeq;
+    const live = () => seq === fetchSeq;
+    if (!local) fetching.set({ fetched: 0, size: 0 });
+    fetchFile(target.machine, target.path, {
+      onProgress: (p) => {
+        if (live()) fetching.set(local ? null : { fetched: p.fetched, size: p.size });
+      },
+      cancelled: () => !live(),
+    })
+      .then(async (path) => {
+        if (!live()) return;
+        fetching.set(null);
+        if (path == null) return;
+        await (how === "quick_look" ? quickLook(path) : openPath(path));
+        props.onClose();
+      })
+      .catch((error: any) => {
+        if (!live()) return;
+        fetching.set(null);
+        actionError.set(error?.message ?? String(error));
+      });
+  };
+  const systemAction = (): "quick_look" | "default" => (isMac ? "quick_look" : "default");
+
+  // 远程的视频、PDF 这类应用内看不了，不读内容，直接拉下来交给系统。
+  if (!local && prefersQuickLook(target.path)) {
+    content.set({ kind: "unreadable", message: ct("file.system_only") });
+    openWithSystem(systemAction());
+  } else void callDetail(
     target.machine,
     "file.open",
     { path: target.path },
@@ -230,25 +280,25 @@ function FilePreviewBody(props: {
             onPress={() => showSource.set(!showSource())}
           />
         </If>
-        <If when={local && isMac}>
+        <If when={isMac}>
           <SmeltButton
             variant="quiet"
             size="sm"
             icon="icons/eye.svg"
-            tooltip={ct("file.quick_look")}
+            tooltip={local ? ct("file.quick_look") : ct("file.fetch_quick_look")}
             accessibilityLabel={ct("file.quick_look")}
-            onPress={() => attempt(() => quickLook(target.path))}
+            onPress={() => openWithSystem("quick_look")}
           />
         </If>
+        <SmeltButton
+          variant="quiet"
+          size="sm"
+          icon="icons/external-link.svg"
+          tooltip={local ? ct("file.open_default") : ct("file.fetch_open_default")}
+          accessibilityLabel={ct("file.open_default")}
+          onPress={() => openWithSystem("default")}
+        />
         <If when={local}>
-          <SmeltButton
-            variant="quiet"
-            size="sm"
-            icon="icons/external-link.svg"
-            tooltip={ct("file.open_default")}
-            accessibilityLabel={ct("file.open_default")}
-            onPress={() => attempt(() => openPath(target.path))}
-          />
           <SmeltButton
             variant="quiet"
             size="sm"
@@ -293,29 +343,33 @@ function FilePreviewBody(props: {
               })()}
             </Text>
             <If
-              when={local}
+              when={fetching() != null}
               else={
-                <Text class="text-(length:--type-text-xsmall) text-faint" style={{ textAlign: "center" }}>
-                  {ct("file.remote_hint")}
-                </Text>
-              }
-            >
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <If when={isMac}>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <If when={isMac}>
+                    <SmeltButton
+                      size="sm"
+                      icon="icons/eye.svg"
+                      label={local ? ct("file.quick_look") : ct("file.fetch_quick_look")}
+                      onPress={() => openWithSystem("quick_look")}
+                    />
+                  </If>
                   <SmeltButton
                     size="sm"
-                    icon="icons/eye.svg"
-                    label={ct("file.quick_look")}
-                    onPress={() => attempt(() => quickLook(target.path))}
+                    icon="icons/external-link.svg"
+                    label={local ? ct("file.open_default") : ct("file.fetch_open_default")}
+                    onPress={() => openWithSystem("default")}
                   />
-                </If>
-                <SmeltButton
-                  size="sm"
-                  icon="icons/external-link.svg"
-                  label={ct("file.open_default")}
-                  onPress={() => attempt(() => openPath(target.path))}
-                />
-              </View>
+                </View>
+              }
+            >
+              <FetchProgress
+                progress={() => fetching()}
+                onCancel={() => {
+                  fetchSeq += 1;
+                  fetching.set(null);
+                }}
+              />
             </If>
           </Centered>
         </If>
@@ -357,6 +411,28 @@ function FilePreviewBody(props: {
           </Scroll>
         </If>
       </View>
+    </View>
+  );
+}
+
+/** 下载进度：一条细进度条 + 「已下 / 总共」+ 取消。 */
+function FetchProgress(props: {
+  progress: () => { fetched: number; size: number } | null;
+  onCancel: () => void;
+}) {
+  const ratio = () => {
+    const p = props.progress();
+    return p && p.size > 0 ? Math.min(1, p.fetched / p.size) : 0;
+  };
+  return (
+    <View style={{ width: 280, gap: 10, alignItems: "center" }}>
+      <View class="bg-muted rounded-full overflow-hidden" style={{ width: "100%", height: 4 }}>
+        <View class="bg-primary rounded-full" style={{ width: `${Math.round(ratio() * 100)}%`, height: 4 }} />
+      </View>
+      <Text class="text-(length:--type-text-xsmall) text-muted-foreground tabular-nums">
+        {formatFetchProgress(props.progress(), ct)}
+      </Text>
+      <SmeltButton size="sm" variant="quiet" label={ct("file.fetch_cancel")} onPress={props.onCancel} />
     </View>
   );
 }

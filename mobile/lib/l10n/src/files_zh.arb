@@ -20,5 +20,12 @@
   "filesCopyPath": "复制路径",
   "filesPathCopied": "已复制路径",
   "filesPlain": "纯文本 · 文件太大，不上色",
-  "filesLines": "{count} 行"
+  "filesLines": "{count} 行",
+  "filesSystemOnly": "交给系统查看",
+  "filesSystemOnlyBody": "视频、PDF、文档这类文件下载到手机上，由系统打开。",
+  "filesFetchOpen": "下载并打开 · {size}",
+  "filesOpenDownloaded": "打开",
+  "filesFetchProgress": "正在下载 {done} / {total}",
+  "filesFetchFailed": "下载失败",
+  "filesSystemOpenFailed": "手机上没有能打开这个文件的应用"
 }

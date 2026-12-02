@@ -1351,6 +1351,34 @@ export function openPath(path: string): Promise<void> {
   return host.call("fs.open_path", { path });
 }
 
+export interface FileFetchProgress {
+  path: string;
+  size: number;
+  modified: number | null;
+  fetched: number;
+  done: boolean;
+  local: string;
+}
+
+export async function fetchFile(
+  machine: string | null,
+  path: string,
+  options?: { onProgress?: (progress: FileFetchProgress) => void; cancelled?: () => boolean },
+): Promise<string | null> {
+  let state: FileFetchProgress = await host.call("fs.fetch_begin", { machine, path });
+  options?.onProgress?.(state);
+  while (!state.done) {
+    if (options?.cancelled?.()) return null;
+    const { size, modified, fetched } = state;
+    state = await host.call("fs.fetch_step", {
+      machine,
+      state: { path: state.path, size, modified, fetched },
+    });
+    options?.onProgress?.(state);
+  }
+  return state.local;
+}
+
 export interface ProcessMemoryBreakdown {
   total: number;
   graphics: number;

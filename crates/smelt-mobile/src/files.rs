@@ -15,6 +15,7 @@ use std::time::Duration;
 use rust_i18n::t;
 use smelt_model::runtime_path::PathStyle;
 use smelt_runtime_client::CallCancel;
+use smelt_runtime_client::file_fetch::{self, FetchCache, FetchError, FetchState};
 use smelt_runtime_client::protocol::control::ControlClientError;
 use smelt_runtime_client::protocol::files::{
     FileContent, FileOpenCall, FilePathParams, ProjectSearchCall, ProjectSearchParams,
@@ -273,6 +274,28 @@ impl Files {
         })
     }
 
+    /// 把文件拉进本机缓存：开始或接着下（见 `smelt_runtime_client::file_fetch`）。
+    pub(crate) fn fetch_begin(
+        &self,
+        cache: &FetchCache,
+        machine: &str,
+        path: &str,
+    ) -> Result<FetchState, SmeltError> {
+        let runtime = self.runtime()?;
+        file_fetch::begin(&runtime.client, cache, machine, path).map_err(fetch_error)
+    }
+
+    /// 再下一段。
+    pub(crate) fn fetch_step(
+        &self,
+        cache: &FetchCache,
+        machine: &str,
+        state: FetchState,
+    ) -> Result<FetchState, SmeltError> {
+        let runtime = self.runtime()?;
+        file_fetch::step(&runtime.client, cache, machine, state).map_err(fetch_error)
+    }
+
     /// 打开预览。命中缓存带 `if_none_match` 校验，未变直接复用本地文档或图片字节；
     /// 文本交给高亮器，正文留在 Rust。新发起打开会自动取消前一个未完成的远程拉取。
     pub(crate) fn open(&self, path: &str) -> Result<FilePreview, SmeltError> {
@@ -378,6 +401,15 @@ impl Files {
                 FilePreview::too_large(size, limit)
             }
         })
+    }
+}
+
+fn fetch_error(fetch_error: FetchError) -> SmeltError {
+    match fetch_error {
+        FetchError::Control(call_error) => control_error(call_error),
+        FetchError::Changed => error(SmeltErrorKind::Other, t!("error.file_changed")),
+        FetchError::NotAFile => error(SmeltErrorKind::Other, t!("error.not_a_file")),
+        FetchError::Io(message) => error(SmeltErrorKind::Other, message),
     }
 }
 

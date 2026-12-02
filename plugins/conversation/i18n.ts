@@ -154,10 +154,12 @@ const TABLE: Record<string, { en: string; zh: string }> = {
   "file.binary": { en: "Not a text file, can't be previewed here", zh: "不是文本文件，这里预览不了" },
   "file.bad_image": { en: "This image format can't be previewed", zh: "这种图片格式预览不了" },
   "file.error": { en: "Can't read: %{error}", zh: "读取失败：%{error}" },
-  "file.remote_hint": {
-    en: "Files on other machines can only be opened in Files for now",
-    zh: "其它机器上的文件暂时只能在文件视图中打开",
-  },
+  "file.system_only": { en: "This kind of file opens in the system viewer", zh: "这类文件交给系统查看" },
+  "file.fetch_quick_look": { en: "Download and Quick Look", zh: "下载并快速查看" },
+  "file.fetch_open_default": { en: "Download and open", zh: "下载并用默认应用打开" },
+  "file.fetch_cancel": { en: "Cancel", zh: "取消" },
+  "file.fetch_starting": { en: "Preparing download…", zh: "准备下载…" },
+  "file.fetch_progress": { en: "Downloading %{done} / %{total}", zh: "正在下载 %{done} / %{total}" },
 };
 
 export function ct(key: string, params?: Record<string, string | number>): string {

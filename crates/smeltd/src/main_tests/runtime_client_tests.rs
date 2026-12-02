@@ -527,3 +527,55 @@ fn history_list_rejects_an_unknown_source_and_lists_an_empty_project() {
         .unwrap();
     assert!(listed.sessions.is_empty());
 }
+
+/// 分段把文件拉进本机缓存：内容逐字节一致；断开后接着下；下载途中文件变了报错；
+/// 下完的再开直接命中。
+#[test]
+fn file_fetch_pulls_a_file_in_chunks_resumes_and_detects_changes() {
+    use smelt_runtime_client::file_fetch::{self, CHUNK_BYTES, FetchCache, FetchError};
+    let dir = std::env::temp_dir().join(format!("smeltd-fetch-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("clip.mp4");
+    let bytes: Vec<u8> = (0..(CHUNK_BYTES * 2 + 123))
+        .map(|i| (i * 31 % 251) as u8)
+        .collect();
+    std::fs::write(&source, &bytes).unwrap();
+    let path = source.to_str().unwrap().to_string();
+    let cache = FetchCache {
+        root: dir.join("cache"),
+        budget: u64::MAX,
+    };
+    let runtime = in_process_runtime();
+
+    // 下一段就停，再开从断处接着。
+    let first = file_fetch::begin(&runtime, &cache, "m", &path).unwrap();
+    assert_eq!((first.fetched, first.size), (0, bytes.len() as u64));
+    let after_one = file_fetch::step(&runtime, &cache, "m", first).unwrap();
+    assert_eq!(after_one.fetched, CHUNK_BYTES);
+    let mut state = file_fetch::begin(&runtime, &cache, "m", &path).unwrap();
+    assert_eq!(state.fetched, CHUNK_BYTES);
+    while !state.done() {
+        state = file_fetch::step(&runtime, &cache, "m", state).unwrap();
+    }
+    let local = cache.local_path("m", &state);
+    assert_eq!(local.file_name().unwrap(), "clip.mp4");
+    assert_eq!(std::fs::read(&local).unwrap(), bytes);
+
+    // 下完的再开直接是下完的。
+    let again = file_fetch::begin(&runtime, &cache, "m", &path).unwrap();
+    assert!(again.done());
+
+    // 开始之后文件变长了：不拼前后不一的文件。
+    let other = dir.join("log.txt");
+    std::fs::write(&other, vec![b'a'; 10]).unwrap();
+    let other_path = other.to_str().unwrap().to_string();
+    let state = file_fetch::begin(&runtime, &cache, "m", &other_path).unwrap();
+    std::fs::write(&other, vec![b'a'; 20]).unwrap();
+    let error = file_fetch::step(&runtime, &cache, "m", state).unwrap_err();
+    assert!(matches!(error, FetchError::Changed), "{error}");
+
+    // 目录不是文件。
+    let error = file_fetch::begin(&runtime, &cache, "m", dir.to_str().unwrap()).unwrap_err();
+    assert!(matches!(error, FetchError::NotAFile), "{error}");
+    let _ = std::fs::remove_dir_all(dir);
+}
