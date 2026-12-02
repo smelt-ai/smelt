@@ -47,6 +47,9 @@ pub enum DaemonOperation {
     /// 盯着本机运行时到一个对端的连接路径：`{"runtime_id"}`，先回一行眼下的，之后换了
     /// 路径再回一行，连接断了回一行没有路径的再关掉。每行是 `peer.link` 的结果。
     PeerLinkWatch,
+    /// 读一段文件的原始字节：`{"path","offset","length"}`，先回一行
+    /// [`super::files::FileReadReply`]，之后是这段原样的字节，读完关掉。见 [`super::files`]。
+    FileRead,
 }
 
 /// 首帧只先解析操作名，其余字段原样留给对应 handler。

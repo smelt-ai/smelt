@@ -606,6 +606,8 @@ export interface FileFetchProgress {
   size: number;
   modified: number | null;
   fetched: number;
+  /** 下一段要多少字节（按上一段的速度定），原样交回。 */
+  chunk: number;
   done: boolean;
   local: string;
 }

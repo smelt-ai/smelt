@@ -286,3 +286,30 @@ mod tests {
         assert!(!is_previewable_image("/a/README"));
     }
 }
+
+/// `op=file_read` 的首帧：读 `path` 从 `offset` 起的至多 `length` 字节（`length` 为 0 只问
+/// 长度和修改时间）。比控制方法 `fs.read` 省掉 base64 和逐段的一来一回，下载大文件用。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReadRequest {
+    pub path: String,
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default)]
+    pub length: u64,
+}
+
+/// `op=file_read` 的回执行。`ok` 时紧跟着 `min(length, size - offset)` 字节的原文，
+/// 发完关掉连接；`is_file` 为假（目录之类）时不发字节。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReadReply {
+    pub ok: bool,
+    #[serde(default)]
+    pub size: u64,
+    /// 修改时间，Unix 毫秒。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<i64>,
+    #[serde(default)]
+    pub is_file: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}

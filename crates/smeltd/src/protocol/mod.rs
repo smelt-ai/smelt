@@ -245,6 +245,7 @@ pub(crate) fn handle_conn<C: ClientSocket + crate::protocol::PeerSource>(
         DaemonOperation::Action => handle_action(conn, &v, &sessions, &event_hub),
         DaemonOperation::Input => handle_raw_input(conn, &v, &sessions, &event_hub),
         DaemonOperation::Resize => handle_resize(conn, &v, &sessions),
+        DaemonOperation::FileRead => crate::file_read::handle_file_read(conn, &v),
         DaemonOperation::DesktopAttach => {
             crate::desktop::handle_desktop_attach(conn, reader, &crate::desktop::vnc_endpoint())
         }

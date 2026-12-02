@@ -1,28 +1,35 @@
 //! 把运行时那台机器上的文件拉进本机缓存，交给系统预览（Quick Look、手机上的系统查看器）。
 //!
-//! 用现成的分段读 `fs.read`，一段一次调用：调用方一段一段地推（[`begin`] 后反复 [`step`]），
-//! 进度和取消都在调用方手里，不用另开一路进度事件。没下完的留着 `.part`，下次接着下。
+//! 每段开一条 `op=file_read` 连接直接收原始字节（不走 JSON + base64），调用方一段一段地推
+//! （[`begin`] 后反复 [`step`]），进度和取消都在调用方手里，不用另开一路进度事件。一段多大
+//! 按上一段的速度定，让每段一两秒：慢网上进度照样动，快网上不为每段的一来一回拖慢。
+//! 没下完的留着 `.part`，下次接着下。
 //!
 //! 缓存按「机器 + 路径 + 大小 + 修改时间」认：文件改了就是另一项，旧的留给按最久未用清理。
-//! 下载途中远程文件变了长度就报错，不拼出一个前后不一的文件。
+//! 每段都核对长度和修改时间，下载途中远程文件变了就报错，不拼出一个前后不一的文件。
 
 use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::RuntimeClient;
-use crate::protocol::control::ControlClientError;
-use crate::protocol::files::FilePathParams;
-use crate::protocol::fs::{FsEncoding, FsKind, FsReadCall, FsReadParams, FsStatCall};
+use crate::protocol::control::{ControlClientError, ControlError, ControlErrorCode};
+use crate::protocol::daemon::DaemonOperation;
+use crate::protocol::files::{FileReadReply, FileReadRequest};
+use crate::protocol::write_json_line;
+use crate::{RuntimeClient, RuntimeStream};
 
-/// 一段多大。走 JSON + base64，一段在线上约 1.33 倍；4 MB 在中继上也只要几秒，进度够细。
-pub const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
-const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// 第一段多大：还不知道网速，取个在慢网上也只要几秒的。
+pub const FIRST_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
+const MIN_CHUNK_BYTES: u64 = 1024 * 1024;
+const MAX_CHUNK_BYTES: u64 = 64 * 1024 * 1024;
+/// 每段想要的时长：进度一两秒动一次。
+const CHUNK_TARGET: Duration = Duration::from_secs(2);
+/// 建连接、等回执、两次收到字节之间最多等多久。
+const IO_TIMEOUT: Duration = Duration::from_secs(60);
 const PART_SUFFIX: &str = ".part";
 
 /// 一次下载走到哪了。调用方原样交回给 [`step`]；本机路径不在里面，每次按其余字段重算，
@@ -36,6 +43,9 @@ pub struct FetchState {
     pub modified: Option<i64>,
     /// 已经下了多少字节。
     pub fetched: u64,
+    /// 下一段要多少字节，按上一段的速度定；0 是还没下过。
+    #[serde(default)]
+    pub chunk: u64,
 }
 
 impl FetchState {
@@ -48,6 +58,8 @@ impl FetchState {
 pub enum FetchError {
     Control(ControlClientError),
     Io(String),
+    /// 运行时报的失败（文件不存在、没权限之类），原样给人看。
+    Refused(String),
     /// 不是普通文件（目录、设备之类）。
     NotAFile,
     /// 下载途中文件变了。
@@ -58,7 +70,7 @@ impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Control(error) => write!(f, "{error}"),
-            Self::Io(error) => write!(f, "{error}"),
+            Self::Io(error) | Self::Refused(error) => write!(f, "{error}"),
             Self::NotAFile => f.write_str("not a regular file"),
             Self::Changed => f.write_str("the file changed while downloading; try again"),
         }
@@ -120,21 +132,16 @@ pub fn begin(
     machine: &str,
     path: &str,
 ) -> Result<FetchState, FetchError> {
-    let stat = client.call::<FsStatCall>(
-        &FilePathParams {
-            path: path.to_string(),
-            if_none_match: None,
-        },
-        CALL_TIMEOUT,
-    )?;
-    if stat.kind != FsKind::File && stat.target_kind != Some(FsKind::File) {
+    let (reply, _) = open_range(client, path, 0, 0)?;
+    if !reply.is_file {
         return Err(FetchError::NotAFile);
     }
     let mut state = FetchState {
         path: path.to_string(),
-        size: stat.size,
-        modified: stat.modified,
+        size: reply.size,
+        modified: reply.modified,
         fetched: 0,
+        chunk: 0,
     };
     let local = cache.local_path(machine, &state);
     if fs::metadata(&local).is_ok_and(|meta| meta.len() == state.size) {
@@ -155,7 +162,7 @@ pub fn begin(
     Ok(state)
 }
 
-/// 下一段。下完最后一段时把 `.part` 换成正式文件。
+/// 下一段。下完最后一段时把 `.part` 换成正式文件。收到一半断了，收到的照样留着，下次接着下。
 pub fn step(
     client: &RuntimeClient,
     cache: &FetchCache,
@@ -176,35 +183,90 @@ pub fn step(
             return Ok(state);
         }
     }
-    let read = client.call::<FsReadCall>(
-        &FsReadParams {
-            path: state.path.clone(),
-            offset: state.fetched,
-            length: Some(CHUNK_BYTES.min(state.size - state.fetched)),
-            encoding: FsEncoding::Base64,
-        },
-        CALL_TIMEOUT,
-    )?;
-    if read.size != state.size {
-        return Err(FetchError::Changed);
+    let want = if state.chunk == 0 {
+        FIRST_CHUNK_BYTES
+    } else {
+        state.chunk
     }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(read.content.as_bytes())
-        .map_err(|error| FetchError::Io(error.to_string()))?;
-    if bytes.is_empty() {
+    .min(state.size - state.fetched);
+    let started = Instant::now();
+    let (reply, stream) = open_range(client, &state.path, state.fetched, want)?;
+    if !reply.is_file || reply.size != state.size || reply.modified != state.modified {
         return Err(FetchError::Changed);
     }
     if let Some(dir) = part.parent() {
         fs::create_dir_all(dir)?;
     }
     let mut file = OpenOptions::new().create(true).append(true).open(&part)?;
-    file.write_all(&bytes)?;
+    let copied = io::copy(&mut stream.take(want), &mut file);
     file.flush()?;
-    state.fetched += bytes.len() as u64;
+    let received = fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0) - state.fetched;
+    state.fetched += received;
+    state.chunk = next_chunk(received, started.elapsed());
+    copied?;
+    if received < want {
+        // 连接正常结束却少了字节：文件中途变短了。
+        return Err(FetchError::Changed);
+    }
     if state.done() {
         finish(&part, &local)?;
     }
     Ok(state)
+}
+
+/// 照这一段的速度，下一段取 [`CHUNK_TARGET`] 能收完的量。
+fn next_chunk(received: u64, elapsed: Duration) -> u64 {
+    let secs = elapsed.as_secs_f64().max(0.001);
+    let rate = received as f64 / secs;
+    ((rate * CHUNK_TARGET.as_secs_f64()) as u64).clamp(MIN_CHUNK_BYTES, MAX_CHUNK_BYTES)
+}
+
+/// 开一条 `op=file_read` 连接，读回执行；`ok` 时连接上接着就是那段字节。
+fn open_range(
+    client: &RuntimeClient,
+    path: &str,
+    offset: u64,
+    length: u64,
+) -> Result<(FileReadReply, RuntimeStream), FetchError> {
+    let mut stream = client
+        .connect_with_timeout(IO_TIMEOUT)
+        .map_err(|error| FetchError::Control(ControlClientError::Transport(error.to_string())))?;
+    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    let mut request = serde_json::to_value(FileReadRequest {
+        path: path.to_string(),
+        offset,
+        length,
+    })
+    .expect("request serializes");
+    request["op"] = serde_json::to_value(DaemonOperation::FileRead).expect("op serializes");
+    write_json_line(&mut stream, &request)?;
+    // 逐字节读回执行：后面紧跟着文件字节，带缓冲读会把它们一起吞掉。
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(1) if byte[0] == b'\n' => break,
+            Ok(1) if line.len() < 64 * 1024 => line.push(byte[0]),
+            // 旧运行时不认识这个 op，读完首行直接关掉。
+            Ok(_) => return Err(runtime_outdated()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let reply: FileReadReply = serde_json::from_slice(&line).map_err(|_| runtime_outdated())?;
+    if !reply.ok {
+        return Err(FetchError::Refused(
+            reply.error.unwrap_or_else(|| "file read refused".into()),
+        ));
+    }
+    Ok((reply, stream))
+}
+
+/// 和调到不存在的控制方法一样报：界面已经会说「运行时较旧，升级后再试」。
+fn runtime_outdated() -> FetchError {
+    FetchError::Control(ControlClientError::Protocol(ControlError::new(
+        ControlErrorCode::MethodNotFound,
+        "op file_read",
+    )))
 }
 
 fn finish(part: &Path, local: &Path) -> Result<(), FetchError> {
