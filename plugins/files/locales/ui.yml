@@ -17,6 +17,22 @@ quick_look:
 open_default:
   en: Open with Default App
   zh-CN: 用默认应用打开
+fetch:
+  quick_look:
+    en: Download and Quick Look
+    zh-CN: 下载并快速查看
+  open_default:
+    en: Download and Open
+    zh-CN: 下载并用默认应用打开
+  starting:
+    en: Preparing download…
+    zh-CN: 准备下载…
+  progress:
+    en: Downloading %{done} / %{total}
+    zh-CN: 正在下载 %{done} / %{total}
+  cancel:
+    en: Cancel
+    zh-CN: 取消
 readonly:
   edit:
     en: Edit

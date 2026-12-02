@@ -8,6 +8,9 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
+
 import '../src/rust/api/agents.dart' as agents;
 import '../src/rust/api/automations.dart' as automations;
 import '../src/rust/api/catalog.dart' as catalog;
@@ -83,6 +86,20 @@ abstract interface class Backend {
 
   /// 打开一个文件预览。文本用完要 [TextSource.dispose]。
   Future<OpenedFile> openFile(String runtimeId, String path);
+
+  /// 开始（或接着）把文件下到手机缓存，好交给系统打开。只问一下大小、对一下缓存，
+  /// 下完的直接 `done`。
+  Future<FileDownload> beginDownload(String runtimeId, String path);
+
+  /// 再下一段（几 MB）。
+  Future<FileDownload> continueDownload(
+    String runtimeId,
+    FileDownload download,
+  );
+
+  /// 把下到手机上的文件交给系统：iOS 是 Quick Look 预览，Android 是能打开它的应用。
+  /// 没有能打开的返回 false。
+  Future<bool> openDownloaded(String localPath);
 
   /// 对话里 Markdown 链接的目标是不是那台机器上的文件。同步、不走网络。
   FileLinkTarget? resolveFileLink(
@@ -275,6 +292,11 @@ abstract interface class Backend {
   });
 }
 
+/// 系统给 App 的缓存目录：空间紧张时系统可以清掉，不进备份。
+Future<String> _cacheDir() async =>
+    _cacheDirPath ??= (await getApplicationCacheDirectory()).path;
+String? _cacheDirPath;
+
 class FrbBackend implements Backend {
   const FrbBackend();
 
@@ -382,6 +404,32 @@ class FrbBackend implements Backend {
   @override
   Future<OpenedFile> openFile(String runtimeId, String path) async =>
       openedFromPreview(await files.openFile(runtimeId: runtimeId, path: path));
+
+  @override
+  Future<FileDownload> beginDownload(String runtimeId, String path) async =>
+      FileDownload.fromRust(
+        await files.fetchFileBegin(
+          runtimeId: runtimeId,
+          path: path,
+          cacheDir: await _cacheDir(),
+        ),
+      );
+
+  @override
+  Future<FileDownload> continueDownload(
+    String runtimeId,
+    FileDownload download,
+  ) async => FileDownload.fromRust(
+    await files.fetchFileStep(
+      runtimeId: runtimeId,
+      fetch: download.token! as files.FileFetch,
+      cacheDir: await _cacheDir(),
+    ),
+  );
+
+  @override
+  Future<bool> openDownloaded(String localPath) async =>
+      (await OpenFilex.open(localPath)).type == ResultType.done;
 
   @override
   FileLinkTarget? resolveFileLink(

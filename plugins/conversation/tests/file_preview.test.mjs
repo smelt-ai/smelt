@@ -36,3 +36,13 @@ test("preview language follows the files view", () => {
   expect(isMarkdownFile("/a/README.md")).toBe(true);
   expect(isMarkdownFile("/a/notes.txt")).toBe(false);
 });
+
+test("fetch progress reads as downloaded / total", async () => {
+  const { formatBytes, formatFetchProgress } = await import("../model.js");
+  expect(formatBytes(512)).toBe("512 B");
+  expect(formatBytes(5 * 1024 * 1024 + 300 * 1024)).toBe("5.3 MB");
+  const t = (key, params) => (params ? `${key}:${params.done}/${params.total}` : key);
+  expect(formatFetchProgress(null, t)).toBe("file.fetch_starting");
+  expect(formatFetchProgress({ fetched: 0, size: 0 }, t)).toBe("file.fetch_starting");
+  expect(formatFetchProgress({ fetched: 1024, size: 2048 }, t)).toBe("file.fetch_progress:1.0 KB/2.0 KB");
+});

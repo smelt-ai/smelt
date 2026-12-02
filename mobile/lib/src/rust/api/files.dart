@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `binary`, `empty`, `from_arc`, `image`, `text`, `too_large`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`
+// These functions are ignored because they are not marked as `pub`: `binary`, `empty`, `fetch_cache`, `from_arc`, `image`, `text`, `to_fetch`, `too_large`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`
 
 /// 列一个目录的一层：目录在前，按名字排，不显示 `.git`、`node_modules` 这类。
 Future<List<FileEntry>> listProjectDir({
@@ -37,6 +37,29 @@ Future<FilePreview> openFile({
 }) => RustLib.instance.api.crateApiFilesOpenFile(
   runtimeId: runtimeId,
   path: path,
+);
+
+/// 开始（或接着）把文件拉进手机缓存（`cache_dir` 是系统给 App 的缓存目录）。下完的直接
+/// `done`；没下完的之后反复调 [`fetch_file_step`]，进度和取消由界面掌握。
+Future<FileFetch> fetchFileBegin({
+  required String runtimeId,
+  required String path,
+  required String cacheDir,
+}) => RustLib.instance.api.crateApiFilesFetchFileBegin(
+  runtimeId: runtimeId,
+  path: path,
+  cacheDir: cacheDir,
+);
+
+/// 再下一段（一段几 MB）。
+Future<FileFetch> fetchFileStep({
+  required String runtimeId,
+  required FileFetch fetch,
+  required String cacheDir,
+}) => RustLib.instance.api.crateApiFilesFetchFileStep(
+  runtimeId: runtimeId,
+  fetch: fetch,
+  cacheDir: cacheDir,
 );
 
 /// 对话里 Markdown 链接的目标是不是那台机器上的文件。是的话给出绝对路径和行号，
@@ -98,6 +121,48 @@ class FileEntry {
           name == other.name &&
           path == other.path &&
           isDir == other.isDir;
+}
+
+/// 一次把文件拉进手机缓存走到哪了。原样交回给 [`fetch_file_step`]。
+class FileFetch {
+  final String path;
+  final BigInt size;
+  final PlatformInt64? modified;
+  final BigInt fetched;
+  final bool done;
+
+  /// 下完后在手机上的路径（保留原文件名，系统预览靠扩展名认类型）。
+  final String localPath;
+
+  const FileFetch({
+    required this.path,
+    required this.size,
+    this.modified,
+    required this.fetched,
+    required this.done,
+    required this.localPath,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      size.hashCode ^
+      modified.hashCode ^
+      fetched.hashCode ^
+      done.hashCode ^
+      localPath.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FileFetch &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          size == other.size &&
+          modified == other.modified &&
+          fetched == other.fetched &&
+          done == other.done &&
+          localPath == other.localPath;
 }
 
 class FileLinkTarget {

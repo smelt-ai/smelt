@@ -211,6 +211,83 @@ pub fn open_file(runtime_id: String, path: String) -> Result<FilePreview, SmeltE
     crate::fleet::fleet().node(&runtime_id)?.files.open(&path)
 }
 
+/// 手机上缓存远程文件的总量上限：放在系统可随时清理的缓存目录里。
+const FETCH_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// 一次把文件拉进手机缓存走到哪了。原样交回给 [`fetch_file_step`]。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileFetch {
+    pub path: String,
+    pub size: u64,
+    pub modified: Option<i64>,
+    pub fetched: u64,
+    pub done: bool,
+    /// 下完后在手机上的路径（保留原文件名，系统预览靠扩展名认类型）。
+    pub local_path: String,
+}
+
+fn fetch_cache(cache_dir: &str) -> smelt_runtime_client::file_fetch::FetchCache {
+    smelt_runtime_client::file_fetch::FetchCache {
+        root: std::path::Path::new(cache_dir).join("remote-files"),
+        budget: FETCH_CACHE_BYTES,
+    }
+}
+
+fn to_fetch(
+    cache: &smelt_runtime_client::file_fetch::FetchCache,
+    runtime_id: &str,
+    state: smelt_runtime_client::file_fetch::FetchState,
+) -> FileFetch {
+    FileFetch {
+        local_path: cache
+            .local_path(runtime_id, &state)
+            .to_string_lossy()
+            .into_owned(),
+        done: state.done(),
+        path: state.path,
+        size: state.size,
+        modified: state.modified,
+        fetched: state.fetched,
+    }
+}
+
+/// 开始（或接着）把文件拉进手机缓存（`cache_dir` 是系统给 App 的缓存目录）。下完的直接
+/// `done`；没下完的之后反复调 [`fetch_file_step`]，进度和取消由界面掌握。
+pub fn fetch_file_begin(
+    runtime_id: String,
+    path: String,
+    cache_dir: String,
+) -> Result<FileFetch, SmeltError> {
+    let cache = fetch_cache(&cache_dir);
+    let state =
+        crate::fleet::fleet()
+            .node(&runtime_id)?
+            .files
+            .fetch_begin(&cache, &runtime_id, &path)?;
+    Ok(to_fetch(&cache, &runtime_id, state))
+}
+
+/// 再下一段（一段几 MB）。
+pub fn fetch_file_step(
+    runtime_id: String,
+    fetch: FileFetch,
+    cache_dir: String,
+) -> Result<FileFetch, SmeltError> {
+    let cache = fetch_cache(&cache_dir);
+    let state = smelt_runtime_client::file_fetch::FetchState {
+        path: fetch.path,
+        size: fetch.size,
+        modified: fetch.modified,
+        fetched: fetch.fetched,
+    };
+    let state =
+        crate::fleet::fleet()
+            .node(&runtime_id)?
+            .files
+            .fetch_step(&cache, &runtime_id, state)?;
+    Ok(to_fetch(&cache, &runtime_id, state))
+}
+
 /// 对话里 Markdown 链接的目标是不是那台机器上的文件。是的话给出绝对路径和行号，
 /// 规则和桌面一致（`smelt_model::file_link`）。
 #[frb(sync)]

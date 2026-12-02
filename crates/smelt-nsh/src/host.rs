@@ -1,7 +1,7 @@
 //! 给外壳和所有独立插件 VM 的通用宿主桥：一份只读通用状态（宿主变了广播整份）、离散宿主事件转发
 //! （`smelt.event`）、双向命令派发（`smelt.command` / `command.reply`），以及通用宿主调用
 //! （`state`、`run`、`call`、`request`、`context_menu_items`、`clipboard.write`、
-//! `fs.reveal_path`、`fs.quick_look`、`fs.open_path`、`sys.process_usage`、`os.discover_apps`、`os.launch_path`、`set_active_context`、`open_file`、`open_url`、`register_views`、
+//! `fs.reveal_path`、`fs.quick_look`、`fs.open_path`、`fs.fetch_begin`、`fs.fetch_step`、`sys.process_usage`、`os.discover_apps`、`os.launch_path`、`set_active_context`、`open_file`、`open_url`、`register_views`、
 //! `register_commands`、`register_topics`、`register_layouts`、`register_pages`、
 //! `register_context_menu_items`、`register_menu_items`、`register_file_opener`）。
 //!
@@ -101,6 +101,11 @@ pub(crate) enum Action {
     },
     OpenPath {
         path: String,
+        call: HostCall,
+    },
+    FileFetch {
+        machine: RuntimeKey,
+        step: FileFetchStep,
         call: HostCall,
     },
     EmitEvent {
@@ -1352,6 +1357,46 @@ impl Bridge {
             });
         }
 
+        // 远程文件拉进本机缓存：`fs.fetch_begin {machine, path}` 开始或接着下，之后反复
+        // `fs.fetch_step {machine, state}` 一段一段地下，进度和取消由插件掌握。
+        for name in ["fs.fetch_begin", "fs.fetch_step"] {
+            let bridge = self.clone();
+            let actions = actions.clone();
+            plugins.handle(name, move |_plugin, mut call| {
+                let mut data = call.take_data();
+                let Some(machine) = parse_machine(data.get("machine")) else {
+                    return call.reject(format!("{name}：machine 要是 null 或字符串"));
+                };
+                let step = if name == "fs.fetch_begin" {
+                    match data["path"].as_str() {
+                        Some(path) => FileFetchStep::Begin(path.to_owned()),
+                        None => return call.reject("fs.fetch_begin：缺 path 字符串"),
+                    }
+                } else {
+                    match serde_json::from_value(data["state"].take()) {
+                        Ok(state) => FileFetchStep::Next(state),
+                        Err(error) => {
+                            return call.reject(format!("fs.fetch_step：state 不对：{error}"));
+                        }
+                    }
+                };
+                if let Some(client) = bridge.cached_client(&machine) {
+                    api::blocking::spawn_detached(move || {
+                        execute_file_fetch(Some(client), machine, step, call);
+                    });
+                } else {
+                    send_action(
+                        &actions,
+                        Action::FileFetch {
+                            machine,
+                            step,
+                            call,
+                        },
+                    );
+                }
+            });
+        }
+
         {
             let actions = actions.clone();
             plugins.handle("fs.open_path", move |_plugin, call| {
@@ -2326,6 +2371,64 @@ fn blob_answer(mut value: Value, blobs: &[BlobAt], prefix: &str) -> HostAnswer {
     HostAnswer { value, blobs }
 }
 
+pub(crate) enum FileFetchStep {
+    Begin(String),
+    Next(api::client::file_fetch::FetchState),
+}
+
+/// 远程文件缓存（所有机器合计）的上限。
+const REMOTE_FILE_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// 回 `{ path, size, modified, fetched, done, local }`：`local` 是下完后本机上的路径。
+/// 本机的文件不用下，直接是下完的、`local` 就是它自己。
+fn execute_file_fetch(
+    client: Option<api::client::RuntimeClient>,
+    machine: RuntimeKey,
+    step: FileFetchStep,
+    call: HostCall,
+) {
+    use api::client::file_fetch::{self, FetchCache, FetchState};
+    let RuntimeKey::Remote(machine_id) = machine else {
+        let FileFetchStep::Begin(path) = step else {
+            return call.reject("fs.fetch_step：本机的文件不用下");
+        };
+        let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        return call.resolve(json!({
+            "path": path, "size": size, "modified": null, "fetched": size,
+            "done": true, "local": path,
+        }));
+    };
+    let Some(client) = client else {
+        return call.reject(api::call_error_text(
+            api::client::protocol::control::ControlClientError::Transport(
+                "machine not connected".into(),
+            ),
+        ));
+    };
+    let Some(home) = api::paths::smelt_home() else {
+        return call.reject("没有 Smelt 主目录");
+    };
+    let cache = FetchCache {
+        root: home.join("cache").join("remote-files"),
+        budget: REMOTE_FILE_CACHE_BYTES,
+    };
+    let result: Result<FetchState, _> = match step {
+        FileFetchStep::Begin(path) => file_fetch::begin(&client, &cache, &machine_id, &path),
+        FileFetchStep::Next(state) => file_fetch::step(&client, &cache, &machine_id, state),
+    };
+    match result {
+        Ok(state) => {
+            let local = cache.local_path(&machine_id, &state);
+            let mut value = serde_json::to_value(&state).unwrap_or(Value::Null);
+            value["done"] = json!(state.done());
+            value["local"] = json!(local.to_string_lossy());
+            call.resolve(value);
+        }
+        Err(file_fetch::FetchError::Control(error)) => call.reject(api::call_error_text(error)),
+        Err(error) => call.reject(error.to_string()),
+    }
+}
+
 fn execute_call_rpc(
     client: Option<api::client::RuntimeClient>,
     method: ControlMethod,
@@ -2622,6 +2725,16 @@ pub(crate) fn handle_action(action: Action, bridge: &Bridge, plugins: &PluginHos
         Action::OpenPath { path, call } => {
             cx.open_with_system(std::path::Path::new(&path));
             call.resolve(Value::Null);
+        }
+        Action::FileFetch {
+            machine,
+            step,
+            call,
+        } => {
+            let client = api::host(cx).client(&machine, cx);
+            api::blocking::spawn_detached(move || {
+                execute_file_fetch(client, machine, step, call);
+            });
         }
         Action::EmitEvent {
             name,
@@ -3100,6 +3213,7 @@ fn send_action(sender: &mpsc::UnboundedSender<Action>, action: Action) {
             | Action::OpenUrl { call, .. }
             | Action::QuickLook { call, .. }
             | Action::OpenPath { call, .. }
+            | Action::FileFetch { call, .. }
             | Action::EmitEvent { call, .. }
             | Action::RegisterTopics { call, .. }
             | Action::RegisterViews { call, .. }

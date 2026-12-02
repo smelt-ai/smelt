@@ -208,6 +208,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Elicitation dco_decode_box_autoadd_elicitation(dynamic raw);
 
   @protected
+  FileFetch dco_decode_box_autoadd_file_fetch(dynamic raw);
+
+  @protected
   FileLinkTarget dco_decode_box_autoadd_file_link_target(dynamic raw);
 
   @protected
@@ -350,6 +353,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileEntry dco_decode_file_entry(dynamic raw);
+
+  @protected
+  FileFetch dco_decode_file_fetch(dynamic raw);
 
   @protected
   FileLinkTarget dco_decode_file_link_target(dynamic raw);
@@ -1059,6 +1065,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Elicitation sse_decode_box_autoadd_elicitation(SseDeserializer deserializer);
 
   @protected
+  FileFetch sse_decode_box_autoadd_file_fetch(SseDeserializer deserializer);
+
+  @protected
   FileLinkTarget sse_decode_box_autoadd_file_link_target(
     SseDeserializer deserializer,
   );
@@ -1231,6 +1240,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileEntry sse_decode_file_entry(SseDeserializer deserializer);
+
+  @protected
+  FileFetch sse_decode_file_fetch(SseDeserializer deserializer);
 
   @protected
   FileLinkTarget sse_decode_file_link_target(SseDeserializer deserializer);
@@ -2096,6 +2108,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_file_fetch(
+    FileFetch self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_file_link_target(
     FileLinkTarget self,
     SseSerializer serializer,
@@ -2334,6 +2352,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_file_entry(FileEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_fetch(FileFetch self, SseSerializer serializer);
 
   @protected
   void sse_encode_file_link_target(

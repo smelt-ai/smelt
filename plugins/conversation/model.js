@@ -1392,3 +1392,24 @@ export function isMarkdownFile(path) {
   const lang = previewLanguageForPath(path);
   return lang === "md" || lang === "markdown";
 }
+
+/** 「12.3 MB」：只给人看大概。 */
+export function formatBytes(bytes) {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = Number(bytes) || 0;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** 下载进度的一行字；还没问到大小时说在准备。`t` 是插件的取词函数。 */
+export function formatFetchProgress(progress, t) {
+  if (!progress || !(progress.size > 0)) return t("file.fetch_starting");
+  return t("file.fetch_progress", {
+    done: formatBytes(progress.fetched),
+    total: formatBytes(progress.size),
+  });
+}

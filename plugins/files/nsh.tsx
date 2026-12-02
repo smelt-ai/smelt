@@ -21,6 +21,7 @@ import {
   onCommand,
   onEvent,
   onSlices,
+  fetchFile,
   openPath,
   openUrl,
   pathFileName,
@@ -67,6 +68,7 @@ import {
   fileTreeRowId,
   fileTreeRowPath,
   flattenSearchTree,
+  formatSize,
   isHtmlPath,
   isMarkdownPath,
   MAX_TREE_WIDTH,
@@ -1005,6 +1007,41 @@ function openLocalWithDefaultApp(path: string) {
   void openPath(path).catch((error: any) => notifyError(error?.message ?? String(error)));
 }
 
+/** 正往本机拉的远程文件（同一时刻一个），进度画在查看器正文里。 */
+const systemFetch = signal<{ machine: string; path: string; fetched: number; size: number } | null>(null);
+let systemFetchSeq = 0;
+
+/** 查看器里看不了的文件交给系统：远程的先拉进本机缓存，本机的直接开。 */
+function openWithSystem(machine: string | null, path: string, how: "quick_look" | "default") {
+  const open = (local: string) => (how === "quick_look" ? quickLook(local) : openPath(local));
+  if (machine == null) {
+    void open(path).catch((error: any) => notifyError(error?.message ?? String(error)));
+    return;
+  }
+  const seq = ++systemFetchSeq;
+  systemFetch.set({ machine, path, fetched: 0, size: 0 });
+  fetchFile(machine, path, {
+    onProgress: (p) => {
+      if (seq === systemFetchSeq) systemFetch.set({ machine, path, fetched: p.fetched, size: p.size });
+    },
+    cancelled: () => seq !== systemFetchSeq,
+  })
+    .then((local) => {
+      if (seq !== systemFetchSeq) return;
+      systemFetch.set(null);
+      if (local != null) return open(local);
+    })
+    .catch((error: any) => {
+      if (seq === systemFetchSeq) systemFetch.set(null);
+      notifyError(error?.message ?? String(error));
+    });
+}
+
+function cancelSystemFetch() {
+  systemFetchSeq += 1;
+  systemFetch.set(null);
+}
+
 // ---- 发送到会话 / 删除 ----
 
 function sendToSession(message: string) {
@@ -1542,10 +1579,20 @@ function UnreadableBody() {
     const st = openFile()?.status;
     return st?.kind === "unreadable" ? st : null;
   });
-  const localPath = computed(() => {
+  const target = computed(() => {
     const of = openFile();
-    return of && of.machine == null ? of.path : null;
+    return of ? { machine: of.machine ?? null, path: of.path } : null;
   });
+  const remote = () => target()?.machine != null;
+  const fetching = computed(() => {
+    const f = systemFetch();
+    const cur = target();
+    return f && cur && f.machine === cur.machine && f.path === cur.path ? f : null;
+  });
+  const percent = () => {
+    const f = fetching();
+    return f && f.size > 0 ? Math.min(100, Math.round((f.fetched / f.size) * 100)) : 0;
+  };
   return (
     <View
       style={{
@@ -1571,24 +1618,40 @@ function UnreadableBody() {
         <If when={Boolean(status()?.canRetry)}>
           <SmeltButton size="sm" label={t("retry")} onPress={retryOpenFile} />
         </If>
-        {/* 视频、超大文件这类这里看不了的本机文件：交给系统看。 */}
-        <If when={localPath() != null}>
+        {/* 视频、超大文件这类这里看不了的：交给系统看，远程的先下到本机。 */}
+        <If when={target() != null && fetching() == null}>
           <If when={localOs() === "darwin"}>
             <SmeltButton
               size="sm"
               icon="icons/eye.svg"
-              label={t("quick_look")}
-              onPress={() => quickLookLocal(localPath()!)}
+              label={remote() ? t("fetch.quick_look") : t("quick_look")}
+              onPress={() => openWithSystem(target()!.machine, target()!.path, "quick_look")}
             />
           </If>
           <SmeltButton
             size="sm"
             icon="icons/external-link.svg"
-            label={t("open_default")}
-            onPress={() => openLocalWithDefaultApp(localPath()!)}
+            label={remote() ? t("fetch.open_default") : t("open_default")}
+            onPress={() => openWithSystem(target()!.machine, target()!.path, "default")}
           />
         </If>
       </View>
+      <If when={fetching() != null}>
+        <View style={{ width: 280, gap: 10, alignItems: "center" }}>
+          <View class="bg-muted rounded-full overflow-hidden" style={{ width: "100%", height: 4 }}>
+            <View class="bg-primary rounded-full" style={{ width: `${percent()}%`, height: 4 }} />
+          </View>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground tabular-nums">
+            {(() => {
+              const f = fetching();
+              return f && f.size > 0
+                ? t("fetch.progress", { done: formatSize(f.fetched), total: formatSize(f.size) })
+                : t("fetch.starting");
+            })()}
+          </Text>
+          <SmeltButton size="sm" variant="quiet" label={t("fetch.cancel")} onPress={cancelSystemFetch} />
+        </View>
+      </If>
     </View>
   );
 }

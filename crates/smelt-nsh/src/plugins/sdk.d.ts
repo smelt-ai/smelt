@@ -600,6 +600,24 @@ export declare function revealPath(path: string): Promise<void>;
 export declare function quickLook(path: string): Promise<void>;
 /** 本机文件用系统默认应用打开。 */
 export declare function openPath(path: string): Promise<void>;
+/** 一次把文件拉进本机缓存走到哪了。`local` 是下完后本机上的路径。 */
+export interface FileFetchProgress {
+  path: string;
+  size: number;
+  modified: number | null;
+  fetched: number;
+  done: boolean;
+  local: string;
+}
+/**
+ * 把那台机器上的文件拉进本机缓存（分段下，没下完的下次接着下），给出本机路径，交给
+ * `quickLook` / `openPath`。本机的文件直接给它自己。`cancelled()` 为真时停下，回 null。
+ */
+export declare function fetchFile(
+  machine: string | null,
+  path: string,
+  options?: { onProgress?: (progress: FileFetchProgress) => void; cancelled?: () => boolean },
+): Promise<string | null>;
 
 export interface ProcessMemoryBreakdown {
   total: number;

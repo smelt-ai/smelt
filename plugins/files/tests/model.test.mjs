@@ -320,3 +320,10 @@ describe("treeEntries", () => {
     expect(treeEntries(undefined)).toEqual([]);
   });
 });
+
+test("formatSize reads like a file manager", async () => {
+  const { formatSize } = await import("../model.js");
+  expect(formatSize(0)).toBe("0 B");
+  expect(formatSize(1536)).toBe("1.5 KB");
+  expect(formatSize(3 * 1024 * 1024 * 1024)).toBe("3.0 GB");
+});
