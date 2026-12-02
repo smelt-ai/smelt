@@ -95,6 +95,7 @@ const FILE_OPEN_TIMEOUT_MS = 120_000;
 /** `file.open` 回复里的正文和图片字节以 Blob 交来，不进插件的 JS 堆：插件只是转交给原生组件。 */
 const FILE_OPEN_BLOBS: BlobAt[] = [
   "/content/text",
+  "/content/head",
   { at: "/content/data", base64: true, mime_at: "/content/mime" },
 ];
 
@@ -151,6 +152,8 @@ interface OpenFileState {
   reloadAgain: boolean;
   preview: boolean;
   pendingGotoLine: number | null;
+  /** 文件太大、只读到了开头：整个文件多少字节。 */
+  partial: number | null;
 }
 
 interface ParkedProjectUi {
@@ -275,6 +278,7 @@ function withText(of: OpenFileState, text: Blob, version: string | null): OpenFi
     image: null,
     readable: true,
     saveError: null,
+    partial: null,
   };
 }
 
@@ -736,6 +740,7 @@ function openFileNow(machine: string | null, path: string, gotoLine: number | nu
     reloadAgain: false,
     preview: defaultPreview,
     pendingGotoLine: gotoLine,
+    partial: null,
   });
   persistCurrentProject();
 
@@ -826,6 +831,17 @@ function openFileNow(machine: string | null, path: string, gotoLine: number | nu
         image,
         savedVersion: version,
         readable: false,
+      }));
+      return;
+    }
+    // 太大的文本：只读地看开头（日志这类够用），整个文件交给系统。
+    if (content.kind === "too_large" && content.head instanceof Blob) {
+      const head = content.head;
+      const size = Number(content.size ?? 0);
+      patchOpenFileById(id, (of) => ({
+        ...withText(of, head, null),
+        readable: false,
+        partial: size,
       }));
       return;
     }
@@ -998,20 +1014,23 @@ function openFileInBrowser() {
   });
 }
 
-/** 本机文件交给系统快速查看 / 默认应用；失败用通知说明。 */
-function quickLookLocal(path: string) {
-  void quickLook(path).catch((error: any) => notifyError(error?.message ?? String(error)));
-}
+/** 大过这个的远程文件，下之前先问一句。 */
+const CONFIRM_DOWNLOAD_BYTES = 500 * 1024 * 1024;
 
-function openLocalWithDefaultApp(path: string) {
-  void openPath(path).catch((error: any) => notifyError(error?.message ?? String(error)));
-}
-
-/** 正往本机拉的远程文件（同一时刻一个），进度画在查看器正文里。 */
-const systemFetch = signal<{ machine: string; path: string; fetched: number; size: number } | null>(null);
+/**
+ * 正往本机拉的远程文件（同一时刻一个），进度画在查看器顶上。`confirm` 有值时是大文件
+ * 在等用户点「下载」。
+ */
+const systemFetch = signal<{
+  machine: string;
+  path: string;
+  fetched: number;
+  size: number;
+  confirm: ((ok: boolean) => void) | null;
+} | null>(null);
 let systemFetchSeq = 0;
 
-/** 查看器里看不了的文件交给系统：远程的先拉进本机缓存，本机的直接开。 */
+/** 交给系统看：远程的先拉进本机缓存（大文件先确认），本机的直接开。 */
 function openWithSystem(machine: string | null, path: string, how: "quick_look" | "default") {
   const open = (local: string) => (how === "quick_look" ? quickLook(local) : openPath(local));
   if (machine == null) {
@@ -1019,27 +1038,44 @@ function openWithSystem(machine: string | null, path: string, how: "quick_look" 
     return;
   }
   const seq = ++systemFetchSeq;
-  systemFetch.set({ machine, path, fetched: 0, size: 0 });
+  const live = () => seq === systemFetchSeq;
+  systemFetch.set({ machine, path, fetched: 0, size: 0, confirm: null });
   fetchFile(machine, path, {
     onProgress: (p) => {
-      if (seq === systemFetchSeq) systemFetch.set({ machine, path, fetched: p.fetched, size: p.size });
+      if (live()) systemFetch.set({ machine, path, fetched: p.fetched, size: p.size, confirm: null });
     },
-    cancelled: () => seq !== systemFetchSeq,
+    cancelled: () => !live(),
+    confirm: (p) =>
+      p.size - p.fetched <= CONFIRM_DOWNLOAD_BYTES ||
+      new Promise<boolean>((resolve) => {
+        if (!live()) return resolve(false);
+        systemFetch.set({ machine, path, fetched: p.fetched, size: p.size, confirm: resolve });
+      }),
   })
     .then((local) => {
-      if (seq !== systemFetchSeq) return;
+      if (!live()) return;
       systemFetch.set(null);
       if (local != null) return open(local);
     })
     .catch((error: any) => {
-      if (seq === systemFetchSeq) systemFetch.set(null);
+      if (live()) systemFetch.set(null);
       notifyError(error?.message ?? String(error));
     });
 }
 
 function cancelSystemFetch() {
+  systemFetch()?.confirm?.(false);
   systemFetchSeq += 1;
   systemFetch.set(null);
+}
+
+/** 文件树里对一个文件「快速查看」：远程的先在查看器里打开，进度画在那里。 */
+function quickLookFromTree(machine: string | null, path: string) {
+  if (machine != null) {
+    const cur = openFile();
+    if (!cur || cur.machine !== machine || cur.path !== path) viewFileOn(machine, path);
+  }
+  openWithSystem(machine, path, localOs() === "darwin" ? "quick_look" : "default");
 }
 
 // ---- 发送到会话 / 删除 ----
@@ -1311,11 +1347,9 @@ function handleTreeKeyDown(e: any) {
     }
     return;
   }
-  // 空格和 Finder 一样快速查看选中的文件（只有本机的）。
+  // 空格和 Finder 一样快速查看选中的文件；远程的先下到本机。
   if (key === " ") {
-    if (row.kind === "entry" && !row.isDir && treeMachine() == null) {
-      quickLookLocal(path);
-    }
+    if (row.kind === "entry" && !row.isDir) quickLookFromTree(treeMachine(), path);
     return;
   }
   if (key === "Enter") {
@@ -1573,26 +1607,116 @@ function FileImage() {
 }
 
 /** 读不出来：居中说明，传输或运行时出错时给重试。 */
+/** 查看器里开着的文件。系统查看的按钮和下载进度都对着它。 */
+const openTarget = computed(() => {
+  const of = openFile();
+  return of ? { machine: of.machine ?? null, path: of.path } : null;
+});
+const openTargetFetch = computed(() => {
+  const f = systemFetch();
+  const cur = openTarget();
+  return f && cur && f.machine === cur.machine && f.path === cur.path ? f : null;
+});
+
+/** 「快速查看」「用默认应用打开」；远程的写「下载并……」。下载中不显示。 */
+function SystemOpenButtons(props: { quiet?: boolean }) {
+  const remote = () => openTarget()?.machine != null;
+  const variant = props.quiet ? "quiet" : "secondary";
+  return (
+    <If when={openTarget() != null && openTargetFetch() == null}>
+      <If when={localOs() === "darwin"}>
+        <SmeltButton
+          size="sm"
+          variant={variant}
+          icon="icons/eye.svg"
+          label={remote() ? t("fetch.quick_look") : t("quick_look")}
+          onPress={() => openWithSystem(openTarget()!.machine, openTarget()!.path, "quick_look")}
+        />
+      </If>
+      <SmeltButton
+        size="sm"
+        variant={variant}
+        icon="icons/external-link.svg"
+        label={remote() ? t("fetch.open_default") : t("open_default")}
+        onPress={() => openWithSystem(openTarget()!.machine, openTarget()!.path, "default")}
+      />
+    </If>
+  );
+}
+
+/** 查看器顶上一条：下载进度 + 取消；大文件先问要不要下。 */
+function SystemFetchBar() {
+  const percent = () => {
+    const f = openTargetFetch();
+    return f && f.size > 0 ? Math.min(100, Math.round((f.fetched / f.size) * 100)) : 0;
+  };
+  const label = () => {
+    const f = openTargetFetch();
+    if (!f) return "";
+    if (f.confirm) return t("fetch.confirm", { size: formatSize(f.size - f.fetched) });
+    return f.size > 0
+      ? t("fetch.progress", { done: formatSize(f.fetched), total: formatSize(f.size) })
+      : t("fetch.starting");
+  };
+  return (
+    <If when={openTargetFetch() != null}>
+      <View
+        class="border-b border-b-border"
+        style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, height: 36, flexShrink: 0 }}
+      >
+        <Text
+          class="text-(length:--type-text-xsmall) text-muted-foreground tabular-nums"
+          style={{ flexShrink: 1, numberOfLines: 1 }}
+        >
+          {label()}
+        </Text>
+        <If
+          when={openTargetFetch()?.confirm != null}
+          else={
+            <View class="bg-muted rounded-full overflow-hidden" style={{ flex: 1, height: 4 }}>
+              <View class="bg-primary rounded-full" style={{ width: `${percent()}%`, height: 4 }} />
+            </View>
+          }
+        >
+          <View style={{ flex: 1 }} />
+          <SmeltButton size="sm" label={t("fetch.download")} onPress={() => openTargetFetch()?.confirm?.(true)} />
+        </If>
+        <SmeltButton size="sm" variant="quiet" label={t("fetch.cancel")} onPress={cancelSystemFetch} />
+      </View>
+    </If>
+  );
+}
+
+/** 只读到开头的大文本：说明只显示了多少，整个文件交给系统。 */
+function PartialBanner() {
+  const label = () => {
+    const of = openFile();
+    if (of?.partial == null) return "";
+    return t("partial.notice", { shown: formatSize(of.text?.size ?? 0), total: formatSize(of.partial) });
+  };
+  return (
+    <If when={openFile()?.partial != null && openTargetFetch() == null}>
+      <View
+        class="border-b border-b-border"
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, height: 36, flexShrink: 0 }}
+      >
+        <Text
+          class="text-(length:--type-text-xsmall) text-muted-foreground"
+          style={{ flex: 1, minWidth: 0, numberOfLines: 1 }}
+        >
+          {label()}
+        </Text>
+        <SystemOpenButtons quiet={true} />
+      </View>
+    </If>
+  );
+}
+
 function UnreadableBody() {
-  const look = currentTheme;
   const status = computed(() => {
     const st = openFile()?.status;
     return st?.kind === "unreadable" ? st : null;
   });
-  const target = computed(() => {
-    const of = openFile();
-    return of ? { machine: of.machine ?? null, path: of.path } : null;
-  });
-  const remote = () => target()?.machine != null;
-  const fetching = computed(() => {
-    const f = systemFetch();
-    const cur = target();
-    return f && cur && f.machine === cur.machine && f.path === cur.path ? f : null;
-  });
-  const percent = () => {
-    const f = fetching();
-    return f && f.size > 0 ? Math.min(100, Math.round((f.fetched / f.size) * 100)) : 0;
-  };
   return (
     <View
       style={{
@@ -1619,39 +1743,8 @@ function UnreadableBody() {
           <SmeltButton size="sm" label={t("retry")} onPress={retryOpenFile} />
         </If>
         {/* 视频、超大文件这类这里看不了的：交给系统看，远程的先下到本机。 */}
-        <If when={target() != null && fetching() == null}>
-          <If when={localOs() === "darwin"}>
-            <SmeltButton
-              size="sm"
-              icon="icons/eye.svg"
-              label={remote() ? t("fetch.quick_look") : t("quick_look")}
-              onPress={() => openWithSystem(target()!.machine, target()!.path, "quick_look")}
-            />
-          </If>
-          <SmeltButton
-            size="sm"
-            icon="icons/external-link.svg"
-            label={remote() ? t("fetch.open_default") : t("open_default")}
-            onPress={() => openWithSystem(target()!.machine, target()!.path, "default")}
-          />
-        </If>
+        <SystemOpenButtons />
       </View>
-      <If when={fetching() != null}>
-        <View style={{ width: 280, gap: 10, alignItems: "center" }}>
-          <View class="bg-muted rounded-full overflow-hidden" style={{ width: "100%", height: 4 }}>
-            <View class="bg-primary rounded-full" style={{ width: `${percent()}%`, height: 4 }} />
-          </View>
-          <Text class="text-(length:--type-text-xsmall) text-muted-foreground tabular-nums">
-            {(() => {
-              const f = fetching();
-              return f && f.size > 0
-                ? t("fetch.progress", { done: formatSize(f.fetched), total: formatSize(f.size) })
-                : t("fetch.starting");
-            })()}
-          </Text>
-          <SmeltButton size="sm" variant="quiet" label={t("fetch.cancel")} onPress={cancelSystemFetch} />
-        </View>
-      </If>
     </View>
   );
 }
@@ -1962,6 +2055,8 @@ export function Main() {
                 overflow: "hidden",
               }}
             >
+              <SystemFetchBar />
+              <PartialBanner />
               <If when={openFile() != null} else={<Placeholder text={t("title")} />}>
                 <If when={openFile()?.status.kind !== "loading"} else={<Placeholder text={t("loading")} />}>
                   <If when={openFile()?.status.kind !== "unreadable"} else={<UnreadableBody />}>
@@ -2218,19 +2313,22 @@ export function Main() {
                                               label={t("copy_path")}
                                               onSelect={() => void clipboardWrite(row().path)}
                                             />
-                                            <If when={isLocalTree()}>
-                                              <If when={!row().isDir}>
-                                                <If when={isMac}>
-                                                  <SmeltMenuItem
-                                                    label={t("quick_look")}
-                                                    onSelect={() => quickLookLocal(row().path)}
-                                                  />
-                                                </If>
+                                            <If when={!row().isDir}>
+                                              <If when={isMac}>
                                                 <SmeltMenuItem
-                                                  label={t("open_default")}
-                                                  onSelect={() => openLocalWithDefaultApp(row().path)}
+                                                  label={isLocalTree() ? t("quick_look") : t("fetch.quick_look")}
+                                                  onSelect={() => quickLookFromTree(treeMachine(), row().path)}
                                                 />
                                               </If>
+                                              <SmeltMenuItem
+                                                label={isLocalTree() ? t("open_default") : t("fetch.open_default")}
+                                                onSelect={() => {
+                                                  if (!isLocalTree()) viewFileOn(treeMachine(), row().path);
+                                                  openWithSystem(treeMachine(), row().path, "default");
+                                                }}
+                                              />
+                                            </If>
+                                            <If when={isLocalTree()}>
                                               <SmeltMenuItem
                                                 label={isMac ? t("reveal.finder") : t("reveal.file_manager")}
                                                 onSelect={() => void revealPath(row().path)}

@@ -33,6 +33,16 @@ fetch:
   cancel:
     en: Cancel
     zh-CN: 取消
+  download:
+    en: Download
+    zh-CN: 下载
+  confirm:
+    en: "This file is %{size}. Download it?"
+    zh-CN: 这个文件有 %{size}，确定下载吗？
+partial:
+  notice:
+    en: "Showing the first %{shown} of %{total}"
+    zh-CN: 只显示开头 %{shown}（共 %{total}）
 readonly:
   edit:
     en: Edit

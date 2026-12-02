@@ -1365,10 +1365,16 @@ export interface FileFetchProgress {
 export async function fetchFile(
   machine: string | null,
   path: string,
-  options?: { onProgress?: (progress: FileFetchProgress) => void; cancelled?: () => boolean },
+  options?: {
+    onProgress?: (progress: FileFetchProgress) => void;
+    cancelled?: () => boolean;
+    /** 问清大小、还没开始下时问一句要不要下（大文件先确认）；回 false 就不下，回 null。 */
+    confirm?: (progress: FileFetchProgress) => boolean | Promise<boolean>;
+  },
 ): Promise<string | null> {
   let state: FileFetchProgress = await host.call("fs.fetch_begin", { machine, path });
   options?.onProgress?.(state);
+  if (!state.done && options?.confirm && !(await options.confirm(state))) return null;
   while (!state.done) {
     if (options?.cancelled?.()) return null;
     const { size, modified, fetched, chunk } = state;

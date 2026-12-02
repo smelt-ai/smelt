@@ -131,7 +131,7 @@ pub enum FilePreviewKind {
     Image,
     /// 不是 UTF-8 文本，也不是认得的图片，没有内容。
     Binary,
-    /// 超过运行时肯读的大小：`size`、`limit`，没有内容。
+    /// 超过运行时肯读的大小：`size`、`limit`；是文本时 `document` 是开头一段（约 1 MB）。
     TooLarge,
 }
 
@@ -178,8 +178,9 @@ impl FilePreview {
         Self::empty(FilePreviewKind::Binary)
     }
 
-    pub(crate) fn too_large(size: u64, limit: u64) -> Self {
+    pub(crate) fn too_large(size: u64, limit: u64, head: Option<TextDocument>) -> Self {
         Self {
+            document: head,
             size: Some(size),
             limit: Some(limit),
             ..Self::empty(FilePreviewKind::TooLarge)

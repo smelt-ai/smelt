@@ -24,6 +24,7 @@ import type { BlobAt, FileLinkPress } from "smelt/sdk";
 import { ct } from "./i18n.ts";
 import {
   fileLinkIntent,
+  formatBytes,
   formatFetchProgress,
   isMarkdownFile,
   prefersQuickLook,
@@ -31,11 +32,14 @@ import {
   relativePathToCwd,
 } from "./model.js";
 
+/** 大过这个的远程文件，下之前先问一句。 */
+const CONFIRM_DOWNLOAD_BYTES = 500 * 1024 * 1024;
 /** 远程拉大文件、大图比一般调用慢，和文件视图一样给两分钟。 */
 const FILE_OPEN_TIMEOUT_MS = 120_000;
 /** 正文和图片以 Blob 交来，不进插件的 JS 堆。 */
 const FILE_OPEN_BLOBS: BlobAt[] = [
   "/content/text",
+  "/content/head",
   { at: "/content/data", base64: true, mime_at: "/content/mime" },
 ];
 
@@ -49,7 +53,8 @@ export interface FilePreviewTarget {
 
 type PreviewContent =
   | { kind: "loading" }
-  | { kind: "text"; blob: Blob }
+  /** `partial`：文件太大、这只是开头，整个文件多少字节。 */
+  | { kind: "text"; blob: Blob; partial: number | null }
   | { kind: "image"; blob: Blob }
   | { kind: "unreadable"; message: string };
 
@@ -148,8 +153,12 @@ function FilePreviewBody(props: {
   // Markdown 默认看渲染结果；链接带了行号就是要看那一行，给源码。
   const showSource = signal(!markdown || target.line != null);
   const actionError = signal<string | null>(null);
-  /** 远程文件正往本机拉：已下 / 总字节。 */
-  const fetching = signal<{ fetched: number; size: number } | null>(null);
+  /** 远程文件正往本机拉：已下 / 总字节。`confirm` 有值时是大文件在等用户点「下载」。 */
+  const fetching = signal<{
+    fetched: number;
+    size: number;
+    confirm: ((ok: boolean) => void) | null;
+  } | null>(null);
   // 每次开始下载加一：取消后再点，上一轮还在路上的那段回来时认得出自己作废了。
   let fetchSeq = 0;
   cleanup(() => {
@@ -165,12 +174,18 @@ function FilePreviewBody(props: {
     actionError.set(null);
     const seq = ++fetchSeq;
     const live = () => seq === fetchSeq;
-    if (!local) fetching.set({ fetched: 0, size: 0 });
+    if (!local) fetching.set({ fetched: 0, size: 0, confirm: null });
     fetchFile(target.machine, target.path, {
       onProgress: (p) => {
-        if (live()) fetching.set(local ? null : { fetched: p.fetched, size: p.size });
+        if (live()) fetching.set(local ? null : { fetched: p.fetched, size: p.size, confirm: null });
       },
       cancelled: () => !live(),
+      confirm: (p) =>
+        p.size - p.fetched <= CONFIRM_DOWNLOAD_BYTES ||
+        new Promise<boolean>((resolve) => {
+          if (!live()) return resolve(false);
+          fetching.set({ fetched: p.fetched, size: p.size, confirm: resolve });
+        }),
     })
       .then(async (path) => {
         if (!live()) return;
@@ -184,6 +199,11 @@ function FilePreviewBody(props: {
         fetching.set(null);
         actionError.set(error?.message ?? String(error));
       });
+  };
+  const cancelFetch = () => {
+    fetching()?.confirm?.(false);
+    fetchSeq += 1;
+    fetching.set(null);
   };
   const systemAction = (): "quick_look" | "default" => (isMac ? "quick_look" : "default");
 
@@ -204,7 +224,10 @@ function FilePreviewBody(props: {
     }
     const c = outcome.value?.content;
     if (c?.kind === "text" && c.text instanceof Blob) {
-      content.set({ kind: "text", blob: c.text });
+      content.set({ kind: "text", blob: c.text, partial: null });
+    } else if (c?.kind === "too_large" && c.head instanceof Blob) {
+      // 太大的文本：只读地看开头，整个文件交给系统。
+      content.set({ kind: "text", blob: c.head, partial: Number(c.size ?? 0) });
     } else if (c?.kind === "image" && c.data instanceof Blob && c.data.size > 0 && c.mime) {
       content.set({ kind: "image", blob: c.data });
     } else if (c?.kind === "image") {
@@ -229,6 +252,10 @@ function FilePreviewBody(props: {
   const imageBlob = computed(() => {
     const c = content();
     return c.kind === "image" ? c.blob : null;
+  });
+  const partialSize = computed(() => {
+    const c = content();
+    return c.kind === "text" ? c.partial : null;
   });
   const textUrl = blobUrl(textBlob);
   const imageUrl = blobUrl(imageBlob);
@@ -324,6 +351,21 @@ function FilePreviewBody(props: {
         />
       </View>
 
+      {/* 下载进度 / 大文件确认；只读到开头的大文本说明一句 */}
+      <If when={fetching() != null}>
+        <FetchStrip progress={() => fetching()} onCancel={cancelFetch} />
+      </If>
+      <If when={fetching() == null && partialSize() != null}>
+        <View class="border-b border-b-border" style={stripStyle}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 1, numberOfLines: 1 }}>
+            {ct("file.partial", {
+              shown: formatBytes(textBlob()?.size ?? 0),
+              total: formatBytes(partialSize() ?? 0),
+            })}
+          </Text>
+        </View>
+      </If>
+
       {/* 正文 */}
       <View style={{ flex: 1, minHeight: 0, minWidth: 0 }}>
         <If when={content().kind === "loading"}>
@@ -342,34 +384,23 @@ function FilePreviewBody(props: {
                 return c.kind === "unreadable" ? c.message : "";
               })()}
             </Text>
-            <If
-              when={fetching() != null}
-              else={
-                <View style={{ flexDirection: "row", gap: 8 }}>
-                  <If when={isMac}>
-                    <SmeltButton
-                      size="sm"
-                      icon="icons/eye.svg"
-                      label={local ? ct("file.quick_look") : ct("file.fetch_quick_look")}
-                      onPress={() => openWithSystem("quick_look")}
-                    />
-                  </If>
+            <If when={fetching() == null}>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <If when={isMac}>
                   <SmeltButton
                     size="sm"
-                    icon="icons/external-link.svg"
-                    label={local ? ct("file.open_default") : ct("file.fetch_open_default")}
-                    onPress={() => openWithSystem("default")}
+                    icon="icons/eye.svg"
+                    label={local ? ct("file.quick_look") : ct("file.fetch_quick_look")}
+                    onPress={() => openWithSystem("quick_look")}
                   />
-                </View>
-              }
-            >
-              <FetchProgress
-                progress={() => fetching()}
-                onCancel={() => {
-                  fetchSeq += 1;
-                  fetching.set(null);
-                }}
-              />
+                </If>
+                <SmeltButton
+                  size="sm"
+                  icon="icons/external-link.svg"
+                  label={local ? ct("file.open_default") : ct("file.fetch_open_default")}
+                  onPress={() => openWithSystem("default")}
+                />
+              </View>
             </If>
           </Centered>
         </If>
@@ -415,23 +446,48 @@ function FilePreviewBody(props: {
   );
 }
 
-/** 下载进度：一条细进度条 + 「已下 / 总共」+ 取消。 */
-function FetchProgress(props: {
-  progress: () => { fetched: number; size: number } | null;
+const stripStyle = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 10,
+  paddingHorizontal: 14,
+  height: 36,
+  flexShrink: 0,
+} as const;
+
+/** 下载进度条 +「已下 / 总共」+ 取消；大文件还没开始时问要不要下。 */
+function FetchStrip(props: {
+  progress: () => { fetched: number; size: number; confirm: ((ok: boolean) => void) | null } | null;
   onCancel: () => void;
 }) {
   const ratio = () => {
     const p = props.progress();
     return p && p.size > 0 ? Math.min(1, p.fetched / p.size) : 0;
   };
+  const asking = () => props.progress()?.confirm != null;
   return (
-    <View style={{ width: 280, gap: 10, alignItems: "center" }}>
-      <View class="bg-muted rounded-full overflow-hidden" style={{ width: "100%", height: 4 }}>
-        <View class="bg-primary rounded-full" style={{ width: `${Math.round(ratio() * 100)}%`, height: 4 }} />
-      </View>
-      <Text class="text-(length:--type-text-xsmall) text-muted-foreground tabular-nums">
-        {formatFetchProgress(props.progress(), ct)}
+    <View class="border-b border-b-border" style={stripStyle}>
+      <Text
+        class="text-(length:--type-text-xsmall) text-muted-foreground tabular-nums"
+        style={{ flexShrink: 1, numberOfLines: 1 }}
+      >
+        {asking()
+          ? ct("file.fetch_confirm", {
+              size: formatBytes((props.progress()?.size ?? 0) - (props.progress()?.fetched ?? 0)),
+            })
+          : formatFetchProgress(props.progress(), ct)}
       </Text>
+      <If
+        when={asking()}
+        else={
+          <View class="bg-muted rounded-full overflow-hidden" style={{ flex: 1, height: 4 }}>
+            <View class="bg-primary rounded-full" style={{ width: `${Math.round(ratio() * 100)}%`, height: 4 }} />
+          </View>
+        }
+      >
+        <View style={{ flex: 1 }} />
+        <SmeltButton size="sm" label={ct("file.fetch_download")} onPress={() => props.progress()?.confirm?.(true)} />
+      </If>
       <SmeltButton size="sm" variant="quiet" label={ct("file.fetch_cancel")} onPress={props.onCancel} />
     </View>
   );

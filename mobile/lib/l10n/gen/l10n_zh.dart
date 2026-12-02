@@ -1342,6 +1342,11 @@ class L10nZh extends L10n {
   }
 
   @override
+  String filesPartial(String total) {
+    return '文件有 $total，只显示开头';
+  }
+
+  @override
   String get filesFetchFailed => '下载失败';
 
   @override

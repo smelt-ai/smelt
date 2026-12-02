@@ -52,9 +52,12 @@ final class OpenedBinary extends OpenedFile {
 
 /// 超过运行时肯读的大小。
 final class OpenedTooLarge extends OpenedFile {
-  const OpenedTooLarge({required this.size, required this.limit});
+  const OpenedTooLarge({required this.size, required this.limit, this.head});
   final int size;
   final int limit;
+
+  /// 是文本时的开头一段（约 1 MB，截在整行处），用完要 [TextSource.dispose]。
+  final TextSource? head;
 }
 
 /// 一个远程文件往手机缓存里下到哪了。界面按它画进度；没下完时原样交回给
@@ -104,6 +107,10 @@ OpenedFile openedFromPreview(FilePreview preview) => switch (preview.kind) {
   FilePreviewKind.tooLarge => OpenedTooLarge(
     size: preview.size?.toInt() ?? 0,
     limit: preview.limit?.toInt() ?? 0,
+    head: switch (preview.document) {
+      final document? => _RustText(document),
+      null => null,
+    },
   ),
 };
 

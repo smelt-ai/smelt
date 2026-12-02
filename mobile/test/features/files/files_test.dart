@@ -53,6 +53,16 @@ class FilesBackend extends DemoBackend {
   @override
   Future<OpenedFile> openFile(String runtimeId, String path) async {
     opened.add(path);
+    // 太大的文本：运行时给开头一段。
+    if (path.endsWith('/huge.log')) {
+      final head = _TrackedText(PlainTextSource('line 1\nline 2\n'));
+      texts.add(head);
+      return OpenedTooLarge(
+        size: 120 * 1024 * 1024,
+        limit: 8 * 1024 * 1024,
+        head: head,
+      );
+    }
     final file = await super.openFile(runtimeId, path);
     if (file case OpenedText(:final text)) {
       final tracked = _TrackedText(text);
@@ -307,6 +317,26 @@ void main() {
     await tester.tap(find.textContaining('Download and open'));
     await _pumpDownload(tester);
     expect(backend.systemOpened, ['$_root/media/demo.mp4']);
+  });
+
+  testWidgets('太大的文本看开头，也能整个下载后交给系统；离开时释放开头', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      const FilePreviewPage(runtimeId: 'r1', path: '$_root/logs/huge.log'),
+    );
+    expect(
+      find.text('Showing only the beginning of this 120.0 MB file'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('line 2'), findsOneWidget);
+    await tester.tap(find.textContaining('Download and open'));
+    await _pumpDownload(tester);
+    expect(backend.systemOpened, ['$_root/logs/huge.log']);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(backend.texts.single.disposed, isTrue);
   });
 
   testWidgets('过大的文件也能下载后交给系统', (tester) async {
