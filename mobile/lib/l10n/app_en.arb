@@ -986,6 +986,7 @@
       }
     }
   },
+  "filesOpenInSystem": "Open in another app",
   "filesFetchFailed": "Download failed",
   "filesSystemOpenFailed": "No app on this phone can open this file",
   "launchTitle": "New session",

@@ -138,6 +138,38 @@ void openDemoScreen(DemoShell shell, String screen) {
           line: 6,
         ),
       );
+    case 'file-video':
+      shell.openDetail(
+        'file/demo.mp4',
+        (_) => const FilePreviewPage(
+          runtimeId: 'rt-mbp',
+          path: '/Users/demo/code/smelt/media/demo.mp4',
+        ),
+      );
+    case 'file-binary':
+      shell.openDetail(
+        'file/icon.bin',
+        (_) => const FilePreviewPage(
+          runtimeId: 'rt-mbp',
+          path: '/Users/demo/code/smelt/assets/icon.bin',
+        ),
+      );
+    case 'file-image':
+      shell.openDetail(
+        'file/logo.svg',
+        (_) => const FilePreviewPage(
+          runtimeId: 'rt-mbp',
+          path: '/Users/demo/code/smelt/assets/logo.svg',
+        ),
+      );
+    case 'file-log':
+      shell.openDetail(
+        'file/server.log',
+        (_) => const FilePreviewPage(
+          runtimeId: 'rt-mbp',
+          path: '/Users/demo/code/smelt/logs/server.log',
+        ),
+      );
     case 'file-md':
       shell.openDetail(
         'file/README.md',

@@ -127,6 +127,20 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
     ).showSnackBar(SnackBar(content: Text(L10n.of(context).filesPathCopied)));
   }
 
+  Future<void> _openInSystem() => showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    builder: (sheet) => _SystemOpen(
+      runtimeId: widget.runtimeId,
+      path: widget.path,
+      icon: LucideIcons.squareArrowOutUpRight,
+      title: _name,
+      body: '',
+      layout: _NoteLayout.sheet,
+      onOpened: () => Navigator.of(sheet).pop(),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
@@ -173,6 +187,14 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
               ),
               onPressed: () => setState(() => _wrap = !_wrap),
             ),
+          // App 里看得了的文件（图片、文本）也能交给系统：存相册、分享、用别的应用打开。
+          // 只显示开头的大文本在正文上面那一行里下载，这里不重复。
+          if (_file case OpenedText() || OpenedImage())
+            IconButton(
+              tooltip: l10n.filesOpenInSystem,
+              icon: const Icon(LucideIcons.squareArrowOutUpRight),
+              onPressed: _openInSystem,
+            ),
           IconButton(
             tooltip: l10n.filesCopyPath,
             icon: const Icon(LucideIcons.copy),
@@ -202,11 +224,13 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
     final t = GalleyText.of(context);
     final error = _error;
     if (error != null) {
-      return EmptyNote(
-        icon: LucideIcons.fileX,
-        title: l10n.filesOpenFailed,
-        body: error,
-        action: GalleyButton.solid(label: l10n.commonRetry, onPressed: _open),
+      return _CenteredNote(
+        child: EmptyNote(
+          icon: LucideIcons.fileX,
+          title: l10n.filesOpenFailed,
+          body: error,
+          action: GalleyButton.solid(label: l10n.commonRetry, onPressed: _open),
+        ),
       );
     }
     return switch (_file) {
@@ -291,7 +315,7 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
             icon: LucideIcons.fileWarning,
             title: l10n.filesPartial(formatBytes(size)),
             body: '',
-            compact: true,
+            layout: _NoteLayout.banner,
           ),
           Expanded(
             child: CodeView(text: head, wrap: _wrap, initialLine: widget.line),
@@ -338,7 +362,8 @@ class _SystemOpen extends StatefulWidget {
     required this.icon,
     required this.title,
     required this.body,
-    this.compact = false,
+    this.layout = _NoteLayout.page,
+    this.onOpened,
   });
 
   final String runtimeId;
@@ -347,8 +372,10 @@ class _SystemOpen extends StatefulWidget {
   final String title;
   final String body;
 
-  /// 一行条幅（放在只显示开头的正文上面），不是占满正文的说明。
-  final bool compact;
+  final _NoteLayout layout;
+
+  /// 交给系统打开了（底部面板据此收起）。
+  final VoidCallback? onOpened;
 
   @override
   State<_SystemOpen> createState() => _SystemOpenState();
@@ -366,7 +393,8 @@ class _SystemOpenState extends State<_SystemOpen> {
   @override
   void initState() {
     super.initState();
-    unawaited(_peek());
+    // 底部面板是用户点了「用系统打开」才弹的：直接开始，不再多点一下。
+    unawaited(widget.layout == _NoteLayout.sheet ? _run() : _peek());
   }
 
   @override
@@ -411,6 +439,8 @@ class _SystemOpenState extends State<_SystemOpen> {
       final opened = await backend.openDownloaded(download.localPath);
       if (live() && !opened) {
         setState(() => _error = L10n.of(context).filesSystemOpenFailed);
+      } else if (live()) {
+        widget.onOpened?.call();
       }
     } catch (error) {
       if (live()) {
@@ -420,6 +450,70 @@ class _SystemOpenState extends State<_SystemOpen> {
         });
       }
     }
+  }
+
+  /// 只显示开头的正文上面那一行：左边说明（下载时是进度），右边一个文字按钮。
+  Widget _banner(
+    BuildContext context,
+    L10n l10n,
+    GalleyColors c,
+    GalleyText t,
+    FileDownload? download,
+  ) {
+    final running = _running && download != null;
+    final note = running
+        ? l10n.filesFetchProgress(
+            formatBytes(download.fetched),
+            formatBytes(download.size),
+          )
+        : _error ?? widget.title;
+    final label = running
+        ? MaterialLocalizations.of(context).cancelButtonLabel
+        : download == null
+        ? l10n.filesFetchFailed
+        : download.done
+        ? l10n.filesOpenDownloaded
+        : l10n.filesFetchOpen(formatBytes(download.size));
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: c.hairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: Space.page, right: Space.xs),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    note,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.caption.copyWith(color: c.inkMuted),
+                  ),
+                ),
+                TextButton(
+                  // 还在问大小时按不了。
+                  onPressed: running
+                      ? _cancel
+                      : download == null && _error == null
+                      ? null
+                      : _run,
+                  child: Text(label),
+                ),
+              ],
+            ),
+          ),
+          if (running)
+            LinearProgressIndicator(
+              value: download.progress,
+              minHeight: Space.xxs,
+            ),
+        ],
+      ),
+    );
   }
 
   void _cancel() => setState(() {
@@ -433,6 +527,9 @@ class _SystemOpenState extends State<_SystemOpen> {
     final c = GalleyColors.of(context);
     final t = GalleyText.of(context);
     final download = _download;
+    if (widget.layout == _NoteLayout.banner) {
+      return _banner(context, l10n, c, t, download);
+    }
     final Widget action;
     if (_running && download != null) {
       action = SizedBox(
@@ -485,32 +582,65 @@ class _SystemOpenState extends State<_SystemOpen> {
         ],
       );
     }
-    if (widget.compact) {
-      return Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: Space.page,
-          vertical: Space.sm,
-        ),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: c.hairline)),
+    if (widget.layout == _NoteLayout.sheet) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Space.page,
+          0,
+          Space.page,
+          Space.xxl,
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text(widget.title, style: t.caption.copyWith(color: c.inkMuted)),
-            const SizedBox(height: Space.sm),
+            Text(
+              widget.title,
+              textAlign: TextAlign.center,
+              style: t.body.copyWith(color: c.ink),
+            ),
+            const SizedBox(height: Space.lg),
             action,
           ],
         ),
       );
     }
-    return EmptyNote(
-      icon: widget.icon,
-      title: widget.title,
-      body: widget.body,
-      action: action,
+    return _CenteredNote(
+      child: EmptyNote(
+        icon: widget.icon,
+        title: widget.title,
+        body: widget.body,
+        action: action,
+      ),
     );
   }
+}
+
+enum _NoteLayout {
+  /// 占满正文的说明（看不了的文件）。
+  page,
+
+  /// 一行条幅，放在只显示开头的正文上面。
+  banner,
+
+  /// 顶栏「用系统打开」弹出的底部面板：一打开就开始下。
+  sheet,
+}
+
+/// 整页的说明放在正文正中，限宽让说明折成几行短句；屏幕矮（横屏、分屏）时能滚。
+class _CenteredNote extends StatelessWidget {
+  const _CenteredNote({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: child,
+      ),
+    ),
+  );
 }
 
 /// 「12.3 MB」。只给人看大概，不区分 MiB / MB。

@@ -1347,6 +1347,9 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get filesOpenInSystem => '用系统打开';
+
+  @override
   String get filesFetchFailed => '下载失败';
 
   @override

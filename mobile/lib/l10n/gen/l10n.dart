@@ -2431,6 +2431,12 @@ abstract class L10n {
   /// **'Showing only the beginning of this {total} file'**
   String filesPartial(String total);
 
+  /// No description provided for @filesOpenInSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in another app'**
+  String get filesOpenInSystem;
+
   /// No description provided for @filesFetchFailed.
   ///
   /// In en, this message translates to:

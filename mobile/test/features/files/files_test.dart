@@ -339,6 +339,36 @@ void main() {
     expect(backend.texts.single.disposed, isTrue);
   });
 
+  testWidgets('App 里看得了的图片也能从顶栏交给系统，点了直接下载，打开后收起面板', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      const FilePreviewPage(runtimeId: 'r1', path: '$_root/assets/logo.svg'),
+    );
+    await tester.tap(find.byTooltip('Open in another app'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(find.textContaining('Downloading'), findsOneWidget);
+    await _pumpDownload(tester);
+    expect(backend.systemOpened, ['$_root/assets/logo.svg']);
+    expect(find.textContaining('Downloading'), findsNothing);
+    expect(find.byType(BottomSheet), findsNothing);
+  });
+
+  testWidgets('看不了的说明在正文正中', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      const FilePreviewPage(runtimeId: 'r1', path: '$_root/media/demo.mp4'),
+    );
+    final page = tester.getRect(find.byType(Scaffold).first);
+    final title = tester.getCenter(find.text('Opens in the system viewer'));
+    expect(title.dx, moreOrLessEquals(page.center.dx, epsilon: 1));
+    expect(title.dy, greaterThan(page.top + page.height * 0.3));
+  });
+
   testWidgets('过大的文件也能下载后交给系统', (tester) async {
     final backend = FilesBackend();
     await _pump(
