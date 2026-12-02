@@ -1343,6 +1343,14 @@ export function revealPath(path: string): Promise<void> {
   return host.call("fs.reveal_path", { path });
 }
 
+export function quickLook(path: string): Promise<void> {
+  return host.call("fs.quick_look", { path });
+}
+
+export function openPath(path: string): Promise<void> {
+  return host.call("fs.open_path", { path });
+}
+
 export interface ProcessMemoryBreakdown {
   total: number;
   graphics: number;
@@ -2770,6 +2778,13 @@ const DEFAULT_MARKDOWN_STYLE = { width: "100%", minWidth: 0 };
 const renderMermaidCustom = (node: any) =>
   node?.name === "mermaid" ? <MermaidDiagramBlock source={node.text ?? ""} /> : null;
 
+export interface FileLinkPress {
+  machine: string | null;
+  path: string;
+  line: number | null;
+  modifiers: { control?: boolean; alt?: boolean; shift?: boolean; platform?: boolean };
+}
+
 export function SmeltMarkdown(props: {
   /** 二选一：正文，或 blob 里正文的 `blob:` 地址（大文件不进插件的 JS 堆）。 */
   markdown?: string;
@@ -2781,6 +2796,10 @@ export function SmeltMarkdown(props: {
   style?: any;
   styles?: Record<string, any>;
   onLinkError?: (error: unknown) => void;
+  /**
+   * 接管文件链接的点按（默认交给 `openFile`）。`modifiers` 是按下时按住的键（`platform` 在 macOS 是 ⌘）。
+   */
+  onFileLinkPress?: (link: FileLinkPress) => void;
 }) {
   const look = theme;
   const tvStyles = computed(() => {
@@ -2836,12 +2855,19 @@ export function SmeltMarkdown(props: {
       renderCustom={renderMermaidCustom}
       styles={tvStyles()}
       style={rootStyle()}
-      onLinkPress={(event: { url?: string }) => {
+      onLinkPress={(event: { url?: string; modifiers?: FileLinkPress["modifiers"] }) => {
         const url = event?.url ?? "";
         if (!url || url.startsWith("#")) return;
         const machine = props.machine ?? null;
         const parsed = parseFileLink(pathStyle(machine), url, props.cwd ?? null);
-        if (parsed) {
+        if (parsed && props.onFileLinkPress) {
+          props.onFileLinkPress({
+            machine,
+            path: parsed.path,
+            line: parsed.line ?? null,
+            modifiers: event?.modifiers ?? {},
+          });
+        } else if (parsed) {
           openFile({ machine, path: parsed.path, line: parsed.line }).catch((error) => {
             if (props.onLinkError) props.onLinkError(error);
             else console.error("[smelt/sdk] openFile failed:", error);

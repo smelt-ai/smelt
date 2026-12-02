@@ -13,10 +13,10 @@ import {
   SmeltDisclosure,
   SmeltDisclosureChevron,
   SmeltIcon,
-  SmeltMarkdown,
   SmeltRow,
   theme,
 } from "smelt/sdk";
+import { LinkedMarkdown } from "./file_preview.tsx";
 import type { EditDiffDialogState, EditFileItem } from "./edit_diff_dialog.tsx";
 import { ct } from "./i18n.ts";
 import {
@@ -580,7 +580,7 @@ function ToolCallRow(props: {
                   {(child) => (
                     <View>
                       <If when={Boolean(child()?.Assistant)}>
-                        <SmeltMarkdown
+                        <LinkedMarkdown
                           markdown={child().Assistant.text ?? ""}
                           cwd={props.cwd()}
                           machine={props.machine()}
@@ -1094,7 +1094,7 @@ export function MessageList(props: {
                                       borderLeftWidth: 2,
                                     }}
                                   >
-                                    <SmeltMarkdown
+                                    <LinkedMarkdown
                                       markdown={bodyText()}
                                       streaming={isStreamingCell()}
                                       cwd={props.cwd()}
@@ -1134,7 +1134,7 @@ export function MessageList(props: {
                             onEditResend={() => {}}
                           >
                             <View style={{ width: "100%", paddingVertical: 4, gap: 4 }}>
-                              <SmeltMarkdown
+                              <LinkedMarkdown
                                 markdown={bodyText()}
                                 streaming={isStreamingCell()}
                                 cwd={props.cwd()}

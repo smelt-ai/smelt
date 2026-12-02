@@ -6,11 +6,11 @@ import {
   mergeEntryWindow,
   SmeltButton,
   SmeltIcon,
-  SmeltMarkdown,
   SmeltPopover,
   SmeltRow,
   theme,
 } from "smelt/sdk";
+import { LinkedMarkdown } from "./file_preview.tsx";
 import type { BlobAt, EntryWindow } from "smelt/sdk";
 import { ct } from "./i18n.ts";
 import {
@@ -403,7 +403,7 @@ function SubagentEntry(props: { entry: any; cwd: string | null; machine: string 
   return (
     <View style={{ gap: 4 }}>
       <If when={answer() != null}>
-        <SmeltMarkdown
+        <LinkedMarkdown
           markdown={typeof answer()?.text === "string" ? answer().text : undefined}
           markdownUrl={markdownUrl()}
           cwd={props.cwd}

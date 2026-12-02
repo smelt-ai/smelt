@@ -1348,3 +1348,47 @@ export function createBottomStickController({
     isActive: () => active,
   };
 }
+
+/**
+ * 系统快速查看比应用内预览合适的文件：应用内只看得了文本和图片，这些交给 Quick Look 直接播放、翻页。
+ * 按扩展名认，不先读文件。
+ */
+const QUICK_LOOK_FIRST_EXTENSIONS = new Set([
+  "mp4", "mov", "m4v", "avi", "mkv", "webm", "mpg", "mpeg", "3gp",
+  "mp3", "wav", "m4a", "aac", "flac", "aiff", "aif", "ogg",
+  "pdf",
+  "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "rtf",
+  "heic", "psd", "tif", "tiff",
+]);
+
+export function prefersQuickLook(path) {
+  const name = String(path ?? "").split(/[\\/]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return QUICK_LOOK_FIRST_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * 点文件链接要做什么：按住 ⌘（macOS）/ Ctrl（其它系统）是在文件视图里定位；不按是预览——
+ * 本机能快速查看的类型直接交给系统，其余在应用内弹窗。
+ */
+export function fileLinkIntent(link, os) {
+  const mods = link?.modifiers ?? {};
+  const mac = os === "darwin";
+  if (mac ? mods.platform : mods.control) return "reveal";
+  if (mac && link?.machine == null && prefersQuickLook(link?.path)) return "quick_look";
+  return "preview";
+}
+
+/** 文件预览弹窗里正文用的语言：和文件视图一样按扩展名，没有扩展名用文件名。 */
+export function previewLanguageForPath(path) {
+  const name = String(path ?? "").split(/[\\/]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot > 0) return name.slice(dot + 1).toLowerCase();
+  return name ? name.toLowerCase() : "text";
+}
+
+export function isMarkdownFile(path) {
+  const lang = previewLanguageForPath(path);
+  return lang === "md" || lang === "markdown";
+}

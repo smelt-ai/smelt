@@ -15,6 +15,7 @@ mod host;
 pub mod manifest;
 mod module;
 mod os_apps;
+mod quick_look;
 pub mod plugins;
 pub mod shell;
 pub mod shell_layout;
