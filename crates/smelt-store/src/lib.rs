@@ -961,16 +961,6 @@ impl Store {
         imp::agent_group_hops_since_user(&self.backend, group_id)
     }
 
-    /// 批准或拒绝一次等审批的唤醒；不在等审批时回 `false`。
-    pub fn decide_agent_group_mention(
-        &self,
-        message_id: &str,
-        member_id: &str,
-        approve: bool,
-        now_ms: i64,
-    ) -> Result<bool, StoreError> {
-        imp::decide_agent_group_mention(&self.backend, message_id, member_id, approve, now_ms)
-    }
 
     /// 一封唤醒结算：覆盖到的排队 `@` 记为送达（游标前进）或失败，回变了的消息 id。
     pub fn settle_agent_group_wake(
@@ -2022,17 +2012,6 @@ mod imp {
         })
     }
 
-    pub(super) fn decide_agent_group_mention(
-        backend: &Backend,
-        message_id: &str,
-        member_id: &str,
-        approve: bool,
-        now_ms: i64,
-    ) -> Result<bool, StoreError> {
-        write(backend, |transaction| {
-            crate::groups::decide_mention(transaction, message_id, member_id, approve, now_ms)
-        })
-    }
 
     pub(super) fn settle_agent_group_wake(
         backend: &Backend,
@@ -5050,15 +5029,6 @@ mod imp {
         _backend: &Backend,
         _group_id: &str,
     ) -> Result<u32, StoreError> {
-        unsupported()
-    }
-    pub(super) fn decide_agent_group_mention(
-        _backend: &Backend,
-        _message_id: &str,
-        _member_id: &str,
-        _approve: bool,
-        _now_ms: i64,
-    ) -> Result<bool, StoreError> {
         unsupported()
     }
     pub(super) fn settle_agent_group_wake(
@@ -9287,9 +9257,9 @@ CREATE TABLE published_session (
             Err(StoreError::AgentGroupAliasTaken { .. })
         ));
 
-        // 移出：卸掉协调者，排队和等审批的 `@` 跳过；别名、会话可以给新成员用。
+        // 移出：卸掉协调者，排队的 `@` 跳过；别名、会话可以给新成员用。
         post(&store, "m1", None, &[("a", "queued")]);
-        post(&store, "m2", Some("b"), &[("a", "pending_approval")]);
+        post(&store, "m2", Some("b"), &[("a", "queued")]);
         let removed = store.remove_agent_group_member("a", 40).unwrap();
         assert_eq!(removed.removed_at_ms, Some(40));
         assert!(!removed.coordinator);
@@ -9348,7 +9318,7 @@ CREATE TABLE published_session (
         assert_eq!(store.agent_group_mentions(&["m1".into()]).unwrap().len(), 1);
 
         post(&store, "m2", Some("a"), &[("b", "queued")]);
-        post(&store, "m3", Some("b"), &[("a", "pending_approval")]);
+        post(&store, "m3", Some("b"), &[("a", "queued")]);
         post(&store, "m4", Some("a"), &[("b", "skipped")]);
         post(&store, "m5", Some("a"), &[("b", "queued")]);
         // 用户消息之后：m2、m3、m5 的 `@` 算数，跳过的不算。
@@ -9413,33 +9383,14 @@ CREATE TABLE published_session (
             2
         );
 
-        // a 先收到截至 #6 的唤醒（m3 还在等审批，不动）。
+        // a 收到截至 #6 的唤醒：m1、m3 一起结算，不再等唤醒。
         assert_eq!(
             store.settle_agent_group_wake("a", 6, None, 65).unwrap(),
-            vec!["m1".to_string()]
+            vec!["m1".to_string(), "m3".to_string()]
         );
         assert_eq!(store.agent_group_wake_plan("a").unwrap(), None);
-        // 审批：只动等审批的那条，批准后转排队。
-        assert!(
-            store
-                .decide_agent_group_mention("m3", "a", true, 70)
-                .unwrap()
-        );
-        assert!(
-            !store
-                .decide_agent_group_mention("m3", "a", false, 70)
-                .unwrap()
-        );
-        assert_eq!(mention_status(&store, "m3", "a"), "queued");
-        // 批准的旧消息在游标之前，下一封从它前一条开始列。
-        assert_eq!(
-            store.agent_group_wake_plan("a").unwrap(),
-            Some(AgentGroupWakePlan {
-                after_seq: 2,
-                up_to_seq: 6,
-                delivered_mentions: 1,
-            })
-        );
+        assert_eq!(awaiting(&store), Vec::<String>::new());
+        post(&store, "m7", None, &[("a", "queued")]);
 
         // 暂停的群不等唤醒。
         store
@@ -9457,9 +9408,9 @@ CREATE TABLE published_session (
         let since = store.agent_group_messages_since("grp", 2, 2).unwrap();
         assert_eq!(
             since.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
-            vec![5, 6]
+            vec![6, 7]
         );
-        assert_eq!(since.omitted, 2);
+        assert_eq!(since.omitted, 3);
         let page = store.agent_group_messages("grp", Some(4), 2).unwrap();
         assert_eq!(page.iter().map(|m| m.seq).collect::<Vec<_>>(), vec![2, 3]);
 
@@ -9471,9 +9422,8 @@ CREATE TABLE published_session (
             overview.stats,
             vec![AgentGroupStats {
                 group_id: "grp".into(),
-                last_seq: 6,
+                last_seq: 7,
                 last_message_at_ms: Some(20),
-                pending_approval_count: 0,
             }]
         );
     }

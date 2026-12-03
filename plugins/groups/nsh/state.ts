@@ -68,16 +68,9 @@ export interface Group {
   members: GroupMember[];
   last_seq: number;
   last_message_at_ms?: number | null;
-  pending_approval_count: number;
 }
 
-export type MentionStatus =
-  | "queued"
-  | "pending_approval"
-  | "delivered"
-  | "skipped"
-  | "rejected"
-  | "failed";
+export type MentionStatus = "queued" | "delivered" | "skipped" | "failed";
 
 export interface GroupMention {
   member_id: string;
@@ -167,10 +160,20 @@ export function activeGroup(): Group | null {
   return groups().find((group) => group.id === id) ?? null;
 }
 
+function memberState(member: GroupMember): any {
+  return sessionStates(null).find((item: any) => item?.id === member.session_id) ?? null;
+}
+
 /** 成员会话现在的状态：`needs_you` / `running` / `idle`，没打开是 `null`。 */
 export function memberStatus(member: GroupMember): "needs_you" | "running" | "idle" | null {
-  const state = sessionStates(null).find((item: any) => item?.id === member.session_id);
+  const state = memberState(member);
   return state ? daemonStateStatus(state) : null;
+}
+
+/** 成员会话是不是免审批：`true` 全权限，`false` 执行工具逐次问你，不知道（没打开）是 `null`。 */
+export function memberFullAccess(member: GroupMember): boolean | null {
+  const value = memberState(member)?.full_access;
+  return typeof value === "boolean" ? value : null;
 }
 
 export function linkableSessions() {
@@ -450,18 +453,20 @@ export async function confirmDeleteActiveGroup() {
   }
 }
 
-export async function decideMention(messageId: string, memberId: string, approve: boolean) {
+/** 智能体互相唤醒到了上限：替用户发一句「继续」并 @ 回没叫醒的成员，次数重新数。 */
+export async function continueAfterHopLimit(aliases: string[]) {
   const group = activeGroup();
-  if (!group) return;
+  if (!group || aliases.length === 0 || sending()) return;
+  sending.set(true);
+  pageError.set(null);
   try {
-    const updated: GroupMessage = await call(
-      null,
-      approve ? "group.mention.approve" : "group.mention.reject",
-      { group_id: group.id, message_id: messageId, member_id: memberId },
-    );
-    if (selectedGroupId() === group.id) messages.set(upsertMessages(messages(), [updated]));
+    const content = `${aliases.map((alias) => `@${alias}`).join(" ")} ${t("hop_limit.message")}`;
+    const posted: GroupMessage = await call(null, "group.post", { group_id: group.id, content });
+    if (selectedGroupId() === group.id) messages.set(upsertMessages(messages(), [posted]));
   } catch (error) {
     reportActionError(error);
+  } finally {
+    sending.set(false);
   }
 }
 

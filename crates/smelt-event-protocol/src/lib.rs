@@ -530,6 +530,10 @@ pub struct SessionStateChanged {
     pub turn_events: bool,
     pub agent_event_version: Option<u32>,
     pub runtime: bool,
+    /// ACP 对话现在是不是免审批：`true` 全权限，`false` 执行工具逐次问用户。终端会话、
+    /// 判断不了的自定义 ACP 和旧运行时不报。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_access: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

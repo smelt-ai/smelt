@@ -138,6 +138,7 @@ impl SessionRecord {
             hook_turn: self.turn_events,
             hook_tool: None,
             runtime: false,
+            full_access: None,
         };
         // 留下的终端也顶着用户给那段对话起的名字。
         state.custom_title = crate::terminal_names::lookup(&state);
@@ -630,6 +631,7 @@ mod tests {
             hook_turn: true,
             hook_tool: None,
             runtime: true,
+            full_access: None,
         }
     }
 

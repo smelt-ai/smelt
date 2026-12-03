@@ -852,6 +852,7 @@ pub(crate) fn update_acp_daemon_state(sess: &AcpSession, subscribers: &EventHubH
     persist_confirmed_history_id(sess, subscribers);
     // 先看守护还欠不欠首条消息，再锁归约状态：两把锁不同时持。
     let initial_prompt_pending = sess.after_ready.lock().prompt_pending();
+    let full_access = session_full_access(sess);
     let (phase, pending, pending_request, title, completed_delivery_id) = {
         let reduced = sess.reduced.lock();
         if crate::acp_idle::acp_ready_outcome(&reduced) == Some(Ok(())) {
@@ -883,15 +884,18 @@ pub(crate) fn update_acp_daemon_state(sess: &AcpSession, subscribers: &EventHubH
         let question_changed = st.pending != pending;
         let request_changed = st.pending_request != pending_request;
         let delivery_changed = st.completed_delivery_id != completed_delivery_id;
+        let access_changed = st.full_access != full_access;
         title_changed = st.title != title;
         if !phase_changed
             && !question_changed
             && !request_changed
             && !title_changed
             && !delivery_changed
+            && !access_changed
         {
             None
         } else {
+            st.full_access = full_access;
             if question_changed {
                 st.pending = pending;
             }
@@ -927,6 +931,29 @@ pub(crate) fn update_acp_daemon_state(sess: &AcpSession, subscribers: &EventHubH
         broadcast_state(subscribers, &snapshot);
     }
     note_automation_watch(sess);
+}
+
+/// 这段 ACP 对话现在是不是免审批：按启动规格认引擎，再看驱动上报的 `mode`
+/// （规则在 `ConversationAgentKind::approval_posture`）。判断不了是 None。
+fn session_full_access(sess: &AcpSession) -> Option<bool> {
+    let launch = sess.launch_spec.lock().clone()?;
+    let kind = if smelt_core::pi_rpc::is_smelt_pi_launch(&launch) {
+        smelt_core::agent_kind::ConversationAgentKind::Pi
+    } else {
+        smelt_core::agent_kind::ConversationAgentKind::from_command_loose(&launch.command)?
+    };
+    let mode = sess
+        .reduced
+        .lock()
+        .config_options
+        .iter()
+        .find(|config| config.config_id == "mode")
+        .and_then(crate::acp_idle::config_value);
+    match kind.approval_posture(mode.as_deref(), Some(&launch)) {
+        smelt_core::agent_kind::ApprovalPosture::FullAccess => Some(true),
+        smelt_core::agent_kind::ApprovalPosture::RequiresApproval => Some(false),
+        smelt_core::agent_kind::ApprovalPosture::Unknown => None,
+    }
 }
 
 #[derive(Clone, PartialEq)]

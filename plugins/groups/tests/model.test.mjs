@@ -5,7 +5,7 @@ import {
   formatShortTime,
   linkableConversations,
   normalizeAlias,
-  pendingApprovals,
+  hopLimitedAliases,
   sortGroups,
   suggestAliasFromTitle,
   upsertMessages,
@@ -48,18 +48,17 @@ describe("messages", () => {
     expect(upsertMessages([a], [null, {}])).toEqual([a]);
   });
 
-  test("pending approvals come out in message order", () => {
-    const pending = pendingApprovals([
-      { id: "m1", mentions: [{ member_id: "x", status: "delivered" }] },
-      {
-        id: "m2",
-        mentions: [
-          { member_id: "y", status: "pending_approval" },
-          { member_id: "z", status: "pending_approval" },
-        ],
-      },
-    ]);
-    expect(pending.map((p) => `${p.message.id}:${p.mention.member_id}`)).toEqual(["m2:y", "m2:z"]);
+  test("hop-limited aliases only count since the user last spoke", () => {
+    const skipped = (alias) => ({ alias, status: "skipped", reason: "hop_limit" });
+    const messages = [
+      { id: "m1", sender_member_id: "a", mentions: [skipped("old")] },
+      { id: "m2", sender_member_id: null, mentions: [] },
+      { id: "m3", sender_member_id: "a", mentions: [skipped("coder"), { alias: "lead", status: "queued" }] },
+      { id: "m4", sender_member_id: "b", mentions: [skipped("coder"), { alias: "x", status: "skipped", reason: "member_removed" }] },
+      { id: "m5", sender_member_id: "b", mentions: [skipped("lead")] },
+    ];
+    expect(hopLimitedAliases(messages)).toEqual(["coder", "lead"]);
+    expect(hopLimitedAliases([...messages, { id: "m6", sender_member_id: null, mentions: [] }])).toEqual([]);
   });
 });
 

@@ -60,6 +60,7 @@ fn recovered_state(id: &str) -> SessionState {
         hook_turn: true,
         hook_tool: None,
         runtime: true,
+        full_access: None,
     }
 }
 

@@ -184,6 +184,10 @@ pub(crate) struct SessionState {
     /// 本进程是否仍持有 PTY/ACP 运行时。与客户端是否 attach（list 里的 connected）
     /// 正交。崩溃恢复的幽灵会话为 false；活会话缺省 true。
     pub(crate) runtime: bool,
+    /// ACP 对话现在是不是免审批，由 ACP 投影按 `mode` 和启动规格算（`update_acp_daemon_state`）。
+    /// 终端会话和判断不了的是 None。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) full_access: Option<bool>,
 }
 
 /// 终端程序通过 OSC 7501 报出的根记录（`state` 永不为 `Clear`）。
@@ -256,6 +260,7 @@ impl Default for SessionState {
             hook_turn: false,
             hook_tool: None,
             runtime: true,
+            full_access: None,
         }
     }
 }

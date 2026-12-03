@@ -2,8 +2,8 @@
 
 use smelt_core::agent_group::{
     Group, GroupCreateParams, GroupIdParams, GroupListResult, GroupMember, GroupMemberAddParams,
-    GroupMemberParams, GroupMemberSource, GroupMemberUpdateParams, GroupMentionParams,
-    GroupMessage, GroupMessagesParams, GroupMessagesResult, GroupPostParams, GroupUpdateParams,
+    GroupMemberParams, GroupMemberSource, GroupMemberUpdateParams, GroupMessage,
+    GroupMessagesParams, GroupMessagesResult, GroupPostParams, GroupUpdateParams,
     validate_member_alias,
 };
 use smelt_core::automation_store::AutomationStore;
@@ -14,10 +14,10 @@ use smelt_store::{
     StoreError,
 };
 
-use super::routing::{checked_content, post, wake, wake_awaiting};
+use super::routing::{checked_content, post, wake_awaiting};
 use super::{
-    group_of, groups, invalid, member_view, message_views, now_ms, publish_changed,
-    publish_message_ids, store, store_error,
+    group_of, groups, invalid, member_view, message_views, now_ms, publish_changed, store,
+    store_error,
 };
 use crate::{AcpSessions, EventHubHandle, Sessions, WorkspaceDirectoryReader};
 
@@ -348,47 +348,4 @@ pub(crate) fn group_post(
     let content = checked_content(&params.content)?;
     let id = format!("gmsg-{}", uuid::Uuid::new_v4().simple());
     post(&store, &group, None, id, content, acp_sessions, subscribers)
-}
-
-/// 批准或拒绝一次等审批的唤醒。已经不在等审批（别处处理过）时原样回这条消息。
-pub(crate) fn group_mention_decide(
-    params: GroupMentionParams,
-    approve: bool,
-    acp_sessions: &AcpSessions,
-    subscribers: &EventHubHandle,
-) -> Result<GroupMessage, ControlError> {
-    let store = store()?;
-    let group = group_record(&store, &params.group_id)?;
-    let message = store
-        .agent_group_message(&params.message_id)
-        .map_err(store_error)?
-        .filter(|message| message.group_id == group.id)
-        .ok_or_else(|| {
-            ControlError::new(
-                ControlErrorCode::NotFound,
-                format!("No such group message: {}", params.message_id),
-            )
-        })?;
-    let changed = store
-        .decide_agent_group_mention(&message.id, &params.member_id, approve, now_ms())
-        .map_err(store_error)?;
-    if changed {
-        publish_message_ids(
-            &store,
-            &group.id,
-            std::slice::from_ref(&message.id),
-            subscribers,
-        );
-        publish_changed(subscribers);
-        if approve
-            && let Some(member) = store
-                .agent_group_member(&params.member_id)
-                .map_err(store_error)?
-        {
-            wake(&store, &group, &member, acp_sessions, subscribers);
-        }
-    }
-    Ok(message_views(&store, &group.id, vec![message])
-        .map_err(store_error)?
-        .remove(0))
 }

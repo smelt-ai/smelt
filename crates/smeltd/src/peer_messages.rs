@@ -721,15 +721,6 @@ pub(crate) fn deliver_group_wake(
     courier.post(letter, None);
 }
 
-/// 一段对话现在的权限姿态；没打开的不知道。群里谁能直接叫醒谁用它判。
-pub(crate) fn session_posture(session_id: &str, acp_sessions: &AcpSessions) -> ApprovalPosture {
-    acp_sessions
-        .get(session_id)
-        .map_or(ApprovalPosture::Unknown, |slot| {
-            approval_posture(session_id, &slot.value)
-        })
-}
-
 /// 一段对话是哪家智能体（给人看的名字），群唤醒的成员表里写。
 pub(crate) fn agent_label(
     session_id: &str,

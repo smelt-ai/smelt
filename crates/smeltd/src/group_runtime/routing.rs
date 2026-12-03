@@ -2,11 +2,9 @@
 
 use smelt_core::acp_session::{PeerDelivery, PeerMessageKind};
 use smelt_core::agent_group::{
-    GROUP_HOP_LIMIT, GroupMentionStatus, GroupMessage, PENDING_REASON_PERMISSION,
-    SKIP_REASON_HOP_LIMIT, WakeMessage, WakeRosterEntry, extract_mentions, format_group_wake,
-    group_source_id, group_wake_id,
+    GROUP_HOP_LIMIT, GroupMentionStatus, GroupMessage, SKIP_REASON_HOP_LIMIT, WakeMessage,
+    WakeRosterEntry, extract_mentions, format_group_wake, group_source_id, group_wake_id,
 };
-use smelt_core::agent_kind::ApprovalPosture;
 use smelt_runtime_client::protocol::control::{ControlError, ControlErrorCode};
 use smelt_store::{
     AgentGroupMemberRecord, AgentGroupRecord, NewAgentGroupMention, NewAgentGroupMessage, Store,
@@ -39,19 +37,18 @@ pub(super) fn checked_content(content: &str) -> Result<String, ControlError> {
     Ok(content.to_string())
 }
 
-/// 这条消息叫醒谁、每个 `@` 怎么处理。
+/// 这条消息叫醒谁。
 ///
 /// - `@all` 是除发言人外的全部成员；用户没 `@` 任何人时交给协调者（有的话）。
-/// - 用户的 `@` 都排队。
-/// - 智能体的 `@`：用户上次说话之后已经互相唤醒 [`GROUP_HOP_LIMIT`] 次就跳过；发言人要逐次
-///   审批、对方权限更高或还不知道时等用户批准；其余排队。
+/// - 群内互相叫醒不审批：成员是用户亲手拉进群的，安全边界是每个成员自己会话的权限
+///   （审批模式的成员执行工具时照样逐次问用户）。
+/// - 智能体的 `@`：用户上次说话之后已经互相唤醒 [`GROUP_HOP_LIMIT`] 次就跳过，防失控。
 pub(super) fn route(
     store: &Store,
     group_id: &str,
     members: &[AgentGroupMemberRecord],
     sender: Option<&AgentGroupMemberRecord>,
     content: &str,
-    posture_of: impl Fn(&str) -> ApprovalPosture,
 ) -> Result<Vec<NewAgentGroupMention>, StoreError> {
     let candidates: Vec<&AgentGroupMemberRecord> = members
         .iter()
@@ -87,10 +84,9 @@ pub(super) fn route(
             .map(|member| mention(member, GroupMentionStatus::Queued, None))
             .collect());
     };
-    if targets.is_empty() {
+    if targets.is_empty() || sender.removed_at_ms.is_some() {
         return Ok(Vec::new());
     }
-    let sender_posture = posture_of(&sender.session_id);
     let mut hops = store.agent_group_hops_since_user(group_id)?;
     Ok(targets
         .into_iter()
@@ -103,15 +99,7 @@ pub(super) fn route(
                 );
             }
             hops += 1;
-            if sender_posture.allows_message_to(posture_of(&member.session_id)) {
-                mention(member, GroupMentionStatus::Queued, None)
-            } else {
-                mention(
-                    member,
-                    GroupMentionStatus::PendingApproval,
-                    Some(PENDING_REASON_PERMISSION),
-                )
-            }
+            mention(member, GroupMentionStatus::Queued, None)
         })
         .collect())
 }
@@ -142,10 +130,7 @@ pub(super) fn post(
     let members = store
         .agent_group_members(&group.id, false)
         .map_err(store_error)?;
-    let mentions = route(store, &group.id, &members, sender, &content, |session| {
-        crate::peer_messages::session_posture(session, acp_sessions)
-    })
-    .map_err(store_error)?;
+    let mentions = route(store, &group.id, &members, sender, &content).map_err(store_error)?;
     let (record, _, inserted) = store
         .append_agent_group_message(
             &NewAgentGroupMessage {
@@ -331,7 +316,6 @@ fn settle(
     };
     if !changed.is_empty() {
         publish_message_ids(store, &member.group_id, &changed, subscribers);
-        publish_changed(subscribers);
     }
     if let Some(group) = store.agent_group(&member.group_id)? {
         wake(store, &group, &member, acp_sessions, subscribers);

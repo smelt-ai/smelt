@@ -19,8 +19,8 @@ const MEMBER_COLUMNS: &str = "id, group_id, alias, session_id, owned, coordinato
 const MESSAGE_COLUMNS: &str = "id, group_id, seq, sender_member_id, content, created_at_ms";
 const MENTION_COLUMNS: &str = "message_id, member_id, status, reason, updated_at_ms";
 
-/// 算作「智能体互相唤醒了一次」的 `@`：真发出去了，或者在等用户批准。
-const HOP_STATUSES: &str = "'queued', 'pending_approval', 'delivered', 'failed'";
+/// 算作「智能体互相唤醒了一次」的 `@`：没被跳过的。
+const HOP_STATUSES: &str = "'queued', 'delivered', 'failed'";
 
 fn group(row: &Row<'_>) -> rusqlite::Result<AgentGroupRecord> {
     Ok(AgentGroupRecord {
@@ -89,10 +89,7 @@ pub(crate) fn overview(connection: &Connection) -> Result<AgentGroupsOverview, S
             "SELECT g.id,
                     COALESCE((SELECT MAX(seq) FROM agent_group_message WHERE group_id = g.id), 0),
                     (SELECT created_at_ms FROM agent_group_message
-                       WHERE group_id = g.id ORDER BY seq DESC LIMIT 1),
-                    (SELECT COUNT(*) FROM agent_group_mention n
-                       JOIN agent_group_member m ON m.id = n.member_id
-                       WHERE m.group_id = g.id AND n.status = 'pending_approval')
+                       WHERE group_id = g.id ORDER BY seq DESC LIMIT 1)
              FROM agent_group g",
         )?
         .query_map([], |row| {
@@ -100,7 +97,6 @@ pub(crate) fn overview(connection: &Connection) -> Result<AgentGroupsOverview, S
                 group_id: row.get(0)?,
                 last_seq: row.get(1)?,
                 last_message_at_ms: row.get(2)?,
-                pending_approval_count: row.get(3)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -275,10 +271,7 @@ fn last_seq(connection: &Connection, group_id: &str) -> Result<i64, StoreError> 
         .map_err(StoreError::from)
 }
 
-/// 给这个成员的下一封唤醒该从哪列到哪。没有排队的 `@` 时回 `None`。
-///
-/// 从投递游标和最早一条排队 `@` 的前一条里取小的那个开始：刚批准的旧消息在游标之前，
-/// 也要带上。
+/// 给这个成员的下一封唤醒：从投递游标之后列到最新。没有排队的 `@` 时回 `None`。
 pub(crate) fn wake_plan(
     connection: &Connection,
     member_id: &str,
@@ -286,21 +279,19 @@ pub(crate) fn wake_plan(
     let Some(current) = member_by_id(connection, member_id)? else {
         return Ok(None);
     };
-    let (earliest_queued, delivered): (Option<i64>, i64) = connection.query_row(
+    let (queued, delivered): (bool, i64) = connection.query_row(
         "SELECT
-           (SELECT MIN(m.seq) FROM agent_group_mention n
-              JOIN agent_group_message m ON m.id = n.message_id
-              WHERE n.member_id = ?1 AND n.status = 'queued'),
+           EXISTS (SELECT 1 FROM agent_group_mention WHERE member_id = ?1 AND status = 'queued'),
            (SELECT COUNT(*) FROM agent_group_mention
               WHERE member_id = ?1 AND status = 'delivered')",
         params![member_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let Some(earliest_queued) = earliest_queued else {
+    if !queued {
         return Ok(None);
-    };
+    }
     Ok(Some(AgentGroupWakePlan {
-        after_seq: current.delivered_seq.min(earliest_queued - 1),
+        after_seq: current.delivered_seq,
         up_to_seq: last_seq(connection, &current.group_id)?,
         delivered_mentions: u64::try_from(delivered).unwrap_or(0),
     }))
@@ -414,7 +405,7 @@ pub(crate) fn remove_member(
     transaction.execute(
         "UPDATE agent_group_mention SET status = 'skipped', reason = 'member_removed',
            updated_at_ms = ?2
-         WHERE member_id = ?1 AND status IN ('queued', 'pending_approval')",
+         WHERE member_id = ?1 AND status = 'queued'",
         params![member_id, now_ms],
     )?;
     touch_group(transaction, &current.group_id, now_ms)?;
@@ -587,27 +578,6 @@ pub(crate) fn hops_since_user(connection: &Connection, group_id: &str) -> Result
             |row| row.get(0),
         )
         .map_err(StoreError::from)
-}
-
-/// 批准（转 `queued`）或拒绝（转 `rejected`）一次等审批的唤醒。不在等审批就什么都不改，回 `false`。
-pub(crate) fn decide_mention(
-    transaction: &Transaction<'_>,
-    message_id: &str,
-    member_id: &str,
-    approve: bool,
-    now_ms: i64,
-) -> Result<bool, StoreError> {
-    let (status, reason) = if approve {
-        ("queued", None)
-    } else {
-        ("rejected", Some("rejected_by_user"))
-    };
-    let changed = transaction.execute(
-        "UPDATE agent_group_mention SET status = ?3, reason = ?4, updated_at_ms = ?5
-         WHERE message_id = ?1 AND member_id = ?2 AND status = 'pending_approval'",
-        params![message_id, member_id, status, reason, now_ms],
-    )?;
-    Ok(changed > 0)
 }
 
 /// 一封唤醒结算了：它覆盖到的（序号不超过 `up_to_seq`）还在排队的 `@` 记为送达或失败。

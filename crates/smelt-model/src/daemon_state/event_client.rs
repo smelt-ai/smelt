@@ -690,6 +690,7 @@ fn daemon_session_state(state: SessionStateChanged) -> DaemonSessionState {
         interactive_connections: 0,
         watcher_connections: 0,
         runtime: state.runtime,
+        full_access: state.full_access,
     }
 }
 
@@ -738,6 +739,7 @@ mod tests {
             turn_events: true,
             agent_event_version: Some(1),
             runtime: true,
+            full_access: None,
         }
     }
 

@@ -512,9 +512,7 @@ CREATE TABLE agent_group_message (
 CREATE TABLE agent_group_mention (
   message_id TEXT NOT NULL REFERENCES agent_group_message(id) ON DELETE CASCADE,
   member_id TEXT NOT NULL REFERENCES agent_group_member(id) ON DELETE CASCADE,
-  status TEXT NOT NULL CHECK (
-    status IN ('queued', 'pending_approval', 'delivered', 'skipped', 'rejected', 'failed')
-  ),
+  status TEXT NOT NULL CHECK (status IN ('queued', 'delivered', 'skipped', 'failed')),
   reason TEXT,
   updated_at_ms INTEGER NOT NULL,
   PRIMARY KEY (message_id, member_id)
@@ -2034,9 +2032,7 @@ CREATE TABLE agent_group_message (
 CREATE TABLE agent_group_mention (
   message_id TEXT NOT NULL REFERENCES agent_group_message(id) ON DELETE CASCADE,
   member_id TEXT NOT NULL REFERENCES agent_group_member(id) ON DELETE CASCADE,
-  status TEXT NOT NULL CHECK (
-    status IN ('queued', 'pending_approval', 'delivered', 'skipped', 'rejected', 'failed')
-  ),
+  status TEXT NOT NULL CHECK (status IN ('queued', 'delivered', 'skipped', 'failed')),
   reason TEXT,
   updated_at_ms INTEGER NOT NULL,
   PRIMARY KEY (message_id, member_id)

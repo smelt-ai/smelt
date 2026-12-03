@@ -15,7 +15,7 @@ import {
   viewShown,
 } from "smelt/sdk";
 import { MAIN_VIEW } from "../contract.js";
-import { activeMentionPrefix, formatShortTime, pendingApprovals } from "../model.js";
+import { activeMentionPrefix, formatShortTime, hopLimitedAliases } from "../model.js";
 import {
   activeGroup,
   addMemberAgent,
@@ -38,8 +38,8 @@ import {
   createError,
   createProjectRoot,
   createTitle,
+  continueAfterHopLimit,
   currentTheme,
-  decideMention,
   deleteBusy,
   deleteDialogOpen,
   editBusy,
@@ -58,6 +58,7 @@ import {
   linkableSessions,
   loadEarlierMessages,
   loadingMessages,
+  memberFullAccess,
   memberStatus,
   messages,
   openAddMemberDialog,
@@ -287,17 +288,6 @@ function GroupListColumn() {
                     >
                       {g().title}
                     </Text>
-                    <If when={g().pending_approval_count > 0}>
-                      <View
-                        style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: 4,
-                          backgroundColor: look().palette.need,
-                          flexShrink: 0,
-                        }}
-                      />
-                    </If>
                   </View>
                   <Text
                     style={{
@@ -466,7 +456,7 @@ function MemberStrip() {
               >
                 {`@${m().alias}`}
               </Text>
-              <If when={m().coordinator}>
+              <If when={m().coordinator || accessLabel(m()) !== ""}>
                 <Text
                   style={{
                     fontSize: look().type.small.size,
@@ -474,7 +464,9 @@ function MemberStrip() {
                     color: look().palette.faint,
                   }}
                 >
-                  {t("members.coordinator")}
+                  {[m().coordinator ? t("members.coordinator") : "", accessLabel(m())]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Text>
               </If>
             </BaseButton>
@@ -485,11 +477,11 @@ function MemberStrip() {
   );
 }
 
-function ApprovalBanner() {
+function HopLimitBanner() {
   const look = currentTheme;
-  const pending = computed(() => pendingApprovals(messages()));
+  const aliases = computed(() => hopLimitedAliases(messages()));
   return (
-    <If when={pending().length > 0}>
+    <If when={aliases().length > 0}>
       <View
         style={{
           paddingLeft: 16,
@@ -499,57 +491,45 @@ function ApprovalBanner() {
           borderBottomWidth: 1,
           borderBottomColor: look().palette.hair,
           display: "flex",
-          flexDirection: "column",
-          gap: 6,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
           flexShrink: 0,
         }}
       >
-        <Each of={pending()} key={(item: any) => `${item.message.id}:${item.mention.member_id}`}>
-          {(item: () => { message: GroupMessage; mention: GroupMention }) => (
-            <View
-              style={{
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 10,
-              }}
-            >
-              <View
-                style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: look().palette.need }}
-              />
-              <Text
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontSize: look().type.ui.size,
-                  lineHeight: look().type.ui.line_height,
-                  color: look().palette.text,
-                  numberOfLines: 2,
-                }}
-              >
-                {t("approval.title", {
-                  from: item().message.sender_alias ?? "",
-                  to: item().mention.alias,
-                  seq: item().message.seq,
-                })}
-              </Text>
-              <SmeltButton
-                size="sm"
-                label={t("approval.reject")}
-                onPress={() => void decideMention(item().message.id, item().mention.member_id, false)}
-              />
-              <SmeltButton
-                variant="primary"
-                size="sm"
-                label={t("approval.approve")}
-                onPress={() => void decideMention(item().message.id, item().mention.member_id, true)}
-              />
-            </View>
-          )}
-        </Each>
+        <View
+          style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: look().palette.need }}
+        />
+        <Text
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: look().type.ui.size,
+            lineHeight: look().type.ui.line_height,
+            color: look().palette.text,
+            numberOfLines: 2,
+          }}
+        >
+          {t("hop_limit.title", { aliases: aliases().map((alias) => `@${alias}`).join(" ") })}
+        </Text>
+        <SmeltButton
+          variant="primary"
+          size="sm"
+          disabled={sending()}
+          label={t("hop_limit.continue")}
+          onPress={() => void continueAfterHopLimit(aliases())}
+        />
       </View>
     </If>
   );
+}
+
+/** 成员会话的权限，加成员、看成员时让用户心里有数。 */
+function accessLabel(member: GroupMember): string {
+  const access = memberFullAccess(member);
+  if (access === true) return t("access.full");
+  if (access === false) return t("access.ask");
+  return "";
 }
 
 function mentionLabel(mention: GroupMention): string {
@@ -609,10 +589,7 @@ function MessageRow(props: { msg: () => GroupMessage }) {
                 switch (mention().status) {
                   case "delivered":
                     return look().palette.ok;
-                  case "pending_approval":
-                    return look().palette.need;
                   case "failed":
-                  case "rejected":
                     return look().palette.bad;
                   default:
                     return look().palette.faint;
@@ -768,7 +745,12 @@ function MemberDrawer() {
                 numberOfLines: 1,
               }}
             >
-              {member()!.role || (member()!.owned ? t("drawer.owned") : t("drawer.linked"))}
+              {[
+                member()!.role || (member()!.owned ? t("drawer.owned") : t("drawer.linked")),
+                accessLabel(member()!),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </Text>
           </View>
           <SmeltButton
@@ -1154,7 +1136,7 @@ export function main() {
         <If when={activeGroup() != null} else={<EmptyState />}>
           <GroupHeader />
           <MemberStrip />
-          <ApprovalBanner />
+          <HopLimitBanner />
           <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
             <View
               style={{

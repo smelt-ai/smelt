@@ -43,12 +43,25 @@ export function upsertMessages(existing, incoming) {
   return [...byId.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
 }
 
-/** 等用户批准的唤醒，按消息先后。 */
-export function pendingApprovals(messages) {
+/**
+ * 用户上次发言之后，因为智能体互相唤醒到了上限而没叫醒的成员别名（按出现先后，去重）。
+ * 空数组表示没卡在上限上。
+ */
+export function hopLimitedAliases(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  let start = 0;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i]?.sender_member_id == null) {
+      start = i + 1;
+      break;
+    }
+  }
   const out = [];
-  for (const message of Array.isArray(messages) ? messages : []) {
-    for (const mention of Array.isArray(message.mentions) ? message.mentions : []) {
-      if (mention.status === "pending_approval") out.push({ message, mention });
+  for (const message of list.slice(start)) {
+    for (const mention of Array.isArray(message?.mentions) ? message.mentions : []) {
+      if (mention.status === "skipped" && mention.reason === "hop_limit" && !out.includes(mention.alias)) {
+        out.push(mention.alias);
+      }
     }
   }
   return out;

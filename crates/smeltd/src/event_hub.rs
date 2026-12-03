@@ -1231,6 +1231,7 @@ fn session_dto(state: &SessionState) -> SessionStateChanged {
         turn_events: state.turn_events,
         agent_event_version: state.agent_event_version,
         runtime: state.runtime,
+        full_access: state.full_access,
     }
 }
 

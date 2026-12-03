@@ -6,7 +6,7 @@
 //!   至多一封：送到了（对方开始处理）再看还有没有排着的 `@`，有就把那之后的消息合成下一封。
 //! - 成员只能用 `group_post` 显式发言（MCP、Pi 扩展、`smelt peer group-post`），回合结束不会
 //!   自动把回复转进群。
-//! - 谁能直接叫醒谁按跨对话消息的权限规则（[`smelt_core::agent_kind::ApprovalPosture`]）判；
+//! - 群内互相叫醒不审批（成员是用户亲手拉进群的），安全边界是每个成员自己会话的权限；
 //!   用户说话之后智能体之间最多再互相唤醒 [`GROUP_HOP_LIMIT`] 次，次数从库里现数。
 
 mod ops;
@@ -113,7 +113,6 @@ fn group_view(
             .collect(),
         last_seq: stats.map_or(0, |stats| stats.last_seq),
         last_message_at_ms: stats.and_then(|stats| stats.last_message_at_ms),
-        pending_approval_count: stats.map_or(0, |stats| stats.pending_approval_count),
         id: record.id,
         title: record.title,
         description: record.description,
@@ -230,7 +229,7 @@ fn message_views(
         .collect())
 }
 
-/// 这几条消息的 `@` 变了：按消息推一遍，再推群组快照（等审批的数会变）。
+/// 这几条消息的 `@` 去向变了：按消息推一遍。
 fn publish_message_ids(
     store: &Store,
     group_id: &str,

@@ -1081,33 +1081,6 @@ fn dispatch_control(
                 crate::group_runtime::group_post(params, acp_sessions, event_hub),
             )
         }
-        ControlMethod::GroupMentionApprove | ControlMethod::GroupMentionReject => {
-            let params = match params_or_error(control_version, &request_id, params) {
-                Ok(params) => params,
-                Err(response) => return response,
-            };
-            // 放行唤醒是用户本人的决定，同记忆采纳：签过名的桌面或已配对的设备。
-            if let Err(error) = crate::memory_peer_auth::authorize_user_decision(
-                acp_sessions,
-                principal,
-                peer_pid,
-                desktop_authenticated,
-                cfg!(test),
-                "approving or rejecting a group wake",
-            ) {
-                return error_value(control_version, request_id, error);
-            }
-            respond(
-                control_version,
-                request_id,
-                crate::group_runtime::group_mention_decide(
-                    params,
-                    known_method == ControlMethod::GroupMentionApprove,
-                    acp_sessions,
-                    event_hub,
-                ),
-            )
-        }
         ControlMethod::AgentMemoryDelete | ControlMethod::AgentMemoryApprove => {
             let params: smelt_core::control_api::AgentMemoryFileParams =
                 match params_or_error(control_version, &request_id, params) {
@@ -1117,13 +1090,12 @@ fn dispatch_control(
             // 本机：签过名的桌面进程，并且不是智能体会话进程树里的人。
             // 已配对的远程设备直接放行。孤儿进程（PPID=1）靠黑名单认不出来，所以白名单是主闸。
             // 单元测试走 dispatch_control(..., None, false)，允许没有对端。
-            if let Err(error) = crate::memory_peer_auth::authorize_user_decision(
+            if let Err(error) = crate::memory_peer_auth::authorize_memory_mutation(
                 acp_sessions,
                 principal,
                 peer_pid,
                 desktop_authenticated,
                 cfg!(test),
-                "adopting or deleting memory",
             ) {
                 return error_value(control_version, request_id, error);
             }

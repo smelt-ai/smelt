@@ -52,32 +52,33 @@ members:
   coordinator:
     en: "Coordinator"
     zh-CN: "协调者"
-approval:
+hop_limit:
   title:
-    en: "@%{from} wants to wake @%{to} (#%{seq}), who has more permissions"
-    zh-CN: "@%{from} 想叫醒权限更高的 @%{to}（#%{seq}）"
-  approve:
-    en: "Allow"
-    zh-CN: "允许"
-  reject:
-    en: "Decline"
-    zh-CN: "拒绝"
+    en: "Agents hit the wake limit, so %{aliases} wasn't woken."
+    zh-CN: "智能体之间互相唤醒到了上限，%{aliases} 没被叫醒。"
+  continue:
+    en: "Continue"
+    zh-CN: "继续"
+  message:
+    en: "continue"
+    zh-CN: "继续"
+access:
+  full:
+    en: "Full access"
+    zh-CN: "全权限"
+  ask:
+    en: "Asks before tools"
+    zh-CN: "需审批"
 mention_status:
   queued:
     en: "waiting"
     zh-CN: "排队中"
-  pending_approval:
-    en: "needs your approval"
-    zh-CN: "等你批准"
   delivered:
     en: "delivered"
     zh-CN: "已送达"
   skipped:
     en: "not woken"
     zh-CN: "未叫醒"
-  rejected:
-    en: "declined"
-    zh-CN: "已拒绝"
   failed:
     en: "not delivered"
     zh-CN: "没送到"

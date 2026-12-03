@@ -1040,12 +1040,6 @@ pi_calls! {
         -> crate::agent_group::GroupMessagesResult;
     /// 用户在群里发言，正文里 `@` 到的成员（没 `@` 时是协调者）会被叫醒。
     GroupPost => GroupPost(crate::agent_group::GroupPostParams) -> crate::agent_group::GroupMessage;
-    /// 放行一次等审批的唤醒。只收签过名的桌面和已配对的设备。
-    GroupMentionApprove => GroupMentionApprove(crate::agent_group::GroupMentionParams)
-        -> crate::agent_group::GroupMessage;
-    /// 拒绝一次等审批的唤醒。只收签过名的桌面和已配对的设备。
-    GroupMentionReject => GroupMentionReject(crate::agent_group::GroupMentionParams)
-        -> crate::agent_group::GroupMessage;
     /// 本节点的对端。只收本机。
     PeerList => PeerList(EmptyParams) -> crate::peer_node::PeerList;
     /// 用对方的配对串双向配对。只收本机签过名的桌面。

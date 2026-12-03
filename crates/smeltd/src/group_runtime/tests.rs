@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 use smelt_core::acp_conn::ConversationCommand;
 use smelt_core::agent_group::{
     GROUP_HOP_LIMIT, GroupCreateParams, GroupMemberAddParams, GroupMemberSource,
-    GroupMentionParams, GroupMentionStatus, GroupPostParams, GroupUpdateParams,
+    GroupMentionStatus, GroupPostParams, GroupUpdateParams,
 };
-use smelt_core::agent_kind::{ApprovalPosture, ConversationAgentKind};
+use smelt_core::agent_kind::ConversationAgentKind;
 use smelt_store::{AgentGroupMemberRecord, Store};
 
 use super::routing::route;
@@ -62,14 +62,6 @@ fn add_member(group_id: &str, alias: &str, session_id: &str, coordinator: bool) 
     id
 }
 
-fn statuses(message: &GroupMessage) -> Vec<(String, GroupMentionStatus)> {
-    message
-        .mentions
-        .iter()
-        .map(|mention| (mention.alias.clone(), mention.status))
-        .collect()
-}
-
 #[test]
 fn users_wake_mentions_or_the_coordinator() {
     let store = shared_store();
@@ -86,13 +78,11 @@ fn users_wake_mentions_or_the_coordinator() {
             })
             .collect::<Vec<_>>()
     };
-    let full = |_: &str| ApprovalPosture::FullAccess;
-
-    let direct = route(&store, &group, &members, None, "@coder 开工", full).unwrap();
+    let direct = route(&store, &group, &members, None, "@coder 开工").unwrap();
     assert_eq!(aliases(direct), vec![("coder".into(), "queued".into())]);
-    let nobody = route(&store, &group, &members, None, "大家好", full).unwrap();
+    let nobody = route(&store, &group, &members, None, "大家好").unwrap();
     assert_eq!(aliases(nobody), vec![("lead".into(), "queued".into())]);
-    let all = route(&store, &group, &members, None, "@all @coder", full).unwrap();
+    let all = route(&store, &group, &members, None, "@all @coder").unwrap();
     assert_eq!(
         aliases(all),
         vec![
@@ -101,41 +91,24 @@ fn users_wake_mentions_or_the_coordinator() {
         ]
     );
     // 代码块里的、不在群里的别名不算。
-    let code = route(&store, &group, &members, None, "`@coder` @ghost", full).unwrap();
+    let code = route(&store, &group, &members, None, "`@coder` @ghost").unwrap();
     assert_eq!(aliases(code), vec![("lead".into(), "queued".into())]);
 }
 
 #[test]
-fn members_wake_by_mention_only_within_permission_and_hop_limit() {
+fn members_wake_by_mention_only_within_the_hop_limit() {
     let store = shared_store();
-    let group = new_group("权限");
+    let group = new_group("跳数");
     add_member(&group, "lead", "acp-p-lead", true);
     add_member(&group, "coder", "acp-p-coder", false);
     let members = store.agent_group_members(&group, false).unwrap();
     let lead = members.iter().find(|m| m.alias == "lead").unwrap();
-    let posture = |session: &str| {
-        if session == "acp-p-lead" {
-            ApprovalPosture::RequiresApproval
-        } else {
-            ApprovalPosture::FullAccess
-        }
-    };
     // 智能体没 @ 谁不叫醒协调者，@ 自己不算。
     assert!(
-        route(
-            &store,
-            &group,
-            &members,
-            Some(lead),
-            "做完了 @lead",
-            posture
-        )
-        .unwrap()
-        .is_empty()
+        route(&store, &group, &members, Some(lead), "做完了 @lead")
+            .unwrap()
+            .is_empty()
     );
-    // 逐次审批的成员叫醒全权限的：等用户批准。
-    let escalation = route(&store, &group, &members, Some(lead), "@coder 写", posture).unwrap();
-    assert_eq!(escalation[0].status, "pending_approval");
 
     // 用户说话之后智能体互相唤醒到上限就跳过，用户再说话重新数。
     let coder = members.iter().find(|m| m.alias == "coder").unwrap();
@@ -145,10 +118,7 @@ fn members_wake_by_mention_only_within_permission_and_hop_limit() {
         } else {
             (lead, "@coder")
         };
-        let mentions = route(&store, &group, &members, Some(sender), target, |_| {
-            ApprovalPosture::FullAccess
-        })
-        .unwrap();
+        let mentions = route(&store, &group, &members, Some(sender), target).unwrap();
         assert_eq!(mentions[0].status, "queued", "round {round}");
         store
             .append_agent_group_message(
@@ -163,10 +133,7 @@ fn members_wake_by_mention_only_within_permission_and_hop_limit() {
             )
             .unwrap();
     }
-    let over = route(&store, &group, &members, Some(coder), "@lead", |_| {
-        ApprovalPosture::FullAccess
-    })
-    .unwrap();
+    let over = route(&store, &group, &members, Some(coder), "@lead").unwrap();
     assert_eq!(over[0].status, "skipped");
     assert_eq!(over[0].reason.as_deref(), Some("hop_limit"));
     store
@@ -181,10 +148,7 @@ fn members_wake_by_mention_only_within_permission_and_hop_limit() {
             &[],
         )
         .unwrap();
-    let reset = route(&store, &group, &members, Some(coder), "@lead", |_| {
-        ApprovalPosture::FullAccess
-    })
-    .unwrap();
+    let reset = route(&store, &group, &members, Some(coder), "@lead").unwrap();
     assert_eq!(reset[0].status, "queued");
 }
 
@@ -368,19 +332,19 @@ fn a_busy_member_gets_one_wake_at_a_time_covering_everything_since() {
     );
 }
 
-/// 逐次审批的成员叫醒全权限的成员：用户批准后才投，拒绝的不投。智能体经工具发言，
+/// 群内互相叫醒不看权限：审批模式的成员 @ 全权限的成员直接投。智能体经工具发言，
 /// 同一次调用重放只记一条；不是成员的会话发不了。
 #[test]
-fn escalations_wait_for_the_user_and_tool_posts_are_idempotent() {
+fn members_wake_each_other_directly_and_tool_posts_are_idempotent() {
     let acp = crate::acp_host::new_test_acp_sessions();
     let hub = crate::new_event_hub();
-    let group = new_group("审批");
+    let group = new_group("工具");
     let lead_session = format!("acp-{}", uuid::Uuid::new_v4().simple());
     let coder_session = format!("acp-{}", uuid::Uuid::new_v4().simple());
     let (_lead, _lead_rx) = live_agent(&acp, &lead_session, "read-only");
     let (coder, coder_rx) = live_agent(&acp, &coder_session, "agent-full-access");
     add_member(&group, "lead", &lead_session, true);
-    let coder_id = add_member(&group, "coder", &coder_session, false);
+    add_member(&group, "coder", &coder_session, false);
 
     let body =
         serde_json::json!({"group_id": group, "text": "@coder 实现它", "toolCallId": "call-1"});
@@ -392,8 +356,19 @@ fn escalations_wait_for_the_user_and_tool_posts_are_idempotent() {
         &hub,
     );
     assert_eq!(reply["ok"], true, "{reply}");
-    assert_eq!(reply["mentions"][0]["status"], "pending_approval");
-    assert!(reply["text"].as_str().unwrap().contains("要等用户批准"));
+    assert_eq!(reply["mentions"][0]["status"], "queued");
+    assert!(
+        reply["text"]
+            .as_str()
+            .unwrap()
+            .contains("- @coder：会叫醒它")
+    );
+    let prompt = next_prompt(&coder.value, &coder_rx, &acp, &hub);
+    assert!(prompt.contains("from=\"@lead\""), "{prompt}");
+    wait_until("wake settled", || {
+        mention_status(&group, 1, "coder") == GroupMentionStatus::Delivered
+    });
+
     let again = answer_tool(
         crate::peer_tools::GROUP_POST,
         &lead_session,
@@ -410,7 +385,7 @@ fn escalations_wait_for_the_user_and_tool_posts_are_idempotent() {
         1
     );
     std::thread::sleep(Duration::from_millis(100));
-    assert!(coder_rx.try_recv().is_err(), "批准之前不投");
+    assert!(coder_rx.try_recv().is_err(), "重放不再叫醒");
 
     let outsider = answer_tool(
         crate::peer_tools::GROUP_POST,
@@ -420,31 +395,6 @@ fn escalations_wait_for_the_user_and_tool_posts_are_idempotent() {
         &hub,
     );
     assert_eq!(outsider["ok"], false);
-
-    let message = shared_store()
-        .agent_group_messages(&group, None, 1)
-        .unwrap()
-        .remove(0);
-    let approved = group_mention_decide(
-        GroupMentionParams {
-            group_id: group.clone(),
-            message_id: message.id.clone(),
-            member_id: coder_id.clone(),
-        },
-        true,
-        &acp,
-        &hub,
-    )
-    .unwrap();
-    assert_ne!(
-        statuses(&approved)[0].1,
-        GroupMentionStatus::PendingApproval
-    );
-    let prompt = next_prompt(&coder.value, &coder_rx, &acp, &hub);
-    assert!(prompt.contains("from=\"@lead\""), "{prompt}");
-    wait_until("approved wake settled", || {
-        mention_status(&group, 1, "coder") == GroupMentionStatus::Delivered
-    });
 
     let read = answer_tool(
         crate::peer_tools::GROUP_READ,
@@ -543,4 +493,27 @@ fn members_can_be_added_from_existing_conversations_only() {
         add("all", &session).unwrap_err().code,
         ControlErrorCode::InvalidParams
     );
+}
+
+/// 群组视图按会话状态的 `full_access` 标出成员的权限；切模式后跟着变。
+#[test]
+fn session_state_reports_whether_a_conversation_runs_without_approval() {
+    let acp = crate::acp_host::new_test_acp_sessions();
+    let hub = crate::new_event_hub();
+    let session = format!("acp-{}", uuid::Uuid::new_v4().simple());
+    let (slot, _rx) = live_agent(&acp, &session, "agent-full-access");
+    crate::acp_host::update_acp_daemon_state(&slot.value, &hub);
+    assert_eq!(slot.value.state.lock().full_access, Some(true));
+
+    {
+        let mut reduced = slot.value.reduced.lock();
+        let mode = &mut reduced.config_options[0];
+        mode.options.push(("read-only".into(), "read-only".into()));
+        mode.current_name = "read-only".into();
+    }
+    let revision = slot.value.state.lock().revision;
+    crate::acp_host::update_acp_daemon_state(&slot.value, &hub);
+    let state = slot.value.state.lock().clone();
+    assert_eq!(state.full_access, Some(false));
+    assert!(state.revision > revision, "权限变了要推一次");
 }

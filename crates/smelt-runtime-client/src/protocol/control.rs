@@ -258,8 +258,6 @@ define_control_methods! {
     GroupMemberRemove => (GROUP_MEMBER_REMOVE_METHOD, "group.member.remove"),
     GroupMessages => (GROUP_MESSAGES_METHOD, "group.messages"),
     GroupPost => (GROUP_POST_METHOD, "group.post"),
-    GroupMentionApprove => (GROUP_MENTION_APPROVE_METHOD, "group.mention.approve"),
-    GroupMentionReject => (GROUP_MENTION_REJECT_METHOD, "group.mention.reject"),
     PeerGroupPost => (PEER_GROUP_POST_METHOD, "peer.group_post"),
     PeerGroupRead => (PEER_GROUP_READ_METHOD, "peer.group_read"),
 }

@@ -15,15 +15,11 @@ pub enum GroupMentionStatus {
     /// 等着随下一封唤醒送过去（成员忙、群暂停时都停在这里）。
     #[default]
     Queued,
-    /// 发言方权限比对方低，等用户批准。
-    PendingApproval,
     /// 已经随唤醒送进对方会话。
     Delivered,
-    /// 没投：用户消息之后智能体互相唤醒的次数到了上限。
+    /// 没投：用户消息之后智能体互相唤醒的次数到了上限，或成员已移出。原因在 `reason`。
     Skipped,
-    /// 用户拒绝了这次唤醒。
-    Rejected,
-    /// 投不进对方会话（拉不起来、权限不够等），原因在 `reason`。
+    /// 投不进对方会话（拉不起来等），原因在 `reason`。
     Failed,
 }
 
@@ -32,10 +28,8 @@ impl GroupMentionStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Queued => "queued",
-            Self::PendingApproval => "pending_approval",
             Self::Delivered => "delivered",
             Self::Skipped => "skipped",
-            Self::Rejected => "rejected",
             Self::Failed => "failed",
         }
     }
@@ -44,10 +38,8 @@ impl GroupMentionStatus {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "queued" => Some(Self::Queued),
-            "pending_approval" => Some(Self::PendingApproval),
             "delivered" => Some(Self::Delivered),
             "skipped" => Some(Self::Skipped),
-            "rejected" => Some(Self::Rejected),
             "failed" => Some(Self::Failed),
             _ => None,
         }
@@ -59,8 +51,6 @@ pub const GROUP_HOP_LIMIT: u32 = 16;
 
 /// `skipped` 的原因：互相唤醒次数到了 [`GROUP_HOP_LIMIT`]。
 pub const SKIP_REASON_HOP_LIMIT: &str = "hop_limit";
-/// `pending_approval` 的原因：发言方要逐次审批，对方权限更高或还不知道。
-pub const PENDING_REASON_PERMISSION: &str = "permission";
 
 /// 群成员。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +86,6 @@ pub struct Group {
     pub last_seq: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message_at_ms: Option<i64>,
-    pub pending_approval_count: u32,
 }
 
 /// `group.changed` 的快照：本机全部群组。
@@ -202,14 +191,6 @@ pub struct GroupMessagesResult {
 pub struct GroupPostParams {
     pub group_id: String,
     pub content: String,
-}
-
-/// 批准或拒绝一次等审批的唤醒。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GroupMentionParams {
-    pub group_id: String,
-    pub message_id: String,
-    pub member_id: String,
 }
 
 /// 一条消息里对一个成员的 `@`。

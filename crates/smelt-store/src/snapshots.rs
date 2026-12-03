@@ -447,7 +447,6 @@ pub struct AgentGroupStats {
     pub group_id: String,
     pub last_seq: i64,
     pub last_message_at_ms: Option<i64>,
-    pub pending_approval_count: u32,
 }
 
 /// 下一封唤醒：列 `after_seq` 之后到 `up_to_seq` 的消息，结算时游标推到 `up_to_seq`。
