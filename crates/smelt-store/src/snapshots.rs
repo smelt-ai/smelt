@@ -14,12 +14,6 @@ pub struct LaunchEntryRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HistoryTitleSnapshot {
-    pub schema_version: u32,
-    pub sessions: Vec<HistoryTitleRecord>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryTitleRecord {
     pub agent: String,
     pub profile_id: String,

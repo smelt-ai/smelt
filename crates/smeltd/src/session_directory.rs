@@ -503,7 +503,7 @@ impl SessionDirectory {
             .map(|entry| published_from_record(&SessionRecord::from_state(entry)))
             .collect();
         let path = session_directory_path();
-        if let Ok(store) = smelt_core::sqlite_state::store_beside_json(&path) {
+        if let Ok(store) = smelt_core::sqlite_state::open_sqlite_store(&path) {
             let _ = store.put_published_session_snapshot(&smelt_store::PublishedSessionSnapshot {
                 version: SESSION_DIRECTORY_VERSION,
                 sessions,
@@ -782,7 +782,7 @@ mod tests {
     }
 
     fn persisted_titles() -> Vec<Option<String>> {
-        let store = smelt_core::sqlite_state::store_beside_json(&session_directory_path()).unwrap();
+        let store = smelt_core::sqlite_state::open_sqlite_store(&session_directory_path()).unwrap();
         store
             .get_published_session_snapshot()
             .unwrap()

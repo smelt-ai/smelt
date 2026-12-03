@@ -44,14 +44,14 @@ mod workspace;
 pub use snapshots::{
     AcpLiveChange, AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentDefinitionRecord,
     AgentProfileEnvRecord, AgentProfileRecord, AgentUiSnapshot, HistoryTitleRecord,
-    HistoryTitleSnapshot, LaunchEntryRecord, LaunchSnapshot, MemoryMetaSnapshot,
-    MemoryProvenanceRecord, MemorySettingsRecord, MemoryTrust, MemoryTrustedRecord,
-    MemoryUsageRecord, PairedDevice, PeerNodeRecord, PublishedSessionRecord,
-    PublishedSessionSnapshot, PushRegistration, QuotaCacheQuota, QuotaCacheStatusRecord,
-    QuotaCacheWindowRecord, QuotaProviderPref, RemoteConfigSnapshot, TerminalThemeSnapshot,
-    WorkspaceAcpRecord, WorkspaceCatalogVersion, WorkspaceDirectoryCommit,
-    WorkspaceProjectRepositoryRecord, WorkspaceSessionRecord, WorkspaceSnapshot,
-    WorkspaceTerminalRecord, WorkspaceWorksetRecord, WorkspaceWorksetRepositoryRecord,
+    LaunchEntryRecord, LaunchSnapshot, MemoryMetaSnapshot, MemoryProvenanceRecord,
+    MemorySettingsRecord, MemoryTrust, MemoryTrustedRecord, MemoryUsageRecord, PairedDevice,
+    PeerNodeRecord, PublishedSessionRecord, PublishedSessionSnapshot, PushRegistration,
+    QuotaCacheQuota, QuotaCacheStatusRecord, QuotaCacheWindowRecord, QuotaProviderPref,
+    RemoteConfigSnapshot, TerminalThemeSnapshot, WorkspaceAcpRecord, WorkspaceCatalogVersion,
+    WorkspaceDirectoryCommit, WorkspaceProjectRepositoryRecord, WorkspaceSessionRecord,
+    WorkspaceSnapshot, WorkspaceTerminalRecord, WorkspaceWorksetRecord,
+    WorkspaceWorksetRepositoryRecord,
 };
 
 pub const DATABASE_FILE_NAME: &str = "smelt.sqlite3";
@@ -517,15 +517,28 @@ impl Store {
         imp::put_launch_snapshot(&self.backend, snapshot)
     }
 
-    pub fn get_history_title_snapshot(&self) -> Result<Option<HistoryTitleSnapshot>, StoreError> {
-        imp::get_history_title_snapshot(&self.backend)
+    /// 一段 provider 对话的名字。`profile_id` 为空表示没有 profile。
+    pub fn history_title(
+        &self,
+        agent: &str,
+        profile_id: &str,
+        resume_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        imp::history_title(&self.backend, agent, profile_id, resume_id)
     }
 
-    pub fn put_history_title_snapshot(
+    /// 某引擎、某 profile 下全部对话的名字：`resume_id` → 名字。
+    pub fn history_titles(
         &self,
-        snapshot: &HistoryTitleSnapshot,
-    ) -> Result<(), StoreError> {
-        imp::put_history_title_snapshot(&self.backend, snapshot)
+        agent: &str,
+        profile_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        imp::history_titles(&self.backend, agent, profile_id)
+    }
+
+    /// 所有引擎、所有 profile 的对话名字。
+    pub fn all_history_titles(&self) -> Result<Vec<HistoryTitleRecord>, StoreError> {
+        imp::all_history_titles(&self.backend)
     }
 
     /// 会话 id → 智能体定义 id。
@@ -1400,23 +1413,31 @@ mod imp {
         Ok(())
     }
 
-    pub(super) fn get_history_title_snapshot(
+    pub(super) fn history_title(
         backend: &Backend,
-    ) -> Result<Option<super::HistoryTitleSnapshot>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::history::read_history_title_snapshot(&connection)
+        agent: &str,
+        profile_id: &str,
+        resume_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        read(backend, |connection| {
+            crate::history::read_history_title(connection, agent, profile_id, resume_id)
+        })
     }
 
-    pub(super) fn put_history_title_snapshot(
+    pub(super) fn history_titles(
         backend: &Backend,
-        snapshot: &super::HistoryTitleSnapshot,
-    ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::history::write_history_title_snapshot(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
+        agent: &str,
+        profile_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        read(backend, |connection| {
+            crate::history::read_history_titles(connection, agent, profile_id)
+        })
+    }
+
+    pub(super) fn all_history_titles(
+        backend: &Backend,
+    ) -> Result<Vec<super::HistoryTitleRecord>, StoreError> {
+        read(backend, crate::history::read_all_history_titles)
     }
 
     pub(super) fn session_agent_definition_ids(
@@ -4364,15 +4385,24 @@ mod imp {
     ) -> Result<(), StoreError> {
         unsupported()
     }
-    pub(super) fn get_history_title_snapshot(
+    pub(super) fn history_title(
         _backend: &Backend,
-    ) -> Result<Option<super::HistoryTitleSnapshot>, StoreError> {
+        _agent: &str,
+        _profile_id: &str,
+        _resume_id: &str,
+    ) -> Result<Option<String>, StoreError> {
         unsupported()
     }
-    pub(super) fn put_history_title_snapshot(
+    pub(super) fn history_titles(
         _backend: &Backend,
-        _snapshot: &super::HistoryTitleSnapshot,
-    ) -> Result<(), StoreError> {
+        _agent: &str,
+        _profile_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn all_history_titles(
+        _backend: &Backend,
+    ) -> Result<Vec<super::HistoryTitleRecord>, StoreError> {
         unsupported()
     }
     pub(super) fn session_agent_definition_ids(
@@ -6254,11 +6284,11 @@ CREATE TABLE published_session (
 
     fn kept_history_title(store: &Store) -> String {
         store
-            .get_history_title_snapshot()
+            .all_history_titles()
             .unwrap()
+            .into_iter()
+            .next()
             .expect("迁移不能丢掉历史标题")
-            .sessions
-            .remove(0)
             .custom_title
     }
 
@@ -7483,13 +7513,7 @@ CREATE TABLE published_session (
                 .custom_title
                 .clone()
         };
-        let history_titles = |store: &Store| {
-            store
-                .get_history_title_snapshot()
-                .unwrap()
-                .map(|snapshot| snapshot.sessions.len())
-                .unwrap_or_default()
-        };
+        let history_titles = |store: &Store| store.all_history_titles().unwrap().len();
 
         let before = revision(&store);
         assert!(
