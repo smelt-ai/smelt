@@ -2,8 +2,6 @@ use super::*;
 use smelt_core::acp_chat::{AcpEntry, ToolCallStatus, ToolKind};
 use smelt_core::acp_session::AcpSessionState;
 use smelt_core::daemon_state::DaemonPhase;
-use smelt_event_protocol::{PluginId, SubscriptionId, Topic};
-use std::collections::BTreeSet;
 
 fn make_acp_session(id: &str, reduced: AcpSessionState) -> Arc<AcpSession> {
     Arc::new(make_acp_session_value(id, reduced))
@@ -786,6 +784,7 @@ fn submit_input_applies_pending_model_before_the_prompt() {
             "input": {"text": "用新模型回答", "images": []},
             "config_values": [["model", "sonnet"]],
         }),
+        &new_sessions(),
         &acp_sessions,
         &new_test_workspace_directory(),
         &new_event_hub(),
@@ -846,6 +845,7 @@ fn switching_model_does_not_stop_the_current_turn() {
             "input": {"text": "你是什么模型", "images": []},
             "config_values": [["model", "github-copilot/kimi-k3"]],
         }),
+        &new_sessions(),
         &acp_sessions,
         &new_test_workspace_directory(),
         &new_event_hub(),
@@ -910,6 +910,7 @@ fn enter_during_a_pi_started_turn_steers_instead_of_holding_the_gate() {
             "id": "acp-provider-turn-steer",
             "input": {"text": "要这么久吗", "images": []},
         }),
+        &new_sessions(),
         &acp_sessions,
         &new_test_workspace_directory(),
         &new_event_hub(),
@@ -1122,6 +1123,7 @@ fn automation_control_connection_rejects_control_actions_but_allows_approval() {
             "input": {"text": "not allowed", "images": []},
             "config_values": [["model", "different"]],
         }),
+        &new_sessions(),
         &acp_sessions,
         &new_test_workspace_directory(),
         &new_event_hub(),
@@ -2910,38 +2912,33 @@ fn read_watch_unavailable(client: RuntimeStream) -> String {
     v["unavailable"]["reason"].as_str().unwrap().to_string()
 }
 
-/// 工作区目录里有这段对话、但守护还没打开它（守护冷启动后桌面只放了占位）。
+/// 工作区目录里有这段对话、守护里没有它（守护重启或进程被回收后）。
+fn dormant_acp(id: &str) -> smelt_core::workspace_directory::WorkspaceAcp {
+    smelt_core::workspace_directory::WorkspaceAcp {
+        cwd: Some("/tmp".into()),
+        sid: id.into(),
+        agent: "pi".into(),
+        history_session_id: Some("provider-history".into()),
+        // 活着但一直不回话：拉起后停在连接中，测试不依赖真 agent。
+        launch: smelt_core::agent_kind::ConversationLaunchSpec {
+            command: "sleep 30".into(),
+            ..Default::default()
+        },
+        config_values: vec![("model".into(), "sonnet".into())],
+        ..Default::default()
+    }
+}
+
 fn directory_with_acp(id: &str) -> WorkspaceDirectoryReader {
     WorkspaceDirectoryReader::fixed(smelt_core::workspace_directory::WorkspaceDirectory {
         conversations: vec![smelt_core::workspace_directory::WorkspaceConversation {
             id: format!("conv-{id}"),
             custom_title: Some("agent chat".into()),
-            acp: Some(smelt_core::workspace_directory::WorkspaceAcp {
-                sid: id.into(),
-                agent: "pi".into(),
-                ..Default::default()
-            }),
+            acp: Some(dormant_acp(id)),
             ..Default::default()
         }],
         ..Default::default()
     })
-}
-
-fn subscribe_conversation_wake(subscribers: &EventHubHandle) -> smelt_event_bus::Subscription {
-    subscribers
-        .subscribe(
-            PluginId::new("test.desktop").unwrap(),
-            SubscriptionId::new("wake").unwrap(),
-            BTreeSet::from([Topic::new(
-                smelt_event_protocol::CORE_TOPIC_CONVERSATION_WAKE_REQUESTED,
-            )
-            .unwrap()]),
-            &BTreeSet::from([smelt_event_protocol::Capability::new(
-                smelt_event_protocol::CORE_CAPABILITY_CONVERSATION_WAKE,
-            )
-            .unwrap()]),
-        )
-        .unwrap()
 }
 
 #[test]
@@ -2953,6 +2950,7 @@ fn watch_on_unknown_session_reports_unavailable_instead_of_silently_closing() {
         server,
         reader,
         &serde_json::json!({"id": "acp-nope"}),
+        &new_sessions(),
         acp_sessions,
         &new_test_workspace_directory(),
         &new_event_hub(),
@@ -2961,40 +2959,42 @@ fn watch_on_unknown_session_reports_unavailable_instead_of_silently_closing() {
     assert!(!read_watch_unavailable(client).is_empty());
 }
 
+/// 守护重启、进程被回收后只剩目录那一条：照桌面点开时的 `acp_open` 拉起来。
 #[test]
-fn watch_on_dormant_desktop_conversation_without_desktop_fails_fast() {
-    let acp_sessions = new_test_acp_sessions();
-    let (server, client) = RuntimeStream::pair().unwrap();
-    let reader = BufReader::new(server.try_clone().unwrap());
-    let started = Instant::now();
-    handle_acp_watch(
-        server,
-        reader,
-        &serde_json::json!({"id": "acp-dormant"}),
-        acp_sessions,
-        &directory_with_acp("acp-dormant"),
-        &new_event_hub(),
+fn dormant_open_request_matches_the_desktop_open() {
+    let mut acp = dormant_acp("acp-dormant");
+    acp.pending_prompt = Some("先看看".into());
+    acp.pending_agent_preset = Some("preset".into());
+    let request = dormant_open_request(acp);
+    assert_eq!(request.id, "acp-dormant");
+    assert_eq!(request.cwd.as_deref(), Some("/tmp"));
+    assert_eq!(request.launch.command, "sleep 30");
+    assert!(request.ephemeral_env.is_empty());
+    assert_eq!(request.resume_id.as_deref(), Some("provider-history"));
+    assert_eq!(
+        request.conversation_binding,
+        Some(smelt_core::conversation::ConversationBinding::Direct)
     );
-    assert!(read_watch_unavailable(client).contains("not open"));
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "没有桌面端能兑现唤醒时不能空等超时"
+    assert_eq!(request.pending_agent_preset.as_deref(), Some("preset"));
+    assert_eq!(
+        request.initial_config,
+        vec![("model".to_string(), "sonnet".to_string())]
     );
+    assert_eq!(request.initial_prompt.unwrap().text, "先看看");
 }
 
-/// 手机给侧栏里还没打开的对话发消息：和旁观一样请桌面打开，不再直接报「没有这个会话」。
-/// 桌面没开就立刻说清楚，不空等。
+/// 手机给侧栏里没在跑的对话发消息：守护自己按目录拉起，不再要那台电脑开着桌面端。
 #[test]
-fn submit_to_dormant_desktop_conversation_asks_the_desktop_and_fails_fast_without_it() {
+fn submit_to_dormant_conversation_launches_it_from_the_directory() {
     let acp_sessions = new_test_acp_sessions();
     let (server, client) = RuntimeStream::pair().unwrap();
-    let started = Instant::now();
     handle_acp_submit_input(
         server,
         &serde_json::json!({
             "id": "acp-dormant",
             "input": {"text": "在吗", "images": []},
         }),
+        &new_sessions(),
         &acp_sessions,
         &directory_with_acp("acp-dormant"),
         &new_event_hub(),
@@ -3002,21 +3002,16 @@ fn submit_to_dormant_desktop_conversation_asks_the_desktop_and_fails_fast_withou
     let mut response = String::new();
     BufReader::new(client).read_line(&mut response).unwrap();
     let response: serde_json::Value = serde_json::from_str(&response).unwrap();
-    assert_eq!(response["ok"], false, "{response}");
-    assert!(response.to_string().contains("not open"), "{response}");
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "没有桌面端能兑现唤醒时不能空等超时"
-    );
+    let slot = acp_sessions.get("acp-dormant").expect("对话没被拉起");
+    let launched = slot.value.launch_spec.lock().clone();
+    retire_acp_runtime(&slot.value);
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(launched.unwrap().command, "sleep 30");
 }
 
 #[test]
-fn watch_on_dormant_desktop_conversation_wakes_desktop_then_attaches() {
+fn watch_on_dormant_conversation_launches_it_then_attaches() {
     let acp_sessions = new_test_acp_sessions();
-    let subscribers = new_event_hub();
-    let wake_requests = subscribe_conversation_wake(&subscribers);
-    let directory = directory_with_acp("acp-dormant");
-
     let (server, client) = RuntimeStream::pair().unwrap();
     client
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -3028,41 +3023,20 @@ fn watch_on_dormant_desktop_conversation_wakes_desktop_then_attaches() {
             server,
             reader,
             &serde_json::json!({"id": "acp-dormant"}),
+            &new_sessions(),
             sessions_for_watch,
-            &directory,
-            &subscribers,
+            &directory_with_acp("acp-dormant"),
+            &new_event_hub(),
         );
-    });
-
-    // 扮演桌面端：收到唤醒请求才把会话拉起来（真实路径是 acp_open 占住 slot）。
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let request = loop {
-        match wake_requests.try_recv() {
-            Ok(smelt_event_bus::Delivery::Event(event)) => break event,
-            Ok(smelt_event_bus::Delivery::Snapshot(_)) => {}
-            Ok(smelt_event_bus::Delivery::Lag { dropped, .. }) => {
-                panic!("unexpected lag: {dropped}")
-            }
-            Err(_) => {
-                assert!(Instant::now() < deadline, "watch 没有发出唤醒请求");
-                thread::sleep(Duration::from_millis(10));
-            }
-        }
-    };
-    assert_eq!(request.envelope.payload["session_id"], "acp-dormant");
-    let mut reduced = AcpSessionState::default();
-    reduced
-        .entries_mut()
-        .push(AcpEntry::User("restored".into()));
-    acp_sessions.reserve_with("acp-dormant", || {
-        make_acp_session_value("acp-dormant", reduced)
     });
 
     let mut lines = BufReader::new(client.try_clone().unwrap());
     let mut line = String::new();
     lines.read_line(&mut line).unwrap();
     let v: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(v["snapshot"]["entries"].as_array().unwrap().len(), 1);
+    assert!(v.get("snapshot").is_some(), "{v}");
+    let slot = acp_sessions.get("acp-dormant").expect("对话没被拉起");
+    retire_acp_runtime(&slot.value);
 
     drop(lines);
     drop(client);
@@ -3086,6 +3060,7 @@ fn watch_delivers_initial_snapshot_matching_to_snapshot() {
             server,
             reader,
             &serde_json::json!({"id": "acp-1"}),
+            &new_sessions(),
             acp_sessions,
             &new_test_workspace_directory(),
             &new_event_hub(),
@@ -3133,6 +3108,7 @@ fn watch_registration_is_serialized_with_snapshot_push() {
             server,
             reader,
             &serde_json::json!({"id": "acp-watch-race"}),
+            &new_sessions(),
             sessions_for_watch,
             &new_test_workspace_directory(),
             &new_event_hub(),
@@ -3301,6 +3277,7 @@ fn watch_without_debug_never_streams_the_debug_sidecars() {
             server,
             reader,
             &serde_json::json!({"id": "acp-watch-lean", "include_debug": false}),
+            &new_sessions(),
             sessions_for_watch,
             &new_test_workspace_directory(),
             &new_event_hub(),
@@ -5450,6 +5427,7 @@ fn watch_frames_follow_the_image_projection(image_refs: bool) {
             server,
             reader,
             &request,
+            &new_sessions(),
             sessions_for_watch,
             &new_test_workspace_directory(),
             &new_event_hub(),

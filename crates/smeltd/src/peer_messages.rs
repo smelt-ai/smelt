@@ -404,8 +404,13 @@ impl Courier {
                 source_posture == ApprovalPosture::FullAccess,
             );
         }
+        let sessions = SERVER
+            .get()
+            .map(|server| Arc::clone(&server.sessions))
+            .unwrap_or_default();
         let slot = crate::acp_host::ensure_conversation_runtime(
             target,
+            &sessions,
             &self.acp_sessions,
             &workspace_directory(),
             &self.subscribers,

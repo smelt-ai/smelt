@@ -1111,10 +1111,9 @@ fn main() {
                     // 外观请求上面已经处理。
                     DaemonStateEvent::AppearanceApplyRequested { .. }
                     | DaemonStateEvent::AppearanceChangeRequested { .. } => {}
-                    // 桌面不在核心订阅里收自动化投影（归自动化插件），也不订唤醒请求和终端进度
+                    // 桌面不在核心订阅里收自动化投影（归自动化插件），也不订终端进度
                     // （见 `SubscriptionShape::DESKTOP`）。
                     DaemonStateEvent::Automations(_)
-                    | DaemonStateEvent::ConversationWakeRequested { .. }
                     | DaemonStateEvent::TerminalProgress { .. }
                     | DaemonStateEvent::TerminalNotification { .. } => {}
                 });

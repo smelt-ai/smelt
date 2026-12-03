@@ -6,6 +6,9 @@ import {
   buildConversationLayout,
   buildDisplayRows,
   buildVisibleModels,
+  cacheConversationTail,
+  estimateEntrySize,
+  takeCachedConversation,
   collectEditFilesFromRange,
   colorWithAlpha,
   compactTokenCount,
@@ -660,5 +663,65 @@ describe("reconnectAttempt", () => {
     expect(reconnectAttempt(transport, RECONNECT_ATTEMPTS, null, 0)).toBeNull();
     expect(reconnectAttempt(transport, RECONNECT_ATTEMPTS, 0, RECONNECT_STABLE_AFTER_MS - 1)).toBeNull();
     expect(reconnectAttempt(transport, RECONNECT_ATTEMPTS, 0, RECONNECT_STABLE_AFTER_MS)).toBe(0);
+  });
+});
+
+describe("对话尾部缓存", () => {
+  test("只留最后几条，起点跟着挪", () => {
+    const cache = new Map();
+    cacheConversationTail(cache, "k", ["a", "b", "c", "d"], { offset: 10 }, [1], { tail: 2 });
+    expect(cache.get("k")).toMatchObject({ entries: ["c", "d"], offset: 12, turnTimings: [1] });
+  });
+
+  test("没有条目不覆盖旧缓存", () => {
+    const cache = new Map();
+    cacheConversationTail(cache, "k", ["a"], { offset: 0 }, []);
+    cacheConversationTail(cache, "k", [], { offset: 5 }, []);
+    expect(cache.get("k").entries).toEqual(["a"]);
+  });
+
+  test("拷贝条目数组，原数组之后被改不影响缓存", () => {
+    const cache = new Map();
+    const entries = ["a", "b"];
+    cacheConversationTail(cache, "k", entries, { offset: 0 }, []);
+    entries[1] = "x";
+    expect(cache.get("k").entries).toEqual(["a", "b"]);
+  });
+
+  test("超出上限丢最久没用的，取用算最近用过", () => {
+    const cache = new Map();
+    cacheConversationTail(cache, "a", ["1"], { offset: 0 }, [], { sessions: 2 });
+    cacheConversationTail(cache, "b", ["1"], { offset: 0 }, [], { sessions: 2 });
+    expect(takeCachedConversation(cache, "a")).not.toBeNull();
+    cacheConversationTail(cache, "c", ["1"], { offset: 0 }, [], { sessions: 2 });
+    expect([...cache.keys()]).toEqual(["a", "c"]);
+    expect(takeCachedConversation(cache, "b")).toBeNull();
+  });
+
+  test("估大小数字符串长度，嵌套也算", () => {
+    expect(estimateEntrySize({ text: "abcd", parts: ["xy"] })).toBe(8 + 4 + 4 + 5 + 8 + 2);
+  });
+
+  test("单个对话超预算只留放得下的最后几条", () => {
+    const cache = new Map();
+    const big = "x".repeat(40);
+    cacheConversationTail(cache, "k", [big, big, big], { offset: 0 }, [], { budget: 100 });
+    expect(cache.get("k")).toMatchObject({ entries: [big, big], offset: 1, size: 80 });
+  });
+
+  test("最后一条就超预算不缓存，也清掉旧的", () => {
+    const cache = new Map();
+    cacheConversationTail(cache, "k", ["a"], { offset: 0 }, []);
+    cacheConversationTail(cache, "k", ["x".repeat(200)], { offset: 0 }, [], { budget: 100 });
+    expect(cache.has("k")).toBe(false);
+  });
+
+  test("总量超预算丢最久没打开的", () => {
+    const cache = new Map();
+    const item = "x".repeat(40);
+    cacheConversationTail(cache, "a", [item], { offset: 0 }, [], { budget: 100 });
+    cacheConversationTail(cache, "b", [item], { offset: 0 }, [], { budget: 100 });
+    cacheConversationTail(cache, "c", [item], { offset: 0 }, [], { budget: 100 });
+    expect([...cache.keys()]).toEqual(["b", "c"]);
   });
 });
