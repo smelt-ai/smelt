@@ -1640,6 +1640,7 @@ mod tests {
         assert!(managed.is_dir());
     }
 
+    #[cfg(unix)]
     #[test]
     fn owner_rejects_a_symlinked_managed_workspace() {
         use std::os::unix::fs::symlink;
