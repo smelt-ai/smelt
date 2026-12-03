@@ -20,6 +20,7 @@ mod app;
 mod automation;
 mod conversation;
 mod engine;
+mod group;
 mod history;
 mod peer;
 mod pi;
@@ -76,6 +77,11 @@ pub(crate) enum Command {
     Conversation {
         #[command(subcommand)]
         command: conversation::ConversationCommand,
+    },
+    /// Local agent groups
+    Group {
+        #[command(subcommand)]
+        command: group::GroupCommand,
     },
     /// Cross-session peer messaging fallback
     Peer {
@@ -252,6 +258,7 @@ fn run(args: &[String]) -> i32 {
         } => respond(control::<PeerList>(EmptyParams::default())),
         Command::Agent { command } => agent::run(command),
         Command::Conversation { command } => conversation::run(command),
+        Command::Group { command } => group::run(command),
         Command::Peer { command } => peer::run(command),
         Command::Project { command } => workspace::run_project(command),
         Command::Worktree { command } => workspace::run_worktree(command),

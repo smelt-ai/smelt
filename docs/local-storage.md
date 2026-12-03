@@ -29,7 +29,7 @@ Smelt 自有的结构化状态分两份 SQLite，都在 `~/.smelt/`（Windows �
 | 智能体 | `agent_definition`、`agent_profile`（自定义 Agent）、`agent_profile_env`、`agent_host_pref`、`agent_acp_env`、`agent_acp_config_memory`、`agent_memory_usage`、`agent_memory_provenance`、`default_conversation_agent` |
 | 启动与历史 | `launch_entry`、`launch_settings`、`new_session_pin`、`history_title`、`history_agent_binding` |
 | 远程 | `paired_device`、`push_registration`、`remote_config`、`runtime_identity`、`published_session` |
-| 群组 | `agent_group`、`agent_group_member`、`agent_group_message`、`agent_group_message_mention`（本地智能体群组、成员、消息与 `@` 投递记录，见 `docs/agent-groups.md`） |
+| 群组 | `agent_group`、`agent_group_member`、`agent_group_message`、`agent_group_mention`（本机智能体群组、成员、消息和每条消息对每个成员的 `@`，见 `docs/agent-groups.md`） |
 | 配置缓存 | `memory_settings`、`terminal_theme`、`terminal_theme_palette`、`auto_model_provider`、`quota_cache_status`、`quota_cache_window`、`quota_provider_pref`（每家额度账户的开关和钥匙串拒绝状态） |
 
 嵌套配置可以放在 JSON 列里（例如自动化的 trigger）。那是列，不是一份 `*.json` 活文件。

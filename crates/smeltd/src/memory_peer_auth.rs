@@ -176,36 +176,40 @@ pub(crate) fn deny_agent_session_peer(
     Ok(())
 }
 
-/// 采纳/删除的调用方。本机必须是签过名的桌面进程，再叠加「不是会话进程树」。
-/// 已配对的远程设备走 iroh，不在这台机器的进程树上。
+/// 只能由用户本人做的决定（采纳/删除记忆、放行群里的唤醒）的调用方。本机必须是签过名的
+/// 桌面进程，再叠加「不是会话进程树」。已配对的远程设备走 iroh，不在这台机器的进程树上。
+/// `action` 写进拒绝原因（如 `adopting or deleting memory`）。
 ///
 /// `allow_missing_peer` 只给没有 unix 对端的单元测试用。生产路径必须是 false。
-pub(crate) fn authorize_memory_mutation(
+pub(crate) fn authorize_user_decision(
     acp_sessions: &AcpSessions,
     principal: &crate::devices::Principal,
     peer_pid: Option<u32>,
     desktop_authenticated: bool,
     allow_missing_peer: bool,
+    action: &str,
 ) -> Result<(), ControlError> {
     use crate::devices::Principal;
     match principal {
         Principal::Device(_) | Principal::Peer { .. } => Ok(()),
-        Principal::Unpaired(_) => Err(denied("unpaired devices cannot adopt or delete memory")),
+        Principal::Unpaired(_) => Err(denied(&format!(
+            "{action} isn't available to unpaired devices"
+        ))),
         Principal::Local => {
             if allow_missing_peer && peer_pid.is_none() {
                 return Ok(());
             }
             if !desktop_authenticated {
-                return Err(denied(
-                    "adopting or deleting memory requires the signed desktop app",
-                ));
+                return Err(denied(&format!("{action} requires the signed desktop app")));
             }
             let Some(pid) = peer_pid else {
-                return Err(denied(
-                    "cannot authenticate caller for memory approve/delete",
-                ));
+                return Err(denied(&format!("cannot authenticate caller for {action}")));
             };
-            deny_agent_session_peer(acp_sessions, pid)
+            deny_agent_session_peer(acp_sessions, pid).map_err(|_| {
+                denied(&format!(
+                    "{action} requires a user action outside the agent session"
+                ))
+            })
         }
     }
 }
@@ -555,18 +559,32 @@ mod tests {
         let unpaired = crate::devices::Principal::Unpaired("stranger".into());
 
         assert!(
-            authorize_memory_mutation(&sessions, &local, None, false, true).is_ok(),
+            authorize_user_decision(&sessions, &local, None, false, true, "approving").is_ok(),
             "单测没有对端时放行"
         );
         let missing_desktop =
-            authorize_memory_mutation(&sessions, &local, Some(7), false, false).unwrap_err();
+            authorize_user_decision(&sessions, &local, Some(7), false, false, "approving")
+                .unwrap_err();
         assert!(missing_desktop.message.contains("signed desktop"));
-        let agent = authorize_memory_mutation(&sessions, &local, Some(2_147_000_242), true, false)
-            .unwrap_err();
+        let agent = authorize_user_decision(
+            &sessions,
+            &local,
+            Some(2_147_000_242),
+            true,
+            false,
+            "approving",
+        )
+        .unwrap_err();
         assert!(agent.message.contains("outside the agent session"));
-        assert!(authorize_memory_mutation(&sessions, &local, Some(7), true, false).is_ok());
-        assert!(authorize_memory_mutation(&sessions, &paired, None, false, false).is_ok());
-        assert!(authorize_memory_mutation(&sessions, &unpaired, None, true, false).is_err());
+        assert!(
+            authorize_user_decision(&sessions, &local, Some(7), true, false, "approving").is_ok()
+        );
+        assert!(
+            authorize_user_decision(&sessions, &paired, None, false, false, "approving").is_ok()
+        );
+        assert!(
+            authorize_user_decision(&sessions, &unpaired, None, true, false, "approving").is_err()
+        );
     }
 
     #[test]

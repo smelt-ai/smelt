@@ -1,5 +1,5 @@
-// 本地智能体群组插件（`smelt.groups`）主视图：
-// 左侧群组清单 | 中央共享时间线、审批卡与输入框 | 右侧可折叠成员实时对话（`<SmeltConversation>`）、任务与群设置。
+// 智能体群组插件（`smelt.groups`）的主视图：
+// 左边群列表 | 中间群消息、待批准的唤醒和输入框 | 右边点开的成员的对话（`<SmeltConversation>`）。
 
 import { computed, Scroll, Text, View } from "nsh";
 import { Button as BaseButton, Input } from "nsh/base";
@@ -15,67 +15,66 @@ import {
   viewShown,
 } from "smelt/sdk";
 import { MAIN_VIEW } from "../contract.js";
-import { activeMentionPrefix, formatShortTime, pendingApprovalsInMessages } from "../model.js";
+import { activeMentionPrefix, formatShortTime, pendingApprovals } from "../model.js";
 import {
   activeGroup,
   addMemberAgent,
   addMemberAlias,
   addMemberBusy,
+  addMemberCoordinator,
   addMemberDialogOpen,
   addMemberError,
-  addMemberOwnership,
   addMemberRole,
-  addMemberRolePrompt,
   addMemberSessionId,
-  approvePendingMention,
-  archiveActiveGroup,
+  addMemberSource,
   availableAgents,
   bootGroups,
   clearError,
-  composerKind,
   composerText,
   confirmDeleteActiveGroup,
   createBusy,
   createDescription,
   createDialogOpen,
   createError,
-  createMode,
+  createProjectRoot,
   createTitle,
   currentTheme,
+  decideMention,
   deleteBusy,
   deleteDialogOpen,
-  drawerOpen,
-  drawerTab,
-  getLinkableSessions,
+  editBusy,
+  editDescription,
+  editDialogOpen,
+  editError,
+  editTitle,
+  type Group,
   type GroupMember,
+  type GroupMention,
   type GroupMessage,
-  type GroupSummary,
   groups,
   hasMoreMessages,
   insertMention,
   inspectedMemberId,
+  linkableSessions,
   loadEarlierMessages,
   loadingMessages,
+  memberStatus,
   messages,
   openAddMemberDialog,
   openCreateDialog,
+  openEditDialog,
+  openProjects,
   pageError,
-  rejectPendingMention,
   removeMember,
-  replyToSeq,
   selectGroup,
   selectedGroupId,
   sendGroupMessage,
   sending,
-  setTaskStatus,
+  setCoordinator,
   submitAddMember,
   submitCreateGroup,
-  toggleGroupMode,
-  toggleMuteMember,
+  submitEditGroup,
   togglePauseGroup,
-  togglePinMessage,
-  updateGroupSetting,
-  wakeMember,
 } from "./state.ts";
 
 bootGroups();
@@ -86,7 +85,6 @@ function TextInputField(props: {
   multiline?: boolean;
   onChange: (value: string) => void;
   onSubmit?: () => void;
-  style?: any;
 }) {
   const look = currentTheme;
   return (
@@ -101,10 +99,93 @@ function TextInputField(props: {
         ...(props.multiline ? { minHeight: 72 } : { height: 28 }),
         fontSize: look().type.ui.size,
         lineHeight: look().type.ui.line_height,
-        ...(props.style ?? {}),
       }}
     />
   );
+}
+
+function FieldLabel(props: { text: string }) {
+  const look = currentTheme;
+  return (
+    <Text
+      style={{
+        fontSize: look().type.text_xsmall.size,
+        lineHeight: look().type.text_xsmall.line_height,
+        color: look().palette.muted,
+      }}
+    >
+      {props.text}
+    </Text>
+  );
+}
+
+function DialogTitle(props: { text: string }) {
+  const look = currentTheme;
+  return (
+    <Text
+      style={{
+        fontSize: look().type.ui_medium.size,
+        lineHeight: look().type.ui_medium.line_height,
+        fontWeight: look().type.ui_medium.weight,
+        color: look().palette.text,
+      }}
+    >
+      {props.text}
+    </Text>
+  );
+}
+
+function ErrorLine(props: { text: string | null }) {
+  const look = currentTheme;
+  return (
+    <If when={props.text != null}>
+      <Text
+        style={{
+          fontSize: look().type.text_xsmall.size,
+          lineHeight: look().type.text_xsmall.line_height,
+          color: look().palette.bad,
+        }}
+      >
+        {props.text ?? ""}
+      </Text>
+    </If>
+  );
+}
+
+function DialogActions(props: {
+  confirm: string;
+  busy: boolean;
+  danger?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <SmeltButton variant="quiet" size="sm" label={t("dialog.cancel")} onPress={props.onCancel} />
+      <SmeltButton
+        variant={props.danger ? "danger" : "primary"}
+        size="sm"
+        disabled={props.busy}
+        label={props.confirm}
+        onPress={props.onConfirm}
+      />
+    </View>
+  );
+}
+
+/** 成员会话现在的状态点颜色。 */
+function statusColor(member: GroupMember): string {
+  const palette = currentTheme().palette;
+  switch (memberStatus(member)) {
+    case "needs_you":
+      return palette.need;
+    case "running":
+      return palette.accent;
+    case "idle":
+      return palette.ok;
+    default:
+      return palette.faint;
+  }
 }
 
 function GroupListColumn() {
@@ -147,40 +228,18 @@ function GroupListColumn() {
           {t("list.title")}
         </Text>
         <SmeltButton
-          quiet={true}
-          small={true}
+          variant="quiet"
+          size="sm"
           icon="icons/plus.svg"
-          label={t("list.new")}
+          accessibilityLabel={t("list.new")}
           onPress={() => openCreateDialog(null)}
         />
       </View>
 
       <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
         <View style={{ padding: 8, display: "flex", flexDirection: "column", gap: 2 }}>
-          <If when={groups().length === 0}>
-            <View style={{ padding: 12, display: "flex", flexDirection: "column", gap: 6 }}>
-              <Text
-                style={{
-                  fontSize: look().type.ui.size,
-                  lineHeight: look().type.ui.line_height,
-                  color: look().palette.muted,
-                }}
-              >
-                {t("list.empty")}
-              </Text>
-              <Text
-                style={{
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
-                  color: look().palette.faint,
-                }}
-              >
-                {t("list.empty_hint")}
-              </Text>
-            </View>
-          </If>
-          <Each of={groups()} key={(g: GroupSummary) => g.id}>
-            {(g: () => GroupSummary) => {
+          <Each of={groups()} key={(g: Group) => g.id}>
+            {(g: () => Group) => {
               const selected = computed(() => selectedGroupId() === g().id);
               return (
                 <BaseButton
@@ -212,7 +271,6 @@ function GroupListColumn() {
                       display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
-                      justifyContent: "space-between",
                       gap: 6,
                     }}
                   >
@@ -222,9 +280,7 @@ function GroupListColumn() {
                         minWidth: 0,
                         fontSize: look().type.ui.size,
                         lineHeight: look().type.ui.line_height,
-                        fontWeight: selected()
-                          ? look().type.ui_medium.weight
-                          : look().type.ui.weight,
+                        fontWeight: selected() ? look().type.ui_medium.weight : look().type.ui.weight,
                         color: look().palette.text,
                         numberOfLines: 1,
                       }}
@@ -252,8 +308,8 @@ function GroupListColumn() {
                     }}
                   >
                     {g().paused
-                      ? `${t("list.paused")} · ${t("list.members_count", { count: g().active_member_count })}`
-                      : t("list.members_count", { count: g().active_member_count })}
+                      ? `${t("list.paused")} · ${t("list.members_count", { count: g().members.length })}`
+                      : t("list.members_count", { count: g().members.length })}
                   </Text>
                 </BaseButton>
               );
@@ -267,13 +323,13 @@ function GroupListColumn() {
 
 function GroupHeader() {
   const look = currentTheme;
-  const g = activeGroup;
+  const group = computed(() => activeGroup());
   return (
     <View
       style={{
         minHeight: 48,
         paddingLeft: 16,
-        paddingRight: 14,
+        paddingRight: 12,
         paddingTop: 8,
         paddingBottom: 8,
         borderBottomWidth: 1,
@@ -281,7 +337,6 @@ function GroupHeader() {
         display: "flex",
         flexDirection: "row",
         alignItems: "center",
-        justifyContent: "space-between",
         gap: 10,
         flexShrink: 0,
       }}
@@ -296,9 +351,9 @@ function GroupHeader() {
             numberOfLines: 1,
           }}
         >
-          {g()?.title ?? ""}
+          {group()?.paused ? `${group()?.title ?? ""} · ${t("list.paused")}` : (group()?.title ?? "")}
         </Text>
-        <If when={Boolean(g()?.description)}>
+        <If when={Boolean(group()?.description)}>
           <Text
             style={{
               fontSize: look().type.text_xsmall.size,
@@ -307,48 +362,38 @@ function GroupHeader() {
               numberOfLines: 1,
             }}
           >
-            {g()?.description ?? ""}
+            {group()?.description ?? ""}
           </Text>
         </If>
       </View>
-
-      <View
-        style={{
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
-          flexShrink: 0,
-        }}
-      >
+      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
         <SmeltButton
-          quiet={true}
-          small={true}
-          label={
-            g()?.mode === "coordinator" ? t("header.mode_coordinator") : t("header.mode_mention")
-          }
-          onPress={() => void toggleGroupMode()}
-        />
-        <SmeltButton
-          quiet={true}
-          small={true}
+          variant="quiet"
+          size="sm"
           icon="icons/plus.svg"
           label={t("header.add_member")}
           onPress={() => openAddMemberDialog(null)}
         />
         <SmeltButton
-          quiet={true}
-          small={true}
-          icon={g()?.paused ? "icons/play.svg" : "icons/pause.svg"}
-          label={g()?.paused ? t("header.resume") : t("header.pause")}
+          variant="quiet"
+          size="sm"
+          icon={group()?.paused ? "icons/play.svg" : "icons/pause.svg"}
+          label={group()?.paused ? t("header.resume") : t("header.pause")}
           onPress={() => void togglePauseGroup()}
         />
         <SmeltButton
-          quiet={true}
-          small={true}
-          icon={drawerOpen() ? "icons/panel-right-filled.svg" : "icons/panel-right.svg"}
-          label={drawerOpen() ? t("header.drawer_hide") : t("header.drawer_show")}
-          onPress={() => drawerOpen.set(!drawerOpen())}
+          variant="quiet"
+          size="sm"
+          icon="icons/pencil.svg"
+          accessibilityLabel={t("header.edit")}
+          onPress={openEditDialog}
+        />
+        <SmeltButton
+          variant="quiet"
+          size="sm"
+          icon="icons/trash.svg"
+          accessibilityLabel={t("header.delete")}
+          onPress={() => deleteDialogOpen.set(true)}
         />
       </View>
     </View>
@@ -359,68 +404,69 @@ function MemberStrip() {
   const look = currentTheme;
   const members = computed(() => activeGroup()?.members ?? []);
   return (
-    <If when={members().length > 0}>
-      <View
-        style={{
-          paddingLeft: 16,
-          paddingRight: 16,
-          paddingTop: 6,
-          paddingBottom: 6,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
-          display: "flex",
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 6,
-          flexShrink: 0,
-        }}
-      >
-        <Each of={members()} key={(m: GroupMember) => m.id}>
-          {(m: () => GroupMember) => {
-            const active = computed(() => inspectedMemberId() === m().id && drawerOpen());
-            return (
-              <BaseButton
-                selected={active()}
-                onPress={() => {
-                  inspectedMemberId.set(m().id);
-                  drawerTab.set("member");
-                  drawerOpen.set(true);
-                }}
+    <View
+      style={{
+        paddingLeft: 16,
+        paddingRight: 16,
+        paddingTop: 6,
+        paddingBottom: 6,
+        borderBottomWidth: 1,
+        borderBottomColor: look().palette.hair,
+        display: "flex",
+        flexDirection: "row",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 6,
+        flexShrink: 0,
+      }}
+    >
+      <If when={members().length === 0}>
+        <Text
+          style={{
+            fontSize: look().type.text_xsmall.size,
+            lineHeight: look().type.text_xsmall.line_height,
+            color: look().palette.faint,
+          }}
+        >
+          {t("members.empty")}
+        </Text>
+      </If>
+      <Each of={members()} key={(m: GroupMember) => m.id}>
+        {(m: () => GroupMember) => {
+          const active = computed(() => inspectedMemberId() === m().id);
+          return (
+            <BaseButton
+              selected={active()}
+              onPress={() => inspectedMemberId.set(active() ? null : m().id)}
+              style={{
+                paddingLeft: 8,
+                paddingRight: 8,
+                height: 24,
+                borderRadius: 12,
+                backgroundColor: active() ? look().palette.row_selected : look().palette.soft,
+                cursor: "default",
+                display: "flex",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+              }}
+              hoverStyle={{
+                backgroundColor: active() ? look().palette.row_selected : look().palette.row_hover,
+              }}
+            >
+              <View
+                style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusColor(m()) }}
+              />
+              <Text
                 style={{
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  height: 24,
-                  borderRadius: 12,
-                  backgroundColor: active() ? look().palette.row_selected : look().palette.soft,
-                  cursor: "default",
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-                hoverStyle={{
-                  backgroundColor: active()
-                    ? look().palette.row_selected
-                    : look().palette.row_hover,
+                  fontSize: look().type.text_xsmall.size,
+                  lineHeight: look().type.text_xsmall.line_height,
+                  color: look().palette.text,
                 }}
               >
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: m().session_alive ? look().palette.ok : look().palette.faint,
-                  }}
-                />
-                <Text
-                  style={{
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                    color: look().palette.text,
-                  }}
-                >
-                  {`@${m().alias}`}
-                </Text>
+                {`@${m().alias}`}
+              </Text>
+              <If when={m().coordinator}>
                 <Text
                   style={{
                     fontSize: look().type.small.size,
@@ -428,107 +474,76 @@ function MemberStrip() {
                     color: look().palette.faint,
                   }}
                 >
-                  {t(`role.${m().role_kind}`)}
+                  {t("members.coordinator")}
                 </Text>
-              </BaseButton>
-            );
-          }}
-        </Each>
-      </View>
-    </If>
+              </If>
+            </BaseButton>
+          );
+        }}
+      </Each>
+    </View>
   );
 }
 
 function ApprovalBanner() {
   const look = currentTheme;
-  const pending = computed(() => pendingApprovalsInMessages(messages()));
+  const pending = computed(() => pendingApprovals(messages()));
   return (
     <If when={pending().length > 0}>
       <View
         style={{
           paddingLeft: 16,
           paddingRight: 16,
-          paddingTop: 10,
-          paddingBottom: 10,
+          paddingTop: 8,
+          paddingBottom: 8,
           borderBottomWidth: 1,
           borderBottomColor: look().palette.hair,
           display: "flex",
           flexDirection: "column",
-          gap: 8,
+          gap: 6,
           flexShrink: 0,
         }}
       >
-        <Each
-          of={pending()}
-          key={(item: any) => `${item.message.id}:${item.mention.target_member_id}`}
-        >
-          {(item: () => any) => (
+        <Each of={pending()} key={(item: any) => `${item.message.id}:${item.mention.member_id}`}>
+          {(item: () => { message: GroupMessage; mention: GroupMention }) => (
             <View
               style={{
-                padding: 10,
-                borderRadius: look().radius.row,
-                borderWidth: 1,
-                borderColor: look().palette.hair,
-                backgroundColor: look().palette.surface,
                 display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
-                justifyContent: "space-between",
                 gap: 10,
               }}
             >
               <View
+                style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: look().palette.need }}
+              />
+              <Text
                 style={{
                   flex: 1,
                   minWidth: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 2,
+                  fontSize: look().type.ui.size,
+                  lineHeight: look().type.ui.line_height,
+                  color: look().palette.text,
+                  numberOfLines: 2,
                 }}
               >
-                <Text
-                  style={{
-                    fontSize: look().type.ui_medium.size,
-                    lineHeight: look().type.ui_medium.line_height,
-                    fontWeight: look().type.ui_medium.weight,
-                    color: look().palette.need,
-                  }}
-                >
-                  {t("approval.title", { alias: item().mention.target_alias })}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                    color: look().palette.muted,
-                  }}
-                >
-                  {t("approval.detail")}
-                </Text>
-              </View>
-              <View style={{ display: "flex", flexDirection: "row", gap: 6, flexShrink: 0 }}>
-                <SmeltButton
-                  small={true}
-                  label={t("approval.reject")}
-                  onPress={() =>
-                    void rejectPendingMention(
-                      item().message.id,
-                      item().mention.target_member_id,
-                    )
-                  }
-                />
-                <SmeltButton
-                  primary={true}
-                  small={true}
-                  label={t("approval.approve")}
-                  onPress={() =>
-                    void approvePendingMention(
-                      item().message.id,
-                      item().mention.target_member_id,
-                    )
-                  }
-                />
-              </View>
+                {t("approval.title", {
+                  from: item().message.sender_alias ?? "",
+                  to: item().mention.alias,
+                  seq: item().message.seq,
+                })}
+              </Text>
+              <SmeltButton
+                size="sm"
+                label={t("approval.reject")}
+                onPress={() => void decideMention(item().message.id, item().mention.member_id, false)}
+              />
+              <SmeltButton
+                variant="primary"
+                size="sm"
+                label={t("approval.approve")}
+                onPress={() => void decideMention(item().message.id, item().mention.member_id, true)}
+              />
             </View>
           )}
         </Each>
@@ -537,16 +552,19 @@ function ApprovalBanner() {
   );
 }
 
+function mentionLabel(mention: GroupMention): string {
+  const status = t(`mention_status.${mention.status}`);
+  if (mention.status === "failed" && mention.reason) return `@${mention.alias} · ${status}：${mention.reason}`;
+  if (mention.status === "skipped" && mention.reason) {
+    return `@${mention.alias} · ${t(`skip_reason.${mention.reason}`)}`;
+  }
+  return `@${mention.alias} · ${status}`;
+}
+
 function MessageRow(props: { msg: () => GroupMessage }) {
   const look = currentTheme;
   const m = props.msg;
-  const senderLabel = computed(() => {
-    const cur = m();
-    if (cur.sender_type === "user") return t("timeline.user_sender");
-    if (cur.sender_type === "system") return t("timeline.system_sender");
-    return cur.sender_alias ? `@${cur.sender_alias}` : cur.sender_display_name;
-  });
-
+  const fromUser = computed(() => m().sender_member_id == null);
   return (
     <View
       style={{
@@ -555,133 +573,50 @@ function MessageRow(props: { msg: () => GroupMessage }) {
         paddingTop: 10,
         paddingBottom: 10,
         borderRadius: look().radius.row,
-        backgroundColor: m().sender_type === "user" ? look().palette.soft : "transparent",
+        backgroundColor: fromUser() ? look().palette.soft : "transparent",
         display: "flex",
         flexDirection: "column",
         gap: 6,
       }}
     >
-      <View
-        style={{
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-        }}
-      >
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text
-            style={{
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-              color: look().palette.text,
-            }}
-          >
-            {senderLabel()}
-          </Text>
-          <Text
-            style={{
-              fontSize: look().type.small.size,
-              lineHeight: look().type.small.line_height,
-              color: look().palette.faint,
-            }}
-          >
-            {`#${m().seq} · ${formatShortTime(m().created_at_ms)}`}
-          </Text>
-          <If when={m().kind === "task" || m().kind === "decision"}>
-            <Text
-              style={{
-                fontSize: look().type.small_medium.size,
-                lineHeight: look().type.small_medium.line_height,
-                color: m().kind === "decision" ? look().palette.ok : look().palette.accent,
-              }}
-            >
-              {m().kind === "task"
-                ? `${t("timeline.kind_task")} · ${t(`task_status.${m().task_status ?? "open"}`)}`
-                : t("timeline.kind_decision")}
-            </Text>
-          </If>
-          <If when={m().auto_bridged}>
-            <Text
-              style={{
-                fontSize: look().type.small.size,
-                lineHeight: look().type.small.line_height,
-                color: look().palette.faint,
-              }}
-            >
-              {t("timeline.auto_bridged")}
-            </Text>
-          </If>
-          <If when={m().pinned}>
-            <Text
-              style={{
-                fontSize: look().type.small.size,
-                lineHeight: look().type.small.line_height,
-                color: look().palette.muted,
-              }}
-            >
-              {t("timeline.pinned")}
-            </Text>
-          </If>
-        </View>
-        <View style={{ display: "flex", flexDirection: "row", gap: 4 }}>
-          <SmeltButton
-            quiet={true}
-            small={true}
-            label={t("timeline.reply")}
-            onPress={() => replyToSeq.set(m().seq)}
-          />
-          <SmeltButton
-            quiet={true}
-            small={true}
-            icon={m().pinned ? "icons/pin-off.svg" : "icons/pin.svg"}
-            label={m().pinned ? t("timeline.unpin") : t("timeline.pin")}
-            onPress={() => void togglePinMessage(m().seq, !m().pinned)}
-          />
-        </View>
-      </View>
-
-      <If when={m().reply_to_seq != null}>
+      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text
           style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
+            fontSize: look().type.ui_medium.size,
+            lineHeight: look().type.ui_medium.line_height,
+            fontWeight: look().type.ui_medium.weight,
+            color: look().palette.text,
+          }}
+        >
+          {fromUser() ? t("timeline.you") : `@${m().sender_alias ?? "?"}`}
+        </Text>
+        <Text
+          style={{
+            fontSize: look().type.small.size,
+            lineHeight: look().type.small.line_height,
             color: look().palette.faint,
           }}
         >
-          {t("timeline.reply_to", { seq: m().reply_to_seq })}
+          {`#${m().seq} · ${formatShortTime(m().created_at_ms)}`}
         </Text>
-      </If>
-
-      <SmeltMarkdown
-        markdown={m().content}
-        cwd={activeGroup()?.project_root ?? null}
-        machine={null}
-      />
-
+      </View>
+      <SmeltMarkdown markdown={m().content} cwd={activeGroup()?.project_root ?? null} machine={null} />
       <If when={m().mentions.length > 0}>
-        <View
-          style={{
-            display: "flex",
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: 6,
-            paddingTop: 2,
-          }}
-        >
-          <Each
-            of={m().mentions}
-            key={(mn: any) => `${mn.message_id}:${mn.target_member_id}`}
-          >
-            {(mn: () => any) => {
+        <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+          <Each of={m().mentions} key={(mention: GroupMention) => mention.member_id}>
+            {(mention: () => GroupMention) => {
               const color = computed(() => {
-                const status = mn().delivery_status;
-                if (status === "delivered") return look().palette.ok;
-                if (status === "pending_approval") return look().palette.need;
-                if (status === "failed" || status === "rejected") return look().palette.bad;
-                return look().palette.faint;
+                switch (mention().status) {
+                  case "delivered":
+                    return look().palette.ok;
+                  case "pending_approval":
+                    return look().palette.need;
+                  case "failed":
+                  case "rejected":
+                    return look().palette.bad;
+                  default:
+                    return look().palette.faint;
+                }
               });
               return (
                 <Text
@@ -691,7 +626,7 @@ function MessageRow(props: { msg: () => GroupMessage }) {
                     color: color(),
                   }}
                 >
-                  {`@${mn().target_alias} · ${t(`mention_status.${mn().delivery_status}`)}`}
+                  {mentionLabel(mention())}
                 </Text>
               );
             }}
@@ -702,15 +637,21 @@ function MessageRow(props: { msg: () => GroupMessage }) {
   );
 }
 
-function TimelineComposer() {
+function Composer() {
   const look = currentTheme;
-  const mentionSuggestions = computed(() => {
+  const suggestions = computed(() => {
     const prefix = activeMentionPrefix(composerText());
     if (prefix == null) return [];
-    const list = activeGroup()?.members ?? [];
-    return list.filter((m) => m.alias.startsWith(prefix)).slice(0, 6);
+    return (activeGroup()?.members ?? []).filter((m) => m.alias.startsWith(prefix)).slice(0, 6);
   });
-
+  const hint = computed(() => {
+    const group = activeGroup();
+    if (!group || group.members.length === 0) return t("composer.hint_no_members");
+    const coordinator = group.members.find((m) => m.coordinator);
+    return coordinator
+      ? t("composer.hint_coordinator", { alias: coordinator.alias })
+      : t("composer.hint_mention");
+  });
   return (
     <View
       style={{
@@ -726,55 +667,22 @@ function TimelineComposer() {
         flexShrink: 0,
       }}
     >
-      <If when={replyToSeq() != null}>
-        <View
-          style={{
-            display: "flex",
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
-            }}
-          >
-            {t("timeline.reply_to", { seq: replyToSeq() })}
-          </Text>
-          <SmeltButton
-            quiet={true}
-            small={true}
-            label={t("timeline.cancel_reply")}
-            onPress={() => replyToSeq.set(null)}
-          />
-        </View>
-      </If>
-
-      <If when={mentionSuggestions().length > 0}>
+      <If when={suggestions().length > 0}>
         <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          <Each of={mentionSuggestions()} key={(m: GroupMember) => m.id}>
+          <Each of={suggestions()} key={(m: GroupMember) => m.id}>
             {(m: () => GroupMember) => (
-              <SmeltButton
-                small={true}
-                label={`@${m().alias}`}
-                onPress={() => insertMention(m().alias)}
-              />
+              <SmeltButton variant="secondary" size="xs" label={`@${m().alias}`} onPress={() => insertMention(m().alias)} />
             )}
           </Each>
         </View>
       </If>
-
       <TextInputField
         value={composerText()}
         placeholder={t("composer.placeholder")}
         multiline={true}
-        onChange={(val) => composerText.set(val)}
+        onChange={(value) => composerText.set(value)}
         onSubmit={() => void sendGroupMessage()}
       />
-
       <View
         style={{
           display: "flex",
@@ -784,29 +692,21 @@ function TimelineComposer() {
           gap: 8,
         }}
       >
-        <View style={{ display: "flex", flexDirection: "row", gap: 4 }}>
-          <SmeltButton
-            quiet={composerKind() !== "chat"}
-            small={true}
-            label={t("composer.kind_chat")}
-            onPress={() => composerKind.set("chat")}
-          />
-          <SmeltButton
-            quiet={composerKind() !== "task"}
-            small={true}
-            label={t("composer.kind_task")}
-            onPress={() => composerKind.set("task")}
-          />
-          <SmeltButton
-            quiet={composerKind() !== "decision"}
-            small={true}
-            label={t("composer.kind_decision")}
-            onPress={() => composerKind.set("decision")}
-          />
-        </View>
+        <Text
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: look().type.text_xsmall.size,
+            lineHeight: look().type.text_xsmall.line_height,
+            color: look().palette.faint,
+            numberOfLines: 1,
+          }}
+        >
+          {hint()}
+        </Text>
         <SmeltButton
-          primary={true}
-          small={true}
+          variant="primary"
+          size="sm"
           icon="icons/arrow-up.svg"
           label={t("composer.send")}
           disabled={sending() || composerText().trim().length === 0}
@@ -817,19 +717,17 @@ function TimelineComposer() {
   );
 }
 
-function InspectorDrawer() {
+function MemberDrawer() {
   const look = currentTheme;
-  const g = activeGroup;
-  const inspected = computed(() => {
+  const member = computed(() => {
     const id = inspectedMemberId();
-    return (g()?.members ?? []).find((m) => m.id === id) ?? null;
+    return (activeGroup()?.members ?? []).find((m) => m.id === id) ?? null;
   });
-
   return (
-    <If when={drawerOpen() && g() != null}>
+    <If when={member() != null}>
       <View
         style={{
-          width: 380,
+          width: 400,
           flexShrink: 0,
           height: "100%",
           borderLeftWidth: 1,
@@ -840,9 +738,7 @@ function InspectorDrawer() {
       >
         <View
           style={{
-            minHeight: 44,
-            paddingLeft: 12,
-            paddingRight: 12,
+            padding: 10,
             borderBottomWidth: 1,
             borderBottomColor: look().palette.hair,
             display: "flex",
@@ -852,287 +748,63 @@ function InspectorDrawer() {
             flexShrink: 0,
           }}
         >
+          <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+            <Text
+              style={{
+                fontSize: look().type.ui_medium.size,
+                lineHeight: look().type.ui_medium.line_height,
+                fontWeight: look().type.ui_medium.weight,
+                color: look().palette.text,
+                numberOfLines: 1,
+              }}
+            >
+              {`@${member()!.alias}`}
+            </Text>
+            <Text
+              style={{
+                fontSize: look().type.text_xsmall.size,
+                lineHeight: look().type.text_xsmall.line_height,
+                color: look().palette.faint,
+                numberOfLines: 1,
+              }}
+            >
+              {member()!.role || (member()!.owned ? t("drawer.owned") : t("drawer.linked"))}
+            </Text>
+          </View>
           <SmeltButton
-            quiet={drawerTab() !== "member"}
-            small={true}
-            label={t("drawer.tab_conversation")}
-            onPress={() => drawerTab.set("member")}
+            variant="quiet"
+            size="sm"
+            label={member()!.coordinator ? t("drawer.unset_coordinator") : t("drawer.set_coordinator")}
+            onPress={() => void setCoordinator(member()!, !member()!.coordinator)}
           />
           <SmeltButton
-            quiet={drawerTab() !== "tasks"}
-            small={true}
-            label={t("drawer.tab_tasks")}
-            onPress={() => drawerTab.set("tasks")}
+            variant="danger-quiet"
+            size="sm"
+            label={t("drawer.remove")}
+            onPress={() => void removeMember(member()!)}
           />
           <SmeltButton
-            quiet={drawerTab() !== "settings"}
-            small={true}
-            label={t("drawer.tab_settings")}
-            onPress={() => drawerTab.set("settings")}
+            variant="quiet"
+            size="sm"
+            icon="icons/close.svg"
+            accessibilityLabel={t("drawer.close")}
+            onPress={() => inspectedMemberId.set(null)}
           />
         </View>
-
-        <If when={drawerTab() === "member"}>
-          <If
-            when={inspected() != null}
-            else={
-              <View style={{ padding: 16 }}>
-                <Text
-                  style={{
-                    fontSize: look().type.ui.size,
-                    lineHeight: look().type.ui.line_height,
-                    color: look().palette.faint,
-                  }}
-                >
-                  {t("drawer.select_member")}
-                </Text>
-              </View>
-            }
-          >
-            <View style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-              <View
-                style={{
-                  padding: 10,
-                  borderBottomWidth: 1,
-                  borderBottomColor: look().palette.hair,
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 6,
-                  flexShrink: 0,
-                }}
-              >
-                <View
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 2,
-                    minWidth: 0,
-                    flex: 1,
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: look().type.ui_medium.size,
-                      lineHeight: look().type.ui_medium.line_height,
-                      fontWeight: look().type.ui_medium.weight,
-                      color: look().palette.text,
-                      numberOfLines: 1,
-                    }}
-                  >
-                    {`@${inspected()!.alias}`}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                      color: look().palette.faint,
-                    }}
-                  >
-                    {inspected()!.ownership === "group_owned"
-                      ? t("drawer.ownership_owned")
-                      : t("drawer.ownership_linked")}
-                  </Text>
-                </View>
-                <View style={{ display: "flex", flexDirection: "row", gap: 4 }}>
-                  <SmeltButton
-                    quiet={true}
-                    small={true}
-                    label={t("drawer.wake")}
-                    onPress={() => void wakeMember(inspected()!.id)}
-                  />
-                  <SmeltButton
-                    quiet={true}
-                    small={true}
-                    label={inspected()!.muted ? t("drawer.unmute") : t("drawer.mute")}
-                    onPress={() => void toggleMuteMember(inspected()!)}
-                  />
-                  <SmeltButton
-                    quiet={true}
-                    danger={true}
-                    small={true}
-                    label={t("drawer.remove")}
-                    onPress={() => void removeMember(inspected()!)}
-                  />
-                </View>
-              </View>
-              <SmeltConversation
-                machine={null}
-                sessionId={inspected()!.session_id}
-                embedded={true}
-                active={viewShown(MAIN_VIEW) && drawerOpen() && drawerTab() === "member"}
-                reuseKey={`group-member:${inspected()!.session_id}`}
-                style={{ flex: 1, minHeight: 0, width: "100%" }}
-              />
-            </View>
-          </If>
-        </If>
-
-        <If when={drawerTab() === "tasks"}>
-          <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
-            <View style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-              <If when={(g()?.open_tasks ?? []).length === 0}>
-                <Text
-                  style={{
-                    fontSize: look().type.ui.size,
-                    lineHeight: look().type.ui.line_height,
-                    color: look().palette.faint,
-                  }}
-                >
-                  {t("drawer.no_tasks")}
-                </Text>
-              </If>
-              <Each of={g()?.open_tasks ?? []} key={(task: GroupMessage) => task.id}>
-                {(task: () => GroupMessage) => (
-                  <View
-                    style={{
-                      padding: 10,
-                      borderRadius: look().radius.row,
-                      borderWidth: 1,
-                      borderColor: look().palette.hair,
-                      backgroundColor: look().palette.surface,
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 6,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: look().type.ui.size,
-                        lineHeight: look().type.ui.line_height,
-                        color: look().palette.text,
-                      }}
-                    >
-                      {`#${task().seq} ${task().content}`}
-                    </Text>
-                    <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-                      <SmeltButton
-                        quiet={task().task_status !== "open"}
-                        small={true}
-                        label={t("task_status.open")}
-                        onPress={() => void setTaskStatus(task().seq, "open")}
-                      />
-                      <SmeltButton
-                        quiet={task().task_status !== "in_progress"}
-                        small={true}
-                        label={t("task_status.in_progress")}
-                        onPress={() => void setTaskStatus(task().seq, "in_progress")}
-                      />
-                      <SmeltButton
-                        quiet={task().task_status !== "done"}
-                        small={true}
-                        label={t("task_status.done")}
-                        onPress={() => void setTaskStatus(task().seq, "done")}
-                      />
-                      <SmeltButton
-                        quiet={task().task_status !== "blocked"}
-                        small={true}
-                        label={t("task_status.blocked")}
-                        onPress={() => void setTaskStatus(task().seq, "blocked")}
-                      />
-                    </View>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </Scroll>
-        </If>
-
-        <If when={drawerTab() === "settings"}>
-          <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
-            <View style={{ padding: 14, display: "flex", flexDirection: "column", gap: 16 }}>
-              <View
-                style={{
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                }}
-              >
-                <View style={{ flex: 1, display: "flex", flexDirection: "column", gap: 2 }}>
-                  <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
-                    {t("drawer.cross_talk_label")}
-                  </Text>
-                  <Text
-                    style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}
-                  >
-                    {t("drawer.cross_talk_hint")}
-                  </Text>
-                </View>
-                <SmeltSwitch
-                  checked={Boolean(g()?.allow_worker_cross_talk)}
-                  accessibilityLabel={t("drawer.cross_talk_label")}
-                  onChange={(checked: boolean) =>
-                    void updateGroupSetting({ allow_worker_cross_talk: checked })
-                  }
-                />
-              </View>
-
-              <View
-                style={{
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                }}
-              >
-                <View style={{ flex: 1, display: "flex", flexDirection: "column", gap: 2 }}>
-                  <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
-                    {t("drawer.auto_bridge_label")}
-                  </Text>
-                  <Text
-                    style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}
-                  >
-                    {t("drawer.auto_bridge_hint")}
-                  </Text>
-                </View>
-                <SmeltSwitch
-                  checked={Boolean(g()?.auto_bridge_mentions)}
-                  accessibilityLabel={t("drawer.auto_bridge_label")}
-                  onChange={(checked: boolean) =>
-                    void updateGroupSetting({ auto_bridge_mentions: checked })
-                  }
-                />
-              </View>
-
-              <View
-                style={{
-                  paddingTop: 12,
-                  borderTopWidth: 1,
-                  borderTopColor: look().palette.hair,
-                  display: "flex",
-                  flexDirection: "row",
-                  gap: 8,
-                }}
-              >
-                <SmeltButton
-                  small={true}
-                  icon="icons/archive.svg"
-                  label={t("header.archive")}
-                  onPress={() => void archiveActiveGroup()}
-                />
-                <SmeltButton
-                  quiet={true}
-                  danger={true}
-                  small={true}
-                  icon="icons/trash.svg"
-                  label={t("header.delete")}
-                  onPress={() => deleteDialogOpen.set(true)}
-                />
-              </View>
-            </View>
-          </Scroll>
-        </If>
+        <SmeltConversation
+          machine={null}
+          sessionId={member()!.session_id}
+          embedded={true}
+          active={viewShown(MAIN_VIEW)}
+          reuseKey={`group-member:${member()!.session_id}`}
+          style={{ flex: 1, minHeight: 0, width: "100%" }}
+        />
       </View>
     </If>
   );
 }
 
 function CreateGroupDialog() {
-  const look = currentTheme;
   return (
     <SmeltDialog
       open={createDialogOpen()}
@@ -1143,90 +815,98 @@ function CreateGroupDialog() {
       class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
       style={{ width: 420, gap: 12 }}
     >
-      <Text
-        style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.text,
-        }}
-      >
-        {t("dialog.create_title")}
-      </Text>
+      <DialogTitle text={t("dialog.create_title")} />
       <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-          {t("dialog.group_title_label")}
-        </Text>
+        <FieldLabel text={t("dialog.group_title_label")} />
         <TextInputField
           value={createTitle()}
           placeholder={t("dialog.group_title_placeholder")}
-          onChange={(v) => createTitle.set(v)}
+          onChange={(value) => createTitle.set(value)}
           onSubmit={() => void submitCreateGroup()}
         />
       </View>
       <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-          {t("dialog.group_desc_label")}
-        </Text>
+        <FieldLabel text={t("dialog.group_desc_label")} />
         <TextInputField
           value={createDescription()}
           placeholder={t("dialog.group_desc_placeholder")}
-          onChange={(v) => createDescription.set(v)}
+          multiline={true}
+          onChange={(value) => createDescription.set(value)}
         />
       </View>
-      <View
-        style={{
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-          {t("dialog.group_mode_label")}
-        </Text>
-        <View style={{ display: "flex", flexDirection: "row", gap: 6 }}>
-          <SmeltButton
-            quiet={createMode() !== "mention"}
-            small={true}
-            label={t("header.mode_mention")}
-            onPress={() => createMode.set("mention")}
-          />
-          <SmeltButton
-            quiet={createMode() !== "coordinator"}
-            small={true}
-            label={t("header.mode_coordinator")}
-            onPress={() => createMode.set("coordinator")}
-          />
+      <If when={openProjects().length > 0}>
+        <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <FieldLabel text={t("dialog.project_label")} />
+          <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            <Each of={openProjects()} key={(project: any) => project.root}>
+              {(project: () => { root: string; label: string }) => (
+                <SmeltButton
+                  variant={createProjectRoot() === project().root ? "secondary" : "quiet"}
+                  selected={createProjectRoot() === project().root}
+                  size="sm"
+                  label={project().label}
+                  tooltip={project().root}
+                  onPress={() => createProjectRoot.set(project().root)}
+                />
+              )}
+            </Each>
+          </View>
         </View>
-      </View>
-      <If when={createError() != null}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
-          {createError() ?? ""}
-        </Text>
       </If>
-      <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-        <SmeltButton
-          quiet={true}
-          small={true}
-          label={t("dialog.cancel")}
-          onPress={() => createDialogOpen.set(false)}
-        />
-        <SmeltButton
-          primary={true}
-          small={true}
-          disabled={createBusy()}
-          label={t("dialog.create_confirm")}
-          onPress={() => void submitCreateGroup()}
+      <ErrorLine text={createError()} />
+      <DialogActions
+        confirm={t("dialog.create_confirm")}
+        busy={createBusy()}
+        onCancel={() => createDialogOpen.set(false)}
+        onConfirm={() => void submitCreateGroup()}
+      />
+    </SmeltDialog>
+  );
+}
+
+function EditGroupDialog() {
+  return (
+    <SmeltDialog
+      open={editDialogOpen()}
+      accessibilityLabel={t("dialog.edit_title")}
+      onOpenChange={({ open }: { open: boolean }) => {
+        if (!open) editDialogOpen.set(false);
+      }}
+      class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
+      style={{ width: 420, gap: 12 }}
+    >
+      <DialogTitle text={t("dialog.edit_title")} />
+      <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <FieldLabel text={t("dialog.group_title_label")} />
+        <TextInputField
+          value={editTitle()}
+          onChange={(value) => editTitle.set(value)}
+          onSubmit={() => void submitEditGroup()}
         />
       </View>
+      <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <FieldLabel text={t("dialog.group_desc_label")} />
+        <TextInputField
+          value={editDescription()}
+          placeholder={t("dialog.group_desc_placeholder")}
+          multiline={true}
+          onChange={(value) => editDescription.set(value)}
+        />
+      </View>
+      <ErrorLine text={editError()} />
+      <DialogActions
+        confirm={t("dialog.save")}
+        busy={editBusy()}
+        onCancel={() => editDialogOpen.set(false)}
+        onConfirm={() => void submitEditGroup()}
+      />
     </SmeltDialog>
   );
 }
 
 function AddMemberDialog() {
   const look = currentTheme;
-  const linkable = computed(() => getLinkableSessions().slice(0, 8));
+  const linkable = computed(() => linkableSessions().slice(0, 8));
   return (
     <SmeltDialog
       open={addMemberDialogOpen()}
@@ -1237,56 +917,36 @@ function AddMemberDialog() {
       class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
       style={{ width: 440, gap: 12 }}
     >
-      <Text
-        style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.text,
-        }}
-      >
-        {t("dialog.add_member_title")}
-      </Text>
-
+      <DialogTitle text={t("dialog.add_member_title")} />
       <View style={{ display: "flex", flexDirection: "row", gap: 6 }}>
         <SmeltButton
-          quiet={addMemberOwnership() !== "group_owned"}
-          small={true}
-          label={t("dialog.ownership_new")}
-          onPress={() => addMemberOwnership.set("group_owned")}
+          variant={addMemberSource() === "new" ? "secondary" : "quiet"}
+          selected={addMemberSource() === "new"}
+          size="sm"
+          label={t("dialog.source_new")}
+          onPress={() => addMemberSource.set("new")}
         />
         <SmeltButton
-          quiet={addMemberOwnership() !== "linked"}
-          small={true}
-          label={t("dialog.ownership_link")}
-          onPress={() => addMemberOwnership.set("linked")}
+          variant={addMemberSource() === "existing" ? "secondary" : "quiet"}
+          selected={addMemberSource() === "existing"}
+          size="sm"
+          label={t("dialog.source_existing")}
+          onPress={() => addMemberSource.set("existing")}
         />
       </View>
 
-      <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-          {t("dialog.alias_label")}
-        </Text>
-        <TextInputField
-          value={addMemberAlias()}
-          placeholder={t("dialog.alias_placeholder")}
-          onChange={(v) => addMemberAlias.set(v)}
-        />
-      </View>
-
-      <If when={addMemberOwnership() === "group_owned"}>
+      <If when={addMemberSource() === "new"}>
         <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-            {t("dialog.agent_label")}
-          </Text>
+          <FieldLabel text={t("dialog.agent_label")} />
           <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            <Each of={availableAgents()} key={(a: any) => a.id}>
-              {(a: () => any) => (
+            <Each of={availableAgents()} key={(agent: any) => agent.id}>
+              {(agent: () => any) => (
                 <SmeltButton
-                  quiet={addMemberAgent() !== a().id}
-                  small={true}
-                  label={a().label}
-                  onPress={() => addMemberAgent.set(a().id)}
+                  variant={addMemberAgent() === agent().id ? "secondary" : "quiet"}
+                  selected={addMemberAgent() === agent().id}
+                  size="sm"
+                  label={agent().label}
+                  onPress={() => addMemberAgent.set(agent().id)}
                 />
               )}
             </Each>
@@ -1294,22 +954,27 @@ function AddMemberDialog() {
         </View>
       </If>
 
-      <If when={addMemberOwnership() === "linked"}>
+      <If when={addMemberSource() === "existing"}>
         <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-            {t("dialog.session_label")}
-          </Text>
+          <FieldLabel text={t("dialog.session_label")} />
           <If when={linkable().length === 0}>
-            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+            <Text
+              style={{
+                fontSize: look().type.text_xsmall.size,
+                lineHeight: look().type.text_xsmall.line_height,
+                color: look().palette.faint,
+              }}
+            >
               {t("dialog.no_linkable_sessions")}
             </Text>
           </If>
-          <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <View style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
             <Each of={linkable()} key={(s: any) => s.session_id}>
               {(s: () => any) => (
                 <SmeltButton
-                  quiet={addMemberSessionId() !== s().session_id}
-                  small={true}
+                  variant={addMemberSessionId() === s().session_id ? "secondary" : "quiet"}
+                  selected={addMemberSessionId() === s().session_id}
+                  size="sm"
                   label={s().title}
                   onPress={() => addMemberSessionId.set(s().session_id)}
                 />
@@ -1320,69 +985,51 @@ function AddMemberDialog() {
       </If>
 
       <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-          {t("dialog.role_label")}
-        </Text>
-        <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          <SmeltButton
-            quiet={addMemberRole() !== "coordinator"}
-            small={true}
-            label={t("role.coordinator")}
-            onPress={() => addMemberRole.set("coordinator")}
-          />
-          <SmeltButton
-            quiet={addMemberRole() !== "worker"}
-            small={true}
-            label={t("role.worker")}
-            onPress={() => addMemberRole.set("worker")}
-          />
-          <SmeltButton
-            quiet={addMemberRole() !== "reviewer"}
-            small={true}
-            label={t("role.reviewer")}
-            onPress={() => addMemberRole.set("reviewer")}
-          />
-          <SmeltButton
-            quiet={addMemberRole() !== "observer"}
-            small={true}
-            label={t("role.observer")}
-            onPress={() => addMemberRole.set("observer")}
-          />
-        </View>
-      </View>
-
-      <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-          {t("dialog.role_prompt_label")}
-        </Text>
+        <FieldLabel text={t("dialog.alias_label")} />
         <TextInputField
-          value={addMemberRolePrompt()}
-          placeholder={t("dialog.role_prompt_placeholder")}
-          onChange={(v) => addMemberRolePrompt.set(v)}
+          value={addMemberAlias()}
+          placeholder={t("dialog.alias_placeholder")}
+          onChange={(value) => addMemberAlias.set(value)}
         />
       </View>
-
-      <If when={addMemberError() != null}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
-          {addMemberError() ?? ""}
-        </Text>
-      </If>
-
-      <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-        <SmeltButton
-          quiet={true}
-          small={true}
-          label={t("dialog.cancel")}
-          onPress={() => addMemberDialogOpen.set(false)}
-        />
-        <SmeltButton
-          primary={true}
-          small={true}
-          disabled={addMemberBusy()}
-          label={t("dialog.add_member_confirm")}
-          onPress={() => void submitAddMember()}
+      <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <FieldLabel text={t("dialog.role_label")} />
+        <TextInputField
+          value={addMemberRole()}
+          placeholder={t("dialog.role_placeholder")}
+          onChange={(value) => addMemberRole.set(value)}
         />
       </View>
+      <View
+        style={{
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+          <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+            {t("dialog.coordinator_label")}
+          </Text>
+          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+            {t("dialog.coordinator_hint")}
+          </Text>
+        </View>
+        <SmeltSwitch
+          checked={addMemberCoordinator()}
+          accessibilityLabel={t("dialog.coordinator_label")}
+          onChange={(checked: boolean) => addMemberCoordinator.set(checked)}
+        />
+      </View>
+      <ErrorLine text={addMemberError()} />
+      <DialogActions
+        confirm={t("dialog.add_member_confirm")}
+        busy={addMemberBusy()}
+        onCancel={() => addMemberDialogOpen.set(false)}
+        onConfirm={() => void submitAddMember()}
+      />
     </SmeltDialog>
   );
 }
@@ -1400,16 +1047,7 @@ function DeleteGroupDialog() {
       class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
       style={{ width: 420, gap: 12 }}
     >
-      <Text
-        style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.text,
-        }}
-      >
-        {t("dialog.delete_title")}
-      </Text>
+      <DialogTitle text={t("dialog.delete_title", { title: activeGroup()?.title ?? "" })} />
       <Text
         style={{
           fontSize: look().type.ui.size,
@@ -1419,22 +1057,46 @@ function DeleteGroupDialog() {
       >
         {t("dialog.delete_body")}
       </Text>
-      <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-        <SmeltButton
-          quiet={true}
-          small={true}
-          label={t("dialog.cancel")}
-          onPress={() => deleteDialogOpen.set(false)}
-        />
-        <SmeltButton
-          danger={true}
-          small={true}
-          disabled={deleteBusy()}
-          label={t("dialog.delete_confirm")}
-          onPress={() => void confirmDeleteActiveGroup()}
-        />
-      </View>
+      <DialogActions
+        confirm={t("dialog.delete_confirm")}
+        busy={deleteBusy()}
+        danger={true}
+        onCancel={() => deleteDialogOpen.set(false)}
+        onConfirm={() => void confirmDeleteActiveGroup()}
+      />
     </SmeltDialog>
+  );
+}
+
+function EmptyState() {
+  const look = currentTheme;
+  return (
+    <View
+      style={{
+        flex: 1,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 10,
+        padding: 24,
+      }}
+    >
+      <SmeltIcon path="icons/messages-square.svg" size={24} color={look().palette.faint} />
+      <Text style={{ fontSize: look().type.ui_medium.size, color: look().palette.text }}>
+        {t("list.empty")}
+      </Text>
+      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+        {t("list.empty_hint")}
+      </Text>
+      <SmeltButton
+        variant="primary"
+        size="sm"
+        icon="icons/plus.svg"
+        label={t("list.new")}
+        onPress={() => openCreateDialog(null)}
+      />
+    </View>
   );
 }
 
@@ -1453,75 +1115,46 @@ export function main() {
       }}
     >
       <GroupListColumn />
-
-      <View
-        style={{
-          flex: 1,
-          minWidth: 0,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
+      <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
         <If when={pageError() != null}>
           <View
             style={{
               paddingLeft: 16,
-              paddingRight: 16,
-              paddingTop: 8,
-              paddingBottom: 8,
+              paddingRight: 12,
+              paddingTop: 6,
+              paddingBottom: 6,
               borderBottomWidth: 1,
               borderBottomColor: look().palette.hair,
               display: "flex",
               flexDirection: "row",
               alignItems: "center",
-              justifyContent: "space-between",
               gap: 8,
               flexShrink: 0,
             }}
           >
-            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
-              {pageError() ?? ""}
-            </Text>
-            <SmeltButton quiet={true} small={true} icon="icons/close.svg" onPress={clearError} />
-          </View>
-        </If>
-
-        <If
-          when={activeGroup() != null}
-          else={
-            <View
+            <Text
               style={{
                 flex: 1,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 10,
-                padding: 24,
+                minWidth: 0,
+                fontSize: look().type.text_xsmall.size,
+                color: look().palette.bad,
               }}
             >
-              <SmeltIcon path="icons/messages-square.svg" size={24} color={look().palette.faint} />
-              <Text style={{ fontSize: look().type.ui_medium.size, color: look().palette.text }}>
-                {t("list.empty")}
-              </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
-                {t("list.empty_hint")}
-              </Text>
-              <SmeltButton
-                primary={true}
-                small={true}
-                icon="icons/plus.svg"
-                label={t("list.new")}
-                onPress={() => openCreateDialog(null)}
-              />
-            </View>
-          }
-        >
+              {pageError() ?? ""}
+            </Text>
+            <SmeltButton
+              variant="quiet"
+              size="sm"
+              icon="icons/close.svg"
+              accessibilityLabel={t("drawer.close")}
+              onPress={clearError}
+            />
+          </View>
+        </If>
+        <If when={activeGroup() != null} else={<EmptyState />}>
           <GroupHeader />
           <MemberStrip />
           <ApprovalBanner />
-
           <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
             <View
               style={{
@@ -1541,8 +1174,8 @@ export function main() {
               <If when={hasMoreMessages()}>
                 <View style={{ display: "flex", flexDirection: "row", justifyContent: "center" }}>
                   <SmeltButton
-                    quiet={true}
-                    small={true}
+                    variant="quiet"
+                    size="sm"
                     disabled={loadingMessages()}
                     label={t("timeline.load_earlier")}
                     onPress={() => void loadEarlierMessages()}
@@ -1550,13 +1183,7 @@ export function main() {
                 </View>
               </If>
               <If when={messages().length === 0 && !loadingMessages()}>
-                <Text
-                  style={{
-                    fontSize: look().type.ui.size,
-                    color: look().palette.faint,
-                    paddingTop: 12,
-                  }}
-                >
+                <Text style={{ fontSize: look().type.ui.size, color: look().palette.faint, paddingTop: 12 }}>
                   {t("timeline.empty")}
                 </Text>
               </If>
@@ -1565,13 +1192,12 @@ export function main() {
               </Each>
             </View>
           </Scroll>
-
-          <TimelineComposer />
+          <Composer />
         </If>
       </View>
-
-      <InspectorDrawer />
+      <MemberDrawer />
       <CreateGroupDialog />
+      <EditGroupDialog />
       <AddMemberDialog />
       <DeleteGroupDialog />
     </View>

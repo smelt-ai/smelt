@@ -1,107 +1,96 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
   activeMentionPrefix,
   applyMentionSuggestion,
+  formatShortTime,
   linkableConversations,
-  mergeAppendedMessage,
   normalizeAlias,
-  pendingApprovalsInMessages,
-  prependOlderMessages,
-  shouldRefreshActiveGroupDetail,
-  sortGroupSummaries,
+  pendingApprovals,
+  sortGroups,
   suggestAliasFromTitle,
+  upsertMessages,
 } from "../model.js";
 
-test("normalizeAlias enforces lowercase ASCII and rejects reserved names", () => {
-  expect(normalizeAlias(" @Coder_1 ")).toEqual({ ok: true, value: "coder_1" });
-  expect(normalizeAlias("")).toEqual({ ok: false, code: "length" });
-  expect(normalizeAlias("-bad")).toEqual({ ok: false, code: "format" });
-  expect(normalizeAlias("all")).toEqual({ ok: false, code: "reserved", value: "all" });
-  expect(normalizeAlias("system")).toEqual({ ok: false, code: "reserved", value: "system" });
+describe("aliases", () => {
+  test("normalize like the runtime", () => {
+    expect(normalizeAlias(" @Coder_1 ")).toEqual({ ok: true, value: "coder_1" });
+    expect(normalizeAlias("")).toEqual({ ok: false, code: "length" });
+    expect(normalizeAlias("a".repeat(33))).toEqual({ ok: false, code: "length" });
+    expect(normalizeAlias("-x")).toEqual({ ok: false, code: "format" });
+    expect(normalizeAlias("中文")).toEqual({ ok: false, code: "format" });
+    expect(normalizeAlias("all")).toEqual({ ok: false, code: "reserved", value: "all" });
+  });
+
+  test("suggest from a title or leave it to the user", () => {
+    expect(suggestAliasFromTitle("Code Review Bot")).toBe("code-review-bot");
+    expect(suggestAliasFromTitle("修登录")).toBe("");
+    expect(suggestAliasFromTitle("All")).toBe("");
+  });
 });
 
-test("mention autocomplete extracts and inserts @alias cleanly", () => {
-  expect(activeMentionPrefix("please check @co")).toBe("co");
-  expect(activeMentionPrefix("@rev")).toBe("rev");
-  expect(activeMentionPrefix("hello world")).toBeNull();
-  expect(applyMentionSuggestion("please check @co", "coder")).toBe("please check @coder ");
+describe("mention completion", () => {
+  test("finds the @ being typed and completes it", () => {
+    expect(activeMentionPrefix("hi @co")).toBe("co");
+    expect(activeMentionPrefix("@")).toBe("");
+    expect(activeMentionPrefix("mail a@b")).toBeNull();
+    expect(applyMentionSuggestion("hi @co", "coder")).toBe("hi @coder ");
+  });
 });
 
-test("mergeAppendedMessage and prependOlderMessages deduplicate and sort by seq", () => {
-  const initial = [
-    { id: "m1", seq: 1, content: "a" },
-    { id: "m3", seq: 3, content: "c" },
-  ];
-  const merged = mergeAppendedMessage(initial, { id: "m2", seq: 2, content: "b" });
-  expect(merged.map((m) => m.seq)).toEqual([1, 2, 3]);
-  const updated = mergeAppendedMessage(merged, { id: "m2", seq: 2, content: "b2" });
-  expect(updated).toHaveLength(3);
-  expect(updated[1].content).toBe("b2");
+describe("messages", () => {
+  test("upsert replaces by id and keeps seq order", () => {
+    const a = { id: "a", seq: 1, mentions: [{ status: "queued" }] };
+    const b = { id: "b", seq: 2, mentions: [] };
+    const aDelivered = { ...a, mentions: [{ status: "delivered" }] };
+    const merged = upsertMessages([b, a], [aDelivered, { id: "c", seq: 0 }]);
+    expect(merged.map((m) => m.id)).toEqual(["c", "a", "b"]);
+    expect(merged[1].mentions[0].status).toBe("delivered");
+    expect(upsertMessages([a], [null, {}])).toEqual([a]);
+  });
 
-  const withOlder = prependOlderMessages(updated, [{ id: "m0", seq: 0, content: "zero" }]);
-  expect(withOlder.map((m) => m.seq)).toEqual([0, 1, 2, 3]);
+  test("pending approvals come out in message order", () => {
+    const pending = pendingApprovals([
+      { id: "m1", mentions: [{ member_id: "x", status: "delivered" }] },
+      {
+        id: "m2",
+        mentions: [
+          { member_id: "y", status: "pending_approval" },
+          { member_id: "z", status: "pending_approval" },
+        ],
+      },
+    ]);
+    expect(pending.map((p) => `${p.message.id}:${p.mention.member_id}`)).toEqual(["m2:y", "m2:z"]);
+  });
 });
 
-test("shouldRefreshActiveGroupDetail avoids redundant fetches on message-only updates", () => {
-  const detail = {
-    id: "grp-1",
-    title: "API",
-    description: "",
-    mode: "mention",
-    paused: false,
-    archived_at_ms: null,
-    coordinator_member_id: null,
-    members: [{ id: "mem-1", removed_at_ms: null }],
-    open_tasks: [],
-  };
-  const sameMeta = {
-    id: "grp-1",
-    title: "API",
-    description: "",
-    mode: "mention",
-    paused: false,
-    archived_at_ms: null,
-    coordinator_member_id: null,
-    active_member_count: 1,
-    open_task_count: 0,
-    pending_approval_count: 0,
-  };
-  expect(shouldRefreshActiveGroupDetail(detail, sameMeta)).toBe(false);
-  expect(shouldRefreshActiveGroupDetail(detail, { ...sameMeta, paused: true })).toBe(true);
-  expect(shouldRefreshActiveGroupDetail(detail, { ...sameMeta, active_member_count: 2 })).toBe(true);
-});
+describe("groups", () => {
+  test("most recent activity first", () => {
+    const sorted = sortGroups([
+      { id: "old", updated_at_ms: 10, last_message_at_ms: 20 },
+      { id: "chatty", updated_at_ms: 5, last_message_at_ms: 50 },
+      { id: "edited", updated_at_ms: 40 },
+    ]);
+    expect(sorted.map((g) => g.id)).toEqual(["chatty", "edited", "old"]);
+  });
 
-test("pendingApprovalsInMessages, sortGroupSummaries, and linkableConversations work", () => {
-  const pending = pendingApprovalsInMessages([
-    {
-      id: "m1",
-      seq: 1,
-      mentions: [
-        { target_member_id: "mem-a", delivery_status: "delivered" },
-        { target_member_id: "mem-b", delivery_status: "pending_approval" },
-      ],
-    },
-  ]);
-  expect(pending).toHaveLength(1);
-  expect(pending[0].mention.target_member_id).toBe("mem-b");
-
-  const sorted = sortGroupSummaries([
-    { id: "b", updated_at_ms: 100, archived_at_ms: 50 },
-    { id: "a", updated_at_ms: 200, archived_at_ms: null },
-    { id: "c", updated_at_ms: 300, archived_at_ms: null },
-  ]);
-  expect(sorted.map((g) => g.id)).toEqual(["c", "a", "b"]);
-
-  const linkable = linkableConversations(
-    {
+  test("linkable conversations skip members, archived and terminals", () => {
+    const directory = {
       conversations: [
-        { id: "c1", custom_title: "Backend", acp: { sid: "acp-1", agent: "codex", cwd: "/repo" } },
-        { id: "c2", custom_title: "Already", acp: { sid: "acp-2", agent: "pi", cwd: "/repo" } },
+        { acp: { sid: "acp-1", session_title: "修登录", agent: "codex" } },
+        { custom_title: "评审", acp: { sid: "acp-2", agent: "claude" } },
+        { acp: { sid: "acp-3", agent: "pi" }, archived_at: 1 },
+        { terminals: [{ id: "term-1" }] },
       ],
-    },
-    new Set(["acp-2"]),
-  );
-  expect(linkable).toHaveLength(1);
-  expect(linkable[0].session_id).toBe("acp-1");
-  expect(suggestAliasFromTitle("Backend API!")).toBe("backend-api");
+    };
+    expect(linkableConversations(directory, new Set(["acp-2"]))).toEqual([
+      { session_id: "acp-1", title: "修登录", agent: "codex" },
+    ]);
+  });
+});
+
+test("short time shows the date when it isn't today", () => {
+  const now = new Date(2026, 10, 27, 18, 0).getTime();
+  expect(formatShortTime(new Date(2026, 10, 27, 9, 5).getTime(), now)).toBe("09:05");
+  expect(formatShortTime(new Date(2026, 10, 26, 23, 59).getTime(), now)).toBe("11/26 23:59");
+  expect(formatShortTime(0, now)).toBe("");
 });

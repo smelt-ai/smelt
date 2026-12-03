@@ -132,13 +132,15 @@ pub const CORE_TOPIC_FS_USAGE_PROGRESS: &str = "fs.usage.progress";
 /// 加在事件协议 v7 之后、没有升版本，同 [`CORE_TOPIC_AGENT_HOST_CHANGED`] 只放在单独的一条
 /// 订阅里；不认识该话题的旧运行时只会拒掉那一条。
 pub const CORE_TOPIC_NEW_SESSION_CATALOG_CHANGED: &str = "new_session.catalog_changed";
-/// 本地智能体群组摘要、成员列表或群组持有会话清单变了，带快照 [`CORE_SNAPSHOT_GROUPS`]。
+/// 本机智能体群组（含各群现在的成员）变了，带快照 [`CORE_SNAPSHOT_GROUPS`]，载荷是
+/// `smelt_model::agent_group::GroupsSnapshot`。
 ///
-/// 加在事件协议 v7 之后、没有升版本，单独占一条订阅；不认识该话题的旧运行时只会拒掉那一条。
+/// 加在事件协议 v7 之后、没有升版本，同 [`CORE_TOPIC_AGENT_HOST_CHANGED`] 只放在单独的一条
+/// 订阅里；不认识该话题的旧运行时只会拒掉那一条。
 pub const CORE_TOPIC_GROUPS_CHANGED: &str = "group.changed";
-/// 某群组追加了一条消息，载荷为 `smelt_model::agent_group::GroupMessageAppendedEvent`。
-/// 与 [`CORE_TOPIC_GROUPS_CHANGED`] 一样单独订阅、不进核心订阅。
-pub const CORE_TOPIC_GROUP_MESSAGE_APPENDED: &str = "group.message_appended";
+/// 一条群消息新增了，或它的 `@` 去向变了，载荷是 `smelt_model::agent_group::GroupMessage`，
+/// 按 `id` 覆盖。同 [`CORE_TOPIC_GROUPS_CHANGED`] 单独订阅。
+pub const CORE_TOPIC_GROUP_MESSAGE_CHANGED: &str = "group.message_changed";
 
 pub const CORE_CAPABILITY_SESSION_READ: &str = "session.read";
 pub const CORE_CAPABILITY_WORKSPACE_READ: &str = "workspace.read";
@@ -956,16 +958,16 @@ pub fn core_topic_descriptors() -> Result<Vec<TopicDescriptor>, ValidationError>
             Some(CORE_SNAPSHOT_NEW_SESSION_CATALOG),
             512 * 1024,
         )?,
-        // 智能体群组摘要与群组持有会话清单。
+        // 智能体群组和各群成员（不含消息）。
         descriptor(
             CORE_TOPIC_GROUPS_CHANGED,
             CORE_CAPABILITY_WORKSPACE_READ,
             Some(CORE_SNAPSHOT_GROUPS),
             1024 * 1024,
         )?,
-        // 群组单条消息追加推送。
+        // 一条群消息（单条最多 32K 字，加上 `@` 去向）。
         descriptor(
-            CORE_TOPIC_GROUP_MESSAGE_APPENDED,
+            CORE_TOPIC_GROUP_MESSAGE_CHANGED,
             CORE_CAPABILITY_WORKSPACE_READ,
             None,
             256 * 1024,
@@ -1285,7 +1287,7 @@ mod tests {
                 1,
             ),
             (CORE_TOPIC_GROUPS_CHANGED, Some(CORE_SNAPSHOT_GROUPS), 1),
-            (CORE_TOPIC_GROUP_MESSAGE_APPENDED, None, 1),
+            (CORE_TOPIC_GROUP_MESSAGE_CHANGED, None, 1),
         ];
         assert_eq!(descriptors.len(), expected.len());
         for (topic, snapshot, schema_version) in expected {

@@ -1,4 +1,4 @@
-// 本地智能体群组插件（`smelt.groups`）对外约定。
+// 智能体群组插件（`smelt.groups`）对外的视图、命令 id 和它用到的别家约定。
 
 export const OWNER = "smelt.groups";
 
@@ -22,4 +22,4 @@ export const OPEN_VIEW_CMD = "smelt.app/open-view";
 
 // 运行时事件话题。
 export const TOPIC_GROUPS_CHANGED = "group.changed";
-export const TOPIC_GROUP_MESSAGE_APPENDED = "group.message_appended";
+export const TOPIC_GROUP_MESSAGE_CHANGED = "group.message_changed";

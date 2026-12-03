@@ -1,39 +1,60 @@
-# 本地智能体群组（Agent Groups）
+# 本机智能体群组
 
-状态：PR 1（本地异构智能体群组）已实现；跨机群组（PR 2）与盲评轮次 / 隔离 worktree 合并（PR 3）将在后续独立 PR 推进。
+状态：已实现（本机）。跨机器的群组另议。
 
-## 目标与分层
+把几段对话（不限引擎：Pi、Claude Code、Codex、Antigravity、自定义 Agent）放进一个群，用户和成员在同一条消息流里说话，`@别名` 叫醒对方接手。
 
-让用户在同一个群组里编排多个异构智能体会话（Pi、Claude Code、Codex、Antigravity、自定义 Agent 等），统一通过 `@alias` / `@all` 与协调者模式协同，并保证：
+## 分层
 
-- **复用现有投递总线**：群组唤醒不另起投递通道，也不伪造用户输入（`AcpUserAction::Prompt`）；统一经 `peer_messages` + `acp_host::deliver_peer_message` 投递，以确定性 `pm-grp-<message_id>-<target_member_id>` ID 做幂等去重与冷恢复识别。
-- **数据单一权威**：四张规范化表位于运行时库 `~/.smelt/smelt.sqlite3`（`STORE_SCHEMA_VERSION = 43`），零 JSON 列、零冗余派生列。
-- **宿主/插件边界**：`smeltd` 提供持久化、路由、安全闸门、MCP/Pi 工具和 Control API；界面与交互完全在 JS 插件 `plugins/groups/` 中实现，删掉插件 Rust 无需改动。
+| 层 | 在哪 | 做什么 |
+| --- | --- | --- |
+| 存储 | `crates/smelt-store/src/groups.rs`，运行时库 v43 的四张表 | 群、成员、消息、每条消息对每个成员的 `@` 及其去向 |
+| 运行时 | `crates/smeltd/src/group_runtime/` | `group.*` 控制方法、`@` 路由、唤醒与结算、智能体用的 `group_post` / `group_read` |
+| 投递 | `crates/smeltd/src/peer_messages.rs` | 唤醒是一封跨对话来信（`deliver_group_wake`），走同一个发件队列和投递驱动，不另起通道、不冒充用户输入 |
+| 写给模型的话 | `smelt_model::agent_group::format_group_wake`、`acp_chat::group_message_preamble`、`peer_tools.rs` | 唤醒正文、回复方式引导语、工具说明和工具回答 |
+| 界面 | `plugins/groups/`（`smelt.groups`） | 群列表、消息流、待批准的唤醒、成员对话；`plugins/session-list` 里群建的对话不单列 |
 
-## 存储结构（`smelt.sqlite3` v43）
+路由和唤醒放在 smeltd：App 关着时智能体之间照样要能接力，这和跨对话消息、自动化一样。删掉 `plugins/groups/`，Rust 不用改。
 
-| 表 | 职责 |
+## 数据（`smelt.sqlite3` v43）
+
+| 表 | 内容 |
 | --- | --- |
-| `agent_group` | 群组元信息、路由模式（`mention` / `coordinator`）、熔断配额、暂停/归档与单调序号 `next_seq` |
-| `agent_group_member` | 成员别名（活跃部分唯一）、所有权（`group_owned` / `linked`）、底层 `session_id`、角色与提示词、投递/已读游标 |
-| `agent_group_message` | 群组时间线消息（`chat` / `task` / `decision` / `system`）、线程回复、任务状态、链路深度与幂等键 |
-| `agent_group_message_mention` | 每条消息针对每个目标成员的 `@` 投递状态（`queued` / `pending_approval` / `delivered` / `coalesced` / `skipped` / `rejected` / `failed`）与确定性 `delivery_id` |
+| `agent_group` | 名称、目标（`description`，每次唤醒都写给成员）、新建成员的默认目录、是否暂停 |
+| `agent_group_member` | 别名（群内没移出的成员里唯一）、对话 `session_id`、`owned`（群建的对话）、`coordinator`（一个群至多一个，部分唯一索引兜底）、分工 `role`、投递游标 `delivered_seq`、移出时间 |
+| `agent_group_message` | 群内序号 `seq`（追加的事务里接着最大的排）、发言成员（空是用户）、正文 |
+| `agent_group_mention` | （消息，成员）→ `queued` / `pending_approval` / `delivered` / `skipped` / `rejected` / `failed` 和原因 |
 
-## 路由、熔断与权限水位线
+移出的成员留着那一行（历史消息还认得发言人），没投出去的 `@` 记为跳过。删群时消息、`@`、成员一起删。
 
-- **发言权与唤醒**：
-  - 用户消息开启新的 `chain_id` 并重置熔断计数，但**不清空**其他成员尚未送达的排队唤醒。
-  - `mention` 模式只唤醒被 `@alias` / `@all` 提及的活跃未静音成员；`coordinator` 模式在用户未显式 `@` 时默认唤醒协调者。
-  - 成员发言遵守群组的 `allow_worker_cross_talk`、`max_chain_hops`、`max_chain_depth` 与 `max_pair_ping_pong` 熔断上限，超限时落盘为 `skipped` 并写明原因。
-  - **权限水位线**：当低权限/只读成员（如 `observer` / `reviewer` / `read_only` 或审批姿态更低）尝试 `@` 唤醒更高权限成员时，投递落为 `pending_approval`，等待用户在群组界面点击批准或拒绝；批准后复用原 `delivery_id` 入队投递。
-  - **Auto-Bridge**：默认关闭（`auto_bridge_mentions = false`）；仅在群组显式开启且成员回合结束未调用 `group_post` / `group_yield` 时，才将包含有效 `@alias` 的最后一段助手回复桥接进群。
+## 发言和路由
 
-## 所有权隔离（`group_owned` vs `linked`）
+- **用户发言**（`group.post`）：`@别名` 叫醒那个成员，`@all` 叫醒全部；一个都没 `@` 时交给协调者，没有协调者就不叫醒谁。
+- **成员发言**只有显式一条路：`group_post` 工具（Pi 扩展、内置 MCP）或 `smelt peer group-post`（没接上 MCP 的引擎，身份按进程树认）。回合结束**不会**把回复自动转进群：第三方引擎回合结束判断不准，只转最终答复也会丢信息。成员发言只叫醒 `@` 到的人，`@` 自己不算，没 `@` 不叫醒谁。
+- **权限**：规则同跨对话消息（`ApprovalPosture::allows_message_to`）。逐次审批的成员 `@` 全权限或还不知道权限的成员，记为 `pending_approval`，等用户在群里允许或拒绝。允许、拒绝只收签过名的桌面和已配对的设备（`memory_peer_auth::authorize_user_decision`，同记忆采纳）。
+- **防失控**：用户上次发言之后，智能体之间最多再互相叫醒 `GROUP_HOP_LIMIT`（16）次，超出的 `@` 记为跳过；用户再说话重新数。次数从库里现数，重启不丢。
+- **智能体工具常驻**：`group_post` / `group_read` 和 `session_*` 一样对每段对话都在，不是成员调用时报错。这样中途挂进群的对话不用等工具表刷新。`group_read` 只读，Pi 里免审批。
 
-- `group_owned`：由群组新建的专属成员会话。通过 `group.changed` 快照中的 `group_owned_session_ids` 从主侧栏隐藏；暂停中止（`abort_running`）或删群时会一并中止/清理。
-- `linked`：挂接用户已有会话。始终保留在主侧栏；暂停中止、移出成员或删群**绝不**中止或删除它。
+## 唤醒
 
-## 安全与访问控制
+每个成员同一时刻至多一封唤醒在路上（`group_runtime` 的 `IN_FLIGHT`，只在内存里）：
 
-- 所有 `group.*` Control API（读与写）对来自智能体进程树或未通过本机认证的对端均 **fail-closed** 拒绝；智能体只能经由 MCP / Pi 扩展工具（`group_post`、`group_yield`、`group_read`、`group_members`、`group_task_update`）或 `smelt group` CLI 回退路径访问自己所属的群组，且调用方会话 ID 由守护按对端连接身份反查。
-- 在只读白名单（`agent/src/smelt-permission.ts`）中，仅 `group_read` 与 `group_members` 允许免审批自动执行。
+1. 有排队的 `@`、群没暂停、手上没有在路上的，就投一封。正文列出从「投递游标」和「最早一条排队 `@` 的前一条」里较小的那个开始、到最新的消息（最多 30 条，更早的写明条数让成员自己读），连同群目标、它的分工和成员表。
+2. 送到（对方开始处理：非 Pi 发出 `session/prompt`，Pi 收到 `message_start`）时，这封覆盖到的排队 `@` 记为已送达，游标推到它覆盖的最新序号；还有排着的就接着投下一封。成员忙时后来的 `@` 因此合成一封，不会一条 `@` 一轮。
+3. 投不进去（对话拉不起来等）记为失败，游标不动，不退信。
+4. 唤醒 id 是 `pm-grp-<成员 id>-<已送达的 @ 数>`：每送达一封这个数至少加一，id 不会重复；守护重启后按库里排着的 `@` 重投，算出同一个 id，投递驱动按 id 去重。
+5. 暂停只停新的唤醒，`@` 留在排队里，恢复时接着投。
+
+唤醒正文里每条消息包在 `<message seq from>` 里，正文中同名的标签被打断，成员没法在正文里伪造一条「用户」发的消息。`from="user"` 是用户本人；`from="@别名"` 是其他成员，不代表用户授权。
+
+## 会话
+
+- **新建成员**（`source: new`）：群按新建会话菜单的选项建一段对话，开在群的目录（或指定 `cwd`），`request_id` 用成员 id。这段对话 `owned`，侧栏不单列，在群组视图里看。
+- **挂进已有对话**（`source: existing`）：侧栏照常显示，群不动它。
+- 移出成员、删群时群建的对话**归档**（不删，历史留着），挂进来的不动。
+
+## 接口
+
+- 控制方法：`group.list` / `group.create` / `group.update`（改名、改目标、暂停和恢复）/ `group.delete`、`group.member.add` / `update` / `remove`、`group.messages`、`group.post`、`group.mention.approve` / `reject`；智能体兜底 `peer.group_post` / `peer.group_read`。
+- 事件：`group.changed`（快照 `core.groups.v1`：全部群和各群现在的成员）、`group.message_changed`（一条消息新增或它的 `@` 去向变了，按 `id` 覆盖）。都单独订阅，不进核心订阅。
+- 命令行：`smelt group …`（用户身份）、`smelt peer group-post` / `group-read`（智能体身份）。

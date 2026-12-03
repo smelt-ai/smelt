@@ -227,7 +227,7 @@ test("启动时对端命令尚未登记不弹错，commands_changed 到来后再
   ]);
 });
 
-test("group.changed 里的 group_owned_session_ids 会从侧栏隐藏，linked 会话照常保留", () => {
+test("群建的对话不在侧栏单列，挂进群的已有对话照常显示", () => {
   const host = fake_host();
   const sessions = list(host);
   sessions.rebuild();
@@ -238,7 +238,20 @@ test("group.changed 里的 group_owned_session_ids 会从侧栏隐藏，linked �
     type: "runtime_topic",
     machine: null,
     topic: "group.changed",
-    message: { kind: "snapshot", payload: { group_owned_session_ids: ["p-t"] } },
+    message: {
+      kind: "snapshot",
+      payload: {
+        groups: [
+          {
+            id: "grp",
+            members: [
+              { id: "m1", session_id: "p-t", owned: true },
+              { id: "m2", session_id: "w-t", owned: false },
+            ],
+          },
+        ],
+      },
+    },
   });
   expect(sessions.sidebar.has_session({ machine: null, id: "p" })).toBe(false);
   expect(sessions.sidebar.has_session({ machine: null, id: "w" })).toBe(true);
@@ -247,7 +260,7 @@ test("group.changed 里的 group_owned_session_ids 会从侧栏隐藏，linked �
     type: "runtime_topic",
     machine: null,
     topic: "group.changed",
-    message: { kind: "event", payload: { group_owned_session_ids: [] } },
+    message: { kind: "event", payload: { groups: [] } },
   });
   expect(sessions.sidebar.has_session({ machine: null, id: "p" })).toBe(true);
 });

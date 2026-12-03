@@ -5,7 +5,8 @@
 use crate::{control, respond};
 use clap::{Args, Subcommand};
 use smelt_model::control_api::{
-    PeerSessionList, PeerSessionRead, PeerSessionSend, PeerSessionSpawn,
+    PeerGroupPost, PeerGroupRead, PeerSessionList, PeerSessionRead, PeerSessionSend,
+    PeerSessionSpawn,
 };
 
 #[derive(Subcommand, Debug)]
@@ -18,6 +19,38 @@ pub(crate) enum PeerCommand {
     Send(SendArgs),
     /// Spawn a new peer session for a task
     Spawn(SpawnArgs),
+    /// Post to an agent group this conversation belongs to; @alias wakes that member
+    #[command(name = "group-post")]
+    GroupPost(GroupPostArgs),
+    /// Read members and recent messages of an agent group this conversation belongs to
+    #[command(name = "group-read")]
+    GroupRead(GroupReadArgs),
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct GroupPostArgs {
+    /// Group id (grp-…)
+    #[arg(long)]
+    group: String,
+    /// Message text
+    #[arg(long = "message", alias = "text")]
+    message: String,
+    /// Optional idempotency key (toolCallId)
+    #[arg(long = "idempotency-key")]
+    idempotency_key: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct GroupReadArgs {
+    /// Group id (grp-…)
+    #[arg(long)]
+    group: String,
+    /// Only messages before this sequence number
+    #[arg(long)]
+    before: Option<i64>,
+    /// How many messages (1..50, default 20)
+    #[arg(long)]
+    limit: Option<u64>,
 }
 
 #[derive(Args, Debug)]
@@ -84,6 +117,25 @@ pub(crate) fn run(command: PeerCommand) -> i32 {
         PeerCommand::Send(args) => respond(call_peer_reply::<PeerSessionSend>(send_payload(args))),
         PeerCommand::Spawn(args) => {
             respond(call_peer_reply::<PeerSessionSpawn>(spawn_payload(args)))
+        }
+        PeerCommand::GroupPost(args) => {
+            respond(call_peer_reply::<PeerGroupPost>(serde_json::json!({
+                "group_id": args.group,
+                "text": args.message,
+                "toolCallId": args
+                    .idempotency_key
+                    .unwrap_or_else(|| format!("cli-{}", uuid::Uuid::new_v4().simple())),
+            })))
+        }
+        PeerCommand::GroupRead(args) => {
+            let mut body = serde_json::json!({ "group_id": args.group });
+            if let Some(before) = args.before {
+                body["before_seq"] = before.into();
+            }
+            if let Some(limit) = args.limit {
+                body["limit"] = limit.into();
+            }
+            respond(call_peer_reply::<PeerGroupRead>(body))
         }
     }
 }

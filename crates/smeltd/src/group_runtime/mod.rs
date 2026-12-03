@@ -1,389 +1,271 @@
-//! 本地智能体群组运行时（PR 1）。
+//! 本地智能体群组运行时（设计见 `docs/agent-groups.md`）。
 //!
-//! 职责边界：
-//! - 持久化走运行时主库 `smelt.sqlite3`（`smelt_store::Store` v43 四张规范化表）；
-//! - 成员唤醒完全复用 `crate::peer_messages::deliver_group_message` +
-//!   `crate::acp_host::deliver_peer_message`，零并行投递通道、绝不伪造用户输入；
-//! - 成员 DTO 从单次 `WorkspaceDirectoryReader::read()` 与内存 `AcpSessions` 组装，零每成员查库；
-//! - 批量消息列表经 `list_agent_group_mentions_for_messages` 单次联查，零 N+1。
+//! - 群、成员、消息和每条消息对每个成员的 `@` 存运行时库（`smelt_store` 的 `agent_group*` 表），
+//!   这里不另存状态，只在内存里记每个成员有没有一封唤醒在路上（[`IN_FLIGHT`]）。
+//! - 唤醒走跨对话发件队列（[`crate::peer_messages::deliver_group_wake`]）。每个成员同一时刻
+//!   至多一封：送到了（对方开始处理）再看还有没有排着的 `@`，有就把那之后的消息合成下一封。
+//! - 成员只能用 `group_post` 显式发言（MCP、Pi 扩展、`smelt peer group-post`），回合结束不会
+//!   自动把回复转进群。
+//! - 谁能直接叫醒谁按跨对话消息的权限规则（[`smelt_core::agent_kind::ApprovalPosture`]）判；
+//!   用户说话之后智能体之间最多再互相唤醒 [`GROUP_HOP_LIMIT`] 次，次数从库里现数。
 
-pub(crate) mod crud;
-pub(crate) mod routing;
-pub(crate) mod tools;
-
+mod ops;
+mod routing;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use smelt_core::agent_group::{
-    GroupDeliveryStatus, GroupDetail, GroupMemberView, GroupMentionKind, GroupMentionView,
-    GroupMessageKind, GroupMessageSenderType, GroupMessageView, GroupMode, GroupSummary,
-    GroupTaskStatus, GroupsSnapshot, MemberOwnership, MemberRoleKind,
+    Group, GroupMember, GroupMention, GroupMentionStatus, GroupMessage, GroupsSnapshot,
 };
-use smelt_core::workspace_directory::WorkspaceDirectory;
 use smelt_runtime_client::protocol::control::{ControlError, ControlErrorCode};
 use smelt_store::{
-    AgentGroupMemberRecord, AgentGroupMentionRecord, AgentGroupMessageRecord, AgentGroupRecord,
-    Store, StoreError,
+    AgentGroupMemberRecord, AgentGroupMessageRecord, AgentGroupRecord, AgentGroupStats, Store,
+    StoreError,
 };
 
 use crate::{AcpSessions, EventHubHandle, WorkspaceDirectoryReader};
 
-pub(crate) use crud::{
-    add_member, archive_group, create_group, delete_group, get_group, list_groups, list_messages,
-    pause_group, pin_message, remove_member, resume_group, update_group, update_member,
-    update_task_status,
-};
-pub(crate) use routing::{
-    approve_mention, on_member_turn_ended, post_user_message, reject_mention, resume_on_startup,
-    wake_member,
-};
-pub(crate) use tools::dispatch_agent_group_tool;
+pub(crate) use ops::*;
+pub(crate) use routing::{answer_tool, on_wake_settled, resume_on_startup};
 
-#[derive(Default)]
-pub(crate) struct GroupRuntimeState {
-    /// 每个群组当前的链预算（用户发消息时重置，绝不清空其他成员待投递队列）。
-    pub(crate) chain_budgets: HashMap<String, ChainBudget>,
-    /// 记录本轮是否已经主动调用过 `group_post` / `group_yield`，防止 Auto-Bridge 重复桥接。
-    pub(crate) member_turn_acted: HashSet<(String, String)>,
+/// 在路上的唤醒：成员 id → 这封的投递 id 和它覆盖到的最新群消息序号。
+static IN_FLIGHT: LazyLock<Mutex<HashMap<String, InFlight>>> = LazyLock::new(Default::default);
+/// `group.changed` 快照的版本，每推一次加一。
+static REVISION: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InFlight {
+    id: String,
+    up_to_seq: i64,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ChainBudget {
-    pub(crate) chain_id: String,
-    pub(crate) hops_used: u32,
-    pub(crate) pair_counts: HashMap<(String, String), u32>,
-}
-
-impl ChainBudget {
-    pub(crate) fn fresh(chain_id: String) -> Self {
-        Self {
-            chain_id,
-            hops_used: 0,
-            pair_counts: HashMap::new(),
-        }
-    }
-}
-
-static GROUP_RUNTIME: LazyLock<Mutex<GroupRuntimeState>> = LazyLock::new(Default::default);
-static GROUPS_REVISION: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn lock_state() -> std::sync::MutexGuard<'static, GroupRuntimeState> {
-    GROUP_RUNTIME
+fn in_flight() -> MutexGuard<'static, HashMap<String, InFlight>> {
+    IN_FLIGHT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub(crate) fn now_ms() -> i64 {
+fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-pub(crate) fn default_store() -> Result<Store, ControlError> {
+fn store() -> Result<Store, ControlError> {
+    // 测试里投递线程也要读写同一份库：全部测试共用一份临时库，各自用不同的群。
+    #[cfg(test)]
+    return Ok(tests::shared_store());
+    #[cfg(not(test))]
     smelt_core::sqlite_state::default_sqlite_store()
         .map_err(|message| ControlError::new(ControlErrorCode::TemporarilyUnavailable, message))
 }
 
-pub(crate) fn map_store_error(error: StoreError) -> ControlError {
-    match error {
-        StoreError::AgentGroupNotFound { id } => {
-            ControlError::new(ControlErrorCode::NotFound, format!("Group not found: {id}"))
+fn store_error(error: StoreError) -> ControlError {
+    let code = match &error {
+        StoreError::AgentGroupNotFound { .. } | StoreError::AgentGroupMemberNotFound { .. } => {
+            ControlErrorCode::NotFound
         }
-        StoreError::AgentGroupMemberNotFound { id } => ControlError::new(
-            ControlErrorCode::NotFound,
-            format!("Group member not found: {id}"),
-        ),
-        other => ControlError::new(ControlErrorCode::OperationFailed, other.to_string()),
+        StoreError::AgentGroupAliasTaken { .. } | StoreError::AgentGroupSessionTaken { .. } => {
+            ControlErrorCode::Conflict
+        }
+        _ => ControlErrorCode::OperationFailed,
+    };
+    ControlError::new(code, error.to_string())
+}
+
+fn invalid(message: impl Into<String>) -> ControlError {
+    ControlError::new(ControlErrorCode::InvalidParams, message)
+}
+
+fn workspace_directory() -> WorkspaceDirectoryReader {
+    crate::SERVER
+        .get()
+        .map(|server| server.workspace_directory.clone())
+        .unwrap_or_else(WorkspaceDirectoryReader::unavailable)
+}
+
+fn member_view(record: &AgentGroupMemberRecord) -> GroupMember {
+    GroupMember {
+        id: record.id.clone(),
+        alias: record.alias.clone(),
+        session_id: record.session_id.clone(),
+        owned: record.owned,
+        coordinator: record.coordinator,
+        role: record.role.clone(),
+        created_at_ms: record.created_at_ms,
     }
 }
 
-/// 当前会话是否属于任意一个活跃群组（用于动态暴露群组 MCP / Pi 工具）。
-pub(crate) fn session_in_any_group(session_id: &str) -> bool {
-    let Ok(store) = smelt_core::sqlite_state::default_sqlite_store() else {
-        return false;
-    };
-    store
-        .find_active_agent_group_members_by_session(session_id)
-        .map(|members| !members.is_empty())
-        .unwrap_or(false)
+fn group_view(
+    record: AgentGroupRecord,
+    members: &[AgentGroupMemberRecord],
+    stats: Option<&AgentGroupStats>,
+) -> Group {
+    Group {
+        members: members
+            .iter()
+            .filter(|member| member.group_id == record.id && member.removed_at_ms.is_none())
+            .map(member_view)
+            .collect(),
+        last_seq: stats.map_or(0, |stats| stats.last_seq),
+        last_message_at_ms: stats.and_then(|stats| stats.last_message_at_ms),
+        pending_approval_count: stats.map_or(0, |stats| stats.pending_approval_count),
+        id: record.id,
+        title: record.title,
+        description: record.description,
+        project_root: record.project_root,
+        paused: record.paused,
+        created_at_ms: record.created_at_ms,
+        updated_at_ms: record.updated_at_ms,
+    }
 }
 
-/// 生成供 `group.changed` 与 `core.groups.v1` 快照使用的完整视图。
-pub(crate) fn groups_snapshot_or_empty() -> GroupsSnapshot {
-    let Ok(store) = smelt_core::sqlite_state::default_sqlite_store() else {
-        return GroupsSnapshot::default();
-    };
-    build_groups_snapshot(&store).unwrap_or_default()
-}
-
-pub(crate) fn build_groups_snapshot(store: &Store) -> Result<GroupsSnapshot, StoreError> {
-    let groups = build_group_summaries(store, false)?;
-    let group_owned_session_ids = store.list_group_owned_session_ids()?;
-    let revision = GROUPS_REVISION.fetch_add(1, Ordering::SeqCst) + 1;
-    Ok(GroupsSnapshot {
-        revision,
-        groups,
-        group_owned_session_ids,
-    })
-}
-
-pub(crate) fn build_group_summaries(
-    store: &Store,
-    include_archived: bool,
-) -> Result<Vec<GroupSummary>, StoreError> {
-    let records = store.list_agent_groups(include_archived)?;
-    let ids: Vec<String> = records.iter().map(|g| g.id.clone()).collect();
-    let stats_map = store.list_agent_group_stats(&ids)?;
-    Ok(records
+fn groups(store: &Store) -> Result<Vec<Group>, StoreError> {
+    let overview = store.agent_groups_overview()?;
+    Ok(overview
+        .groups
         .into_iter()
-        .map(|group| {
-            let stats = stats_map.get(&group.id).cloned().unwrap_or_default();
-            GroupSummary {
-                id: group.id,
-                title: group.title,
-                description: group.description,
-                project_root: group.project_root,
-                workset_id: group.workset_id,
-                mode: GroupMode::parse(&group.mode).unwrap_or_default(),
-                coordinator_member_id: group.coordinator_member_id,
-                paused: group.paused,
-                archived_at_ms: group.archived_at_ms,
-                member_count: stats.member_count,
-                active_member_count: stats.active_member_count,
-                last_seq: stats.last_seq,
-                last_message_preview: stats.last_message_preview,
-                last_message_at_ms: stats.last_message_at_ms,
-                pending_approval_count: stats.pending_approval_count,
-                open_task_count: stats.open_task_count,
-                created_at_ms: group.created_at_ms,
-                updated_at_ms: group.updated_at_ms,
-            }
+        .map(|record| {
+            let stats = overview
+                .stats
+                .iter()
+                .find(|stats| stats.group_id == record.id);
+            group_view(record, &overview.members, stats)
         })
         .collect())
 }
 
-/// `peer_messages` 结算一封 `pm-grp-...` 信件后回调：原子落库并推送 `group.changed`。
-pub(crate) fn on_delivery_settled(
-    delivery_id: &str,
-    result: Result<(), String>,
-    subscribers: &EventHubHandle,
-) {
-    let Ok(store) = smelt_core::sqlite_state::default_sqlite_store() else {
-        return;
-    };
-    on_delivery_settled_with_store(&store, delivery_id, result, subscribers);
+/// 一个群现在的样子（改完之后回给调用方）。
+fn group_of(store: &Store, group_id: &str) -> Result<Group, ControlError> {
+    groups(store)
+        .map_err(store_error)?
+        .into_iter()
+        .find(|group| group.id == group_id)
+        .ok_or_else(|| {
+            store_error(StoreError::AgentGroupNotFound {
+                id: group_id.to_string(),
+            })
+        })
 }
 
-pub(crate) fn on_delivery_settled_with_store(
-    store: &Store,
-    delivery_id: &str,
-    result: Result<(), String>,
-    subscribers: &EventHubHandle,
-) {
-    let (status, reason) = match &result {
-        Ok(()) => (GroupDeliveryStatus::Delivered.as_str(), None),
-        Err(reason) => (GroupDeliveryStatus::Failed.as_str(), Some(reason.as_str())),
-    };
-    match store.settle_agent_group_mention_by_delivery_id(delivery_id, status, reason, now_ms()) {
-        Ok(Some(_)) => {
-            notify_groups_changed(subscribers);
-        }
-        Ok(None) => {}
-        Err(error) => {
-            crate::dlog(&format!("[group] 结算群组投递 {delivery_id} 失败：{error}"));
-        }
+/// `group.changed` 的快照。读不到库就是空的：订阅方照样能拿到一份。
+pub(crate) fn snapshot() -> GroupsSnapshot {
+    let groups = store()
+        .map_err(|error| error.message)
+        .and_then(|store| groups(&store).map_err(|error| error.to_string()))
+        .unwrap_or_else(|error| {
+            crate::dlog(&format!("[group] 读群组失败：{error}"));
+            Vec::new()
+        });
+    GroupsSnapshot {
+        revision: REVISION.fetch_add(1, Ordering::SeqCst) + 1,
+        groups,
     }
 }
 
-pub(crate) fn notify_groups_changed(subscribers: &EventHubHandle) {
+fn publish_changed(subscribers: &EventHubHandle) {
     if let Err(error) = subscribers.publish_groups_changed() {
         crate::dlog(&format!("[group] 推送 group.changed 失败：{error}"));
     }
 }
 
-/// 单次读入的内存 `WorkspaceDirectory` + `AcpSessions` 拼出成员 DTO（零每成员打开 SQLite）。
-pub(crate) fn member_to_dto(
-    member: &AgentGroupMemberRecord,
-    directory: Option<&WorkspaceDirectory>,
-    acp_sessions: &AcpSessions,
-) -> GroupMemberView {
-    let dir_conv = directory.and_then(|dir| {
-        dir.conversations.iter().find(|conv| {
-            conv.acp
-                .as_ref()
-                .is_some_and(|acp| acp.sid == member.session_id)
-        })
-    });
-    let dir_acp = dir_conv.and_then(|conv| conv.acp.as_ref());
-    let agent_label = dir_acp.map(|acp| acp.agent.clone());
-    let cwd = dir_acp
-        .and_then(|acp| acp.cwd.clone())
-        .filter(|s| !s.trim().is_empty());
-
-    let (phase, session_alive) = match acp_sessions.get(&member.session_id) {
-        Some(slot) => {
-            let alive = crate::acp_runtime_alive(&slot.value);
-            let phase = format!("{:?}", slot.value.state.lock().phase).to_ascii_lowercase();
-            (Some(phase), alive)
+fn publish_messages(subscribers: &EventHubHandle, messages: &[GroupMessage]) {
+    for message in messages {
+        if let Err(error) = subscribers.publish_group_message_changed(message) {
+            crate::dlog(&format!("[group] 推送群消息 {} 失败：{error}", message.id));
         }
-        None => (None, false),
-    };
-
-    GroupMemberView {
-        id: member.id.clone(),
-        group_id: member.group_id.clone(),
-        alias: member.alias.clone(),
-        display_name: member.display_name.clone(),
-        ownership: MemberOwnership::parse(&member.ownership).unwrap_or_default(),
-        session_id: member.session_id.clone(),
-        role_kind: MemberRoleKind::parse(&member.role_kind).unwrap_or_default(),
-        role_title: member.role_title.clone(),
-        role_prompt: member.role_prompt.clone(),
-        tool_restriction_profile: member.tool_restriction_profile.clone(),
-        briefing_sent: member.briefing_sent,
-        last_delivered_seq: member.last_delivered_seq,
-        last_read_seq: member.last_read_seq,
-        muted: member.muted,
-        removed_at_ms: member.removed_at_ms,
-        created_at_ms: member.created_at_ms,
-        agent_label,
-        cwd,
-        phase,
-        session_alive,
     }
 }
 
-/// 批量水合群组消息：用单次 SQL `list_agent_group_mentions_for_messages` 拉齐所有 `@` 记录（零 N+1）。
-pub(crate) fn hydrate_messages(
+/// 把库里的消息补上发言人和 `@` 的别名、`@` 的去向。别名按成员现在的（移出的也认得）。
+fn message_views(
     store: &Store,
+    group_id: &str,
     records: Vec<AgentGroupMessageRecord>,
-    members: &[AgentGroupMemberRecord],
-) -> Result<Vec<GroupMessageView>, StoreError> {
+) -> Result<Vec<GroupMessage>, StoreError> {
     if records.is_empty() {
         return Ok(Vec::new());
     }
-    let ids: Vec<String> = records.iter().map(|m| m.id.clone()).collect();
-    let mut mentions_by_msg = store.list_agent_group_mentions_for_messages(&ids)?;
-    let member_map: HashMap<&str, &AgentGroupMemberRecord> =
-        members.iter().map(|m| (m.id.as_str(), m)).collect();
-
+    let members = store.agent_group_members(group_id, true)?;
+    let alias_of = |id: &str| {
+        members
+            .iter()
+            .find(|member| member.id == id)
+            .map(|member| member.alias.clone())
+    };
+    let ids: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
+    let mut mentions = store.agent_group_mentions(&ids)?;
+    // 按成员加入的先后排，和成员表一致。
+    mentions.sort_by_key(|mention| {
+        members
+            .iter()
+            .position(|member| member.id == mention.member_id)
+            .unwrap_or(usize::MAX)
+    });
     Ok(records
         .into_iter()
-        .map(|msg| {
-            let mentions = mentions_by_msg.remove(&msg.id).unwrap_or_default();
-            hydrate_single_message(msg, mentions, &member_map)
+        .map(|record| GroupMessage {
+            sender_alias: record.sender_member_id.as_deref().and_then(alias_of),
+            mentions: mentions
+                .iter()
+                .filter(|mention| mention.message_id == record.id)
+                .map(|mention| GroupMention {
+                    member_id: mention.member_id.clone(),
+                    alias: alias_of(&mention.member_id).unwrap_or_default(),
+                    status: GroupMentionStatus::parse(&mention.status).unwrap_or_default(),
+                    reason: mention.reason.clone(),
+                })
+                .collect(),
+            id: record.id,
+            group_id: record.group_id,
+            seq: record.seq,
+            sender_member_id: record.sender_member_id,
+            content: record.content,
+            created_at_ms: record.created_at_ms,
         })
         .collect())
 }
 
-pub(crate) fn hydrate_single_message(
-    msg: AgentGroupMessageRecord,
-    mentions: Vec<AgentGroupMentionRecord>,
-    member_map: &HashMap<&str, &AgentGroupMemberRecord>,
-) -> GroupMessageView {
-    let sender_type = GroupMessageSenderType::parse(&msg.sender_type).unwrap_or_default();
-    let (sender_alias, sender_display_name) = match sender_type {
-        GroupMessageSenderType::User => (None, "User".to_string()),
-        GroupMessageSenderType::System => (None, "System".to_string()),
-        GroupMessageSenderType::Member => msg
-            .sender_member_id
-            .as_deref()
-            .and_then(|id| member_map.get(id).copied())
-            .map(|m| (Some(m.alias.clone()), m.display_name.clone()))
-            .unwrap_or_else(|| (None, "Member".to_string())),
-    };
-
-    let mention_views = mentions
-        .into_iter()
-        .map(|mn| {
-            let target_alias = member_map
-                .get(mn.target_member_id.as_str())
-                .map(|m| m.alias.clone())
-                .unwrap_or_else(|| mn.target_member_id.clone());
-            GroupMentionView {
-                message_id: mn.message_id,
-                target_member_id: mn.target_member_id,
-                target_alias,
-                mention_kind: GroupMentionKind::parse(&mn.mention_kind).unwrap_or_default(),
-                delivery_status: GroupDeliveryStatus::parse(&mn.delivery_status)
-                    .unwrap_or_default(),
-                delivery_id: mn.delivery_id,
-                status_reason: mn.status_reason,
-                updated_at_ms: mn.updated_at_ms,
-            }
-        })
+/// 这几条消息的 `@` 变了：按消息推一遍，再推群组快照（等审批的数会变）。
+fn publish_message_ids(
+    store: &Store,
+    group_id: &str,
+    ids: &[String],
+    subscribers: &EventHubHandle,
+) {
+    let records: Vec<AgentGroupMessageRecord> = ids
+        .iter()
+        .filter_map(|id| store.agent_group_message(id).ok().flatten())
         .collect();
-
-    GroupMessageView {
-        id: msg.id,
-        group_id: msg.group_id,
-        seq: msg.seq,
-        sender_type,
-        sender_member_id: msg.sender_member_id,
-        sender_alias,
-        sender_display_name,
-        kind: GroupMessageKind::parse(&msg.kind).unwrap_or_default(),
-        content: msg.content,
-        reply_to_seq: msg.reply_to_seq,
-        thread_root_seq: msg.thread_root_seq,
-        task_status: msg.task_status.as_deref().and_then(GroupTaskStatus::parse),
-        chain_id: msg.chain_id,
-        chain_depth: msg.chain_depth,
-        auto_bridged: msg.auto_bridged,
-        pinned: msg.pinned,
-        created_at_ms: msg.created_at_ms,
-        mentions: mention_views,
+    match message_views(store, group_id, records) {
+        Ok(messages) => publish_messages(subscribers, &messages),
+        Err(error) => crate::dlog(&format!("[group] 读群消息失败：{error}")),
     }
 }
 
-pub(crate) fn build_group_detail(
-    store: &Store,
-    group: AgentGroupRecord,
-    include_removed_members: bool,
-    workspace_directory: &WorkspaceDirectoryReader,
+/// 各成员是哪家智能体，写进唤醒和 `group_read` 的成员表。
+fn agent_labels(
+    members: &[AgentGroupMemberRecord],
     acp_sessions: &AcpSessions,
-) -> Result<GroupDetail, ControlError> {
-    let all_members = store
-        .list_agent_group_members(&group.id, true)
-        .map_err(map_store_error)?;
-    // 单次读内存目录，避免为每个成员重复读库。
-    let directory = workspace_directory.read().ok();
-    let members: Vec<GroupMemberView> = all_members
+) -> HashMap<String, String> {
+    let directory = workspace_directory().read().ok();
+    let options = smelt_core::new_session::stored_conversation_options();
+    members
         .iter()
-        .filter(|m| include_removed_members || m.removed_at_ms.is_none())
-        .map(|m| member_to_dto(m, directory.as_ref(), acp_sessions))
-        .collect();
-
-    let open_task_records = store
-        .list_agent_group_open_tasks(&group.id)
-        .map_err(map_store_error)?;
-    let open_tasks =
-        hydrate_messages(store, open_task_records, &all_members).map_err(map_store_error)?;
-
-    Ok(GroupDetail {
-        id: group.id,
-        title: group.title,
-        description: group.description,
-        project_root: group.project_root,
-        workset_id: group.workset_id,
-        mode: GroupMode::parse(&group.mode).unwrap_or_default(),
-        coordinator_member_id: group.coordinator_member_id,
-        allow_worker_cross_talk: group.allow_worker_cross_talk,
-        max_chain_hops: group.max_chain_hops,
-        max_chain_depth: group.max_chain_depth,
-        max_pair_ping_pong: group.max_pair_ping_pong,
-        auto_bridge_mentions: group.auto_bridge_mentions,
-        paused: group.paused,
-        next_seq: group.next_seq,
-        archived_at_ms: group.archived_at_ms,
-        created_at_ms: group.created_at_ms,
-        updated_at_ms: group.updated_at_ms,
-        members,
-        open_tasks,
-    })
+        .map(|member| {
+            (
+                member.id.clone(),
+                crate::peer_messages::agent_label(
+                    &member.session_id,
+                    acp_sessions,
+                    directory.as_ref(),
+                    &options,
+                ),
+            )
+        })
+        .collect()
 }

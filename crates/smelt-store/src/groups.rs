@@ -1,262 +1,117 @@
-//! 智能体群组持久化（`agent_group` / `agent_group_member` / `agent_group_message` /
-//! `agent_group_message_mention`，见 `docs/agent-groups.md`）。
+//! 本地智能体群组（见 `docs/agent-groups.md`）：群、成员、消息、每条消息对每个成员的 `@`。
+//!
+//! 消息序号在追加的事务里接着最大的排；成员的投递游标只往前走；同群至多一个协调者由
+//! 部分唯一索引兜底，设新协调者时同一事务里卸掉旧的。
 
-use std::collections::HashMap;
-
-use rusqlite::{Connection, OptionalExtension as _, Row, Transaction, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension as _, Row, Transaction, params};
 
 use crate::{
-    AgentGroupListStats, AgentGroupMemberRecord, AgentGroupMentionRecord, AgentGroupMessageQuery,
-    AgentGroupMessageRecord, AgentGroupPendingMentionRecord, AgentGroupRecord,
-    NewAgentGroupMention, NewAgentGroupMessage, StoreError,
+    AgentGroupMemberPatch, AgentGroupMemberRecord, AgentGroupMentionRecord,
+    AgentGroupMessageRecord, AgentGroupMessagesSince, AgentGroupPatch, AgentGroupRecord,
+    AgentGroupStats, AgentGroupWakePlan, AgentGroupsOverview, NewAgentGroupMention,
+    NewAgentGroupMessage, StoreError,
 };
 
-const GROUP_COLUMNS: &str = "id, title, description, project_root, workset_id, mode, \
-    coordinator_member_id, allow_worker_cross_talk, max_chain_hops, max_chain_depth, \
-    max_pair_ping_pong, auto_bridge_mentions, paused, next_seq, archived_at_ms, \
-    created_at_ms, updated_at_ms";
+const GROUP_COLUMNS: &str =
+    "id, title, description, project_root, paused, created_at_ms, updated_at_ms";
+const MEMBER_COLUMNS: &str = "id, group_id, alias, session_id, owned, coordinator, role, \
+     delivered_seq, removed_at_ms, created_at_ms";
+const MESSAGE_COLUMNS: &str = "id, group_id, seq, sender_member_id, content, created_at_ms";
+const MENTION_COLUMNS: &str = "message_id, member_id, status, reason, updated_at_ms";
 
-const MEMBER_COLUMNS: &str = "id, group_id, alias, display_name, ownership, session_id, \
-    role_kind, role_title, role_prompt, tool_restriction_profile, briefing_sent, \
-    last_delivered_seq, last_read_seq, muted, removed_at_ms, created_at_ms";
+/// 算作「智能体互相唤醒了一次」的 `@`：真发出去了，或者在等用户批准。
+const HOP_STATUSES: &str = "'queued', 'pending_approval', 'delivered', 'failed'";
 
-const MESSAGE_COLUMNS: &str = "id, group_id, seq, sender_type, sender_member_id, kind, content, \
-    reply_to_seq, thread_root_seq, task_status, chain_id, chain_depth, auto_bridged, pinned, \
-    idempotency_key, created_at_ms";
-
-const MENTION_COLUMNS: &str = "message_id, target_member_id, mention_kind, delivery_status, \
-    delivery_id, status_reason, updated_at_ms";
-
-fn group_from_row(row: &Row<'_>) -> rusqlite::Result<AgentGroupRecord> {
+fn group(row: &Row<'_>) -> rusqlite::Result<AgentGroupRecord> {
     Ok(AgentGroupRecord {
         id: row.get(0)?,
         title: row.get(1)?,
         description: row.get(2)?,
         project_root: row.get(3)?,
-        workset_id: row.get(4)?,
-        mode: row.get(5)?,
-        coordinator_member_id: row.get(6)?,
-        allow_worker_cross_talk: row.get::<_, i64>(7)? != 0,
-        max_chain_hops: row.get::<_, i64>(8)?.max(0) as u32,
-        max_chain_depth: row.get::<_, i64>(9)?.max(0) as u32,
-        max_pair_ping_pong: row.get::<_, i64>(10)?.max(0) as u32,
-        auto_bridge_mentions: row.get::<_, i64>(11)? != 0,
-        paused: row.get::<_, i64>(12)? != 0,
-        next_seq: row.get(13)?,
-        archived_at_ms: row.get(14)?,
-        created_at_ms: row.get(15)?,
-        updated_at_ms: row.get(16)?,
-    })
-}
-
-fn member_from_row(row: &Row<'_>) -> rusqlite::Result<AgentGroupMemberRecord> {
-    Ok(AgentGroupMemberRecord {
-        id: row.get(0)?,
-        group_id: row.get(1)?,
-        alias: row.get(2)?,
-        display_name: row.get(3)?,
-        ownership: row.get(4)?,
-        session_id: row.get(5)?,
-        role_kind: row.get(6)?,
-        role_title: row.get(7)?,
-        role_prompt: row.get(8)?,
-        tool_restriction_profile: row.get(9)?,
-        briefing_sent: row.get::<_, i64>(10)? != 0,
-        last_delivered_seq: row.get(11)?,
-        last_read_seq: row.get(12)?,
-        muted: row.get::<_, i64>(13)? != 0,
-        removed_at_ms: row.get(14)?,
-        created_at_ms: row.get(15)?,
-    })
-}
-
-fn message_from_row(row: &Row<'_>) -> rusqlite::Result<AgentGroupMessageRecord> {
-    Ok(AgentGroupMessageRecord {
-        id: row.get(0)?,
-        group_id: row.get(1)?,
-        seq: row.get(2)?,
-        sender_type: row.get(3)?,
-        sender_member_id: row.get(4)?,
-        kind: row.get(5)?,
-        content: row.get(6)?,
-        reply_to_seq: row.get(7)?,
-        thread_root_seq: row.get(8)?,
-        task_status: row.get(9)?,
-        chain_id: row.get(10)?,
-        chain_depth: row.get::<_, i64>(11)?.max(0) as u32,
-        auto_bridged: row.get::<_, i64>(12)? != 0,
-        pinned: row.get::<_, i64>(13)? != 0,
-        idempotency_key: row.get(14)?,
-        created_at_ms: row.get(15)?,
-    })
-}
-
-fn mention_from_row(row: &Row<'_>) -> rusqlite::Result<AgentGroupMentionRecord> {
-    Ok(AgentGroupMentionRecord {
-        message_id: row.get(0)?,
-        target_member_id: row.get(1)?,
-        mention_kind: row.get(2)?,
-        delivery_status: row.get(3)?,
-        delivery_id: row.get(4)?,
-        status_reason: row.get(5)?,
+        paused: row.get(4)?,
+        created_at_ms: row.get(5)?,
         updated_at_ms: row.get(6)?,
     })
 }
 
-fn pending_mention_from_row(row: &Row<'_>) -> rusqlite::Result<AgentGroupPendingMentionRecord> {
-    Ok(AgentGroupPendingMentionRecord {
-        group_id: row.get(0)?,
-        seq: row.get(1)?,
-        mention: AgentGroupMentionRecord {
-            message_id: row.get(2)?,
-            target_member_id: row.get(3)?,
-            mention_kind: row.get(4)?,
-            delivery_status: row.get(5)?,
-            delivery_id: row.get(6)?,
-            status_reason: row.get(7)?,
-            updated_at_ms: row.get(8)?,
-        },
+fn member(row: &Row<'_>) -> rusqlite::Result<AgentGroupMemberRecord> {
+    Ok(AgentGroupMemberRecord {
+        id: row.get(0)?,
+        group_id: row.get(1)?,
+        alias: row.get(2)?,
+        session_id: row.get(3)?,
+        owned: row.get(4)?,
+        coordinator: row.get(5)?,
+        role: row.get(6)?,
+        delivered_seq: row.get(7)?,
+        removed_at_ms: row.get(8)?,
+        created_at_ms: row.get(9)?,
     })
 }
 
-pub(crate) fn list_groups(
-    connection: &Connection,
-    include_archived: bool,
-) -> Result<Vec<AgentGroupRecord>, StoreError> {
-    let sql = if include_archived {
-        format!("SELECT {GROUP_COLUMNS} FROM agent_group ORDER BY updated_at_ms DESC, id ASC")
-    } else {
-        format!(
-            "SELECT {GROUP_COLUMNS} FROM agent_group \
-             WHERE archived_at_ms IS NULL \
-             ORDER BY updated_at_ms DESC, id ASC"
-        )
-    };
-    let mut statement = connection.prepare(&sql)?;
-    let rows = statement.query_map([], group_from_row)?;
-    rows.collect::<Result<_, _>>().map_err(StoreError::from)
+fn message(row: &Row<'_>) -> rusqlite::Result<AgentGroupMessageRecord> {
+    Ok(AgentGroupMessageRecord {
+        id: row.get(0)?,
+        group_id: row.get(1)?,
+        seq: row.get(2)?,
+        sender_member_id: row.get(3)?,
+        content: row.get(4)?,
+        created_at_ms: row.get(5)?,
+    })
 }
 
-pub(crate) fn list_group_stats(
-    connection: &Connection,
-    group_ids: &[String],
-) -> Result<HashMap<String, AgentGroupListStats>, StoreError> {
-    let mut result: HashMap<String, AgentGroupListStats> = group_ids
-        .iter()
-        .map(|id| (id.clone(), AgentGroupListStats::default()))
-        .collect();
-    if group_ids.is_empty() {
-        return Ok(result);
-    }
-
-    let placeholders = placeholders_for(group_ids.len());
-
-    {
-        let sql = format!(
-            "SELECT group_id, COUNT(*), \
-                    SUM(CASE WHEN removed_at_ms IS NULL THEN 1 ELSE 0 END) \
-             FROM agent_group_member \
-             WHERE group_id IN ({placeholders}) \
-             GROUP BY group_id"
-        );
-        let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(group_ids.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?.max(0) as usize,
-                row.get::<_, Option<i64>>(2)?.unwrap_or(0).max(0) as usize,
-            ))
-        })?;
-        for row in rows {
-            let (gid, total, active) = row?;
-            if let Some(stats) = result.get_mut(&gid) {
-                stats.member_count = total;
-                stats.active_member_count = active;
-            }
-        }
-    }
-
-    {
-        let sql = format!(
-            "SELECT m.group_id, COUNT(*) \
-             FROM agent_group_message_mention mn \
-             JOIN agent_group_message m ON m.id = mn.message_id \
-             WHERE m.group_id IN ({placeholders}) AND mn.delivery_status = 'pending_approval' \
-             GROUP BY m.group_id"
-        );
-        let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(group_ids.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?.max(0) as usize,
-            ))
-        })?;
-        for row in rows {
-            let (gid, pending) = row?;
-            if let Some(stats) = result.get_mut(&gid) {
-                stats.pending_approval_count = pending;
-            }
-        }
-    }
-
-    {
-        let sql = format!(
-            "SELECT group_id, COUNT(*) \
-             FROM agent_group_message \
-             WHERE group_id IN ({placeholders}) \
-               AND kind = 'task' \
-               AND task_status IN ('open', 'in_progress', 'blocked') \
-             GROUP BY group_id"
-        );
-        let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(group_ids.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?.max(0) as usize,
-            ))
-        })?;
-        for row in rows {
-            let (gid, open) = row?;
-            if let Some(stats) = result.get_mut(&gid) {
-                stats.open_task_count = open;
-            }
-        }
-    }
-
-    {
-        let sql = format!(
-            "SELECT m.group_id, m.seq, m.content, m.created_at_ms \
-             FROM agent_group_message m \
-             JOIN ( \
-               SELECT group_id, MAX(seq) AS max_seq \
-               FROM agent_group_message \
-               WHERE group_id IN ({placeholders}) \
-               GROUP BY group_id \
-             ) latest ON latest.group_id = m.group_id AND latest.max_seq = m.seq"
-        );
-        let mut stmt = connection.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(group_ids.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })?;
-        for row in rows {
-            let (gid, seq, content, created_at_ms) = row?;
-            if let Some(stats) = result.get_mut(&gid) {
-                stats.last_seq = seq;
-                stats.last_message_preview = Some(preview_snippet(&content, 160));
-                stats.last_message_at_ms = Some(created_at_ms);
-            }
-        }
-    }
-
-    Ok(result)
+fn mention(row: &Row<'_>) -> rusqlite::Result<AgentGroupMentionRecord> {
+    Ok(AgentGroupMentionRecord {
+        message_id: row.get(0)?,
+        member_id: row.get(1)?,
+        status: row.get(2)?,
+        reason: row.get(3)?,
+        updated_at_ms: row.get(4)?,
+    })
 }
 
-pub(crate) fn get_group(
+pub(crate) fn overview(connection: &Connection) -> Result<AgentGroupsOverview, StoreError> {
+    let groups = connection
+        .prepare(&format!(
+            "SELECT {GROUP_COLUMNS} FROM agent_group ORDER BY created_at_ms, id"
+        ))?
+        .query_map([], group)?
+        .collect::<Result<Vec<_>, _>>()?;
+    let members = connection
+        .prepare(&format!(
+            "SELECT {MEMBER_COLUMNS} FROM agent_group_member
+             WHERE removed_at_ms IS NULL ORDER BY group_id, created_at_ms, id"
+        ))?
+        .query_map([], member)?
+        .collect::<Result<Vec<_>, _>>()?;
+    let stats = connection
+        .prepare(
+            "SELECT g.id,
+                    COALESCE((SELECT MAX(seq) FROM agent_group_message WHERE group_id = g.id), 0),
+                    (SELECT created_at_ms FROM agent_group_message
+                       WHERE group_id = g.id ORDER BY seq DESC LIMIT 1),
+                    (SELECT COUNT(*) FROM agent_group_mention n
+                       JOIN agent_group_member m ON m.id = n.member_id
+                       WHERE m.group_id = g.id AND n.status = 'pending_approval')
+             FROM agent_group g",
+        )?
+        .query_map([], |row| {
+            Ok(AgentGroupStats {
+                group_id: row.get(0)?,
+                last_seq: row.get(1)?,
+                last_message_at_ms: row.get(2)?,
+                pending_approval_count: row.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(AgentGroupsOverview {
+        groups,
+        members,
+        stats,
+    })
+}
+
+pub(crate) fn get(
     connection: &Connection,
     id: &str,
 ) -> Result<Option<AgentGroupRecord>, StoreError> {
@@ -264,762 +119,556 @@ pub(crate) fn get_group(
         .query_row(
             &format!("SELECT {GROUP_COLUMNS} FROM agent_group WHERE id = ?1"),
             params![id],
-            group_from_row,
+            group,
         )
         .optional()
         .map_err(StoreError::from)
 }
 
-pub(crate) fn insert_group(
+pub(crate) fn insert(
     transaction: &Transaction<'_>,
-    group: &AgentGroupRecord,
+    record: &AgentGroupRecord,
 ) -> Result<(), StoreError> {
     transaction.execute(
-        &format!(
-            "INSERT INTO agent_group ({GROUP_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
-        ),
+        &format!("INSERT INTO agent_group ({GROUP_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
         params![
-            group.id,
-            group.title,
-            group.description,
-            group.project_root,
-            group.workset_id,
-            group.mode,
-            group.coordinator_member_id,
-            i64::from(group.allow_worker_cross_talk),
-            i64::from(group.max_chain_hops),
-            i64::from(group.max_chain_depth),
-            i64::from(group.max_pair_ping_pong),
-            i64::from(group.auto_bridge_mentions),
-            i64::from(group.paused),
-            group.next_seq,
-            group.archived_at_ms,
-            group.created_at_ms,
-            group.updated_at_ms,
+            record.id,
+            record.title,
+            record.description,
+            record.project_root,
+            record.paused,
+            record.created_at_ms,
+            record.updated_at_ms,
         ],
     )?;
     Ok(())
 }
 
-pub(crate) fn update_group(
+pub(crate) fn update(
     transaction: &Transaction<'_>,
-    group: &AgentGroupRecord,
-) -> Result<(), StoreError> {
+    id: &str,
+    patch: &AgentGroupPatch,
+    now_ms: i64,
+) -> Result<AgentGroupRecord, StoreError> {
     let changed = transaction.execute(
-        "UPDATE agent_group SET \
-           title = ?2, \
-           description = ?3, \
-           project_root = ?4, \
-           workset_id = ?5, \
-           mode = ?6, \
-           coordinator_member_id = ?7, \
-           allow_worker_cross_talk = ?8, \
-           max_chain_hops = ?9, \
-           max_chain_depth = ?10, \
-           max_pair_ping_pong = ?11, \
-           auto_bridge_mentions = ?12, \
-           paused = ?13, \
-           archived_at_ms = ?14, \
-           updated_at_ms = ?15 \
+        "UPDATE agent_group SET
+           title = COALESCE(?2, title),
+           description = COALESCE(?3, description),
+           paused = COALESCE(?4, paused),
+           updated_at_ms = ?5
          WHERE id = ?1",
-        params![
-            group.id,
-            group.title,
-            group.description,
-            group.project_root,
-            group.workset_id,
-            group.mode,
-            group.coordinator_member_id,
-            i64::from(group.allow_worker_cross_talk),
-            i64::from(group.max_chain_hops),
-            i64::from(group.max_chain_depth),
-            i64::from(group.max_pair_ping_pong),
-            i64::from(group.auto_bridge_mentions),
-            i64::from(group.paused),
-            group.archived_at_ms,
-            group.updated_at_ms,
-        ],
+        params![id, patch.title, patch.description, patch.paused, now_ms],
     )?;
     if changed == 0 {
-        return Err(StoreError::AgentGroupNotFound {
-            id: group.id.clone(),
-        });
+        return Err(StoreError::AgentGroupNotFound { id: id.to_string() });
     }
-    Ok(())
+    get(transaction, id)?.ok_or_else(|| StoreError::AgentGroupNotFound { id: id.to_string() })
 }
 
-pub(crate) fn delete_group(transaction: &Transaction<'_>, id: &str) -> Result<bool, StoreError> {
-    let changed = transaction.execute("DELETE FROM agent_group WHERE id = ?1", params![id])?;
-    Ok(changed > 0)
+/// 删群，消息和成员跟着删。回删掉之前还在群里的成员（调用方据此收拾群建的会话）。
+pub(crate) fn delete(
+    transaction: &Transaction<'_>,
+    id: &str,
+) -> Result<Vec<AgentGroupMemberRecord>, StoreError> {
+    if get(transaction, id)?.is_none() {
+        return Err(StoreError::AgentGroupNotFound { id: id.to_string() });
+    }
+    let members = members_of(transaction, id, false)?;
+    // 消息引用发言成员，先删消息（`@` 跟着删），再删群（成员跟着删）。
+    transaction.execute(
+        "DELETE FROM agent_group_message WHERE group_id = ?1",
+        params![id],
+    )?;
+    transaction.execute("DELETE FROM agent_group WHERE id = ?1", params![id])?;
+    Ok(members)
 }
 
-pub(crate) fn list_members(
+pub(crate) fn members_of(
     connection: &Connection,
     group_id: &str,
     include_removed: bool,
 ) -> Result<Vec<AgentGroupMemberRecord>, StoreError> {
-    let sql = if include_removed {
-        format!(
-            "SELECT {MEMBER_COLUMNS} FROM agent_group_member \
-             WHERE group_id = ?1 \
-             ORDER BY created_at_ms ASC, id ASC"
-        )
+    let filter = if include_removed {
+        ""
     } else {
-        format!(
-            "SELECT {MEMBER_COLUMNS} FROM agent_group_member \
-             WHERE group_id = ?1 AND removed_at_ms IS NULL \
-             ORDER BY created_at_ms ASC, id ASC"
-        )
+        "AND removed_at_ms IS NULL"
     };
-    let mut statement = connection.prepare(&sql)?;
-    let rows = statement.query_map(params![group_id], member_from_row)?;
-    rows.collect::<Result<_, _>>().map_err(StoreError::from)
+    connection
+        .prepare(&format!(
+            "SELECT {MEMBER_COLUMNS} FROM agent_group_member
+             WHERE group_id = ?1 {filter} ORDER BY created_at_ms, id"
+        ))?
+        .query_map(params![group_id], member)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(StoreError::from)
 }
 
-pub(crate) fn get_member(
+pub(crate) fn member_by_id(
     connection: &Connection,
-    member_id: &str,
+    id: &str,
 ) -> Result<Option<AgentGroupMemberRecord>, StoreError> {
     connection
         .query_row(
             &format!("SELECT {MEMBER_COLUMNS} FROM agent_group_member WHERE id = ?1"),
-            params![member_id],
-            member_from_row,
+            params![id],
+            member,
         )
         .optional()
         .map_err(StoreError::from)
 }
 
-pub(crate) fn insert_member(
+/// 这段对话在这个群里的身份（没移出的）。
+pub(crate) fn member_by_session(
+    connection: &Connection,
+    group_id: &str,
+    session_id: &str,
+) -> Result<Option<AgentGroupMemberRecord>, StoreError> {
+    connection
+        .query_row(
+            &format!(
+                "SELECT {MEMBER_COLUMNS} FROM agent_group_member
+                 WHERE group_id = ?1 AND session_id = ?2 AND removed_at_ms IS NULL"
+            ),
+            params![group_id, session_id],
+            member,
+        )
+        .optional()
+        .map_err(StoreError::from)
+}
+
+fn ensure_alias_free(
     transaction: &Transaction<'_>,
-    member: &AgentGroupMemberRecord,
-    group_updated_at_ms: i64,
+    group_id: &str,
+    alias: &str,
+    except_member: Option<&str>,
 ) -> Result<(), StoreError> {
-    transaction.execute(
-        &format!(
-            "INSERT INTO agent_group_member ({MEMBER_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
-        ),
-        params![
-            member.id,
-            member.group_id,
-            member.alias,
-            member.display_name,
-            member.ownership,
-            member.session_id,
-            member.role_kind,
-            member.role_title,
-            member.role_prompt,
-            member.tool_restriction_profile,
-            i64::from(member.briefing_sent),
-            member.last_delivered_seq,
-            member.last_read_seq,
-            i64::from(member.muted),
-            member.removed_at_ms,
-            member.created_at_ms,
-        ],
+    let taken: bool = transaction.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agent_group_member
+           WHERE group_id = ?1 AND alias = ?2 AND removed_at_ms IS NULL
+             AND id IS NOT ?3)",
+        params![group_id, alias, except_member],
+        |row| row.get(0),
     )?;
+    if taken {
+        return Err(StoreError::AgentGroupAliasTaken {
+            alias: alias.to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn clear_coordinator(transaction: &Transaction<'_>, group_id: &str) -> Result<(), StoreError> {
     transaction.execute(
-        "UPDATE agent_group SET updated_at_ms = ?2 WHERE id = ?1",
-        params![member.group_id, group_updated_at_ms],
+        "UPDATE agent_group_member SET coordinator = 0 WHERE group_id = ?1 AND coordinator = 1",
+        params![group_id],
     )?;
     Ok(())
+}
+
+fn last_seq(connection: &Connection, group_id: &str) -> Result<i64, StoreError> {
+    connection
+        .query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM agent_group_message WHERE group_id = ?1",
+            params![group_id],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
+/// 给这个成员的下一封唤醒该从哪列到哪。没有排队的 `@` 时回 `None`。
+///
+/// 从投递游标和最早一条排队 `@` 的前一条里取小的那个开始：刚批准的旧消息在游标之前，
+/// 也要带上。
+pub(crate) fn wake_plan(
+    connection: &Connection,
+    member_id: &str,
+) -> Result<Option<AgentGroupWakePlan>, StoreError> {
+    let Some(current) = member_by_id(connection, member_id)? else {
+        return Ok(None);
+    };
+    let (earliest_queued, delivered): (Option<i64>, i64) = connection.query_row(
+        "SELECT
+           (SELECT MIN(m.seq) FROM agent_group_mention n
+              JOIN agent_group_message m ON m.id = n.message_id
+              WHERE n.member_id = ?1 AND n.status = 'queued'),
+           (SELECT COUNT(*) FROM agent_group_mention
+              WHERE member_id = ?1 AND status = 'delivered')",
+        params![member_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let Some(earliest_queued) = earliest_queued else {
+        return Ok(None);
+    };
+    Ok(Some(AgentGroupWakePlan {
+        after_seq: current.delivered_seq.min(earliest_queued - 1),
+        up_to_seq: last_seq(connection, &current.group_id)?,
+        delivered_mentions: u64::try_from(delivered).unwrap_or(0),
+    }))
+}
+
+/// 加成员。投递游标从现在最新的一条开始：进群前的消息不补发。`delivered_seq`、
+/// `removed_at_ms` 以库里算的为准。
+pub(crate) fn insert_member(
+    transaction: &Transaction<'_>,
+    record: &AgentGroupMemberRecord,
+) -> Result<AgentGroupMemberRecord, StoreError> {
+    if get(transaction, &record.group_id)?.is_none() {
+        return Err(StoreError::AgentGroupNotFound {
+            id: record.group_id.clone(),
+        });
+    }
+    ensure_alias_free(transaction, &record.group_id, &record.alias, None)?;
+    if member_by_session(transaction, &record.group_id, &record.session_id)?.is_some() {
+        return Err(StoreError::AgentGroupSessionTaken {
+            session_id: record.session_id.clone(),
+        });
+    }
+    if record.coordinator {
+        clear_coordinator(transaction, &record.group_id)?;
+    }
+    let inserted = AgentGroupMemberRecord {
+        delivered_seq: last_seq(transaction, &record.group_id)?,
+        removed_at_ms: None,
+        ..record.clone()
+    };
+    transaction.execute(
+        &format!(
+            "INSERT INTO agent_group_member ({MEMBER_COLUMNS})
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9)"
+        ),
+        params![
+            inserted.id,
+            inserted.group_id,
+            inserted.alias,
+            inserted.session_id,
+            inserted.owned,
+            inserted.coordinator,
+            inserted.role,
+            inserted.delivered_seq,
+            inserted.created_at_ms,
+        ],
+    )?;
+    touch_group(transaction, &inserted.group_id, inserted.created_at_ms)?;
+    Ok(inserted)
+}
+
+fn touch_group(
+    transaction: &Transaction<'_>,
+    group_id: &str,
+    now_ms: i64,
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "UPDATE agent_group SET updated_at_ms = MAX(updated_at_ms, ?2) WHERE id = ?1",
+        params![group_id, now_ms],
+    )?;
+    Ok(())
+}
+
+fn active_member(
+    transaction: &Transaction<'_>,
+    member_id: &str,
+) -> Result<AgentGroupMemberRecord, StoreError> {
+    member_by_id(transaction, member_id)?
+        .filter(|record| record.removed_at_ms.is_none())
+        .ok_or_else(|| StoreError::AgentGroupMemberNotFound {
+            id: member_id.to_string(),
+        })
 }
 
 pub(crate) fn update_member(
     transaction: &Transaction<'_>,
-    member: &AgentGroupMemberRecord,
-    group_updated_at_ms: i64,
-) -> Result<(), StoreError> {
-    let changed = transaction.execute(
-        "UPDATE agent_group_member SET \
-           alias = ?2, \
-           display_name = ?3, \
-           role_kind = ?4, \
-           role_title = ?5, \
-           role_prompt = ?6, \
-           tool_restriction_profile = ?7, \
-           briefing_sent = ?8, \
-           last_delivered_seq = ?9, \
-           last_read_seq = ?10, \
-           muted = ?11, \
-           removed_at_ms = ?12 \
-         WHERE id = ?1",
-        params![
-            member.id,
-            member.alias,
-            member.display_name,
-            member.role_kind,
-            member.role_title,
-            member.role_prompt,
-            member.tool_restriction_profile,
-            i64::from(member.briefing_sent),
-            member.last_delivered_seq,
-            member.last_read_seq,
-            i64::from(member.muted),
-            member.removed_at_ms,
-        ],
-    )?;
-    if changed == 0 {
-        return Err(StoreError::AgentGroupMemberNotFound {
-            id: member.id.clone(),
-        });
+    member_id: &str,
+    patch: &AgentGroupMemberPatch,
+    now_ms: i64,
+) -> Result<AgentGroupMemberRecord, StoreError> {
+    let current = active_member(transaction, member_id)?;
+    if let Some(alias) = patch.alias.as_deref() {
+        ensure_alias_free(transaction, &current.group_id, alias, Some(member_id))?;
+    }
+    if patch.coordinator == Some(true) {
+        clear_coordinator(transaction, &current.group_id)?;
     }
     transaction.execute(
-        "UPDATE agent_group SET updated_at_ms = ?2 WHERE id = ?1",
-        params![member.group_id, group_updated_at_ms],
+        "UPDATE agent_group_member SET
+           alias = COALESCE(?2, alias),
+           role = COALESCE(?3, role),
+           coordinator = COALESCE(?4, coordinator)
+         WHERE id = ?1",
+        params![member_id, patch.alias, patch.role, patch.coordinator],
     )?;
-    Ok(())
+    touch_group(transaction, &current.group_id, now_ms)?;
+    active_member(transaction, member_id)
 }
 
-pub(crate) fn mark_member_removed(
+/// 移出成员：留着这一行（历史消息还认得它），卸掉协调者，还没投出去的 `@` 记为跳过。
+pub(crate) fn remove_member(
     transaction: &Transaction<'_>,
-    group_id: &str,
     member_id: &str,
-    removed_at_ms: i64,
-) -> Result<bool, StoreError> {
-    let changed = transaction.execute(
-        "UPDATE agent_group_member SET removed_at_ms = ?3 \
-         WHERE id = ?1 AND group_id = ?2 AND removed_at_ms IS NULL",
-        params![member_id, group_id, removed_at_ms],
+    now_ms: i64,
+) -> Result<AgentGroupMemberRecord, StoreError> {
+    let current = active_member(transaction, member_id)?;
+    transaction.execute(
+        "UPDATE agent_group_member SET removed_at_ms = ?2, coordinator = 0 WHERE id = ?1",
+        params![member_id, now_ms],
     )?;
-    if changed > 0 {
-        transaction.execute(
-            "UPDATE agent_group \
-             SET coordinator_member_id = CASE \
-                   WHEN coordinator_member_id = ?2 THEN NULL \
-                   ELSE coordinator_member_id \
-                 END, \
-                 updated_at_ms = ?3 \
-             WHERE id = ?1",
-            params![group_id, member_id, removed_at_ms],
-        )?;
-    }
-    Ok(changed > 0)
-}
-
-pub(crate) fn find_active_members_by_session(
-    connection: &Connection,
-    session_id: &str,
-) -> Result<Vec<AgentGroupMemberRecord>, StoreError> {
-    let mut statement = connection.prepare(&format!(
-        "SELECT {MEMBER_COLUMNS} FROM agent_group_member \
-         WHERE session_id = ?1 AND removed_at_ms IS NULL \
-         ORDER BY created_at_ms ASC, id ASC"
-    ))?;
-    let rows = statement.query_map(params![session_id], member_from_row)?;
-    rows.collect::<Result<_, _>>().map_err(StoreError::from)
-}
-
-pub(crate) fn list_group_owned_session_ids(
-    connection: &Connection,
-) -> Result<Vec<String>, StoreError> {
-    let mut statement = connection.prepare(
-        "SELECT DISTINCT session_id FROM agent_group_member \
-         WHERE ownership = 'group_owned' AND removed_at_ms IS NULL \
-         ORDER BY session_id ASC",
+    transaction.execute(
+        "UPDATE agent_group_mention SET status = 'skipped', reason = 'member_removed',
+           updated_at_ms = ?2
+         WHERE member_id = ?1 AND status IN ('queued', 'pending_approval')",
+        params![member_id, now_ms],
     )?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-    rows.collect::<Result<_, _>>().map_err(StoreError::from)
+    touch_group(transaction, &current.group_id, now_ms)?;
+    Ok(AgentGroupMemberRecord {
+        removed_at_ms: Some(now_ms),
+        coordinator: false,
+        ..current
+    })
 }
 
-pub(crate) fn append_message_with_mentions(
+/// 追加一条消息和它的 `@`。同一个 id 已经在（智能体重试同一次调用）就原样交回那一条，
+/// 第三项为 `false`。
+pub(crate) fn append_message(
     transaction: &Transaction<'_>,
-    message: &NewAgentGroupMessage,
+    new: &NewAgentGroupMessage,
     mentions: &[NewAgentGroupMention],
 ) -> Result<(AgentGroupMessageRecord, Vec<AgentGroupMentionRecord>, bool), StoreError> {
-    if let Some(key) = message.idempotency_key.as_deref()
-        && let Some(existing) = transaction
-            .query_row(
-                &format!(
-                    "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-                     WHERE group_id = ?1 AND idempotency_key = ?2"
-                ),
-                params![message.group_id, key],
-                message_from_row,
-            )
-            .optional()?
-    {
-        let existing_mentions = list_mentions_for_message(transaction, &existing.id)?;
-        return Ok((existing, existing_mentions, false));
+    if let Some(existing) = message_by_id(transaction, &new.id)? {
+        let mentions = mentions_of(transaction, std::slice::from_ref(&existing.id))?;
+        return Ok((existing, mentions, false));
     }
-
-    let next_seq: Option<i64> = transaction
-        .query_row(
-            "SELECT next_seq FROM agent_group WHERE id = ?1",
-            params![message.group_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(seq) = next_seq else {
+    if get(transaction, &new.group_id)?.is_none() {
         return Err(StoreError::AgentGroupNotFound {
-            id: message.group_id.clone(),
+            id: new.group_id.clone(),
         });
+    }
+    let record = AgentGroupMessageRecord {
+        id: new.id.clone(),
+        group_id: new.group_id.clone(),
+        seq: last_seq(transaction, &new.group_id)? + 1,
+        sender_member_id: new.sender_member_id.clone(),
+        content: new.content.clone(),
+        created_at_ms: new.created_at_ms,
     };
-
-    transaction.execute(
-        "UPDATE agent_group SET next_seq = ?2, updated_at_ms = ?3 WHERE id = ?1",
-        params![message.group_id, seq + 1, message.created_at_ms],
-    )?;
-
     transaction.execute(
         &format!(
-            "INSERT INTO agent_group_message ({MESSAGE_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
+            "INSERT INTO agent_group_message ({MESSAGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
         ),
         params![
-            message.id,
-            message.group_id,
-            seq,
-            message.sender_type,
-            message.sender_member_id,
-            message.kind,
-            message.content,
-            message.reply_to_seq,
-            message.thread_root_seq,
-            message.task_status,
-            message.chain_id,
-            i64::from(message.chain_depth),
-            i64::from(message.auto_bridged),
-            i64::from(message.pinned),
-            message.idempotency_key,
-            message.created_at_ms,
+            record.id,
+            record.group_id,
+            record.seq,
+            record.sender_member_id,
+            record.content,
+            record.created_at_ms,
         ],
     )?;
-
-    let mut mention_records = Vec::with_capacity(mentions.len());
-    for mention in mentions {
+    let mut inserted = Vec::with_capacity(mentions.len());
+    for item in mentions {
+        let row = AgentGroupMentionRecord {
+            message_id: record.id.clone(),
+            member_id: item.member_id.clone(),
+            status: item.status.clone(),
+            reason: item.reason.clone(),
+            updated_at_ms: record.created_at_ms,
+        };
         transaction.execute(
             &format!(
-                "INSERT INTO agent_group_message_mention ({MENTION_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                "INSERT INTO agent_group_mention ({MENTION_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5)"
             ),
             params![
-                message.id,
-                mention.target_member_id,
-                mention.mention_kind,
-                mention.delivery_status,
-                mention.delivery_id,
-                mention.status_reason,
-                mention.updated_at_ms,
+                row.message_id,
+                row.member_id,
+                row.status,
+                row.reason,
+                row.updated_at_ms
             ],
         )?;
-        mention_records.push(AgentGroupMentionRecord {
-            message_id: message.id.clone(),
-            target_member_id: mention.target_member_id.clone(),
-            mention_kind: mention.mention_kind.clone(),
-            delivery_status: mention.delivery_status.clone(),
-            delivery_id: mention.delivery_id.clone(),
-            status_reason: mention.status_reason.clone(),
-            updated_at_ms: mention.updated_at_ms,
-        });
+        inserted.push(row);
     }
-
-    let record = AgentGroupMessageRecord {
-        id: message.id.clone(),
-        group_id: message.group_id.clone(),
-        seq,
-        sender_type: message.sender_type.clone(),
-        sender_member_id: message.sender_member_id.clone(),
-        kind: message.kind.clone(),
-        content: message.content.clone(),
-        reply_to_seq: message.reply_to_seq,
-        thread_root_seq: message.thread_root_seq,
-        task_status: message.task_status.clone(),
-        chain_id: message.chain_id.clone(),
-        chain_depth: message.chain_depth,
-        auto_bridged: message.auto_bridged,
-        pinned: message.pinned,
-        idempotency_key: message.idempotency_key.clone(),
-        created_at_ms: message.created_at_ms,
-    };
-
-    Ok((record, mention_records, true))
+    touch_group(transaction, &record.group_id, record.created_at_ms)?;
+    Ok((record, inserted, true))
 }
 
-pub(crate) fn get_message_by_id(
+pub(crate) fn message_by_id(
     connection: &Connection,
-    message_id: &str,
+    id: &str,
 ) -> Result<Option<AgentGroupMessageRecord>, StoreError> {
     connection
         .query_row(
             &format!("SELECT {MESSAGE_COLUMNS} FROM agent_group_message WHERE id = ?1"),
-            params![message_id],
-            message_from_row,
+            params![id],
+            message,
         )
         .optional()
         .map_err(StoreError::from)
 }
 
-pub(crate) fn get_message_by_seq(
+/// 最近的 `limit` 条，或 `before_seq` 之前的 `limit` 条；按序号从小到大。
+pub(crate) fn messages(
     connection: &Connection,
     group_id: &str,
-    seq: i64,
-) -> Result<Option<AgentGroupMessageRecord>, StoreError> {
+    before_seq: Option<i64>,
+    limit: usize,
+) -> Result<Vec<AgentGroupMessageRecord>, StoreError> {
+    let mut rows = connection
+        .prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM agent_group_message
+             WHERE group_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3"
+        ))?
+        .query_map(
+            params![group_id, before_seq.unwrap_or(i64::MAX), limit as i64],
+            message,
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.reverse();
+    Ok(rows)
+}
+
+/// `after_seq` 之后的最近 `limit` 条，加上更早没列出的条数。
+pub(crate) fn messages_since(
+    connection: &Connection,
+    group_id: &str,
+    after_seq: i64,
+    limit: usize,
+) -> Result<AgentGroupMessagesSince, StoreError> {
+    let total: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM agent_group_message WHERE group_id = ?1 AND seq > ?2",
+        params![group_id, after_seq],
+        |row| row.get(0),
+    )?;
+    let mut rows = connection
+        .prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM agent_group_message
+             WHERE group_id = ?1 AND seq > ?2 ORDER BY seq DESC LIMIT ?3"
+        ))?
+        .query_map(params![group_id, after_seq, limit as i64], message)?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.reverse();
+    let omitted = usize::try_from(total)
+        .unwrap_or(0)
+        .saturating_sub(rows.len());
+    Ok(AgentGroupMessagesSince {
+        messages: rows,
+        omitted,
+    })
+}
+
+pub(crate) fn mentions_of(
+    connection: &Connection,
+    message_ids: &[String],
+) -> Result<Vec<AgentGroupMentionRecord>, StoreError> {
+    if message_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = vec!["?"; message_ids.len()].join(", ");
+    connection
+        .prepare(&format!(
+            "SELECT {MENTION_COLUMNS} FROM agent_group_mention
+             WHERE message_id IN ({placeholders}) ORDER BY message_id, member_id"
+        ))?
+        .query_map(rusqlite::params_from_iter(message_ids), mention)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(StoreError::from)
+}
+
+/// 用户消息之后，智能体发言里已经算数的 `@` 有几个。
+pub(crate) fn hops_since_user(connection: &Connection, group_id: &str) -> Result<u32, StoreError> {
     connection
         .query_row(
             &format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-                 WHERE group_id = ?1 AND seq = ?2"
+                "SELECT COUNT(*) FROM agent_group_mention n
+                 JOIN agent_group_message m ON m.id = n.message_id
+                 WHERE m.group_id = ?1 AND m.sender_member_id IS NOT NULL
+                   AND n.status IN ({HOP_STATUSES})
+                   AND m.seq > COALESCE((SELECT MAX(seq) FROM agent_group_message
+                                          WHERE group_id = ?1 AND sender_member_id IS NULL), 0)"
             ),
-            params![group_id, seq],
-            message_from_row,
+            params![group_id],
+            |row| row.get(0),
         )
-        .optional()
         .map_err(StoreError::from)
 }
 
-pub(crate) fn list_messages(
-    connection: &Connection,
-    query: &AgentGroupMessageQuery,
-) -> Result<Vec<AgentGroupMessageRecord>, StoreError> {
-    let limit = query.limit.clamp(1, 500) as i64;
-    let mut rows = Vec::new();
-    match (query.since_seq, query.before_seq, query.pinned_only) {
-        (Some(since), _, false) => {
-            let mut stmt = connection.prepare(&format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-                 WHERE group_id = ?1 AND seq > ?2 \
-                 ORDER BY seq ASC LIMIT ?3"
-            ))?;
-            for row in stmt.query_map(params![query.group_id, since, limit], message_from_row)? {
-                rows.push(row?);
-            }
-        }
-        (Some(since), _, true) => {
-            let mut stmt = connection.prepare(&format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-                 WHERE group_id = ?1 AND seq > ?2 AND pinned = 1 \
-                 ORDER BY seq ASC LIMIT ?3"
-            ))?;
-            for row in stmt.query_map(params![query.group_id, since, limit], message_from_row)? {
-                rows.push(row?);
-            }
-        }
-        (None, Some(before), false) => {
-            let mut stmt = connection.prepare(&format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-                 WHERE group_id = ?1 AND seq < ?2 \
-                 ORDER BY seq DESC LIMIT ?3"
-            ))?;
-            for row in stmt.query_map(params![query.group_id, before, limit], message_from_row)? {
-                rows.push(row?);
-            }
-            rows.reverse();
-        }
-        (None, Some(before), true) => {
-            let mut stmt = connection.prepare(&format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-                 WHERE group_id = ?1 AND seq < ?2 AND pinned = 1 \
-                 ORDER BY seq DESC LIMIT ?3"
-            ))?;
-            for row in stmt.query_map(params![query.group_id, before, limit], message_from_row)? {
-                rows.push(row?);
-            }
-            rows.reverse();
-        }
-        (None, None, false) => {
-            let mut stmt = connection.prepare(&format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-                 WHERE group_id = ?1 \
-                 ORDER BY seq DESC LIMIT ?2"
-            ))?;
-            for row in stmt.query_map(params![query.group_id, limit], message_from_row)? {
-                rows.push(row?);
-            }
-            rows.reverse();
-        }
-        (None, None, true) => {
-            let mut stmt = connection.prepare(&format!(
-                "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-                 WHERE group_id = ?1 AND pinned = 1 \
-                 ORDER BY seq DESC LIMIT ?2"
-            ))?;
-            for row in stmt.query_map(params![query.group_id, limit], message_from_row)? {
-                rows.push(row?);
-            }
-            rows.reverse();
-        }
-    }
-    Ok(rows)
-}
-
-pub(crate) fn list_mentions_for_message(
-    connection: &Connection,
-    message_id: &str,
-) -> Result<Vec<AgentGroupMentionRecord>, StoreError> {
-    let mut statement = connection.prepare(&format!(
-        "SELECT {MENTION_COLUMNS} FROM agent_group_message_mention \
-         WHERE message_id = ?1 \
-         ORDER BY target_member_id ASC"
-    ))?;
-    let rows = statement.query_map(params![message_id], mention_from_row)?;
-    rows.collect::<Result<_, _>>().map_err(StoreError::from)
-}
-
-pub(crate) fn list_mentions_for_messages(
-    connection: &Connection,
-    message_ids: &[String],
-) -> Result<HashMap<String, Vec<AgentGroupMentionRecord>>, StoreError> {
-    let mut out: HashMap<String, Vec<AgentGroupMentionRecord>> = HashMap::new();
-    if message_ids.is_empty() {
-        return Ok(out);
-    }
-    // 分批避免超大列表触碰 SQLite 变量上限。
-    for chunk in message_ids.chunks(500) {
-        let placeholders = placeholders_for(chunk.len());
-        let sql = format!(
-            "SELECT {MENTION_COLUMNS} FROM agent_group_message_mention \
-             WHERE message_id IN ({placeholders}) \
-             ORDER BY message_id ASC, target_member_id ASC"
-        );
-        let mut statement = connection.prepare(&sql)?;
-        let rows = statement.query_map(params_from_iter(chunk.iter()), mention_from_row)?;
-        for row in rows {
-            let mention = row?;
-            out.entry(mention.message_id.clone())
-                .or_default()
-                .push(mention);
-        }
-    }
-    Ok(out)
-}
-
-pub(crate) fn get_mention(
-    connection: &Connection,
-    message_id: &str,
-    target_member_id: &str,
-) -> Result<Option<AgentGroupPendingMentionRecord>, StoreError> {
-    connection
-        .query_row(
-            "SELECT m.group_id, m.seq, mn.message_id, mn.target_member_id, mn.mention_kind, \
-                    mn.delivery_status, mn.delivery_id, mn.status_reason, mn.updated_at_ms \
-             FROM agent_group_message_mention mn \
-             JOIN agent_group_message m ON m.id = mn.message_id \
-             WHERE mn.message_id = ?1 AND mn.target_member_id = ?2",
-            params![message_id, target_member_id],
-            pending_mention_from_row,
-        )
-        .optional()
-        .map_err(StoreError::from)
-}
-
-pub(crate) fn update_mention_status(
+/// 批准（转 `queued`）或拒绝（转 `rejected`）一次等审批的唤醒。不在等审批就什么都不改，回 `false`。
+pub(crate) fn decide_mention(
     transaction: &Transaction<'_>,
     message_id: &str,
-    target_member_id: &str,
-    delivery_status: &str,
-    status_reason: Option<&str>,
-    updated_at_ms: i64,
+    member_id: &str,
+    approve: bool,
+    now_ms: i64,
 ) -> Result<bool, StoreError> {
-    let changed = transaction.execute(
-        "UPDATE agent_group_message_mention \
-         SET delivery_status = ?3, status_reason = ?4, updated_at_ms = ?5 \
-         WHERE message_id = ?1 AND target_member_id = ?2",
-        params![
-            message_id,
-            target_member_id,
-            delivery_status,
-            status_reason,
-            updated_at_ms,
-        ],
-    )?;
-    Ok(changed > 0)
-}
-
-/// 当 `peer_messages` 结算一封群组投递信件时，原子更新投递状态、推进成员投递游标与首条简报标记，
-/// 并将该成员在更早序号上的 `queued` 记录合并为 `coalesced`。
-pub(crate) fn settle_mention_by_delivery_id(
-    transaction: &Transaction<'_>,
-    delivery_id: &str,
-    delivery_status: &str,
-    status_reason: Option<&str>,
-    updated_at_ms: i64,
-) -> Result<Option<AgentGroupPendingMentionRecord>, StoreError> {
-    let Some(mut record) = transaction
-        .query_row(
-            "SELECT m.group_id, m.seq, mn.message_id, mn.target_member_id, mn.mention_kind, \
-                    mn.delivery_status, mn.delivery_id, mn.status_reason, mn.updated_at_ms \
-             FROM agent_group_message_mention mn \
-             JOIN agent_group_message m ON m.id = mn.message_id \
-             WHERE mn.delivery_id = ?1",
-            params![delivery_id],
-            pending_mention_from_row,
-        )
-        .optional()?
-    else {
-        return Ok(None);
-    };
-
-    if record.mention.delivery_status == "delivered" || record.mention.delivery_status == "rejected"
-    {
-        return Ok(None);
-    }
-
-    transaction.execute(
-        "UPDATE agent_group_message_mention \
-         SET delivery_status = ?2, status_reason = ?3, updated_at_ms = ?4 \
-         WHERE message_id = ?1 AND target_member_id = ?5",
-        params![
-            record.mention.message_id,
-            delivery_status,
-            status_reason,
-            updated_at_ms,
-            record.mention.target_member_id,
-        ],
-    )?;
-
-    if delivery_status == "delivered" {
-        transaction.execute(
-            "UPDATE agent_group_member \
-             SET last_delivered_seq = MAX(last_delivered_seq, ?2), briefing_sent = 1 \
-             WHERE id = ?1",
-            params![record.mention.target_member_id, record.seq],
-        )?;
-        transaction.execute(
-            "UPDATE agent_group_message_mention \
-             SET delivery_status = 'coalesced', updated_at_ms = ?4 \
-             WHERE target_member_id = ?1 \
-               AND delivery_status = 'queued' \
-               AND message_id IN ( \
-                 SELECT id FROM agent_group_message \
-                 WHERE group_id = ?2 AND seq < ?3 \
-               )",
-            params![
-                record.mention.target_member_id,
-                record.group_id,
-                record.seq,
-                updated_at_ms,
-            ],
-        )?;
-    }
-
-    record.mention.delivery_status = delivery_status.to_string();
-    record.mention.status_reason = status_reason.map(str::to_string);
-    record.mention.updated_at_ms = updated_at_ms;
-    Ok(Some(record))
-}
-
-pub(crate) fn list_mentions_by_status(
-    connection: &Connection,
-    group_id: Option<&str>,
-    status: &str,
-) -> Result<Vec<AgentGroupPendingMentionRecord>, StoreError> {
-    let mut rows = Vec::new();
-    if let Some(gid) = group_id {
-        let mut statement = connection.prepare(
-            "SELECT m.group_id, m.seq, mn.message_id, mn.target_member_id, mn.mention_kind, \
-                    mn.delivery_status, mn.delivery_id, mn.status_reason, mn.updated_at_ms \
-             FROM agent_group_message_mention mn \
-             JOIN agent_group_message m ON m.id = mn.message_id \
-             WHERE m.group_id = ?1 AND mn.delivery_status = ?2 \
-             ORDER BY m.seq ASC, mn.target_member_id ASC",
-        )?;
-        for row in statement.query_map(params![gid, status], pending_mention_from_row)? {
-            rows.push(row?);
-        }
+    let (status, reason) = if approve {
+        ("queued", None)
     } else {
-        let mut statement = connection.prepare(
-            "SELECT m.group_id, m.seq, mn.message_id, mn.target_member_id, mn.mention_kind, \
-                    mn.delivery_status, mn.delivery_id, mn.status_reason, mn.updated_at_ms \
-             FROM agent_group_message_mention mn \
-             JOIN agent_group_message m ON m.id = mn.message_id \
-             JOIN agent_group g ON g.id = m.group_id \
-             WHERE mn.delivery_status = ?1 \
-               AND g.archived_at_ms IS NULL \
-               AND g.paused = 0 \
-             ORDER BY m.created_at_ms ASC, m.seq ASC",
-        )?;
-        for row in statement.query_map(params![status], pending_mention_from_row)? {
-            rows.push(row?);
-        }
-    }
-    Ok(rows)
-}
-
-pub(crate) fn set_message_pinned(
-    transaction: &Transaction<'_>,
-    group_id: &str,
-    seq: i64,
-    pinned: bool,
-    updated_at_ms: i64,
-) -> Result<bool, StoreError> {
+        ("rejected", Some("rejected_by_user"))
+    };
     let changed = transaction.execute(
-        "UPDATE agent_group_message SET pinned = ?3 WHERE group_id = ?1 AND seq = ?2",
-        params![group_id, seq, i64::from(pinned)],
+        "UPDATE agent_group_mention SET status = ?3, reason = ?4, updated_at_ms = ?5
+         WHERE message_id = ?1 AND member_id = ?2 AND status = 'pending_approval'",
+        params![message_id, member_id, status, reason, now_ms],
     )?;
-    if changed > 0 {
-        transaction.execute(
-            "UPDATE agent_group SET updated_at_ms = ?2 WHERE id = ?1",
-            params![group_id, updated_at_ms],
-        )?;
-    }
     Ok(changed > 0)
 }
 
-pub(crate) fn update_task_status(
-    transaction: &Transaction<'_>,
-    group_id: &str,
-    seq: i64,
-    task_status: &str,
-    updated_at_ms: i64,
-) -> Result<bool, StoreError> {
-    let changed = transaction.execute(
-        "UPDATE agent_group_message SET task_status = ?3 \
-         WHERE group_id = ?1 AND seq = ?2 AND kind = 'task'",
-        params![group_id, seq, task_status],
-    )?;
-    if changed > 0 {
-        transaction.execute(
-            "UPDATE agent_group SET updated_at_ms = ?2 WHERE id = ?1",
-            params![group_id, updated_at_ms],
-        )?;
-    }
-    Ok(changed > 0)
-}
-
-pub(crate) fn list_open_tasks(
-    connection: &Connection,
-    group_id: &str,
-) -> Result<Vec<AgentGroupMessageRecord>, StoreError> {
-    let mut statement = connection.prepare(&format!(
-        "SELECT {MESSAGE_COLUMNS} FROM agent_group_message \
-         WHERE group_id = ?1 \
-           AND kind = 'task' \
-           AND task_status IN ('open', 'in_progress', 'blocked') \
-         ORDER BY seq ASC"
-    ))?;
-    let rows = statement.query_map(params![group_id], message_from_row)?;
-    rows.collect::<Result<_, _>>().map_err(StoreError::from)
-}
-
-pub(crate) fn advance_member_read_seq(
+/// 一封唤醒结算了：它覆盖到的（序号不超过 `up_to_seq`）还在排队的 `@` 记为送达或失败。
+/// 送达时游标推到 `up_to_seq`。回状态变了的消息 id。
+pub(crate) fn settle_wake(
     transaction: &Transaction<'_>,
     member_id: &str,
-    seq: i64,
-) -> Result<bool, StoreError> {
-    let changed = transaction.execute(
-        "UPDATE agent_group_member SET last_read_seq = MAX(last_read_seq, ?2) WHERE id = ?1",
-        params![member_id, seq],
+    up_to_seq: i64,
+    failure: Option<&str>,
+    now_ms: i64,
+) -> Result<Vec<String>, StoreError> {
+    let Some(current) = member_by_id(transaction, member_id)? else {
+        return Ok(Vec::new());
+    };
+    let (status, reason) = match failure {
+        None => ("delivered", None),
+        Some(reason) => ("failed", Some(reason)),
+    };
+    let mut statement = transaction.prepare(
+        "UPDATE agent_group_mention SET status = ?3, reason = ?4, updated_at_ms = ?5
+         WHERE member_id = ?1 AND status = 'queued'
+           AND message_id IN (SELECT id FROM agent_group_message
+                              WHERE group_id = ?6 AND seq <= ?2)
+         RETURNING message_id",
     )?;
-    Ok(changed > 0)
-}
-
-fn placeholders_for(count: usize) -> String {
-    (1..=count)
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn preview_snippet(content: &str, max_chars: usize) -> String {
-    let collapsed = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = collapsed.chars();
-    let snippet: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{snippet}…")
-    } else {
-        snippet
+    let changed = statement
+        .query_map(
+            params![
+                member_id,
+                up_to_seq,
+                status,
+                reason,
+                now_ms,
+                current.group_id
+            ],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    if failure.is_none() {
+        transaction.execute(
+            "UPDATE agent_group_member SET delivered_seq = MAX(delivered_seq, ?2) WHERE id = ?1",
+            params![member_id, up_to_seq],
+        )?;
     }
+    Ok(changed)
+}
+
+/// 有排队的 `@`、该收一封唤醒的成员：没移出，所在的群没暂停。
+pub(crate) fn members_awaiting_wake(
+    connection: &Connection,
+) -> Result<Vec<AgentGroupMemberRecord>, StoreError> {
+    connection
+        .prepare(&format!(
+            "SELECT {MEMBER_COLUMNS} FROM agent_group_member m
+             WHERE m.removed_at_ms IS NULL
+               AND EXISTS (SELECT 1 FROM agent_group g WHERE g.id = m.group_id AND g.paused = 0)
+               AND EXISTS (SELECT 1 FROM agent_group_mention n
+                           WHERE n.member_id = m.id AND n.status = 'queued')
+             ORDER BY m.group_id, m.created_at_ms, m.id"
+        ))?
+        .query_map([], member)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(StoreError::from)
 }

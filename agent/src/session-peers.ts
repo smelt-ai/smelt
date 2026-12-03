@@ -2,7 +2,7 @@ import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-age
 import { SMELT_BACKGROUND_TASK_SOCK_ENV, callBackgroundHost } from "./background-task.ts";
 
 /**
- * Pi 对话互发消息、起新对话的工具。工具定义、每次调用回给模型的文字和界面要的 details 都由
+ * Pi 对话互发消息、起新对话、在智能体群组里发言的工具。工具定义、每次调用回给模型的文字和界面要的 details 都由
  * 主 daemon 给（`crates/smeltd/src/peer_tools.rs`，第三方引擎的 MCP 也用这一份），这里只转接：
  * 加载时经会话宿主要一次定义，调用时把参数和这次的 toolCallId 交上去，回答原样交给 Pi。
  * 来源由 daemon 按宿主的连接认定，工具参数里没有来源。子智能体、没有会话宿主时要不到定义，
@@ -10,11 +10,10 @@ import { SMELT_BACKGROUND_TASK_SOCK_ENV, callBackgroundHost } from "./background
  */
 export const SMELT_SESSION_PEERS_EXTENSION_NAME = "smelt-session-peers";
 export const SMELT_SESSION_PEERS_EXTENSION_PATH = `<inline:${SMELT_SESSION_PEERS_EXTENSION_NAME}>`;
-/** 只读工具，免审批按名字和来源认（`smelt-permission.ts`）。 */
+/** 只读的几个，免审批按名字和来源认（`smelt-permission.ts`）。 */
 export const SMELT_SESSION_LIST_TOOL_NAME = "session_list";
 export const SMELT_SESSION_READ_TOOL_NAME = "session_read";
 export const SMELT_GROUP_READ_TOOL_NAME = "group_read";
-export const SMELT_GROUP_MEMBERS_TOOL_NAME = "group_members";
 
 type PeerToolDefinition = Pick<ToolDefinition, "name" | "label" | "description" | "promptSnippet" | "promptGuidelines"> & {
 	parameters: Record<string, unknown>;

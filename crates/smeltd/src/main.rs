@@ -2592,9 +2592,6 @@ fn main() {
     webhook::spawn(Arc::clone(&automations), Arc::clone(&event_hub));
     push::spawn();
 
-    // 恢复未暂停群组中上次停机前尚在排队的 @ 投递。
-    group_runtime::resume_on_startup(&acp_sessions, &event_hub);
-
     // 后台预热本机 Agent CLI 探测与新建会话目录，避免首帧打开「+」弹窗撞上几十次 PATH stat。
     {
         let warm_hub = Arc::clone(&event_hub);
@@ -2736,6 +2733,8 @@ fn run_serve_loop(
     };
     // 先登记再拉起远程访问：iroh 流一进来就要从这里取服务状态。
     let _ = SERVER.set(server.clone());
+    // 上次停机前群里排着的 `@` 接着投出去。投递要从 `SERVER` 取工作区目录打开对方，放在登记之后。
+    group_runtime::resume_on_startup(&server.acp_sessions, &server.event_hub);
     // 自己起线程，不阻塞 accept 循环。
     autostart_remote_from_config(&remote_state);
 

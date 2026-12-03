@@ -1,6 +1,6 @@
 ---
 name: smelt
-description: 用 smelt CLI 操作本机和配对过的其它机器上的 Smelt：产品智能体及其记忆、侧栏对话（含给别的对话发消息、取回复）、项目和任务工作树、各家 agent 的历史会话、自动化及其运行记录、MCP 服务器、默认模型、用量、agent 命令行工具和提醒钩子、外观设置、开着的 App 里插件开放的命令（开视图、开页面）；也讲怎么写 Smelt 插件（基于 NSH 的 App 界面 TSX/JS 插件）。用户说新建/修改智能体、开对话、让另一个对话去做事、整理对话、开项目、开/收工作树、翻历史会话、建定时任务、看自动化跑得怎样、加 MCP、换模型、看用量、装 agent 命令行、改主题字体、在 App 里打开某个视图或页面、写 Smelt 插件时使用。
+description: 用 smelt CLI 操作本机和配对过的其它机器上的 Smelt：产品智能体及其记忆、侧栏对话（含给别的对话发消息、取回复）、智能体群组、项目和任务工作树、各家 agent 的历史会话、自动化及其运行记录、MCP 服务器、默认模型、用量、agent 命令行工具和提醒钩子、外观设置、开着的 App 里插件开放的命令（开视图、开页面）；也讲怎么写 Smelt 插件（基于 NSH 的 App 界面 TSX/JS 插件）。用户说新建/修改智能体、开对话、让另一个对话去做事、整理对话、开项目、开/收工作树、翻历史会话、建定时任务、看自动化跑得怎样、加 MCP、换模型、看用量、装 agent 命令行、改主题字体、在 App 里打开某个视图或页面、写 Smelt 插件时使用。
 ---
 
 # Smelt 控制面
@@ -64,6 +64,25 @@ smelt conversation delete <id>
 - `send` 把话排进那段对话（它正在跑就排在这一轮后面，挂起的先唤醒），立刻返回 `delivery_id`，不等它做完。之后用 `result` 取：`pending` 是还没轮到或还在做；`finished` 带 `outcome` 和这一轮最后一段回复 `text`；`unknown` 是运行时不认识这次投递（重启过）。还在 `pending` 就先做别的，过一阵再查，不要连着刷。
 - 发进去的话在桌面上看得到，用户也能插话。要一段新对话去做事，先 `agent chat` 开一场再 `send`。
 - 对话之间双向协作优先用 `session_list` / `session_read` / `session_send` / `session_spawn`（Pi 扩展与第三方 ACP 注入的 `smelt-peers` MCP 工具均支持，且 `session_spawn` 可指定任意 `agent` 如 `codex`、`claude`、`antigravity`、`agent:<id>`、`profile:<id>`）。未接入 MCP 的第三方对话可用 `smelt peer list|read|send|spawn` 兜底（来源由运行时按进程树认定）。
+
+## 智能体群组
+
+几段对话（不限引擎）放进一个群，`@别名` 叫醒成员接手。只在本机。
+
+```sh
+smelt group list
+smelt group create --title "名称" [--description "群的目标"] [--project <目录>]
+smelt group add --group <群id> --alias coder --agent codex [--role "后端实现"] [--coordinator]
+smelt group add --group <群id> --alias reviewer --session <对话id>
+smelt group post --group <群id> --message "@coder 先写 schema"
+smelt group messages --group <群id> [--before <序号>] [--limit N]
+smelt group pause|resume|delete <群id>
+smelt group remove --group <群id> --member <成员id>
+```
+
+- `--agent` 新建一段对话当成员（值同新建会话菜单的选项），`--session` 把已有对话挂进来。群建的对话移出或删群时归档，挂进来的不动。
+- 用户的消息里 `@别名` 叫醒那个成员；没 `@` 任何人时交给协调者（`--coordinator`，一个群一个）。
+- 你自己是群成员时，用 `group_post` / `group_read` 工具（没有工具就用 `smelt peer group-post|group-read`）以成员身份发言，不要用 `smelt group post`（那是以用户身份说话）。回复不会自动进群。
 
 ## 项目和工作树
 

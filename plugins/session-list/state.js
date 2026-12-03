@@ -44,7 +44,7 @@ import { message } from "./util.js";
 /** 运行时推「哪些会话有没看过的提醒」的话题。 */
 /** 运行时推「新建会话菜单可用目录变了」的话题。 */
 export const NEW_SESSION_CATALOG_TOPIC = "new_session.catalog_changed";
-/** 运行时推「智能体群组及群专属会话清单变了」的话题。 */
+/** 运行时推「智能体群组和成员变了」的话题（`smelt.groups` 用的同一个）。 */
 export const GROUPS_CHANGED_TOPIC = "group.changed";
 
 /**
@@ -130,7 +130,7 @@ export class SessionList {
     this.failures = new Map();
     /** machine_key → { catalog, fetchedAt }：已缓存的新建会话目录。 */
     this.catalogs = new Map();
-    /** machine_key → Set<string>：由智能体群组持有的 `group_owned` 会话 ID（主侧栏隐藏）。 */
+    /** machine_key → Set<string>：群建的对话（侧栏不单列）。 */
     this.group_owned_sessions = new Map();
   }
 
@@ -450,14 +450,20 @@ export class SessionList {
     this.apply_catalog(machine, catalog);
   }
 
+  /** 群建的对话归群组视图管，侧栏不单列；挂进群的已有对话照常显示。 */
   on_groups_topic(machine, message) {
     if (!message || (message.kind !== "snapshot" && message.kind !== "event")) return;
-    const ids = message.payload?.group_owned_session_ids;
-    if (!Array.isArray(ids)) return;
+    const groups = message.payload?.groups;
+    if (!Array.isArray(groups)) return;
+    const next = new Set();
+    for (const group of groups) {
+      for (const member of Array.isArray(group?.members) ? group.members : []) {
+        if (member?.owned && typeof member.session_id === "string") next.add(member.session_id);
+      }
+    }
     const key = machine_key(machine);
-    const next = new Set(ids.filter((id) => typeof id === "string" && id.length > 0));
     const prev = this.group_owned_sessions.get(key);
-    if (prev && prev.size === next.size && [...next].every((id) => prev.has(id))) {
+    if (prev ? prev.size === next.size && [...next].every((id) => prev.has(id)) : next.size === 0) {
       return;
     }
     if (next.size === 0) this.group_owned_sessions.delete(key);
