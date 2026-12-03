@@ -721,7 +721,6 @@ export function MessageList(props: {
   hasOlderHistory: () => boolean;
   loadingOlder: () => boolean;
   atLatest: () => boolean;
-  turnActive: () => boolean;
   /** 连上且没在跑：分叉、编辑重发、重试这些动历史的操作只在这时可用。 */
   settled: () => boolean;
   streamingGlobalIndex: () => number | null;
@@ -1065,8 +1064,7 @@ export function MessageList(props: {
                   {/* 3b. Assistant (thought 或 正文) */}
                   <If when={Boolean(entry()?.Assistant)}>
                     {(() => {
-                      const isStreamingCell = () =>
-                        props.turnActive() && props.streamingGlobalIndex() === r().globalIndex;
+                      const isStreamingCell = () => props.streamingGlobalIndex() === r().globalIndex;
                       const bodyText = () =>
                         isStreamingCell()
                           ? props.streamingText()
