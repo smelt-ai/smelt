@@ -932,7 +932,7 @@ mod tests {
                 assert_eq!(directory.resume_launch(&state.id), None, "{id}");
             }
 
-            // 崩溃不走 keep_resumable，整份快照还在。退出标记必须跟着落盘，
+            // 崩溃不走 keep_resumable，落盘的行都还在。退出标记必须跟着落盘，
             // 否则恢复出来的对话 id 又会被当成还能续接。
             let crashed = SessionDirectory::restore_from_disk();
             let ghost = crashed
