@@ -4041,6 +4041,7 @@ fn apply_submit_config_values(
 pub(crate) fn handle_acp_submit_input<C: ClientSocket>(
     mut conn: C,
     v: &serde_json::Value,
+    sessions: &Sessions,
     acp_sessions: &AcpSessions,
     workspace_directory: &WorkspaceDirectoryReader,
     subscribers: &EventHubHandle,
@@ -4085,7 +4086,7 @@ pub(crate) fn handle_acp_submit_input<C: ClientSocket>(
         // 用户在这个对话里说话了，别的对话发来的消息链断在这里，提醒也算看过。
         crate::peer_messages::reset_chain(id);
         subscribers.mark_attention_read(id);
-        let slot = conversation_slot(id, acp_sessions, workspace_directory, subscribers)
+        let slot = conversation_slot(id, sessions, acp_sessions, workspace_directory, subscribers)
             .and_then(|slot| {
                 crate::acp_idle::launch_for_user_input(id, &slot, acp_sessions, subscribers)?;
                 Ok(slot)
@@ -4689,6 +4690,7 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
     mut conn: C,
     mut reader: BufReader<C>,
     v: &serde_json::Value,
+    sessions: &Sessions,
     acp_sessions: AcpSessions,
     workspace_directory: &WorkspaceDirectoryReader,
     subscribers: &EventHubHandle,
@@ -4700,8 +4702,14 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
     let include_debug = request_includes_debug(v);
     let image_refs = request_image_refs(v);
     let entry_version = request_entry_version(v);
-    // 旁观不唤醒挂起的 runtime：镜像够看。
-    let slot = match conversation_slot(&id, &acp_sessions, workspace_directory, subscribers) {
+    // 注册表里没有的按目录拉起；挂起的不唤醒：镜像够看。
+    let slot = match conversation_slot(
+        &id,
+        sessions,
+        &acp_sessions,
+        workspace_directory,
+        subscribers,
+    ) {
         Ok(slot) => slot,
         Err(reason) => {
             let _ = smelt_runtime_client::protocol::write_json_line(
@@ -4792,14 +4800,12 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
         .retain(|w| w.fd != attached_fd);
 }
 
-/// 桌面端收到唤醒请求后立刻 `acp_open`，slot 在它接上时就已占住；等的只是事件
-/// 投递和 GUI 主线程的一拍。宽裕到覆盖 GUI 刚起、对话占位还在恢复的窗口。
-const ACP_WAKE_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// 这段对话的注册表槽：在就直接给；不在但在工作区目录里（daemon 冷启动后桌面只放了
-/// 占位），请桌面打开再等它出现。错误串直接给人看：手机上的提示、peer 发送方收到的退信。
+/// 这段对话的注册表槽：在就直接给；不在但在工作区目录里（daemon 重启、进程被回收后
+/// 只剩目录那一条），按目录记的启动方式拉起来。错误串直接给人看：手机上的提示、peer
+/// 发送方收到的退信。
 pub(crate) fn conversation_slot(
     id: &str,
+    sessions: &Sessions,
     acp_sessions: &AcpSessions,
     workspace_directory: &WorkspaceDirectoryReader,
     subscribers: &EventHubHandle,
@@ -4807,12 +4813,14 @@ pub(crate) fn conversation_slot(
     if let Some(slot) = acp_sessions.get(id) {
         return Ok(slot);
     }
-    wake_dormant_conversation(
-        id,
+    let acp = workspace_directory
+        .acp(id)
+        .ok_or_else(|| "This conversation is no longer running.".to_string())?;
+    ensure_acp_session(
+        &dormant_open_request(acp),
+        sessions,
         acp_sessions,
-        workspace_directory,
         subscribers,
-        ACP_WAKE_TIMEOUT,
     )
 }
 
@@ -4820,43 +4828,54 @@ pub(crate) fn conversation_slot(
 /// 投递都走这里，不各写一套拉起。
 pub(crate) fn ensure_conversation_runtime(
     id: &str,
+    sessions: &Sessions,
     acp_sessions: &AcpSessions,
     workspace_directory: &WorkspaceDirectoryReader,
     subscribers: &EventHubHandle,
 ) -> Result<Arc<AcpSlot<AcpSession>>, String> {
-    let slot = conversation_slot(id, acp_sessions, workspace_directory, subscribers)?;
+    let slot = conversation_slot(id, sessions, acp_sessions, workspace_directory, subscribers)?;
     crate::acp_idle::wake_suspended_acp_session(id, &slot, acp_sessions, subscribers)?;
     Ok(slot)
 }
 
-/// 把一段桌面端拥有、当前没在跑的对话拉起来，等到 runtime slot 出现。
-fn wake_dormant_conversation(
-    id: &str,
-    acp_sessions: &AcpSessions,
-    workspace_directory: &WorkspaceDirectoryReader,
-    subscribers: &EventHubHandle,
-    timeout: Duration,
-) -> Result<Arc<AcpSlot<AcpSession>>, String> {
-    if !workspace_directory.has_acp(id) {
-        return Err("This conversation is no longer running.".to_string());
+/// 目录里一段没在跑的对话重新拉起时的打开请求，和桌面点开它发的 `acp_open` 一致
+/// （`plugins/conversation` 的 `buildAcpLaunchPayload`）：启动规格按恢复补齐智能体定义，
+/// 续接目录记的 provider 对话，写回最后生效的配置。
+pub(crate) fn dormant_open_request(
+    acp: smelt_core::workspace_directory::WorkspaceAcp,
+) -> AcpOpenRequest {
+    let launch = smelt_core::agent_definition_store::prepare_launch(
+        smelt_core::agent_definition_store::LaunchPrepareParams {
+            launch: acp.launch,
+            prep: smelt_core::agent_definition_store::LaunchPrep {
+                agent_definition_id: acp.agent_definition_id,
+                restore: true,
+                restart: None,
+            },
+        },
+    )
+    .launch;
+    AcpOpenRequest {
+        id: acp.sid,
+        cwd: acp.cwd,
+        launch,
+        ephemeral_env: BTreeMap::new(),
+        resume_id: normalize_resume_id(acp.history_session_id),
+        fork_id: None,
+        fork_cut: None,
+        conversation_binding: Some(smelt_core::conversation::ConversationBinding::Direct),
+        pending_agent_preset: acp.pending_agent_preset,
+        omit_history: false,
+        initial_config: acp.config_values,
+        initial_prompt: acp
+            .pending_prompt
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| smelt_core::acp_session::AcpInitialPrompt {
+                text,
+                images: Vec::new(),
+            }),
+        disallowed_tools: Vec::new(),
     }
-    match subscribers.request_conversation_wake(id) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(
-                "Smelt is not open on the computer, so this conversation can't be resumed."
-                    .to_string(),
-            );
-        }
-        Err(error) => {
-            eprintln!("[acp] 唤醒对话 {id} 失败：{error}");
-            return Err("Could not ask the computer to resume this conversation.".to_string());
-        }
-    }
-    // 登记时就醒，超时只是上限。
-    acp_sessions
-        .wait_for(id, timeout)
-        .ok_or_else(|| "The computer did not resume this conversation in time.".to_string())
 }
 
 /// 请求没写就照旧带调试 sidecar：桌面的调试面板靠它。

@@ -294,9 +294,6 @@ pub enum DaemonStateEvent {
     Workspace(WorkspaceDirectory),
     /// 自动化投影的完整替换。store_id 进一步保护跨 daemon epoch 的迟到响应。
     Automations(AutomationFile),
-    /// 有人要看一段 daemon 里没在跑的对话，请持有启动规格的桌面端把它拉起来。
-    /// 一次性请求，不是投影：没有快照、不参与水位。
-    ConversationWakeRequested { session_id: String },
     /// 关注过的项目目录里有文件变了。
     ProjectChanged { root: String },
     /// 会话里的终端程序发了一条 OSC 9/99/777 通知（会话已有结构化 hook 事件时运行时不会
