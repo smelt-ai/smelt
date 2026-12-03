@@ -46,12 +46,12 @@ pub use snapshots::{
     AgentDefinitionRecord, AgentPrefsChange, AgentProfileEnvRecord, AgentProfileRecord,
     HistoryTitleRecord, LaunchEntryRecord, LaunchSnapshot, MemoryMetaSnapshot,
     MemoryProvenanceRecord, MemorySettingsRecord, MemoryTrust, MemoryTrustedRecord,
-    MemoryUsageRecord, PairedDevice, PeerNodeRecord, PublishedSessionRecord,
-    PublishedSessionSnapshot, PushRegistration, QuotaCacheQuota, QuotaCacheStatusRecord,
-    QuotaCacheWindowRecord, QuotaProviderPref, RemoteConfigSnapshot, TerminalThemeSnapshot,
-    WorkspaceAcpRecord, WorkspaceCatalogVersion, WorkspaceDirectoryCommit,
-    WorkspaceProjectRepositoryRecord, WorkspaceSessionRecord, WorkspaceSnapshot,
-    WorkspaceTerminalRecord, WorkspaceWorksetRecord, WorkspaceWorksetRepositoryRecord,
+    MemoryUsageRecord, PairedDevice, PeerNodeRecord, PublishedSessionRecord, PushRegistration,
+    QuotaCacheQuota, QuotaCacheStatusRecord, QuotaCacheWindowRecord, QuotaProviderPref,
+    RemoteConfigSnapshot, TerminalThemeSnapshot, WorkspaceAcpRecord, WorkspaceCatalogVersion,
+    WorkspaceDirectoryCommit, WorkspaceProjectRepositoryRecord, WorkspaceSessionRecord,
+    WorkspaceSnapshot, WorkspaceTerminalRecord, WorkspaceWorksetRecord,
+    WorkspaceWorksetRepositoryRecord,
 };
 
 pub const DATABASE_FILE_NAME: &str = "smelt.sqlite3";
@@ -759,17 +759,17 @@ impl Store {
         imp::list_push_registrations(&self.backend)
     }
 
-    pub fn get_published_session_snapshot(
-        &self,
-    ) -> Result<Option<PublishedSessionSnapshot>, StoreError> {
-        imp::get_published_session_snapshot(&self.backend)
+    pub fn published_sessions(&self) -> Result<Vec<PublishedSessionRecord>, StoreError> {
+        imp::published_sessions(&self.backend)
     }
 
-    pub fn put_published_session_snapshot(
+    /// 在一个事务里写改了的会话、删掉没了的，别的行不动。
+    pub fn write_published_sessions(
         &self,
-        snapshot: &PublishedSessionSnapshot,
+        upserts: &[PublishedSessionRecord],
+        deletes: &[String],
     ) -> Result<(), StoreError> {
-        imp::put_published_session_snapshot(&self.backend, snapshot)
+        imp::write_published_sessions(&self.backend, upserts, deletes)
     }
 
     pub fn get_remote_config_snapshot(&self) -> Result<Option<RemoteConfigSnapshot>, StoreError> {
@@ -1753,23 +1753,20 @@ mod imp {
         crate::push::list(&connection)
     }
 
-    pub(super) fn get_published_session_snapshot(
+    pub(super) fn published_sessions(
         backend: &Backend,
-    ) -> Result<Option<super::PublishedSessionSnapshot>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::catalog::read_published_session_snapshot(&connection)
+    ) -> Result<Vec<super::PublishedSessionRecord>, StoreError> {
+        read(backend, crate::catalog::read_published_sessions)
     }
 
-    pub(super) fn put_published_session_snapshot(
+    pub(super) fn write_published_sessions(
         backend: &Backend,
-        snapshot: &super::PublishedSessionSnapshot,
+        upserts: &[super::PublishedSessionRecord],
+        deletes: &[String],
     ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::catalog::write_published_session_snapshot(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
+        write(backend, |transaction| {
+            crate::catalog::write_published_sessions(transaction, upserts, deletes)
+        })
     }
 
     fn get_config<T>(
@@ -4567,14 +4564,15 @@ mod imp {
     ) -> Result<(), StoreError> {
         unsupported()
     }
-    pub(super) fn get_published_session_snapshot(
+    pub(super) fn published_sessions(
         _backend: &Backend,
-    ) -> Result<Option<super::PublishedSessionSnapshot>, StoreError> {
+    ) -> Result<Vec<super::PublishedSessionRecord>, StoreError> {
         unsupported()
     }
-    pub(super) fn put_published_session_snapshot(
+    pub(super) fn write_published_sessions(
         _backend: &Backend,
-        _snapshot: &super::PublishedSessionSnapshot,
+        _upserts: &[super::PublishedSessionRecord],
+        _deletes: &[String],
     ) -> Result<(), StoreError> {
         unsupported()
     }
@@ -6134,11 +6132,7 @@ CREATE TABLE published_session (
 
         let store = Store::open_or_create(&path).unwrap();
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
-        let sessions = store
-            .get_published_session_snapshot()
-            .unwrap()
-            .expect("迁移不能丢掉已发布会话")
-            .sessions;
+        let sessions = store.published_sessions().unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].conversation_id.as_deref(), Some("conv-1"));
         assert!(!sessions[0].cli_exited, "旧库里的会话按 CLI 未退出迁移");
@@ -7696,31 +7690,34 @@ CREATE TABLE published_session (
         assert_eq!(after_delete.agents.len(), 1);
         assert_eq!(after_delete.agents[0].id, "agent-1");
 
-        let published = PublishedSessionSnapshot {
-            version: 1,
-            sessions: vec![PublishedSessionRecord {
-                id: "s1".into(),
-                cwd: Some("/work".into()),
-                launch: Some("claude".into()),
-                provider: Some("claude".into()),
-                conversation_id: Some("conv-1".into()),
-                title: Some("崩溃前".into()),
-                phase: "awaiting_approval".into(),
-                phase_since: 100,
-                updated_at: 200,
-                structured_events: true,
-                turn_events: true,
-                agent_event_version: Some(1),
-                tokens_used: Some(42),
-                branch: Some("feat/store".into()),
-                dirty_files_json: b"[\"a.rs\"]".to_vec(),
-                cli_exited: false,
-            }],
+        let session = |id: &str, title: &str| PublishedSessionRecord {
+            id: id.into(),
+            cwd: Some("/work".into()),
+            launch: Some("claude".into()),
+            provider: Some("claude".into()),
+            conversation_id: Some("conv-1".into()),
+            title: Some(title.into()),
+            phase: "awaiting_approval".into(),
+            phase_since: 100,
+            updated_at: 200,
+            structured_events: true,
+            turn_events: true,
+            agent_event_version: Some(1),
+            tokens_used: Some(42),
+            branch: Some("feat/store".into()),
+            dirty_files_json: b"[\"a.rs\"]".to_vec(),
+            cli_exited: false,
         };
-        store.put_published_session_snapshot(&published).unwrap();
+        store
+            .write_published_sessions(&[session("s1", "崩溃前"), session("s2", "另一个")], &[])
+            .unwrap();
+        // 只写改了的、删没了的，别的行不动。
+        store
+            .write_published_sessions(&[session("s1", "改了")], &["s2".to_string()])
+            .unwrap();
         assert_eq!(
-            store.get_published_session_snapshot().unwrap().as_ref(),
-            Some(&published)
+            store.published_sessions().unwrap(),
+            vec![session("s1", "改了")]
         );
 
         let connection = rusqlite::Connection::open(&path).unwrap();

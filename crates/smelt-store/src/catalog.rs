@@ -3,7 +3,7 @@
 use crate::{
     AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentConfig, AgentDefinitionRecord,
     AgentPrefsChange, AgentProfileEnvRecord, AgentProfileRecord, PublishedSessionRecord,
-    PublishedSessionSnapshot, StoreError,
+    StoreError,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -171,9 +171,9 @@ pub(crate) fn delete_agent_definition(
     Ok(changed > 0)
 }
 
-pub(crate) fn read_published_session_snapshot(
+pub(crate) fn read_published_sessions(
     connection: &Connection,
-) -> Result<Option<PublishedSessionSnapshot>, StoreError> {
+) -> Result<Vec<PublishedSessionRecord>, StoreError> {
     let mut statement = connection.prepare(
         "SELECT id, cwd, launch, provider, conversation_id, title, phase, phase_since,
                     updated_at, structured_events, turn_events, agent_event_version, tokens_used,
@@ -200,24 +200,21 @@ pub(crate) fn read_published_session_snapshot(
             cli_exited: row.get::<_, i64>(15)? != 0,
         })
     })?;
-    let sessions = rows.collect::<Result<Vec<_>, _>>()?;
-    if sessions.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(PublishedSessionSnapshot {
-        version: 1,
-        sessions,
-    }))
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StoreError::from)
 }
 
-pub(crate) fn write_published_session_snapshot(
+pub(crate) fn write_published_sessions(
     transaction: &Transaction<'_>,
-    snapshot: &PublishedSessionSnapshot,
+    upserts: &[PublishedSessionRecord],
+    deletes: &[String],
 ) -> Result<(), StoreError> {
-    transaction.execute("DELETE FROM published_session", [])?;
-    for session in &snapshot.sessions {
+    for id in deletes {
+        transaction.execute("DELETE FROM published_session WHERE id = ?1", [id])?;
+    }
+    for session in upserts {
         transaction.execute(
-            "INSERT INTO published_session(
+            "INSERT OR REPLACE INTO published_session(
                    id, cwd, launch, provider, conversation_id, title, phase, phase_since,
                    updated_at, structured_events, turn_events, agent_event_version, tokens_used,
                    branch, dirty_files_json, cli_exited

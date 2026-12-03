@@ -217,12 +217,6 @@ pub struct AgentProfileEnvRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PublishedSessionSnapshot {
-    pub version: u32,
-    pub sessions: Vec<PublishedSessionRecord>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedSessionRecord {
     pub id: String,
     pub cwd: Option<String>,
