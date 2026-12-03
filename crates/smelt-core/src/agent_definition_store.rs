@@ -934,14 +934,11 @@ fn automations_using_agent(
     store: &smelt_store::Store,
     agent_id: &str,
 ) -> Result<usize, AgentDefinitionError> {
-    let Some(snapshot) = store
-        .get_automation_snapshot()
-        .map_err(|error| AgentDefinitionError::Store(error.to_string()))?
-    else {
-        return Ok(0);
-    };
+    let automations = store
+        .automations()
+        .map_err(|error| AgentDefinitionError::Store(error.to_string()))?;
     let mut count = 0;
-    for automation in snapshot.automations {
+    for automation in automations {
         let action: AutomationAction = serde_json::from_slice(&automation.action_json)
             .map_err(|error| AgentDefinitionError::Store(error.to_string()))?;
         if action.agent_definition_id() == Some(agent_id) {
@@ -1866,12 +1863,8 @@ mod tests {
         create_sample(&store, "writer");
         let action = AutomationAction::agent("writer", Some("跑一次".into()));
         store
-            .put_automation_snapshot(&smelt_store::AutomationSnapshot {
-                schema_version: 1,
-                store_id: "store-1".into(),
-                revision: 1,
-                timezone_fingerprint: "test".into(),
-                automations: vec![smelt_store::AutomationRecord {
+            .apply_automation_change(&smelt_store::AutomationChange {
+                put_automations: vec![smelt_store::AutomationRecord {
                     id: "auto-1".into(),
                     name: "定时写".into(),
                     enabled: true,
@@ -1880,8 +1873,7 @@ mod tests {
                     action_json: serde_json::to_vec(&action).unwrap(),
                     sinks_json: b"[]".to_vec(),
                 }],
-                states: Vec::new(),
-                runs: Vec::new(),
+                ..Default::default()
             })
             .unwrap();
 

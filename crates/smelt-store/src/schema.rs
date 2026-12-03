@@ -350,7 +350,7 @@ CREATE TABLE automation (
 CREATE TABLE automation_state (
   automation_id TEXT PRIMARY KEY REFERENCES automation(id) ON DELETE CASCADE,
   next_run_at INTEGER,
-  last_run_id TEXT
+  last_run_id TEXT REFERENCES automation_run(id) ON DELETE SET NULL
 );
 CREATE TABLE automation_run (
   id TEXT PRIMARY KEY,
@@ -373,6 +373,9 @@ CREATE TABLE automation_run (
 );
 CREATE INDEX automation_run_automation_created_idx
   ON automation_run(automation_id, created_at);
+CREATE UNIQUE INDEX automation_run_live_session_idx
+  ON automation_run(session_id)
+  WHERE session_id IS NOT NULL AND runtime_released_at IS NULL;
 CREATE TABLE automation_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -1937,6 +1940,39 @@ CREATE TABLE peer_node (
   inbound INTEGER NOT NULL DEFAULT 0 CHECK (inbound IN (0, 1)),
   added_at_ms INTEGER NOT NULL
 );
+";
+
+/// v43 自动化改按行写，行间约束交给表：`automation_state.last_run_id` 补上外键（Run 删了
+/// 就置空），未释放的 Run 不能共用一个会话。状态表整表重建，指向已不存在的 Run 的置空；
+/// 自动化库的 `schema_version` 不再记。另清掉改规则前记下、早已不读的模型选择：
+/// 自定义 Agent 的全部，Pi 的模型和推理档位。
+pub const MIGRATE_V42_TO_V43: &str = "
+CREATE TABLE automation_state_v43 (
+  automation_id TEXT PRIMARY KEY,
+  next_run_at INTEGER,
+  last_run_id TEXT
+);
+INSERT INTO automation_state_v43(automation_id, next_run_at, last_run_id)
+SELECT automation_id, next_run_at,
+       CASE WHEN last_run_id IN (SELECT id FROM automation_run) THEN last_run_id END
+FROM automation_state
+WHERE automation_id IN (SELECT id FROM automation);
+DROP TABLE automation_state;
+CREATE TABLE automation_state (
+  automation_id TEXT PRIMARY KEY REFERENCES automation(id) ON DELETE CASCADE,
+  next_run_at INTEGER,
+  last_run_id TEXT REFERENCES automation_run(id) ON DELETE SET NULL
+);
+INSERT INTO automation_state(automation_id, next_run_at, last_run_id)
+SELECT automation_id, next_run_at, last_run_id FROM automation_state_v43;
+DROP TABLE automation_state_v43;
+CREATE UNIQUE INDEX IF NOT EXISTS automation_run_live_session_idx
+  ON automation_run(session_id)
+  WHERE session_id IS NOT NULL AND runtime_released_at IS NULL;
+DELETE FROM automation_meta WHERE key = 'schema_version';
+DELETE FROM agent_acp_config_memory
+WHERE engine_kind_id = 'custom'
+   OR (engine_kind_id = 'pi' AND config_id IN ('model', 'thought_level'));
 ";
 
 /// v30：已配对设备的手机推送登记。一台设备至多一行，撤销设备时跟着删。

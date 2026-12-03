@@ -9,7 +9,7 @@ pub use smelt_model::agent_host::*;
 
 use std::collections::BTreeMap;
 
-use crate::agent_kind::{AcpProfile, ConversationAgentKind};
+use crate::agent_kind::AcpProfile;
 
 fn from_config(config: smelt_store::AgentConfig) -> AgentHostSettings {
     let agents = crate::agent_definition_store::agent_definitions_from_config(&config);
@@ -21,12 +21,6 @@ fn from_config(config: smelt_store::AgentConfig) -> AgentHostSettings {
     }
     let mut config_memory: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for record in config.config_memory {
-        // 库里可能还留着改规则前记下的 Pi 模型 / 推理档位，不读出来。
-        if ConversationAgentKind::from_id(&record.engine_kind_id)
-            .is_some_and(|agent| !agent.remembers_config(&record.config_id))
-        {
-            continue;
-        }
         config_memory
             .entry(record.engine_kind_id)
             .or_default()
@@ -373,44 +367,6 @@ mod tests {
                 pair("reasoning_effort", "high"),
                 pair("mode", "auto")
             ]
-        );
-    }
-
-    /// 库里留着改规则前记下的 Pi 模型 / 推理档位：读出来就没有，否则新 Pi 对话还会先按
-    /// `settings.json` 起、再被改成这条旧选择。
-    #[test]
-    fn stale_pi_model_memory_is_not_loaded() {
-        let (_dir, store) = temp_store();
-        let memory =
-            |agent: &str, config: &str, value: &str| smelt_store::AgentAcpConfigMemoryRecord {
-                engine_kind_id: agent.into(),
-                config_id: config.into(),
-                value_id: value.into(),
-            };
-        store
-            .apply_agent_prefs_change(&smelt_store::AgentPrefsChange {
-                put_config_memory: vec![
-                    memory(
-                        "pi",
-                        "model",
-                        "commandcode/deepseek/deepseek-v4.1-flash-fast",
-                    ),
-                    memory("pi", "thought_level", "max"),
-                    memory("pi", "mode", "bypassPermissions"),
-                    memory("codex", "model", "gpt-5.6"),
-                ],
-                ..Default::default()
-            })
-            .unwrap();
-
-        let loaded = load_on(&store).unwrap();
-        assert_eq!(
-            loaded.config_memory["pi"],
-            vec![("mode".to_string(), "bypassPermissions".to_string())]
-        );
-        assert_eq!(
-            loaded.config_memory["codex"],
-            vec![("model".to_string(), "gpt-5.6".to_string())]
         );
     }
 }

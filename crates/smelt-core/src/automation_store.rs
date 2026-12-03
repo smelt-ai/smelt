@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,8 +17,6 @@ use crate::automation::{
 };
 use crate::automation_transcript::save_run_transcript_on;
 use chrono::{DateTime, Duration, Local, Offset, TimeZone};
-
-const AUTOMATION_DOCUMENT: &str = "automations.json";
 
 pub type AutomationStore = Arc<Mutex<AutomationOwner>>;
 
@@ -83,20 +81,20 @@ impl std::error::Error for AutomationError {}
 
 pub struct AutomationOwner {
     file: AutomationFile,
-    path: Option<PathBuf>,
+    /// smelt home：库和托管工作目录都在这下面。只在内存里跑的没有。
+    home: Option<PathBuf>,
+    /// 没有库的只在内存里改（测试和打不开库时）；打不开库的同时也不可写。
     store: Option<smelt_store::Store>,
     workspaces: Option<WorkspaceRoots>,
     writable: bool,
-    persist: bool,
 }
 
 impl AutomationOwner {
     pub fn load_default() -> Self {
-        Self::load_from_paths(
-            automation_file_path(),
+        Self::load_in(
+            smelt_paths::smelt_home(),
             Local::now(),
             local_timezone_fingerprint(),
-            true,
         )
     }
 
@@ -107,159 +105,62 @@ impl AutomationOwner {
         };
         Self {
             file,
-            path: None,
+            home: None,
             store: None,
             workspaces: None,
             writable: true,
-            persist: false,
         }
     }
 
-    fn load_from_paths<Tz>(
-        path: Option<PathBuf>,
-        now: DateTime<Tz>,
-        timezone_fingerprint: String,
-        persist: bool,
-    ) -> Self
+    /// 读出整个自动化域，按当前时间和时区补齐调度状态；有变化就当作一次改动写回。
+    /// 任何一步失败都留着读到的部分、带上错误、不可写（fail-closed）。
+    fn load_in<Tz>(home: Option<PathBuf>, now: DateTime<Tz>, timezone_fingerprint: String) -> Self
     where
         Tz: TimeZone,
     {
-        let Some(storage_path) = path.clone() else {
-            return Self {
-                file: AutomationFile {
-                    store_error: Some("can't determine the automation store path".to_string()),
-                    ..Default::default()
-                },
-                path,
-                store: None,
-                workspaces: None,
-                writable: false,
-                persist,
-            };
+        let mut owner = Self {
+            file: AutomationFile::default(),
+            workspaces: home.as_deref().map(WorkspaceRoots::in_home),
+            home,
+            store: None,
+            writable: false,
         };
-        let workspaces = WorkspaceRoots::beside(&storage_path);
-        let store = if persist {
-            match open_automation_store(&storage_path) {
-                Ok(store) => Some(store),
-                Err(error) => {
-                    return Self {
-                        file: AutomationFile {
-                            store_error: Some(format!(
-                                "couldn't open the automation SQLite store: {error}"
-                            )),
-                            ..Default::default()
-                        },
-                        path,
-                        store: None,
-                        workspaces,
-                        writable: false,
-                        persist,
-                    };
-                }
-            }
-        } else {
-            None
-        };
-
-        let loaded = match read_automation_snapshot(store.as_ref(), &storage_path) {
-            Ok(result) => result,
-            Err(error) => {
-                return Self {
-                    file: AutomationFile {
-                        store_error: Some(error),
-                        ..Default::default()
-                    },
-                    path,
-                    store,
-                    workspaces,
-                    writable: false,
-                    persist,
-                };
-            }
-        };
-
-        match loaded {
-            Some(mut file) => {
-                let before = file.clone();
-                let automation_ids = file
-                    .automations
-                    .iter()
-                    .map(|automation| automation.id.clone())
-                    .collect::<Vec<_>>();
-                let normalized =
-                    assign_managed_workspaces(&mut file, workspaces.as_ref(), automation_ids)
-                        .map_err(|error| error.to_string())
-                        .and_then(|()| {
-                            normalize_loaded_file(&mut file, now, &timezone_fingerprint)
-                        });
-                match normalized {
-                    Ok(()) => {
-                        let should_persist = persist && file != before;
-                        if should_persist {
-                            let Some(next_revision) = file.revision.checked_add(1) else {
-                                file.store_error = Some(
-                                    "the automation store revision hit its limit; the startup migration can't finish".to_string(),
-                                );
-                                return Self {
-                                    file,
-                                    path,
-                                    store,
-                                    workspaces,
-                                    writable: false,
-                                    persist,
-                                };
-                            };
-                            file.revision = next_revision;
-                            if let Some(opened) = &store
-                                && let Err(error) = save_automation_document(opened, &file)
-                            {
-                                file.store_error = Some(format!(
-                                    "couldn't update the automation startup state: {error}"
-                                ));
-                                return Self {
-                                    file,
-                                    path,
-                                    store,
-                                    workspaces,
-                                    writable: false,
-                                    persist,
-                                };
-                            }
-                        }
-                        Self {
-                            file,
-                            path,
-                            store,
-                            workspaces,
-                            writable: true,
-                            persist,
-                        }
-                    }
-                    Err(error) => {
-                        file.store_error = Some(error);
-                        Self {
-                            file,
-                            path,
-                            store,
-                            workspaces,
-                            writable: false,
-                            persist,
-                        }
-                    }
-                }
-            }
-            None => Self {
-                file: AutomationFile {
-                    timezone_fingerprint,
-                    ..Default::default()
-                },
-                path,
-                store,
-                workspaces,
-                writable: true,
-                persist,
-            },
+        match owner.load(now, &timezone_fingerprint) {
+            Ok(()) => owner.writable = true,
+            Err(error) => owner.file.store_error = Some(error),
         }
+        owner
+    }
+
+    fn load<Tz>(&mut self, now: DateTime<Tz>, timezone_fingerprint: &str) -> Result<(), String>
+    where
+        Tz: TimeZone,
+    {
+        let home = self
+            .home
+            .as_ref()
+            .ok_or_else(|| "can't determine the automation store path".to_string())?;
+        let store =
+            crate::sqlite_state::open_sqlite_store(&home.join(smelt_store::DATABASE_FILE_NAME))
+                .map_err(|error| format!("couldn't open the automation SQLite store: {error}"))?;
+        self.file = file_from_rows(store.automation_rows()?)?;
+        self.store = Some(store);
+
+        let mut candidate = self.file.clone();
+        let automation_ids = candidate
+            .automations
+            .iter()
+            .map(|automation| automation.id.clone())
+            .collect::<Vec<_>>();
+        assign_managed_workspaces(&mut candidate, self.workspaces.as_ref(), automation_ids)
+            .map_err(|error| error.to_string())?;
+        normalize_loaded_file(&mut candidate, now, timezone_fingerprint);
+        if candidate != self.file {
+            self.write(candidate).map_err(|error| {
+                format!("couldn't update the automation startup state: {error}")
+            })?;
+        }
+        Ok(())
     }
 
     pub fn snapshot(&self) -> AutomationFile {
@@ -283,10 +184,10 @@ impl AutomationOwner {
         if self.writable && self.file.store_error.is_none() {
             return false;
         }
-        if self.path.is_none() {
+        if self.home.is_none() {
             return false;
         }
-        *self = Self::load_from_paths(self.path.clone(), now, timezone_fingerprint, self.persist);
+        *self = Self::load_in(self.home.clone(), now, timezone_fingerprint);
         self.writable && self.file.store_error.is_none()
     }
 
@@ -823,43 +724,97 @@ impl AutomationOwner {
         Ok(self.file.clone())
     }
 
-    fn commit(&mut self, mut candidate: AutomationFile) -> Result<(), String> {
+    fn commit(&mut self, candidate: AutomationFile) -> Result<(), String> {
         if !self.writable {
             return Err(self.file.store_error.clone().unwrap_or_else(|| {
                 "the automation store can't be written safely right now".to_string()
             }));
         }
-        candidate.schema_version = AUTOMATION_FILE_SCHEMA_VERSION;
+        self.write(candidate)
+    }
+
+    /// 和当前这份比出动过的行，一个事务写进库，写成了才换上候选。
+    fn write(&mut self, mut candidate: AutomationFile) -> Result<(), String> {
         candidate.revision = self.file.revision.checked_add(1).ok_or_else(|| {
             "the automation store revision hit its limit; refusing to overwrite state".to_string()
         })?;
         candidate.store_error = None;
-        candidate.validate()?;
         candidate.webhook_base_url = None;
-        if self.persist {
-            let store = self
-                .store
-                .as_ref()
-                .ok_or_else(|| "the automation SQLite store isn't open".to_string())?;
-            save_automation_document(store, &candidate)?;
+        let change = row_change(&self.file, &candidate)?;
+        if let Some(store) = &self.store {
+            store.apply_automation_change(&change)?;
         }
         self.file = candidate;
         Ok(())
     }
 
     pub fn save_run_transcript(&self, run_id: &str, entries: &[AcpEntry]) -> Result<(), String> {
-        let Some(store) = self.transcript_store() else {
+        let Some(store) = &self.store else {
             return Ok(());
         };
-        save_run_transcript_on(&store, run_id, entries)
+        save_run_transcript_on(store, run_id, entries)
     }
+}
 
-    fn transcript_store(&self) -> Option<smelt_store::Store> {
-        if !self.persist {
-            return None;
-        }
-        self.store.clone()
+/// 内存里这一份和库里的行一一对应：改动前后逐行比，变了的写、没了的删。
+/// 删掉的自动化会级联带走它的状态和 Run，它们也照样列进删除，不影响结果。
+fn row_change(
+    before: &AutomationFile,
+    after: &AutomationFile,
+) -> Result<smelt_store::AutomationChange, String> {
+    let mut change = smelt_store::AutomationChange {
+        store_id: (after.store_id != before.store_id).then(|| after.store_id.clone()),
+        revision: (after.revision != before.revision).then_some(after.revision),
+        timezone_fingerprint: (after.timezone_fingerprint != before.timezone_fingerprint)
+            .then(|| after.timezone_fingerprint.clone()),
+        ..Default::default()
+    };
+    let (put, delete) = changed_rows(&before.automations, &after.automations, |automation| {
+        automation.id.as_str()
+    });
+    for automation in put {
+        automation
+            .validate()
+            .map_err(|problem| format!("自动化 {} 不合法：{problem}", automation.id))?;
+        change.put_automations.push(automation_record(automation)?);
     }
+    change.delete_automations = delete;
+    let (put, delete) = changed_rows(&before.runs, &after.runs, |run| run.id.as_str());
+    for run in put {
+        run.validate()?;
+        change.put_runs.push(run_record(run)?);
+    }
+    change.delete_runs = delete;
+    let (put, delete) = changed_rows(&before.states, &after.states, |state| {
+        state.automation_id.as_str()
+    });
+    change.put_states = put.into_iter().map(state_record).collect();
+    change.delete_states = delete;
+    Ok(change)
+}
+
+/// `after` 里新出现或内容变了的行（保持 `after` 的顺序），和 `before` 里有、`after` 里没了的键。
+fn changed_rows<'a, T: PartialEq>(
+    before: &[T],
+    after: &'a [T],
+    key: impl Fn(&T) -> &str,
+) -> (Vec<&'a T>, Vec<String>) {
+    let previous = before
+        .iter()
+        .map(|row| (key(row), row))
+        .collect::<HashMap<_, _>>();
+    let current = after.iter().map(&key).collect::<HashSet<_>>();
+    let put = after
+        .iter()
+        .filter(|row| previous.get(key(row)) != Some(row))
+        .collect();
+    let delete = before
+        .iter()
+        .map(&key)
+        .filter(|id| !current.contains(id))
+        .map(str::to_owned)
+        .collect();
+    (put, delete)
 }
 
 fn automation_workspace_path(root: &Path, automation_id: &str) -> PathBuf {
@@ -879,12 +834,11 @@ struct WorkspaceRoots {
 }
 
 impl WorkspaceRoots {
-    fn beside(storage_path: &Path) -> Option<Self> {
-        let home = storage_path.parent()?;
-        Some(Self {
+    fn in_home(home: &Path) -> Self {
+        Self {
             managed: home.join("workspaces").join("automations"),
             agent_spaces: home.join("agents"),
-        })
+        }
     }
 
     fn agent_space(&self, agent_definition_id: &str) -> Option<PathBuf> {
@@ -1040,88 +994,19 @@ pub fn new_automation_store() -> AutomationStore {
     Arc::new(Mutex::new(AutomationOwner::load_default()))
 }
 
-pub fn automation_file_path() -> Option<PathBuf> {
-    smelt_paths::smelt_home().map(|home| home.join(AUTOMATION_DOCUMENT))
-}
-
-fn open_automation_store(legacy_path: &Path) -> Result<smelt_store::Store, String> {
-    let database = legacy_path
-        .parent()
-        .ok_or_else(|| format!("{} has no parent directory", legacy_path.display()))?
-        .join(smelt_store::DATABASE_FILE_NAME);
-    crate::sqlite_state::open_sqlite_store(&database)
-}
-
-fn read_automation_snapshot(
-    store: Option<&smelt_store::Store>,
-    leftover_json: &Path,
-) -> Result<Option<AutomationFile>, String> {
-    if leftover_json.is_file() {
-        let _ = fs::remove_file(leftover_json);
-    }
-    if let Some(store) = store
-        && let Some(file) = load_automation_document(store)?
-    {
-        return Ok(Some(file));
-    }
-    Ok(None)
-}
-
-fn load_automation_document(store: &smelt_store::Store) -> Result<Option<AutomationFile>, String> {
-    store
-        .get_automation_snapshot()?
-        .map(file_from_snapshot)
-        .transpose()
-}
-
-fn save_automation_document(
-    store: &smelt_store::Store,
-    file: &AutomationFile,
-) -> Result<(), String> {
-    store
-        .put_automation_snapshot(&snapshot_from_file(file)?)
-        .map_err(Into::into)
-}
-
-fn snapshot_from_file(file: &AutomationFile) -> Result<smelt_store::AutomationSnapshot, String> {
-    Ok(smelt_store::AutomationSnapshot {
-        schema_version: file.schema_version,
-        store_id: file.store_id.clone(),
-        revision: file.revision,
-        timezone_fingerprint: file.timezone_fingerprint.clone(),
-        automations: file
-            .automations
-            .iter()
-            .map(automation_record)
-            .collect::<Result<Vec<_>, _>>()?,
-        states: file.states.iter().map(state_record).collect(),
-        runs: file
-            .runs
-            .iter()
-            .map(run_record)
-            .collect::<Result<Vec<_>, _>>()?,
-    })
-}
-
-fn file_from_snapshot(snapshot: smelt_store::AutomationSnapshot) -> Result<AutomationFile, String> {
-    let has_retired_sinks = snapshot.schema_version < 2;
+fn file_from_rows(rows: smelt_store::AutomationRows) -> Result<AutomationFile, String> {
     Ok(AutomationFile {
-        schema_version: snapshot.schema_version,
-        store_id: snapshot.store_id,
-        revision: snapshot.revision,
-        timezone_fingerprint: snapshot.timezone_fingerprint,
-        automations: snapshot
+        schema_version: AUTOMATION_FILE_SCHEMA_VERSION,
+        store_id: rows.store_id,
+        revision: rows.revision,
+        timezone_fingerprint: rows.timezone_fingerprint,
+        automations: rows
             .automations
             .into_iter()
-            .map(|mut record| {
-                if has_retired_sinks {
-                    record.sinks_json = drop_retired_sinks(&record.sinks_json)?;
-                }
-                automation_from_record(record)
-            })
+            .map(automation_from_record)
             .collect::<Result<Vec<_>, _>>()?,
-        states: snapshot.states.into_iter().map(state_from_record).collect(),
-        runs: snapshot
+        states: rows.states.into_iter().map(state_from_record).collect(),
+        runs: rows
             .runs
             .into_iter()
             .map(run_from_record)
@@ -1157,18 +1042,6 @@ fn automation_from_record(
         action: decode_json(&record.action_json, "action")?,
         sinks: decode_json(&record.sinks_json, "sinks")?,
     })
-}
-
-/// v1 → v2：飞书 / Webhook sink 已从模型删除，剩下为空时回到默认的应用通知。
-fn drop_retired_sinks(raw: &[u8]) -> Result<Vec<u8>, String> {
-    let mut sinks: Vec<serde_json::Value> = decode_json(raw, "sinks")?;
-    sinks.retain(|sink| {
-        !matches!(
-            sink.get("type").and_then(serde_json::Value::as_str),
-            Some("feishu" | "webhook")
-        )
-    });
-    encode_json(&sinks)
 }
 
 fn state_record(state: &AutomationState) -> smelt_store::AutomationStateRecord {
@@ -1251,12 +1124,7 @@ pub fn load_run(run_id: &str) -> Option<AutomationRun> {
         return None;
     }
     let store = crate::sqlite_state::default_sqlite_store().ok()?;
-    let snapshot = store.get_automation_snapshot().ok()??;
-    snapshot
-        .runs
-        .into_iter()
-        .find(|run| run.id == run_id)
-        .and_then(|record| run_from_record(record).ok())
+    run_from_record(store.automation_run(run_id).ok()??).ok()
 }
 
 fn run_source_name(source: AutomationRunSource) -> &'static str {
@@ -1399,34 +1267,21 @@ pub fn local_timezone_fingerprint() -> String {
         .join("|")
 }
 
+/// 载入后补齐：库还没有身份就生成一个，按当前时间和时区重算调度，裁掉超出上限的历史。
 fn normalize_loaded_file<Tz>(
     file: &mut AutomationFile,
     now: DateTime<Tz>,
     timezone_fingerprint: &str,
-) -> Result<(), String>
-where
+) where
     Tz: TimeZone,
 {
-    if file.store_id.trim().is_empty() {
+    if file.store_id.is_empty() {
         file.store_id = uuid::Uuid::new_v4().to_string();
     }
-    file.validate()?;
-    let automation_ids = file
-        .automations
-        .iter()
-        .map(|automation| automation.id.clone())
-        .collect::<HashSet<_>>();
-    file.states
-        .retain(|state| automation_ids.contains(&state.automation_id));
-    file.runs
-        .retain(|run| automation_ids.contains(&run.automation_id));
     let timezone_changed = file.timezone_fingerprint != timezone_fingerprint;
     refresh_schedule_states(file, now, timezone_changed);
     file.timezone_fingerprint = timezone_fingerprint.to_string();
-    file.schema_version = AUTOMATION_FILE_SCHEMA_VERSION;
-    file.store_error = None;
     prune_runs(file);
-    Ok(())
 }
 
 fn bounded_text(mut value: String, max_bytes: usize) -> Option<String> {
@@ -1450,7 +1305,7 @@ mod tests {
     use crate::agent_definition::AgentDefinition;
     use crate::agent_kind::ConversationAgentKind;
     use crate::automation::{
-        Automation, AutomationRunContext, AutomationRunSource, AutomationSchedule, AutomationSink,
+        Automation, AutomationRunContext, AutomationRunSource, AutomationSchedule,
         AutomationTrigger,
     };
     use chrono::{TimeZone, Utc};
@@ -1472,35 +1327,42 @@ mod tests {
         }
     }
 
-    fn seed_snapshot(root: &Path, file: &AutomationFile) {
-        let store =
-            smelt_store::Store::open_or_create(root.join(smelt_store::DATABASE_FILE_NAME)).unwrap();
-        store
-            .put_automation_snapshot(&snapshot_from_file(file).unwrap())
+    fn open_store(root: &Path) -> smelt_store::Store {
+        smelt_store::Store::open_or_create(root.join(smelt_store::DATABASE_FILE_NAME)).unwrap()
+    }
+
+    /// 把一整份写进空库：和空的一份比，所有行都是新的。
+    fn seed_rows(root: &Path, file: &AutomationFile) {
+        let empty = AutomationFile {
+            store_id: String::new(),
+            ..Default::default()
+        };
+        open_store(root)
+            .apply_automation_change(&row_change(&empty, file).unwrap())
             .unwrap();
     }
 
     fn persisted_file(root: &Path) -> AutomationFile {
-        let store =
-            smelt_store::Store::open_or_create(root.join(smelt_store::DATABASE_FILE_NAME)).unwrap();
-        file_from_snapshot(
-            store
-                .get_automation_snapshot()
-                .unwrap()
-                .expect("sqlite 中应有自动化快照"),
-        )
-        .unwrap()
+        file_from_rows(open_store(root).automation_rows().unwrap()).unwrap()
+    }
+
+    /// 行的先后由库的排序决定，比内容时两边按同样的键排好。
+    fn sorted(mut file: AutomationFile) -> AutomationFile {
+        file.states
+            .sort_by(|left, right| left.automation_id.cmp(&right.automation_id));
+        file.runs
+            .sort_by(|left, right| (left.created_at, &left.id).cmp(&(right.created_at, &right.id)));
+        file
     }
 
     #[test]
     fn owner_rolls_back_a_failed_persist() {
         let temp = tempfile::tempdir().unwrap();
         std::fs::create_dir(temp.path().join(smelt_store::DATABASE_FILE_NAME)).unwrap();
-        let mut owner = AutomationOwner::load_from_paths(
-            Some(temp.path().join(AUTOMATION_DOCUMENT)),
+        let mut owner = AutomationOwner::load_in(
+            Some(temp.path().to_path_buf()),
             Utc::now(),
             "UTC".to_string(),
-            true,
         );
         assert!(owner.snapshot().store_error.is_some());
         let result = owner.apply(
@@ -1515,111 +1377,27 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_agent_ui_does_not_block_a_fresh_automation_store() {
+    fn a_new_store_keeps_the_identity_it_generated() {
         let temp = tempfile::tempdir().unwrap();
-        let legacy_path = temp.path().join("agent_ui.json");
-        let store_path = temp.path().join("automations.json");
-        std::fs::write(&legacy_path, b"{not-json").unwrap();
-
-        let mut owner = AutomationOwner::load_from_paths(
-            Some(store_path.clone()),
-            Utc::now(),
-            "UTC".to_string(),
-            true,
-        );
-
-        assert!(owner.snapshot().store_error.is_none());
-        assert!(owner.snapshot().automations.is_empty());
-        owner
-            .apply(
-                AutomationCommand::Upsert {
-                    automation: Box::new(automation()),
-                },
-                Utc::now(),
-            )
-            .unwrap();
-        assert!(!store_path.exists());
-        assert_eq!(persisted_file(temp.path()).automations.len(), 1);
-    }
-
-    #[test]
-    fn legacy_agent_ui_automations_are_ignored() {
-        let temp = tempfile::tempdir().unwrap();
-        let legacy_path = temp.path().join("agent_ui.json");
-        let store_path = temp.path().join("automations.json");
-        std::fs::write(
-            &legacy_path,
-            serde_json::to_vec(&serde_json::json!({
-                "notify_success": true,
-                "automations": [{
-                    "id": "legacy-auto",
-                    "agent_id": "agent-1",
-                    "name": "Legacy",
-                    "enabled": true,
-                    "prompt": "Run legacy work",
-                    "cwd": "/tmp",
-                    "kind": "schedule",
-                    "schedule": {"type": "daily", "hour": 9, "minute": 35},
-                    "last_run_at": 1_700_000_000,
-                    "next_run_at": 1_800_000_000,
-                    "last_error": "old failure"
-                }]
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-
-        let owner = AutomationOwner::load_from_paths(
-            Some(store_path.clone()),
-            Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap(),
-            "UTC:0".to_string(),
-            true,
-        );
-        let snapshot = owner.snapshot();
-
-        assert!(snapshot.store_error.is_none());
-        assert!(snapshot.automations.is_empty());
-        assert!(snapshot.states.is_empty());
-        assert!(snapshot.runs.is_empty());
-        assert!(!store_path.exists());
-    }
-
-    #[test]
-    fn missing_store_starts_empty_with_a_generated_identity() {
-        let temp = tempfile::tempdir().unwrap();
-        let leftover = temp.path().join("automations.json");
-        std::fs::write(&leftover, b"{\"schema_version\":1}").unwrap();
-
-        let owner = AutomationOwner::load_from_paths(
-            Some(leftover.clone()),
-            Utc::now(),
-            "UTC".to_string(),
-            true,
-        );
-        let snapshot = owner.snapshot();
-
-        assert!(!leftover.exists());
+        let first = AutomationOwner::load_in(Some(temp.path().into()), Utc::now(), "UTC".into());
+        let snapshot = first.snapshot();
         assert!(snapshot.store_error.is_none());
         assert!(!snapshot.store_id.is_empty());
-        assert_eq!(snapshot.revision, 0);
         assert!(snapshot.automations.is_empty());
-        assert!(
-            smelt_store::Store::open_or_create(temp.path().join(smelt_store::DATABASE_FILE_NAME))
-                .unwrap()
-                .get_automation_snapshot()
-                .unwrap()
-                .is_none()
-        );
+        drop(first);
+
+        let again = AutomationOwner::load_in(Some(temp.path().into()), Utc::now(), "UTC".into());
+        assert_eq!(again.snapshot().store_id, snapshot.store_id);
+        assert_eq!(again.snapshot().revision, snapshot.revision, "没变化就不写");
     }
 
     #[test]
     fn agent_automation_works_inside_its_agent_space() {
         let temp = tempfile::tempdir().unwrap();
-        let store_path = temp.path().join("automations.json");
+        let home = temp.path().to_path_buf();
         let space = temp.path().join("agents").join("agent-1");
         let workspace_root = space.join("automations");
-        let mut owner =
-            AutomationOwner::load_from_paths(Some(store_path), Utc::now(), "UTC".to_string(), true);
+        let mut owner = AutomationOwner::load_in(Some(home), Utc::now(), "UTC".to_string());
         let missing_workspace = automation_workspace_path(&workspace_root, "missing");
         assert!(
             owner
@@ -1719,11 +1497,10 @@ mod tests {
     #[test]
     fn shell_automation_keeps_a_managed_workspace() {
         let temp = tempfile::tempdir().unwrap();
-        let mut owner = AutomationOwner::load_from_paths(
-            Some(temp.path().join("automations.json")),
+        let mut owner = AutomationOwner::load_in(
+            Some(temp.path().to_path_buf()),
             Utc::now(),
             "UTC".to_string(),
-            true,
         );
         let mut definition = automation();
         definition.workspace_dir = None;
@@ -1765,13 +1542,12 @@ mod tests {
         let mut definition = automation();
         definition.workspace_dir = legacy.to_str().map(str::to_owned);
         file.automations.push(definition);
-        seed_snapshot(temp.path(), &file);
+        seed_rows(temp.path(), &file);
 
-        let owner = AutomationOwner::load_from_paths(
-            Some(temp.path().join("automations.json")),
+        let owner = AutomationOwner::load_in(
+            Some(temp.path().to_path_buf()),
             Utc::now(),
             "UTC".to_string(),
-            true,
         );
 
         let moved = automation_workspace_path(
@@ -1796,16 +1572,11 @@ mod tests {
     #[test]
     fn a_chosen_workspace_is_kept_as_is() {
         let temp = tempfile::tempdir().unwrap();
-        let store_path = temp.path().join("automations.json");
+        let home = temp.path().to_path_buf();
         let chosen = temp.path().join("repo");
         std::fs::create_dir_all(&chosen).unwrap();
         let chosen = chosen.to_str().unwrap().to_string();
-        let mut owner = AutomationOwner::load_from_paths(
-            Some(store_path.clone()),
-            Utc::now(),
-            "UTC".to_string(),
-            true,
-        );
+        let mut owner = AutomationOwner::load_in(Some(home.clone()), Utc::now(), "UTC".to_string());
         let mut definition = automation();
         definition.workspace_dir = Some(chosen.clone());
         owner
@@ -1824,8 +1595,7 @@ mod tests {
         assert!(!temp.path().join("agents").exists());
 
         // 重启照样用它。
-        let owner =
-            AutomationOwner::load_from_paths(Some(store_path), Utc::now(), "UTC".to_string(), true);
+        let owner = AutomationOwner::load_in(Some(home), Utc::now(), "UTC".to_string());
         assert_eq!(
             owner.snapshot().automations[0].workspace_dir.as_deref(),
             Some(chosen.as_str())
@@ -1871,68 +1641,11 @@ mod tests {
     }
 
     #[test]
-    fn v1_store_drops_notification_targets_that_never_delivered() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut file = AutomationFile {
-            timezone_fingerprint: "UTC".to_string(),
-            ..Default::default()
-        };
-        for id in ["app-and-feishu", "feishu-only"] {
-            let mut definition = automation();
-            definition.id = id.to_string();
-            file.automations.push(definition);
-        }
-        let mut snapshot = snapshot_from_file(&file).unwrap();
-        snapshot.schema_version = 1;
-        snapshot.automations[0].sinks_json =
-            br#"[{"type":"local"},{"type":"feishu","chat_id":"oc_1"}]"#.to_vec();
-        snapshot.automations[1].sinks_json =
-            br#"[{"type":"webhook","url":"https://example.com/hook"},{"type":"feishu","chat_id":"oc_2"}]"#
-                .to_vec();
-        smelt_store::Store::open_or_create(temp.path().join(smelt_store::DATABASE_FILE_NAME))
-            .unwrap()
-            .put_automation_snapshot(&snapshot)
-            .unwrap();
-
-        let owner = AutomationOwner::load_from_paths(
-            Some(temp.path().join("automations.json")),
-            Utc::now(),
-            "UTC".to_string(),
-            true,
-        );
-
-        let loaded = owner.snapshot();
-        assert_eq!(loaded.store_error, None);
-        let sinks = |file: &AutomationFile, id: &str| {
-            file.automations
-                .iter()
-                .find(|automation| automation.id == id)
-                .map(|automation| automation.sinks.clone())
-                .unwrap()
-        };
-        assert_eq!(
-            sinks(&loaded, "app-and-feishu"),
-            vec![AutomationSink::local()]
-        );
-        assert!(sinks(&loaded, "feishu-only").is_empty());
-        let persisted = persisted_file(temp.path());
-        assert_eq!(persisted.schema_version, AUTOMATION_FILE_SCHEMA_VERSION);
-        assert_eq!(
-            sinks(&persisted, "app-and-feishu"),
-            vec![AutomationSink::local()]
-        );
-        assert!(persisted.automations.iter().all(|automation| {
-            automation.notify() == crate::automation::AutomationNotify::Always
-        }));
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn owner_rejects_a_symlinked_managed_workspace() {
         use std::os::unix::fs::symlink;
 
         let temp = tempfile::tempdir().unwrap();
-        let store_path = temp.path().join("automations.json");
+        let home = temp.path().to_path_buf();
         let workspace_root = temp
             .path()
             .join("agents")
@@ -1946,8 +1659,7 @@ mod tests {
             automation_workspace_path(&workspace_root, "automation-1"),
         )
         .unwrap();
-        let mut owner =
-            AutomationOwner::load_from_paths(Some(store_path), Utc::now(), "UTC".to_string(), true);
+        let mut owner = AutomationOwner::load_in(Some(home), Utc::now(), "UTC".to_string());
 
         let error = owner
             .apply(
@@ -1982,7 +1694,7 @@ mod tests {
         });
         file.timezone_fingerprint = "old-zone".into();
 
-        normalize_loaded_file(&mut file, now, "new-zone").unwrap();
+        normalize_loaded_file(&mut file, now, "new-zone");
 
         let next = New_York
             .timestamp_opt(file.states[0].next_run_at.unwrap(), 0)
@@ -2005,7 +1717,7 @@ mod tests {
         });
         file.timezone_fingerprint = "old-zone".into();
 
-        normalize_loaded_file(&mut file, now, "new-zone").unwrap();
+        normalize_loaded_file(&mut file, now, "new-zone");
 
         assert_eq!(file.states[0].next_run_at, Some(1_800_000_000));
     }
@@ -2162,89 +1874,13 @@ mod tests {
     }
 
     #[test]
-    fn leftover_automations_json_does_not_seed_the_sqlite_snapshot() {
-        let temp = tempfile::tempdir().unwrap();
-        let store_path = temp.path().join("automations.json");
-        std::fs::write(
-            &store_path,
-            serde_json::to_vec(&serde_json::json!({
-                "schema_version": 1,
-                "store_id": "store-1",
-                "revision": 3,
-                "timezone_fingerprint": "UTC",
-                "automations": [{
-                    "id": "automation-1",
-                    "agent_id": "agent-1",
-                    "name": "sss",
-                    "enabled": true,
-                    "prompt": "dddd",
-                    "workspace_dir": "/tmp",
-                    "permission_mode": "full_access",
-                    "kind": "schedule",
-                    "schedule": {"type": "every_minutes", "minutes": 15}
-                }]
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-
-        let owner = AutomationOwner::load_from_paths(
-            Some(store_path.clone()),
-            Utc::now(),
-            "UTC".to_string(),
-            true,
-        );
-        let snapshot = owner.snapshot();
-
-        assert!(snapshot.store_error.is_none());
-        assert!(snapshot.automations.is_empty());
-        assert!(!store_path.exists());
-        assert!(
-            smelt_store::Store::open_or_create(temp.path().join(smelt_store::DATABASE_FILE_NAME))
-                .unwrap()
-                .get_automation_snapshot()
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn leftover_automations_json_is_dropped_without_import() {
-        let temp = tempfile::tempdir().unwrap();
-        let store_path = temp.path().join("automations.json");
-        std::fs::write(&store_path, b"{not-json").unwrap();
-
-        let mut owner = AutomationOwner::load_from_paths(
-            Some(store_path.clone()),
-            Utc::now(),
-            "UTC".to_string(),
-            true,
-        );
-
-        assert!(owner.snapshot().store_error.is_none());
-        assert!(owner.snapshot().automations.is_empty());
-        assert!(!store_path.exists());
-
-        owner
-            .apply(
-                AutomationCommand::Upsert {
-                    automation: Box::new(automation()),
-                },
-                Utc::now(),
-            )
-            .unwrap();
-        assert_eq!(owner.snapshot().automations[0].id, "automation-1");
-    }
-
-    #[test]
     fn recover_if_locked_reloads_after_the_store_becomes_openable() {
         let temp = tempfile::tempdir().unwrap();
-        let store_path = temp.path().join("automations.json");
+        let home = temp.path().to_path_buf();
         let database = temp.path().join(smelt_store::DATABASE_FILE_NAME);
         std::fs::create_dir(&database).unwrap();
 
-        let mut owner =
-            AutomationOwner::load_from_paths(Some(store_path), Utc::now(), "UTC".to_string(), true);
+        let mut owner = AutomationOwner::load_in(Some(home), Utc::now(), "UTC".to_string());
         assert!(owner.snapshot().store_error.is_some());
         assert!(
             owner
@@ -2275,13 +1911,8 @@ mod tests {
     #[test]
     fn persisted_runs_keep_transcripts_in_sqlite_and_drop_them_with_the_automation() {
         let temp = tempfile::tempdir().unwrap();
-        let store_path = temp.path().join("automations.json");
-        let mut owner = AutomationOwner::load_from_paths(
-            Some(store_path.clone()),
-            Utc::now(),
-            "UTC".to_string(),
-            true,
-        );
+        let home = temp.path().to_path_buf();
+        let mut owner = AutomationOwner::load_in(Some(home.clone()), Utc::now(), "UTC".to_string());
         owner
             .apply(
                 AutomationCommand::Upsert {
@@ -2314,7 +1945,6 @@ mod tests {
         owner
             .save_run_transcript(&run.id, &[AcpEntry::User("完整对话".into())])
             .unwrap();
-        assert!(!store_path.exists());
         let store =
             smelt_store::Store::open_or_create(temp.path().join(smelt_store::DATABASE_FILE_NAME))
                 .unwrap();
@@ -2343,7 +1973,6 @@ mod tests {
             smelt_store::Store::open_or_create(temp.path().join(smelt_store::DATABASE_FILE_NAME))
                 .unwrap();
         assert!(crate::automation_transcript::load_run_transcript_on(&store, &run.id).is_none());
-        assert!(!store_path.exists());
     }
 
     #[test]
@@ -2381,6 +2010,137 @@ mod tests {
         owner
             .save_run_transcript(&run.id, &[AcpEntry::User("should not persist".into())])
             .unwrap();
-        assert!(owner.transcript_store().is_none());
+        assert!(owner.store.is_none());
+    }
+
+    fn pi_execution() -> AgentExecutionDefinition {
+        AgentExecutionDefinition {
+            definition: AgentDefinition {
+                id: "agent-1".into(),
+                name: "Agent".into(),
+                engine_kind_id: ConversationAgentKind::Pi.id().into(),
+                prompt: "Follow the rules".into(),
+                ..Default::default()
+            },
+            kind: ConversationAgentKind::Pi,
+            launch: ConversationAgentKind::Pi.default_launch(),
+        }
+    }
+
+    fn upsert(owner: &mut AutomationOwner, automation: Automation) {
+        owner
+            .apply(
+                AutomationCommand::Upsert {
+                    automation: Box::new(automation),
+                },
+                Utc::now(),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn reloaded_rows_match_memory_after_every_change() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut owner =
+            AutomationOwner::load_in(Some(temp.path().to_path_buf()), Utc::now(), "UTC".into());
+        let matches_disk = |owner: &AutomationOwner, step: &str| {
+            assert_eq!(
+                sorted(persisted_file(temp.path())),
+                sorted(owner.snapshot()),
+                "{step}"
+            );
+        };
+        matches_disk(&owner, "startup");
+
+        upsert(&mut owner, automation());
+        let mut other = automation();
+        other.id = "automation-2".into();
+        other.name = "Other".into();
+        upsert(&mut owner, other);
+        matches_disk(&owner, "upsert");
+
+        let run = owner
+            .run_once_with_execution("automation-1".into(), Utc::now(), &pi_execution())
+            .unwrap()
+            .result
+            .run()
+            .unwrap();
+        matches_disk(&owner, "run once");
+        owner
+            .bind_run_session(&run.id, "session-1".into(), 100)
+            .unwrap();
+        owner
+            .mark_run_status(
+                &run.id,
+                AutomationRunStatus::Running,
+                Some("provider-1".into()),
+                101,
+            )
+            .unwrap();
+        matches_disk(&owner, "running");
+        owner
+            .finish_run(
+                &run.id,
+                AutomationRunStatus::Completed,
+                Some("done".into()),
+                None,
+                None,
+                None,
+                102,
+            )
+            .unwrap();
+        owner.mark_runtime_released(&run.id, 103).unwrap();
+        matches_disk(&owner, "finished");
+
+        owner
+            .apply(
+                AutomationCommand::SetEnabled {
+                    automation_id: "automation-1".into(),
+                    enabled: false,
+                },
+                Utc::now(),
+            )
+            .unwrap();
+        owner
+            .apply(
+                AutomationCommand::Delete {
+                    automation_id: "automation-2".into(),
+                },
+                Utc::now(),
+            )
+            .unwrap();
+        matches_disk(&owner, "disable and delete");
+    }
+
+    #[test]
+    fn a_change_leaves_rows_it_did_not_touch() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut owner =
+            AutomationOwner::load_in(Some(temp.path().to_path_buf()), Utc::now(), "UTC".into());
+        upsert(&mut owner, automation());
+        let mut other = automation();
+        other.id = "automation-2".into();
+        upsert(&mut owner, other);
+        rusqlite::Connection::open(temp.path().join(smelt_store::DATABASE_FILE_NAME))
+            .unwrap()
+            .execute(
+                "UPDATE automation SET name = 'Renamed elsewhere' WHERE id = 'automation-2'",
+                [],
+            )
+            .unwrap();
+
+        owner
+            .apply(
+                AutomationCommand::SetEnabled {
+                    automation_id: "automation-1".into(),
+                    enabled: false,
+                },
+                Utc::now(),
+            )
+            .unwrap();
+
+        let stored = open_store(temp.path()).automations().unwrap();
+        assert!(!stored[0].enabled);
+        assert_eq!(stored[1].name, "Renamed elsewhere", "没动的行不写回");
     }
 }
