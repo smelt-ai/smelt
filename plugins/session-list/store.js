@@ -7,10 +7,6 @@
 //
 // 行里的对话 id、项目根、工作集 id 都指着那台机器的工作区目录；目录里没了的由 prune 清掉，移除
 // 的机器由 forget_machine 清掉。本机在 machine 列里是 ""。
-//
-// 这些表原来在会话插件的库里（列表从会话插件拆出来之前）。新建这个库时从那边抄一次
-// （copy_from_sessions），之后两边各管各的。
-// TODO：用户都升过来了就删掉这次搬迁，连同会话插件库里那几张表。
 
 import { machine_key, machine_of_key, new_sidebar_ui } from "./model.js";
 import { message } from "./util.js";
@@ -94,16 +90,11 @@ export class ListStore {
     this.queue = Promise.resolve();
   }
 
-  /**
-   * 迁到最新版；新建的库从会话插件的旧库（old_path，没有也行）抄一次侧栏的表。打不开就是个
-   * 什么都不记的空壳。
-   */
-  async open(old_path) {
+  /** 迁到最新版。打不开就是个什么都不记的空壳。 */
+  async open() {
     try {
-      const [{ user_version }] = await this.db.query("PRAGMA user_version");
       await this.db.migrate(MIGRATIONS);
       this.ready = true;
-      if (user_version === 0 && old_path) await copy_from_sessions(this.db, old_path);
     } catch (error) {
       console.error(`[session-list] 打不开会话列表的库，这次不记侧栏：${message(error)}`);
     }
@@ -290,37 +281,3 @@ export class ListStore {
     return this.queue;
   }
 }
-
-/** SQLite 的只读 URI：文件不在就打不开，不会新建一个空的。 */
-export function read_only_uri(path) {
-  let normalized = path.replaceAll("\\", "/");
-  if (/^[A-Za-z]:\//.test(normalized)) normalized = `/${normalized}`;
-  const encoded = normalized.replace(/[%?#]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `file:${encoded}?mode=ro`;
-}
-
-/**
- * 新建的库从会话插件的旧库里抄一次侧栏的表。旧库是哪一版都行：那边没有的表跳过。没有旧库、
- * 抄不成只记一句，按空的用。ATTACH 不能在事务里，所以挂、卸各自单发；抄在一个事务里。
- */
-async function copy_from_sessions(db, old_path) {
-  try {
-    await db.execute("ATTACH DATABASE ?1 AS old", [read_only_uri(old_path)]);
-  } catch {
-    return; // 没有旧库：会话插件从来没记过侧栏。
-  }
-  try {
-    const present = new Set(
-      (await db.query("SELECT name FROM old.sqlite_master WHERE type = 'table'")).map((row) => row.name),
-    );
-    const tables = [...KEYED_TABLES, "sidebar", "avatar_choice"].filter((table) => present.has(table));
-    if (tables.length) {
-      await db.write(tables.map((table) => ({ sql: `INSERT INTO main.${table} SELECT * FROM old.${table}` })));
-    }
-  } catch (error) {
-    console.error(`[session-list] 从会话插件的库搬侧栏状态失败，按空的用：${message(error)}`);
-  } finally {
-    await db.execute("DETACH DATABASE old").catch(() => {});
-  }
-}
-

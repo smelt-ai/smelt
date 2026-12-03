@@ -1,5 +1,5 @@
 // 会话插件的 SQLite 持久化（~/.smelt/plugin-data/smelt.sessions/store.sqlite3）。
-// 严格沿用已发布表结构与迁移序列（含历史两步迁移），确保老库零迁移误差打开且不破坏 session-list 首次导入。
+// 迁移步骤只往后加，不改已发布的。
 import { machineFromColumn, machineKey } from "./model.js";
 
 export const MIGRATIONS = [
@@ -65,6 +65,18 @@ export const MIGRATIONS = [
         id INTEGER PRIMARY KEY CHECK (id = 1),
         view_id TEXT
     );
+  `,
+  // 侧栏的置顶、顺序、折叠和头像早已归会话列表插件自己的库，这里的几张表不再有人读写。
+  `
+    DROP TABLE pinned_conversation;
+    DROP TABLE pinned_project;
+    DROP TABLE pinned_workset;
+    DROP TABLE project_order;
+    DROP TABLE conversation_order;
+    DROP TABLE collapsed_project;
+    DROP TABLE collapsed_workset;
+    DROP TABLE sidebar;
+    DROP TABLE avatar_choice;
   `,
 ];
 
