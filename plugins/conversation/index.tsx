@@ -29,7 +29,7 @@ import {
   workspaceDirectory,
 } from "smelt/sdk";
 import { MemoryChangesCard } from "./cards.tsx";
-import { type AttachedImage, Composer } from "./composer.tsx";
+import { type AttachedImage, Composer, type ComposerApi } from "./composer.tsx";
 import { EditDiffDialog, type EditDiffDialogState } from "./edit_diff_dialog.tsx";
 import { ct } from "./i18n.ts";
 import {
@@ -77,6 +77,12 @@ export interface SmeltConversationSpec {
   binding?: any;
 }
 
+/** `<SmeltConversation>` 的命令式接口（`conversationRef` 给出）。 */
+export interface SmeltConversationApi {
+  /** 往输入框里追加文本（如 `smelt.sessions/send-text`）：接在草稿后面，光标放到末尾并聚焦输入框。 */
+  insertText(text: string): void;
+}
+
 export interface SmeltConversationProps {
   machine: string | null;
   sessionId: string;
@@ -106,8 +112,8 @@ export interface SmeltConversationProps {
   reuseKey?: string;
   /** 递增触发输入框聚焦。 */
   focusSeq?: number;
-  /** 外部向输入框插入文本（如 `smelt.sessions/send-text`）。 */
-  insertText?: { seq: number; text: string } | null;
+  /** 挂上时给出命令式接口，卸下时给 `null`。 */
+  conversationRef?: (api: SmeltConversationApi | null) => void;
   /** 递增触发模型列表刷新（如 Pi 配置变更时）。 */
   refreshModelsSeq?: number;
   readOnly?: boolean;
@@ -202,8 +208,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
   const imagePreview = signal<{ uri: string; loading: boolean; img: any } | null>(null);
   const imagePreviewCopied = signal(false);
   let imagePreviewCopyTimer: ReturnType<typeof setTimeout> | null = null;
-  const restoreDraft = signal<{ seq: number; text: string; images: AttachedImage[] } | null>(null);
-  const quickInsert = signal<{ seq: number; text: string } | null>(null);
   const reconnectSeq = signal(0);
   /** 对话流断了，正在等机器上线后自动重新订阅。 */
   const reconnecting = signal(false);
@@ -211,19 +215,10 @@ export function SmeltConversation(props: SmeltConversationProps) {
   const streamClosed = signal(false);
 
   let listApi: any = null;
+  /** 输入框跟对话同生同灭，挂上就有。 */
+  let composerApi: ComposerApi | null = null;
   let lastRestoreRev = 0;
-  let restoreSeq = 0;
-  let quickInsertSeq = 0;
-  let lastExternalInsertSeq = 0;
-
-  effect(() => {
-    const ext = props.insertText;
-    if (ext && ext.seq !== lastExternalInsertSeq) {
-      lastExternalInsertSeq = ext.seq;
-      quickInsertSeq += 1;
-      quickInsert.set({ seq: quickInsertSeq, text: ext.text });
-    }
-  });
+  cleanup(() => props.conversationRef?.(null));
 
   let lastRefreshModelsSeq = props.refreshModelsSeq ?? 0;
   let lastNotifiedAtLatest = true;
@@ -338,6 +333,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
     const tailGlobalIndex = prevWin.offset + prevLen - 1;
     const fastTailOnly =
       !initial &&
+      !incWin.reset &&
       active &&
       prevLen > 0 &&
       incWin.history_session_id === prevWin.history_session_id &&
@@ -416,8 +412,10 @@ export function SmeltConversation(props: SmeltConversationProps) {
       }
     }
 
-    // 窗口停在末尾却是空的（`acp_open` 默认 `omit_history: true` 的首帧、对面回退到窗口之前），
-    // 自动向守护拉一页历史，避免空白。每个起点只补一次，拉不到也不反复拉。
+    // 窗口停在末尾却是空的（`acp_open` 默认 `omit_history: true` 的首帧、对面回退到窗口之前、
+    // 整份正文换过后的整窗替换），自动向守护拉一页历史，避免空白。每个起点只补一次，拉不到也不
+    // 反复拉；整窗替换后手里的都作废了，同一起点也要重新补。
+    if (incWin.reset) backfilledAt = null;
     if (
       !merged.replaying_history &&
       nextEs.window.offset > 0 &&
@@ -471,8 +469,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
         )
         .filter(Boolean) as AttachedImage[];
       if (texts.length > 0 || imgs.length > 0) {
-        restoreSeq += 1;
-        restoreDraft.set({ seq: restoreSeq, text: texts.join("\n"), images: imgs });
+        composerApi?.restore(texts.join("\n"), imgs);
       }
       const sid = subId();
       if (sid) {
@@ -590,8 +587,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
       } else if (ev.kind === "initial_prompt_unsupported" && lastInitialPromptText) {
         const text = lastInitialPromptText;
         lastInitialPromptText = null;
-        restoreSeq += 1;
-        restoreDraft.set({ seq: restoreSeq, text, images: [] });
+        composerApi?.restore(text, []);
       }
     });
 
@@ -633,8 +629,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
         if (cancelled) return;
 
         if (start?.prefill) {
-          restoreSeq += 1;
-          restoreDraft.set({ seq: restoreSeq, text: start.prefill, images: [] });
+          composerApi?.restore(start.prefill, []);
         }
 
         const launchPayload = buildAcpLaunchPayload({
@@ -927,7 +922,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
         flexDirection: "row",
         overflow: "hidden",
         ...(props.style ?? {}),
@@ -940,8 +934,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
           flex: 1,
           minWidth: 0,
           minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
         }}
       >
         {/* 顶栏窗口拖曳带（非嵌入且占顶栏时） */}
@@ -976,20 +968,15 @@ export function SmeltConversation(props: SmeltConversationProps) {
             }}
           >
             <SmeltButton
-              floating
-              small
+              variant="floating"
+              shape="pill"
               label={pinnedPrompt() ?? props.title ?? ct("title")}
               tooltip={
                 effectiveModel()?.current_name
                   ? `${props.title ?? ct("title")} · ${effectiveModel().current_name}`
                   : (props.title ?? ct("title"))
               }
-              style={{
-                height: 28,
-                maxWidth: pinnedPrompt() ? 480 : 240,
-                paddingHorizontal: 14,
-                borderRadius: 14,
-              }}
+              class={pinnedPrompt() ? "max-w-120" : "max-w-60"}
               onPress={() => props.onRevealInList?.()}
             />
           </View>
@@ -1014,13 +1001,13 @@ export function SmeltConversation(props: SmeltConversationProps) {
                 <SmeltIcon path={currentAgentMeta().icon!} size={26} color={look().palette.text} />
               </If>
               <Text
+                class="text-foreground"
                 style={{
                   numberOfLines: 1,
                   flexShrink: 1,
                   fontSize: 26,
                   lineHeight: 34,
                   fontWeight: 500,
-                  color: look().palette.text,
                 }}
               >
                 {projectName()
@@ -1051,17 +1038,16 @@ export function SmeltConversation(props: SmeltConversationProps) {
                             <SmeltIcon path="icons/circle-x.svg" size={20} color={look().palette.bad} />
                           </View>
                           <Text
+                            class="text-(length:--type-ui) text-muted-foreground"
                             style={{
-                              fontSize: look().type.ui.size,
-                              color: look().palette.muted,
                               textAlign: "center",
                             }}
                           >
                             {connectError() ?? ""}
                           </Text>
                           <SmeltButton
-                            primary
-                            small
+                            variant="primary"
+                            size="sm"
                             label={ct("action.retry")}
                             onPress={() => reconnectSeq.set(reconnectSeq() + 1)}
                           />
@@ -1069,7 +1055,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
                       }
                     >
                       <SmeltIcon spin={visible()} size={16} color={look().palette.muted} />
-                      <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+                      <Text class="text-(length:--type-ui) text-muted-foreground">
                         {reconnecting()
                           ? ct("status.reconnecting")
                           : props.placeholder || ct("status.opening")}
@@ -1082,26 +1068,25 @@ export function SmeltConversation(props: SmeltConversationProps) {
                       <SmeltIcon path="icons/circle-x.svg" size={22} color={look().palette.bad} />
                     </View>
                     <Text
+                      class="text-foreground"
                       style={{
                         fontSize: 18,
                         fontWeight: 600,
-                        color: look().palette.text,
                         textAlign: "center",
                       }}
                     >
                       {ct("ended.title")}
                     </Text>
                     <Text
+                      class="text-(length:--type-ui) text-muted-foreground"
                       style={{
-                        fontSize: look().type.ui.size,
-                        color: look().palette.muted,
                         textAlign: "center",
                       }}
                     >
                       {snapshot()?.end_reason || ct("status.disconnected")}
                     </Text>
                     <SmeltButton
-                      primary
+                      variant="primary"
                       label={
                         reconnectOnly()
                           ? ct("action.reconnect")
@@ -1116,77 +1101,75 @@ export function SmeltConversation(props: SmeltConversationProps) {
               </View>
             }
           >
-            <View style={{ position: "relative", flex: 1, width: "100%", minHeight: 0 }}>
-              <MessageList
-                rows={displayRows}
-                visible={visible}
-                machine={() => props.machine ?? null}
-                sessionId={() => props.sessionId}
-                cwd={cwd}
-                hasOlderHistory={() => entriesState().window.offset > 0}
-                loadingOlder={loadingOlder}
-                atLatest={atLatest}
-                turnActive={turnActive}
-                settled={settled}
-                streamingGlobalIndex={streamingGlobalIndex}
-                streamingText={streamingText}
-                latestUserGlobalIndex={latestUserGlobalIndex}
-                canFork={canFork}
-                supportsRewind={() => Boolean(snapshot()?.supports_rewind)}
-                liveSubagents={() => snapshot()?.subagents ?? []}
-                topPadding={titleBarTopPad}
-                listRef={(api) => {
-                  listApi = api;
-                }}
-                onLoadOlder={() => void handleLoadOlder()}
-                onViewableRange={handleViewableRange}
-                onScrollAtLatestChange={(nearEnd) => bottomStick.onViewableAtLatest(nearEnd)}
-                onUserScroll={() => bottomStick.cancel()}
-                onJumpToLatest={() => bottomStick.trigger({ animated: !turnActive() })}
-                onToggleTurnFold={(key) => {
-                  const next = new Set(expandedTurnFolds());
-                  if (!next.delete(key)) next.add(key);
-                  expandedTurnFolds.set(next);
-                }}
-                onToggleProcessGroup={(key) => {
-                  const next = new Set(expandedProcessGroups());
-                  if (!next.delete(key)) next.add(key);
-                  expandedProcessGroups.set(next);
-                }}
-                onOpenDiff={(d) => diffDialog.set(d)}
-                onPreviewImage={handlePreviewImage}
-                onForkAt={(globalIndex, role) => {
-                  const acpId = snapshot()?.acp_session_id;
-                  const onFork = props.onFork;
-                  if (!acpId || !onFork) return;
-                  const editing = role === "user";
-                  if (editing && (!snapshot()?.supports_rewind || latestUserGlobalIndex() === globalIndex)) {
-                    return;
-                  }
-                  // 同文本提问的序号要数整段对话，手里只有最近几页，切点让运行时算。
-                  void call(props.machine ?? null, "conversation.fork_cut", {
-                    session_id: props.sessionId,
-                    entry_index: globalIndex,
-                    side: editing ? "before" : "after",
+            <MessageList
+              rows={displayRows}
+              visible={visible}
+              machine={() => props.machine ?? null}
+              sessionId={() => props.sessionId}
+              cwd={cwd}
+              hasOlderHistory={() => entriesState().window.offset > 0}
+              loadingOlder={loadingOlder}
+              atLatest={atLatest}
+              turnActive={turnActive}
+              settled={settled}
+              streamingGlobalIndex={streamingGlobalIndex}
+              streamingText={streamingText}
+              latestUserGlobalIndex={latestUserGlobalIndex}
+              canFork={canFork}
+              supportsRewind={() => Boolean(snapshot()?.supports_rewind)}
+              liveSubagents={() => snapshot()?.subagents ?? []}
+              topPadding={titleBarTopPad}
+              listRef={(api) => {
+                listApi = api;
+              }}
+              onLoadOlder={() => void handleLoadOlder()}
+              onViewableRange={handleViewableRange}
+              onScrollAtLatestChange={(nearEnd) => bottomStick.onViewableAtLatest(nearEnd)}
+              onUserScroll={() => bottomStick.cancel()}
+              onJumpToLatest={() => bottomStick.trigger({ animated: !turnActive() })}
+              onToggleTurnFold={(key) => {
+                const next = new Set(expandedTurnFolds());
+                if (!next.delete(key)) next.add(key);
+                expandedTurnFolds.set(next);
+              }}
+              onToggleProcessGroup={(key) => {
+                const next = new Set(expandedProcessGroups());
+                if (!next.delete(key)) next.add(key);
+                expandedProcessGroups.set(next);
+              }}
+              onOpenDiff={(d) => diffDialog.set(d)}
+              onPreviewImage={handlePreviewImage}
+              onForkAt={(globalIndex, role) => {
+                const acpId = snapshot()?.acp_session_id;
+                const onFork = props.onFork;
+                if (!acpId || !onFork) return;
+                const editing = role === "user";
+                if (editing && (!snapshot()?.supports_rewind || latestUserGlobalIndex() === globalIndex)) {
+                  return;
+                }
+                // 同文本提问的序号要数整段对话，手里只有最近几页，切点让运行时算。
+                void call(props.machine ?? null, "conversation.fork_cut", {
+                  session_id: props.sessionId,
+                  entry_index: globalIndex,
+                  side: editing ? "before" : "after",
+                })
+                  .then((res: any) => {
+                    const cut = res?.cut ?? null;
+                    if (editing && !cut) return;
+                    onFork({ provider_session_id: acpId, cut, prompt: editing ? cut.text : "" });
                   })
-                    .then((res: any) => {
-                      const cut = res?.cut ?? null;
-                      if (editing && !cut) return;
-                      onFork({ provider_session_id: acpId, cut, prompt: editing ? cut.text : "" });
-                    })
-                    .catch((err) => console.error("[conversation] 算分叉切点失败：", err));
-                }}
-                onEditResendAt={(globalIndex, _text) => {
-                  sendAction({ RewindToMessage: { entry_index: globalIndex } });
-                }}
-                onRetryTurn={() => {
-                  sendAction("RetryLastTurn");
-                  scrollToBottomAfterSend();
-                }}
-                onInspectSubagent={(sub) => inspectedSubagent.set(sub)}
-                onOpenConversation={props.onOpenConversation}
-              />
-            </View>
+                  .catch((err) => console.error("[conversation] 算分叉切点失败：", err));
+              }}
+              onEditResendAt={(globalIndex, _text) => {
+                sendAction({ RewindToMessage: { entry_index: globalIndex } });
+              }}
+              onRetryTurn={() => {
+                sendAction("RetryLastTurn");
+                scrollToBottomAfterSend();
+              }}
+              onInspectSubagent={(sub) => inspectedSubagent.set(sub)}
+              onOpenConversation={props.onOpenConversation}
+            />
           </If>
         </If>
 
@@ -1208,24 +1191,33 @@ export function SmeltConversation(props: SmeltConversationProps) {
 
         {/* 状态横幅（启动进度 / Provider 重试 / 一次性 Notice / 断连重启） */}
         <If when={Boolean(snapshot()?.status_line) && (connecting() || turnActive())}>
-          <View style={{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: 6 }}>
-            <View style={{ width: "100%", maxWidth: 768, paddingHorizontal: 6, flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <SmeltIcon spin={visible()} size={12} color={look().palette.muted} />
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
-                {snapshot()?.status_line ?? ""}
-              </Text>
-            </View>
+          <View
+            style={{
+              width: "100%",
+              maxWidth: 800,
+              alignSelf: "center",
+              paddingHorizontal: 22,
+              paddingBottom: 6,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <SmeltIcon spin={visible()} size={12} color={look().palette.muted} />
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
+              {snapshot()?.status_line ?? ""}
+            </Text>
           </View>
         </If>
 
         <If when={retryInfo() != null}>
           <View style={{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: 6 }}>
             <View
-              class="w-full px-3 py-2 rounded-[10px] bg-soft border border-border flex-row items-center gap-2"
+              class="w-full px-3 py-2 rounded-xl bg-soft border border-border flex-row items-center gap-2"
               style={{ maxWidth: 768 }}
             >
               <SmeltIcon spin={visible()} size={12} color={look().palette.muted} />
-              <Text style={{ flex: 1, fontSize: look().type.text_xsmall.size, color: look().palette.text }}>
+              <Text class="flex-1 text-(length:--type-text-xsmall) text-foreground">
                 {ct("status.retrying", {
                   attempt: retryInfo()?.attempt ?? 1,
                   max: retryInfo()?.max_attempts ?? 1,
@@ -1239,15 +1231,15 @@ export function SmeltConversation(props: SmeltConversationProps) {
         <If when={visibleNotice() != null}>
           <View style={{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: 6 }}>
             <View
-              class="w-full px-3 py-1.5 rounded-[10px] bg-need/12 border border-border flex-row items-center gap-2"
+              class="w-full px-3 py-1.5 rounded-xl bg-need/12 border border-border flex-row items-center gap-2"
               style={{ maxWidth: 768 }}
             >
-              <Text style={{ flex: 1, fontSize: look().type.text_xsmall.size, color: look().palette.need }}>
+              <Text class="flex-1 text-(length:--type-text-xsmall) text-need">
                 {visibleNotice()?.text ?? ""}
               </Text>
               <SmeltButton
-                dismiss
-                small
+                variant="dismiss"
+                size="xs"
                 icon="icons/close.svg"
                 onPress={() => {
                   const id = visibleNotice()?.id;
@@ -1265,7 +1257,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
               else={
                 <View class="w-full px-3.5 py-2 flex-row items-center gap-2.5" style={{ maxWidth: 768 }}>
                   <SmeltIcon spin={visible()} size={14} color={look().palette.muted} />
-                  <Text style={{ flex: 1, fontSize: look().type.ui.size, color: look().palette.muted }}>
+                  <Text class="flex-1 text-(length:--type-ui) text-muted-foreground">
                     {ct("status.reconnecting")}
                   </Text>
                 </View>
@@ -1276,12 +1268,12 @@ export function SmeltConversation(props: SmeltConversationProps) {
                 style={{ maxWidth: 768 }}
               >
                 <SmeltIcon path="icons/circle-x.svg" size={14} color={look().palette.bad} />
-                <Text style={{ flex: 1, fontSize: look().type.ui.size, color: look().palette.text }}>
+                <Text class="flex-1 text-(length:--type-ui) text-foreground">
                   {snapshot()?.end_reason || ct("status.disconnected")}
                 </Text>
                 <SmeltButton
-                  primary
-                  small
+                  variant="primary"
+                  size="sm"
                   label={reconnectOnly() ? ct("action.reconnect") : ct("action.restart")}
                   onPress={restartOrReconnect}
                 />
@@ -1329,8 +1321,10 @@ export function SmeltConversation(props: SmeltConversationProps) {
           usageBreakdown={() => snapshot()?.usage_breakdown ?? null}
           focusSeq={() => props.focusSeq ?? 0}
           roomy={showEmptyWelcome}
-          insertText={quickInsert}
-          restoreDraft={restoreDraft}
+          composerRef={(api) => {
+            composerApi = api;
+            props.conversationRef?.({ insertText: (text) => api.insert(text) });
+          }}
           onSend={(text, imageRefs, followUp) => {
             const payload = followUp
               ? { FollowUp: { text, images: [], delivery_id: null } }
@@ -1415,18 +1409,18 @@ export function SmeltConversation(props: SmeltConversationProps) {
             }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {ct("image.preview")}
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                 <SmeltButton
-                  quiet
-                  small
+                  variant="quiet"
+                  size="sm"
                   icon={imagePreviewCopied() ? "icons/check.svg" : "icons/copy.svg"}
                   label={imagePreviewCopied() ? ct("action.copied") : ct("action.copy_image")}
                   onPress={handleCopyPreviewImage}
                 />
-                <SmeltButton quiet small icon="icons/close.svg" onPress={closeImagePreview} />
+                <SmeltButton variant="quiet" size="sm" icon="icons/close.svg" onPress={closeImagePreview} />
               </View>
             </View>
             <View style={{ flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center" }}>

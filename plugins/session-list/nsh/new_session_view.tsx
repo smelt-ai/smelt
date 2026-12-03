@@ -1,13 +1,25 @@
-// 新建会话菜单（NSH A2 版）：复用纯逻辑 `../new_session.js`，支持项目/工作树行「+」弹层与 ⌘N 命令面板对话框。
+// 新建会话菜单的界面，逻辑在 `../new_session.js`：项目/工作树行「+」的弹层，和命令打开的、钉在窗口上方的面板。
 
 import { computed, Scroll, signal, Text, View } from "nsh";
-import { DIALOG_SURFACE_CLASS, newSessionIcon, SmeltButton, SmeltDialog, SmeltIcon, SmeltMenu, SmeltPopover } from "smelt/sdk";
+import {
+  DIALOG_SURFACE_CLASS,
+  newSessionIcon,
+  SmeltButton,
+  SmeltDialog,
+  SmeltIcon,
+  SmeltMenu,
+  SmeltMenuItem,
+  SmeltMenuLabel,
+  SmeltMenuSeparator,
+  SmeltPopover,
+  SmeltRow,
+} from "smelt/sdk";
 
 import { OPEN_PROJECT } from "../contract.js";
 import { digit_key, initial_location, NewSession, pinned_by_digit } from "../new_session.js";
 import { icon } from "../util.js";
 import { list, t, theme, tick } from "./bridge.ts";
-import { MenuDivider, MenuEntry, MenuSectionTitle, Tip } from "./menus.tsx";
+import { Tip } from "./menus.tsx";
 
 const WIDTH = 280;
 const PALETTE_WIDTH = 360;
@@ -40,11 +52,10 @@ function slotsContentHeight(items: any[]): number {
 function Separator() {
   return (
     <View
+      class="bg-border"
       style={{
         height: 1,
-        marginTop: 2,
-        marginBottom: 2,
-        backgroundColor: theme().palette.hair,
+        marginVertical: 2,
         flexShrink: 0,
       }}
     />
@@ -103,7 +114,6 @@ function LocationRow(props: { menu: () => any }) {
   return (
     <View
       style={{
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
         paddingHorizontal: 6 + PADDING,
@@ -127,9 +137,8 @@ function LocationRow(props: { menu: () => any }) {
               color={look().palette.muted}
             />
             <Text
+              class="text-(length:--type-ui) text-foreground"
               style={{
-                fontSize: look().type.ui.size,
-                color: look().palette.text,
                 numberOfLines: 1,
               }}
             >
@@ -142,23 +151,23 @@ function LocationRow(props: { menu: () => any }) {
         <Each of={entries()} key={(e: any) => e.key}>
           {(entry: () => any) =>
             entry().kind === "section" ? (
-              <MenuSectionTitle text={entry().label} />
+              <SmeltMenuLabel label={entry().label} />
             ) : entry().kind === "disabled" ? (
-              <MenuEntry label={entry().label} disabled={true} onSelect={() => {}} />
+              <SmeltMenuItem label={entry().label} disabled={true} onSelect={() => {}} />
             ) : (
-              <MenuEntry
+              <SmeltMenuItem
                 label={entry().label}
-                iconPath={icon(entry().kind === "workset" ? "git-branch" : "folder")}
+                icon={icon(entry().kind === "workset" ? "git-branch" : "folder")}
                 checked={entry().checked}
                 onSelect={entry().onSelect}
               />
             )
           }
         </Each>
-        <MenuDivider />
-        <MenuEntry
+        <SmeltMenuSeparator />
+        <SmeltMenuItem
           label={t("menu.new_workset")}
-          iconPath={icon("git-branch")}
+          icon={icon("git-branch")}
           disabled={menu().root == null}
           onSelect={() => {
             const m = menu();
@@ -216,11 +225,11 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
   return (
     <View
       ref={(el: any) => {
-        // 打开弹层 / ⌘N 面板时同步拿取键盘焦点，保证 ↑/↓/Enter/1-9 立即生效。
+        // 弹层、面板一打开就拿键盘焦点，↑/↓/Enter/1-9 不用先点。
         el?.focus?.();
       }}
       focusable={true}
-      style={{ display: "flex", flexDirection: "column", width: "100%", flexShrink: 1, minHeight: 0 }}
+      style={{ width: "100%", flexShrink: 1, minHeight: 0 }}
       onKeyDown={handleKey}
     >
       {isPalette() ? (
@@ -235,15 +244,15 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         if (mode === "none") return null;
         if (mode === "no_projects") {
           return (
-            <View style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", padding: PADDING }}>
+            <View style={{ alignItems: "flex-start", padding: PADDING }}>
               <View style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
-                <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-ui) text-muted-foreground">
                   {t("new.no_projects", { machine: menu()?.machine_name ?? "" })}
                 </Text>
               </View>
               <View style={{ paddingHorizontal: 6, paddingBottom: 4 }}>
                 <SmeltButton
-                  small={true}
+                  size="sm"
                   label={t("command.open_project")}
                   onPress={() => {
                     const m = props.menu();
@@ -260,7 +269,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         if (mode === "loading") {
           return (
             <View style={{ paddingHorizontal: 12 + PADDING, paddingVertical: 8 + PADDING }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {t("new.loading_tools", { machine: menu()?.machine_name ?? "" })}
               </Text>
             </View>
@@ -269,7 +278,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         if (mode === "failed") {
           return (
             <View style={{ paddingHorizontal: 12 + PADDING, paddingVertical: 8 + PADDING }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {t("new.unreachable", {
                   machine: menu()?.machine_name ?? "",
                   error: menu()?.catalog?.error ?? "",
@@ -281,7 +290,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
         if (mode === "empty") {
           return (
             <View style={{ paddingHorizontal: 12 + PADDING, paddingVertical: 8 + PADDING }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {t("new.no_options")}
               </Text>
             </View>
@@ -291,11 +300,8 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
           <Scroll style={{ maxHeight: listMaxHeight(), width: "100%", flexShrink: 1, minHeight: 0 }}>
             <View
               style={{
-                display: "flex",
-                flexDirection: "column",
                 width: "100%",
-                paddingTop: PADDING,
-                paddingBottom: PADDING,
+                paddingVertical: PADDING,
                 paddingLeft: PADDING,
                 paddingRight: scrollable() ? SCROLLBAR_GUTTER : PADDING,
               }}
@@ -319,18 +325,13 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
                         style={{
                           height: ROW_HEIGHT,
                           paddingHorizontal: 12,
-                          display: "flex",
                           flexDirection: "row",
                           alignItems: "center",
                           flexShrink: 0,
                         }}
                       >
                         <Text
-                          style={{
-                            fontSize: look().type.small_medium.size,
-                            fontWeight: look().type.small_medium.weight,
-                            color: look().palette.faint,
-                          }}
+                          class="text-(length:--type-small) font-[530] text-faint"
                         >
                           {t(slot().section === 1 ? "kind.terminal" : "kind.conversation")}
                         </Text>
@@ -348,19 +349,15 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
                     return row ? digit_key(row, index) : null;
                   });
                   return (
-                    <View
-                      role="button"
+                    <SmeltRow
+                      selected={selected()}
+                      class="group/row"
                       onMouseEnter={() => props.menu()?.hover(index)}
                       onPress={() => props.menu()?.launch(index)}
                       style={{
                         height: ROW_HEIGHT,
                         paddingLeft: 12,
-                        paddingRight: 4,
-                        borderRadius: look().radius.sm,
-                        backgroundColor: selected() ? look().palette.row_hover : "transparent",
-                        display: "flex",
-                        flexDirection: "row",
-                        alignItems: "center",
+                        paddingRight: 8,
                         gap: 8,
                         flexShrink: 0,
                       }}
@@ -371,11 +368,8 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
                         color={look().palette.muted}
                       />
                       <Text
-                        class="flex-1 min-w-0"
+                        class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                         style={{
-                          fontSize: look().type.ui.size,
-                          lineHeight: look().type.ui.line_height,
-                          color: look().palette.text,
                           numberOfLines: 1,
                         }}
                       >
@@ -383,64 +377,72 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
                       </Text>
                       {isCommon() ? (
                         <Text
-                          style={{
-                            fontSize: look().type.text_xsmall.size,
-                            color: look().palette.muted,
-                            flexShrink: 0,
-                          }}
+                          class="shrink-0 text-(length:--type-text-xsmall) text-muted-foreground"
                         >
                           {t(action()?.kind === "terminal" ? "kind.terminal" : "kind.conversation")}
                         </Text>
                       ) : null}
-                      {digit() != null ? (
-                        <View
-                          style={{
-                            paddingHorizontal: 5,
-                            height: 18,
-                            borderRadius: 4,
-                            borderWidth: 1,
-                            borderColor: look().palette.hair_strong,
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: look().type.small.size,
-                              color: look().palette.muted,
-                            }}
-                          >
-                            {digit()}
-                          </Text>
-                        </View>
-                      ) : null}
-                      <View style={{ width: 22, height: 22, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
-                        {selected() && action() ? (
+                      {/* 行尾槽位：常用项平时画数字键，悬停时与星标原位叠换，不留空白占位也不挪动前面文字。 */}
+                      <View
+                        style={{
+                          position: "relative",
+                          width: 22,
+                          height: 22,
+                          flexShrink: 0,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
+                        {digit() != null ? (
                           <View
-                            role="button"
-                            accessibilityLabel={action()?.pinned ? t("new.unfavorite") : t("new.favorite")}
-                            tooltip={
-                              <Tip text={action()?.pinned ? t("new.unfavorite") : t("new.favorite")} />
-                            }
-                            class="items-center justify-center rounded-(--radius) hover:bg-accent"
-                            style={{ width: 22, height: 22, cursor: "default" }}
-                            onPress={(e: any) => {
-                              e?.stopPropagation?.();
-                              const key = action()?.key;
-                              if (key != null) props.menu()?.toggle_pin(key);
-                            }}
+                            class="absolute inset-0 items-center justify-center opacity-100 visible group-hover/row:opacity-0 group-hover/row:invisible"
+                            style={{ pointerEvents: "none" }}
                           >
-                            <SmeltIcon
-                              path={icon(action()?.pinned ? "star-fill" : "star")}
-                              size={13}
-                              color={action()?.pinned ? look().palette.text : look().palette.muted}
-                            />
+                            <View
+                              class="rounded-(--radius-sm) border border-input"
+                              style={{
+                                minWidth: 18,
+                                paddingHorizontal: 5,
+                                height: 18,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Text
+                                class="text-(length:--type-small) text-muted-foreground"
+                              >
+                                {digit()}
+                              </Text>
+                            </View>
+                          </View>
+                        ) : null}
+                        {action() ? (
+                          <View class="absolute inset-0 items-center justify-center opacity-0 invisible pointer-events-none group-hover/row:opacity-100 group-hover/row:visible group-hover/row:pointer-events-auto">
+                            <View
+                              role="button"
+                              accessibilityLabel={action()?.pinned ? t("new.unfavorite") : t("new.favorite")}
+                              tooltip={
+                                <Tip text={action()?.pinned ? t("new.unfavorite") : t("new.favorite")} />
+                              }
+                              class="items-center justify-center rounded-(--radius) hover:bg-accent"
+                              style={{ width: 22, height: 22, cursor: "default" }}
+                              onPress={(e: any) => {
+                                e?.stopPropagation?.();
+                                const key = action()?.key;
+                                if (key != null) props.menu()?.toggle_pin(key);
+                              }}
+                            >
+                              <SmeltIcon
+                                path={icon(action()?.pinned ? "star-fill" : "star")}
+                                size={13}
+                                color={action()?.pinned ? look().palette.text : look().palette.muted}
+                              />
+                            </View>
                           </View>
                         ) : null}
                       </View>
-                    </View>
+                    </SmeltRow>
                   );
                 }}
               </Each>
@@ -451,7 +453,7 @@ function MenuBody(props: { menu: () => any; localTick?: () => number; maxHeight?
 
       {errorText() != null ? (
         <View style={{ paddingHorizontal: 12 + PADDING, paddingTop: 4, paddingBottom: 4 + PADDING }}>
-          <Text style={{ fontSize: look().type.ui.size, color: look().palette.bad }}>
+          <Text class="text-(length:--type-ui) text-bad">
             {errorText()}
           </Text>
         </View>
@@ -527,8 +529,8 @@ export function NewSessionPopover(props: {
         popupStyle={{ width: WIDTH }}
         trigger={
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             selected={open()}
             icon={icon("plus")}
             tooltip={props.tooltip}
@@ -544,7 +546,7 @@ export function NewSessionPopover(props: {
   );
 }
 
-/** ⌘N 打开的新建会话面板（挂在插件无头根上）。 */
+/** 命令打开的新建会话面板，挂在插件无头根上。 */
 export function PaletteDialog() {
   const paletteOpen = computed(() => {
     tick();

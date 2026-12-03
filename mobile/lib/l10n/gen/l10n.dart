@@ -2395,6 +2395,60 @@ abstract class L10n {
   /// **'{count} lines'**
   String filesLines(int count);
 
+  /// No description provided for @filesSystemOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Opens in the system viewer'**
+  String get filesSystemOnly;
+
+  /// No description provided for @filesSystemOnlyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos, PDFs and documents like this one are downloaded to this phone and opened by the system.'**
+  String get filesSystemOnlyBody;
+
+  /// No description provided for @filesFetchOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Download and open · {size}'**
+  String filesFetchOpen(String size);
+
+  /// No description provided for @filesOpenDownloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get filesOpenDownloaded;
+
+  /// No description provided for @filesFetchProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading {done} of {total}'**
+  String filesFetchProgress(String done, String total);
+
+  /// No description provided for @filesPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Showing only the beginning of this {total} file'**
+  String filesPartial(String total);
+
+  /// No description provided for @filesOpenInSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in another app'**
+  String get filesOpenInSystem;
+
+  /// No description provided for @filesFetchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Download failed'**
+  String get filesFetchFailed;
+
+  /// No description provided for @filesSystemOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'No app on this phone can open this file'**
+  String get filesSystemOpenFailed;
+
   /// No description provided for @launchTitle.
   ///
   /// In en, this message translates to:

@@ -1,5 +1,5 @@
 // 账户额度（NSH A2 独立 VM 版本）：复用纯逻辑 model.js 与 contract.js，使用 NSH <Canvas> 画抗锯齿额度环。
-import { Canvas, computed, Scroll, signal, Text, View } from "nsh";
+import { Canvas, computed, signal, Text, View } from "nsh";
 import {
   bootTask,
   call,
@@ -12,7 +12,12 @@ import {
   safeArea,
   SmeltButton,
   SmeltIcon,
+  SmeltPageScroll,
   SmeltPopover,
+  SmeltRow,
+  SmeltSection,
+  SmeltSectionCell,
+  SmeltSettingRow,
   SmeltSwitch,
   SmeltTooltip,
   t,
@@ -251,7 +256,6 @@ export function bar() {
         minWidth: 0,
         paddingLeft: insets().left,
         paddingRight: insets().right,
-        display: "flex",
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "flex-end",
@@ -268,18 +272,12 @@ export function bar() {
           popupClass="rounded-xl border border-border bg-popover p-1 shadow-md"
           popupStyle={{ width: POPOVER_WIDTH }}
           trigger={
-            <View
-              class="hover:bg-accent"
+            <SmeltRow
+              selected={popoverOpen()}
               style={{
                 minWidth: 0,
-                paddingLeft: 6,
-                paddingRight: 6,
-                paddingTop: 4,
-                paddingBottom: 4,
-                borderRadius: look().radius.row,
-                backgroundColor: popoverOpen() ? look().palette.row_selected : "transparent",
-                display: "flex",
-                flexDirection: "row",
+                paddingHorizontal: 6,
+                paddingVertical: 4,
                 flexWrap: "wrap",
                 justifyContent: "flex-end",
                 alignItems: "center",
@@ -288,7 +286,7 @@ export function bar() {
               tooltip={
                 data().shown.length === 0 ? (
                   <SmeltTooltip>
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.text }}>
+                    <Text class="text-(length:--type-text-xsmall) text-foreground">
                       {t(data().loading ? "loading" : "empty_trigger")}
                     </Text>
                   </SmeltTooltip>
@@ -312,7 +310,6 @@ export function bar() {
                           accessible={true}
                           accessibilityLabel={chip().name}
                           style={{
-                            display: "flex",
                             flexDirection: "row",
                             flexShrink: 0,
                             alignItems: "center",
@@ -331,7 +328,6 @@ export function bar() {
                               position: "relative",
                               width: 26,
                               height: 26,
-                              display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
                             }}
@@ -348,9 +344,8 @@ export function bar() {
                           </View>
                           <If when={chip().rings.length === 0}>
                             <Text
+                              class="text-(length:--type-text-xsmall) font-mono"
                               style={{
-                                fontSize: look().type.text_xsmall.size,
-                                fontFamily: look().fonts?.mono,
                                 color: p().text,
                               }}
                             >
@@ -363,40 +358,31 @@ export function bar() {
                   </Each>
                 }
               >
-                <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                   <SmeltIcon path="icons/gauge.svg" size={14} color={look().palette.muted} />
                   <If when={data().loading}>
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        color: look().palette.faint,
-                      }}
+                      class="text-(length:--type-text-xsmall) text-faint"
                     >
                       {t("loading")}
                     </Text>
                   </If>
                 </View>
               </If>
-            </View>
+            </SmeltRow>
           }
         >
-          <View style={{ width: "100%", display: "flex", flexDirection: "column" }}>
+          <View style={{ width: "100%" }}>
             <View
               style={{
                 height: ROW_SM,
-                paddingLeft: 8,
-                paddingRight: 8,
-                display: "flex",
+                paddingHorizontal: 8,
                 flexDirection: "row",
                 alignItems: "center",
               }}
             >
               <Text
-                style={{
-                  fontSize: look().type.text_xsmall_medium.size,
-                  fontWeight: look().type.text_xsmall_medium.weight,
-                  color: look().palette.muted,
-                }}
+                class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
               >
                 {t("title")}
               </Text>
@@ -445,21 +431,15 @@ export function bar() {
                 };
                 const usedPct = () => Math.min(Math.max(row().used, 0), 100);
                 return (
-                  <View
-                    class="hover:bg-accent"
+                  <SmeltRow
                     style={{
                       height: 30,
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      borderRadius: 6,
-                      display: "flex",
-                      flexDirection: "row",
-                      alignItems: "center",
+                      paddingHorizontal: 8,
                       gap: 8,
                     }}
                     tooltip={
                       <SmeltTooltip>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
+                        <Text class="text-(length:--type-text-xsmall)" style={{ color: p().text }}>
                           {row().tip}
                         </Text>
                       </SmeltTooltip>
@@ -468,10 +448,10 @@ export function bar() {
                   >
                     <SmeltIcon path={row().icon} size={14} color={row().color} />
                     <Text
+                      class="text-(length:--type-text-xsmall)"
                       style={{
                         width: NAME_WIDTH,
                         flexShrink: 0,
-                        fontSize: look().type.text_xsmall.size,
                         color: row().nameColor,
                         numberOfLines: 1,
                       }}
@@ -479,20 +459,20 @@ export function bar() {
                       {row().name}
                     </Text>
                     <View
+                      class="rounded-full"
                       style={{
                         flex: 1,
                         height: 4,
-                        borderRadius: 2,
                         overflow: "hidden",
                         backgroundColor: p().hair,
                       }}
                     >
                       {usedPct() > 0 ? (
                         <View
+                          class="rounded-full"
                           style={{
                             height: "100%",
                             width: `${usedPct()}%`,
-                            borderRadius: 2,
                             backgroundColor: row().color,
                           }}
                         />
@@ -502,7 +482,6 @@ export function bar() {
                       style={{
                         width: 36,
                         flexShrink: 0,
-                        display: "flex",
                         flexDirection: "row",
                         justifyContent: "flex-end",
                         alignItems: "center",
@@ -512,9 +491,8 @@ export function bar() {
                         <SmeltIcon spin={barVisible() && popoverOpen()} size={12} color={row().color} />
                       ) : (
                         <Text
+                          class="text-(length:--type-text-xsmall) font-mono"
                           style={{
-                            fontSize: look().type.text_xsmall.size,
-                            fontFamily: look().fonts?.mono,
                             color: row().color,
                           }}
                         >
@@ -522,7 +500,7 @@ export function bar() {
                         </Text>
                       )}
                     </View>
-                  </View>
+                  </SmeltRow>
                 );
               }}
             </Each>
@@ -543,110 +521,42 @@ export function settings() {
   });
 
   return (
-    <Scroll style={{ flex: 1, width: "100%", height: "100%" }}>
-      <View
-        style={{
-          maxWidth: 680,
-          width: "100%",
-          padding: 24,
-          display: "flex",
-          flexDirection: "column",
-          gap: 16,
-        }}
-      >
-        <View
-          style={{
-            borderRadius: look().radius.md,
-            borderWidth: 1,
-            borderColor: look().palette.hair,
-            backgroundColor: look().palette.surface,
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          {current().error != null ? (
-            <View
-              style={{
-                padding: 14,
-                borderBottomWidth: 1,
-                borderBottomColor: look().palette.hair,
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
-            >
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
-                {t("read_failed")}
-              </Text>
-              <Text
-                style={{
-                  maxWidth: 320,
-                  fontSize: look().type.text_xsmall.size,
-                  color: look().palette.muted,
-                  numberOfLines: 1,
-                }}
-              >
-                {current().error}
-              </Text>
-            </View>
-          ) : null}
+    <SmeltPageScroll>
+      <SmeltSection>
+        <If when={current().error != null}>
+          <SmeltSectionCell>
+            <SmeltSettingRow title={t("read_failed")} description={current().error ?? undefined} />
+          </SmeltSectionCell>
+        </If>
 
-          <Each of={current().providers} key={(p: any) => p.target}>
-            {(provider: () => any) => {
-              const target = () => quotaTarget(provider().target);
-              const facts = () => {
-                version();
-                return setting_row(quotaState, provider());
-              };
-              const p = () => look().palette;
-              const desc = () =>
-                facts().denied ? t("keychain_denied") : facts().enabled ? facts().error : null;
-              return target() ? (
-                <View
-                  style={{
-                    paddingLeft: 14,
-                    paddingRight: 14,
-                    paddingTop: 12,
-                    paddingBottom: 12,
-                    borderBottomWidth: 1,
-                    borderBottomColor: p().hair,
-                    display: "flex",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 12,
-                  }}
+        <Each of={current().providers} key={(p: any) => p.target}>
+          {(provider: () => any, index: () => number) => {
+            const target = () => quotaTarget(provider().target);
+            const facts = () => {
+              version();
+              return setting_row(quotaState, provider());
+            };
+            const desc = () =>
+              facts().denied ? t("keychain_denied") : facts().enabled ? facts().error : null;
+            return target() ? (
+              <SmeltSectionCell divider={index() > 0 || current().error != null}>
+                <SmeltSettingRow
+                  title={target()!.name}
+                  description={desc()}
+                  clampDescription={2}
                 >
-                  <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                    <Text style={{ fontSize: look().type.ui.size, color: p().text }}>
-                      {target()!.name}
-                    </Text>
-                    {desc() ? (
-                      <Text
-                        style={{
-                          fontSize: look().type.text_xsmall.size,
-                          color: p().muted,
-                          numberOfLines: 2,
-                        }}
-                      >
-                        {desc()}
-                      </Text>
-                    ) : null}
-                  </View>
-
                   {facts().denied ? (
                     <SmeltButton
-                      quiet={true}
-                      small={true}
+                      variant="quiet"
+                      size="sm"
                       loading={facts().refreshing}
                       label={t("retry")}
                       onPress={() => requestRefresh(facts().id)}
                     />
                   ) : facts().enabled ? (
                     <SmeltButton
-                      quiet={true}
-                      small={true}
+                      variant="quiet"
+                      size="sm"
                       loading={facts().refreshing}
                       icon="icons/refresh.svg"
                       tooltip={t("refresh_one", { name: target()!.name })}
@@ -659,13 +569,13 @@ export function settings() {
                     accessibilityLabel={t("enable_label", { name: target()!.name })}
                     onChange={(checked: boolean) => setEnabled(facts().id, Boolean(checked))}
                   />
-                </View>
-              ) : null;
-            }}
-          </Each>
-        </View>
-      </View>
-    </Scroll>
+                </SmeltSettingRow>
+              </SmeltSectionCell>
+            ) : null;
+          }}
+        </Each>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 

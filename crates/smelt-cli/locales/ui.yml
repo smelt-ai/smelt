@@ -154,9 +154,6 @@ help.text:
       smelt settings set appearance.theme_mode=light appearance.ui_font_px=16
       smelt settings set appearance.theme="Ayu Dark"
       smelt settings set memory.embedding_base_url=http://localhost:11434/v1 memory.embedding_model=bge-m3
-agent.chat_usage:
-  en: "smelt agent chat <id> [--message <first message>]"
-  zh-CN: "smelt agent chat <id> [--message <第一句话>]"
 agent.create_usage:
   en: "smelt agent create --name <name>"
   zh-CN: "smelt agent create --name <名称>"
@@ -181,15 +178,9 @@ agent.no_such_skill:
 agent.update_empty:
   en: "smelt agent update <id> needs at least one field"
   zh-CN: "smelt agent update <id> 需要至少一个字段"
-agent.update_id:
-  en: "update can't change the id"
-  zh-CN: "update 不能改 id"
 app.bad_args:
   en: "--args must be JSON: %{error}"
   zh-CN: "--args 要是 JSON：%{error}"
-app.run_usage:
-  en: "smelt app run <command id> [--args '<JSON>']"
-  zh-CN: "smelt app run <命令id> [--args '<JSON>']"
 automation.action_choice:
   en: "Give either --agent <id> or --shell <command>, not both"
   zh-CN: "需要 --agent <id> 或 --shell <命令>，不能同时有"
@@ -220,9 +211,6 @@ automation.no_days:
 automation.positive:
   en: "%{flag} must be a positive integer"
   zh-CN: "%{flag} 必须是正整数"
-automation.removal_flags_update_only:
-  en: "--no-schedule / --no-webhook / --no-event only work with update"
-  zh-CN: "--no-schedule / --no-webhook / --no-event 只用于 update"
 automation.shell_prompt:
   en: "This automation runs a shell command; --prompt can't be changed"
   zh-CN: "这条自动化是 Shell 动作，不能改 --prompt"
@@ -253,30 +241,15 @@ control.unreachable:
 conversation.not_found:
   en: "No such conversation: %{id} (see smelt conversation list)"
   zh-CN: "没有这段对话：%{id}（smelt conversation list 查看）"
-conversation.rename_usage:
-  en: "smelt conversation rename <id> --title <title>"
-  zh-CN: "smelt conversation rename <id> --title <标题>"
 conversation.terminal_rename:
   en: "Terminal conversations can't be renamed from the command line"
   zh-CN: "终端对话不能用命令行改名"
-conversation.send_usage:
-  en: "smelt conversation send <id> --message <message>"
-  zh-CN: "smelt conversation send <id> --message <内容>"
 conversation.terminal_send:
   en: "That's a terminal, not an agent conversation; there is nothing to send a message to"
   zh-CN: "这是终端，不是智能体对话，发不了消息"
 conversation.title_missing:
   en: "--title needs a title"
   zh-CN: "--title 需要标题"
-extra_argument:
-  en: "Unexpected argument: %{arg}"
-  zh-CN: "多余参数：%{arg}"
-flag.on_off:
-  en: "%{flag} must be on or off, got %{value}"
-  zh-CN: "%{flag} 只能是 on 或 off，收到 %{value}"
-flag.value_missing:
-  en: "%{flag} needs a value"
-  zh-CN: "%{flag} 需要一个值"
 help.gui:
   en: "Open the app"
   zh-CN: "启动图形界面"
@@ -289,12 +262,6 @@ history.not_found:
 history.unknown_agent:
   en: "Unknown history source: %{agent} (known: %{known})"
   zh-CN: "不认识的历史来源：%{agent}（可用：%{known}）"
-history.usage:
-  en: "smelt history list|get <path>|delete <resume_id> --agent <id> [--cwd <dir>] [--profile <id>]"
-  zh-CN: "smelt history list|get <存档路径>|delete <resume_id> --agent <id> [--cwd <目录>] [--profile <id>]"
-mcp.add_usage:
-  en: "smelt mcp add <preset id> (see smelt mcp presets)"
-  zh-CN: "smelt mcp add <预设id>（smelt mcp presets 查看）"
 mcp.next_extension:
   en: "The user needs to install the Chrome extension: %{url}"
   zh-CN: "需要用户在 Chrome 里装扩展：%{url}"
@@ -304,18 +271,9 @@ mcp.next_sign_in:
 mcp.no_such_preset:
   en: "No such preset: %{id} (see smelt mcp presets)"
   zh-CN: "没有这个预设：%{id}（smelt mcp presets 查看）"
-mcp.remove_usage:
-  en: "smelt mcp remove <server name>"
-  zh-CN: "smelt mcp remove <服务器名>"
-mcp.toggle_usage:
-  en: "smelt mcp enable|disable <server name>"
-  zh-CN: "smelt mcp enable|disable <服务器名>"
 mcp_config_unreadable:
   en: "Couldn't read the MCP configuration: %{error}"
   zh-CN: "读不到 MCP 配置：%{error}"
-model.default_usage:
-  en: "smelt model default <provider>/<model id> (see smelt model list)"
-  zh-CN: "smelt model default <provider>/<模型id>（smelt model list 查看）"
 model.format:
   en: "The format is <provider>/<model id>"
   zh-CN: "格式为 <provider>/<模型id>"
@@ -325,9 +283,6 @@ model.settings_unreadable:
 no_such_model:
   en: "No such model: %{provider}/%{model} (see smelt model list)"
   zh-CN: "没有这个模型：%{provider}/%{model}（smelt model list 查看）"
-notify.title_missing:
-  en: "--title needs a title"
-  zh-CN: "--title 后面要跟标题"
 notify.usage:
   en: "smelt notify [--title <title>] <message>"
   zh-CN: "smelt notify [--title <标题>] <内容>"
@@ -346,12 +301,6 @@ quota.unknown_target:
 settings.not_key_value:
   en: "Settings must be key=value: %{arg}"
   zh-CN: "设置项必须是 key=value：%{arg}"
-unknown_argument:
-  en: "Unknown argument: %{arg}"
-  zh-CN: "未知参数：%{arg}"
-unknown_subcommand:
-  en: "Unknown subcommand: %{command}"
-  zh-CN: "未知子命令：%{command}"
 usage_hint:
   en: "See smelt --help for usage"
   zh-CN: "用法见 smelt --help"
@@ -373,18 +322,12 @@ main.gui_launch_failed:
 main.unknown_command:
   en: "Unknown command: %{command}"
   zh-CN: "未知命令：%{command}"
-machine.missing:
-  en: "--machine needs a machine name or runtime id (see smelt machine list)"
-  zh-CN: "--machine 后面要跟机器名或 runtime id（smelt machine list 查看）"
 machine.not_found:
   en: "No paired machine named %{name} (see smelt machine list)"
   zh-CN: "没有叫 %{name} 的机器（smelt machine list 查看）"
 machine.ambiguous:
   en: "Several machines are named %{name}; use its runtime id (see smelt machine list)"
   zh-CN: "有好几台机器叫 %{name}，改用 runtime id（smelt machine list 查看）"
-machine.usage:
-  en: "smelt machine list"
-  zh-CN: "smelt machine list"
 machine.unreachable:
   en: "Couldn't reach that machine through this computer's smeltd: %{error}"
   zh-CN: "经本机 smeltd 连不上那台机器：%{error}"

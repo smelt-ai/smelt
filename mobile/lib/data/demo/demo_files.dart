@@ -34,11 +34,22 @@ final Map<String, Object> _tree = {
       '<circle cx="32" cy="32" r="28" fill="#3B7DD8"/></svg>',
   'assets/icon.bin': Uint8List.fromList(const [0, 1, 2, 3]),
   'logs/build.log': const _TooLarge(12 * 1024 * 1024),
+  'logs/server.log': _TooLarge(
+    120 * 1024 * 1024,
+    head: List.generate(
+      80,
+      (ix) =>
+          '2026-12-02 10:00:${(ix % 60).toString().padLeft(2, '0')} INFO  request #$ix handled in ${ix % 97} ms',
+    ).join('\n'),
+  ),
 };
 
 class _TooLarge {
-  const _TooLarge(this.size);
+  const _TooLarge(this.size, {this.head});
   final int size;
+
+  /// 是文本时运行时给的开头。
+  final String? head;
 }
 
 String _relative(String root, String path) =>
@@ -111,9 +122,10 @@ OpenedFile demoOpenFile(String path) {
     ),
     final String text => OpenedText(PlainTextSource(text)),
     Uint8List() => const OpenedBinary(),
-    _TooLarge(:final size) => OpenedTooLarge(
+    _TooLarge(:final size, :final head) => OpenedTooLarge(
       size: size,
       limit: 8 * 1024 * 1024,
+      head: head == null ? null : PlainTextSource(head),
     ),
     _ => OpenedText(PlainTextSource('// $path\n')),
   };

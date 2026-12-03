@@ -1,8 +1,17 @@
 // 设置「模型」页：默认模型、推理强度、服务商凭据与自定义服务商、原生配置文件。
 
 import { computed, Text, View } from "nsh";
-import { Input } from "nsh/base";
-import { SmeltButton, t } from "smelt/sdk";
+import {
+  SmeltButton,
+  SmeltInput,
+  SmeltMenuItem,
+  SmeltMenuSeparator,
+  SmeltPageScroll,
+  SmeltSection,
+  SmeltSectionCell,
+  SmeltSettingRow,
+  t,
+} from "smelt/sdk";
 import {
   authStatusConfigured,
   authStatusNote,
@@ -28,14 +37,7 @@ import {
 import {
   BadgePill,
   DropdownMenuButton,
-  INPUT_CLASS,
-  MenuDivider,
-  MenuEntry,
   MenuSub,
-  SectionCell,
-  SettingsPageShell,
-  SettingsRow,
-  SettingsSection,
   StatusLine,
   TextField,
 } from "./ui.tsx";
@@ -45,22 +47,22 @@ export function ModelsTab(props: { page: PageController }) {
   const failed = computed(() => cfg() == null && props.page.piConfigError() != null);
 
   return (
-    <SettingsPageShell>
+    <SmeltPageScroll>
       <If
         when={cfg() != null}
         else={
-          <SettingsSection>
-            <SectionCell>
+          <SmeltSection>
+            <SmeltSectionCell>
               <StatusLine text={props.page.pendingText()} error={failed()} />
-            </SectionCell>
-          </SettingsSection>
+            </SmeltSectionCell>
+          </SmeltSection>
         }
       >
         <DefaultModelSection page={props.page} />
         <ProvidersSection page={props.page} />
         <NativeFilesSection page={props.page} />
       </If>
-    </SettingsPageShell>
+    </SmeltPageScroll>
   );
 }
 
@@ -103,20 +105,20 @@ function DefaultModelSection(props: { page: PageController }) {
   const editing = computed(() => props.page.modelEditor() != null);
 
   return (
-    <SettingsSection>
+    <SmeltSection>
       <If
         when={modelResult().ok}
         else={
-          <SectionCell>
+          <SmeltSectionCell>
             <StatusLine
               text={t("default_model.read_failed", { error: (modelResult() as any).error ?? "" })}
               error={true}
             />
-          </SectionCell>
+          </SmeltSectionCell>
         }
       >
-        <SectionCell>
-          <SettingsRow
+        <SmeltSectionCell>
+          <SmeltSettingRow
             title={t("default_model.title")}
             description={current() == null ? t("default_model.auto_description") : null}
           >
@@ -129,14 +131,14 @@ function DefaultModelSection(props: { page: PageController }) {
               align="end"
               minWidth={200}
             >
-              <MenuEntry
+              <SmeltMenuItem
                 label={t("default_model.auto")}
                 checked={current() == null}
                 onSelect={() => props.page.clearDefaultModel()}
               />
-              <MenuDivider />
+              <SmeltMenuSeparator />
               <If when={groups().length === 0}>
-                <MenuEntry label={t("default_model.none")} disabled={true} onSelect={() => {}} />
+                <SmeltMenuItem label={t("default_model.none")} disabled={true} onSelect={() => {}} />
               </If>
               <Each of={groups()} key={(g: any) => g.provider}>
                 {(group: () => any) => {
@@ -145,7 +147,7 @@ function DefaultModelSection(props: { page: PageController }) {
                     <MenuSub label={group().name} checked={inGroup()}>
                       <Each of={group().models} key={(m: any) => m.id}>
                         {(m: () => { id: string; name: string }) => (
-                          <MenuEntry
+                          <SmeltMenuItem
                             label={m().name}
                             checked={inGroup() && current()?.model === m().id}
                             onSelect={() => props.page.setDefaultModel(group().provider, m().id)}
@@ -156,39 +158,39 @@ function DefaultModelSection(props: { page: PageController }) {
                   );
                 }}
               </Each>
-              <MenuDivider />
-              <MenuEntry
+              <SmeltMenuSeparator />
+              <SmeltMenuItem
                 label={t("default_model.manual_menu")}
                 onSelect={() => props.page.openManualModelEditor()}
               />
             </DropdownMenuButton>
-          </SettingsRow>
-        </SectionCell>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
 
         <If when={props.page.modelEditor() != null}>
-          <SectionCell divider={true}>
+          <SmeltSectionCell divider={true}>
             <ManualModelForm
               page={props.page}
               draft={() => props.page.modelEditor()!}
             />
-          </SectionCell>
+          </SmeltSectionCell>
         </If>
 
         <If when={props.page.defaultError() != null}>
-          <SectionCell divider={true}>
+          <SmeltSectionCell divider={true}>
             <StatusLine
               text={t("common.action_failed", { error: props.page.defaultError() ?? "" })}
               error={true}
             />
-          </SectionCell>
+          </SmeltSectionCell>
         </If>
 
-        <SectionCell divider={true}>
-          <SettingsRow title={t("default_model.thinking")}>
+        <SmeltSectionCell divider={true}>
+          <SmeltSettingRow title={t("default_model.thinking")}>
             <DropdownMenuButton label={thinkingLabel()} align="end" minWidth={140}>
               <Each of={PI_THINKING_LEVELS} key={(lv: string) => lv}>
                 {(lv: () => string) => (
-                  <MenuEntry
+                  <SmeltMenuItem
                     label={thinkingLevelLabel(lv(), t)}
                     checked={thinking() === lv()}
                     onSelect={() => props.page.setThinkingLevel(lv())}
@@ -196,10 +198,10 @@ function DefaultModelSection(props: { page: PageController }) {
                 )}
               </Each>
             </DropdownMenuButton>
-          </SettingsRow>
-        </SectionCell>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
       </If>
-    </SettingsSection>
+    </SmeltSection>
   );
 }
 
@@ -210,8 +212,8 @@ function ManualModelForm(props: {
   const saving = () => props.page.modelEditorSaving();
   const submit = () => props.page.saveManualModel();
   return (
-    <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 12, paddingVertical: 4 }}>
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
+    <View style={{ width: "100%", gap: 12, paddingVertical: 4 }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
         <TextField
           label={t("model_editor.provider")}
           value={props.draft().provider}
@@ -229,7 +231,7 @@ function ManualModelForm(props: {
           onSubmit={submit}
         />
       </View>
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
         <TextField
           label={t("model_editor.base_url")}
           value={props.draft().baseUrl}
@@ -251,17 +253,17 @@ function ManualModelForm(props: {
       <If when={props.page.modelEditorError() != null}>
         <StatusLine text={props.page.modelEditorError() ?? ""} error={true} />
       </If>
-      <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <SmeltButton
-          quiet={true}
-          small={true}
+          variant="quiet"
+          size="sm"
           disabled={saving()}
           label={t("common.cancel")}
           onPress={() => props.page.cancelManualModelEditor()}
         />
         <SmeltButton
-          primary={true}
-          small={true}
+          variant="primary"
+          size="sm"
           loading={saving()}
           disabled={saving()}
           label={t("common.save")}
@@ -318,14 +320,14 @@ function ProvidersSection(props: { page: PageController }) {
   });
 
   return (
-    <SettingsSection title={t("providers.title")}>
+    <SmeltSection title={t("providers.title")}>
       <If when={props.page.authError() != null}>
-        <SectionCell>
+        <SmeltSectionCell>
           <StatusLine
             text={t("common.action_failed", { error: props.page.authError() ?? "" })}
             error={true}
           />
-        </SectionCell>
+        </SmeltSectionCell>
       </If>
 
       <Each of={merged().entries} key={(entry: any) => `${entry.kind}:${entry.id}`}>
@@ -338,7 +340,7 @@ function ProvidersSection(props: { page: PageController }) {
           };
           return (
             <>
-              <SectionCell divider={needsDivider()}>
+              <SmeltSectionCell divider={needsDivider()}>
                 <If
                   when={entry().kind === "builtin"}
                   else={
@@ -356,19 +358,19 @@ function ProvidersSection(props: { page: PageController }) {
                     busy={busy}
                   />
                 </If>
-              </SectionCell>
+              </SmeltSectionCell>
               <If when={isLoginTarget()}>
-                <SectionCell divider={true}>
+                <SmeltSectionCell divider={true}>
                   <LoginPanel page={props.page} view={() => providerLogin()!} />
-                </SectionCell>
+                </SmeltSectionCell>
               </If>
               <If when={isEditingCustom()}>
-                <SectionCell divider={true}>
+                <SmeltSectionCell divider={true}>
                   <CustomProviderForm
                     page={props.page}
                     draft={() => props.page.customProviderEditor()!}
                   />
-                </SectionCell>
+                </SmeltSectionCell>
               </If>
             </>
           );
@@ -377,14 +379,14 @@ function ProvidersSection(props: { page: PageController }) {
 
       {/* 登录中的服务商若被折叠，面板依然显示 */}
       <If when={orphanLogin() != null}>
-        <SectionCell divider={merged().entries.length > 0 || props.page.authError() != null}>
+        <SmeltSectionCell divider={merged().entries.length > 0 || props.page.authError() != null}>
           <LoginPanel page={props.page} view={() => orphanLogin()!} />
-        </SectionCell>
+        </SmeltSectionCell>
       </If>
 
       {/* 新建自定义服务商表单 */}
       <If when={addingCustom()}>
-        <SectionCell
+        <SmeltSectionCell
           divider={
             merged().entries.length > 0 ||
             props.page.authError() != null ||
@@ -395,11 +397,11 @@ function ProvidersSection(props: { page: PageController }) {
             page={props.page}
             draft={() => props.page.customProviderEditor()!}
           />
-        </SectionCell>
+        </SmeltSectionCell>
       </If>
 
       {/* 底部：凭据助手状态 / 展开全部 + 添加自定义服务商 */}
-      <SectionCell
+      <SmeltSectionCell
         divider={
           merged().entries.length > 0 ||
           props.page.authError() != null ||
@@ -409,7 +411,6 @@ function ProvidersSection(props: { page: PageController }) {
       >
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
@@ -422,7 +423,7 @@ function ProvidersSection(props: { page: PageController }) {
               <StatusLine text={t("providers.loading")} />
             </If>
             <If when={authState()?.status === "failed"}>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <StatusLine
                     text={t("providers.failed", { error: (authState() as any)?.error ?? "" })}
@@ -430,8 +431,8 @@ function ProvidersSection(props: { page: PageController }) {
                   />
                 </View>
                 <SmeltButton
-                  quiet={true}
-                  small={true}
+                  variant="quiet"
+                  size="sm"
                   label={t("common.retry")}
                   onPress={() => props.page.refreshAuthProviders()}
                 />
@@ -444,8 +445,8 @@ function ProvidersSection(props: { page: PageController }) {
               }
             >
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 label={
                   props.page.authShowAll()
                     ? t("providers.show_common")
@@ -456,8 +457,8 @@ function ProvidersSection(props: { page: PageController }) {
             </If>
           </View>
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             icon="icons/plus.svg"
             label={t("provider.add")}
             tooltip={t("provider.add_tooltip")}
@@ -465,8 +466,8 @@ function ProvidersSection(props: { page: PageController }) {
             onPress={() => props.page.openCustomProviderEditor(null)}
           />
         </View>
-      </SectionCell>
-    </SettingsSection>
+      </SmeltSectionCell>
+    </SmeltSection>
   );
 }
 
@@ -485,10 +486,10 @@ function BuiltinProviderRow(props: {
   const hasMore = () => showReauth() || showStepByStep() || showApiKeyMenu() || configured();
 
   return (
-    <SettingsRow title={props.provider().name} note={authStatusNote(props.provider(), t)}>
+    <SmeltSettingRow title={props.provider().name} note={authStatusNote(props.provider(), t)}>
       <If when={!configured() && props.provider().supportsOauth}>
         <SmeltButton
-          small={true}
+          size="sm"
           label={t("auth.sign_in")}
           tooltip={t("auth.sign_in_tooltip")}
           disabled={props.busy()}
@@ -504,7 +505,7 @@ function BuiltinProviderRow(props: {
       </If>
       <If when={!configured() && !props.provider().supportsOauth && props.provider().supportsApiKey}>
         <SmeltButton
-          small={true}
+          size="sm"
           label={t("auth.enter_api_key")}
           disabled={props.busy()}
           onPress={() =>
@@ -525,7 +526,7 @@ function BuiltinProviderRow(props: {
           align="end"
         >
           <If when={showReauth()}>
-            <MenuEntry
+            <SmeltMenuItem
               label={t("auth.sign_in_again")}
               onSelect={() =>
                 props.page.startProviderLogin(
@@ -538,7 +539,7 @@ function BuiltinProviderRow(props: {
             />
           </If>
           <If when={showStepByStep()}>
-            <MenuEntry
+            <SmeltMenuItem
               label={t("auth.sign_in_step_by_step")}
               onSelect={() =>
                 props.page.startProviderLogin(
@@ -551,7 +552,7 @@ function BuiltinProviderRow(props: {
             />
           </If>
           <If when={showApiKeyMenu()}>
-            <MenuEntry
+            <SmeltMenuItem
               label={apiKeyMenuLabel()}
               onSelect={() =>
                 props.page.startProviderLogin(
@@ -565,9 +566,9 @@ function BuiltinProviderRow(props: {
           </If>
           <If when={configured()}>
             <If when={showReauth() || showStepByStep() || showApiKeyMenu()}>
-              <MenuDivider />
+              <SmeltMenuSeparator />
             </If>
-            <MenuEntry
+            <SmeltMenuItem
               label={t("auth.sign_out")}
               danger={true}
               onSelect={() =>
@@ -577,7 +578,7 @@ function BuiltinProviderRow(props: {
           </If>
         </DropdownMenuButton>
       </If>
-    </SettingsRow>
+    </SmeltSettingRow>
   );
 }
 
@@ -589,13 +590,13 @@ function CustomProviderRow(props: {
 }) {
   const title = () => nonEmptyOr(props.provider().displayName, props.provider().id);
   return (
-    <SettingsRow
+    <SmeltSettingRow
       title={title()}
       note={customProviderNote(props.provider(), props.isAuto(), t)}
     >
       <SmeltButton
-        quiet={true}
-        small={true}
+        variant="quiet"
+        size="sm"
         label={t("provider.edit")}
         disabled={props.busy()}
         onPress={() => props.page.openCustomProviderEditor(props.provider().id)}
@@ -606,13 +607,13 @@ function CustomProviderRow(props: {
         disabled={props.busy()}
         align="end"
       >
-        <MenuEntry
+        <SmeltMenuItem
           label={t("provider.remove")}
           danger={true}
           onSelect={() => props.page.requestRemoveCustomProvider(props.provider().id, title())}
         />
       </DropdownMenuButton>
-    </SettingsRow>
+    </SmeltSettingRow>
   );
 }
 
@@ -636,19 +637,14 @@ function CustomProviderForm(props: {
       : t("provider.add_title");
 
   return (
-    <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 12, paddingVertical: 4 }}>
+    <View style={{ width: "100%", gap: 12, paddingVertical: 4 }}>
       <Text
-        style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.text,
-        }}
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
       >
         {title()}
       </Text>
 
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
         <TextField
           label={t("provider.id")}
           value={props.draft().id}
@@ -665,7 +661,7 @@ function CustomProviderForm(props: {
         />
       </View>
 
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, width: "100%" }}>
         <TextField
           label={t("provider.base_url")}
           value={props.draft().baseUrl}
@@ -673,18 +669,13 @@ function CustomProviderForm(props: {
           disabled={saving()}
           onChange={(baseUrl) => props.page.updateCustomProvider({ baseUrl })}
         />
-        <View style={{ display: "flex", flexDirection: "column", flexShrink: 0, gap: 4 }}>
+        <View style={{ flexShrink: 0, gap: 4 }}>
           <Text
-            style={{
-              fontSize: look().type.text_xsmall_medium.size,
-              lineHeight: look().type.text_xsmall_medium.line_height,
-              fontWeight: look().type.text_xsmall_medium.weight,
-              color: look().palette.text,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
           >
             {t("provider.api")}
           </Text>
-          <View style={{ height: 28, display: "flex", justifyContent: "center" }}>
+          <View style={{ height: 28, flexDirection: "row", justifyContent: "center" }}>
             <DropdownMenuButton
               label={props.draft().api}
               disabled={saving()}
@@ -693,7 +684,7 @@ function CustomProviderForm(props: {
             >
               <Each of={PROVIDER_API_PROTOCOLS} key={(proto: string) => proto}>
                 {(proto: () => string) => (
-                  <MenuEntry
+                  <SmeltMenuItem
                     label={proto()}
                     checked={props.draft().api === proto()}
                     onSelect={() => props.page.setCustomProviderApi(proto())}
@@ -721,7 +712,6 @@ function CustomProviderForm(props: {
       {/* 模型区标题与操作 */}
       <View
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
@@ -729,26 +719,22 @@ function CustomProviderForm(props: {
         }}
       >
         <Text
-          style={{
-            fontSize: look().type.ui_medium.size,
-            fontWeight: look().type.ui_medium.weight,
-            color: look().palette.text,
-          }}
+          class="text-(length:--type-ui) font-[530] text-foreground"
         >
           {t("provider.models")}
         </Text>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             label={t("provider.fetch_models")}
             loading={discovering()}
             disabled={discovering() || saving()}
             onPress={() => props.page.discoverCustomModels()}
           />
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             icon="icons/plus.svg"
             label={t("provider.add_model")}
             disabled={saving()}
@@ -767,77 +753,77 @@ function CustomProviderForm(props: {
 
       {/* 手动模型表 */}
       <If when={props.draft().models.length > 0}>
-        <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 8 }}>
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
-            <Text style={{ flex: 3, minWidth: 0, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+        <View style={{ width: "100%", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 3, minWidth: 0 }}>
               {t("model_row.id")}
             </Text>
-            <Text style={{ flex: 3, minWidth: 0, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 3, minWidth: 0 }}>
               {t("model_row.name")}
             </Text>
-            <Text style={{ flex: 2, minWidth: 0, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 2, minWidth: 0 }}>
               {t("model_row.context")}
             </Text>
-            <Text style={{ flex: 2, minWidth: 0, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ flex: 2, minWidth: 0 }}>
               {t("model_row.max_tokens")}
             </Text>
             <View style={{ width: 24, flexShrink: 0 }} />
           </View>
           <Each of={props.draft().models} key={(row: CustomModelRowDraft) => row.key}>
             {(row: () => CustomModelRowDraft) => (
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
                 <View style={{ flex: 3, minWidth: 0 }}>
-                  <Input
+                  <SmeltInput
                     value={row().id}
                     placeholder={t("model_row.id_placeholder")}
+                    accessibilityLabel={t("model_row.id")}
                     disabled={saving()}
-                    onChange={({ value }: { value: string }) =>
+                    onChange={({ value }) =>
                       props.page.updateCustomModelRow(row().key, { id: value })
                     }
-                    class={INPUT_CLASS}
-                    style={{ height: 28, fontSize: look().type.ui.size, width: "100%" }}
+                    class="w-full"
                   />
                 </View>
                 <View style={{ flex: 3, minWidth: 0 }}>
-                  <Input
+                  <SmeltInput
                     value={row().name}
                     placeholder={t("model_row.name_placeholder")}
+                    accessibilityLabel={t("model_row.name")}
                     disabled={saving()}
-                    onChange={({ value }: { value: string }) =>
+                    onChange={({ value }) =>
                       props.page.updateCustomModelRow(row().key, { name: value })
                     }
-                    class={INPUT_CLASS}
-                    style={{ height: 28, fontSize: look().type.ui.size, width: "100%" }}
+                    class="w-full"
                   />
                 </View>
                 <View style={{ flex: 2, minWidth: 0 }}>
-                  <Input
+                  <SmeltInput
                     value={row().contextWindow}
                     placeholder={t("model_row.context_placeholder")}
+                    accessibilityLabel={t("model_row.context")}
                     disabled={saving()}
-                    onChange={({ value }: { value: string }) =>
+                    onChange={({ value }) =>
                       props.page.updateCustomModelRow(row().key, { contextWindow: value })
                     }
-                    class={INPUT_CLASS}
-                    style={{ height: 28, fontSize: look().type.ui.size, width: "100%" }}
+                    class="w-full"
                   />
                 </View>
                 <View style={{ flex: 2, minWidth: 0 }}>
-                  <Input
+                  <SmeltInput
                     value={row().maxTokens}
                     placeholder={t("model_row.max_tokens_placeholder")}
+                    accessibilityLabel={t("model_row.max_tokens")}
                     disabled={saving()}
-                    onChange={({ value }: { value: string }) =>
+                    onChange={({ value }) =>
                       props.page.updateCustomModelRow(row().key, { maxTokens: value })
                     }
-                    class={INPUT_CLASS}
-                    style={{ height: 28, fontSize: look().type.ui.size, width: "100%" }}
+                    class="w-full"
                   />
                 </View>
-                <View style={{ width: 24, flexShrink: 0, display: "flex", alignItems: "center" }}>
+                <View style={{ width: 24, flexShrink: 0, flexDirection: "row", alignItems: "center" }}>
                   <SmeltButton
-                    quiet={true}
-                    small={true}
+                    variant="quiet"
+                    size="sm"
                     icon="icons/trash.svg"
                     accessibilityLabel={t("model_row.remove_tooltip")}
                     tooltip={t("model_row.remove_tooltip")}
@@ -855,23 +841,23 @@ function CustomProviderForm(props: {
         <StatusLine text={props.page.modelEditorError() ?? ""} error={true} />
       </If>
 
-      <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <SmeltButton
-          quiet={true}
-          small={true}
+          variant="quiet"
+          size="sm"
           disabled={saving()}
           label={t("common.cancel")}
           onPress={() => props.page.cancelCustomProviderEditor()}
         />
         <SmeltButton
-          small={true}
+          size="sm"
           disabled={saving()}
           label={t("provider.save_default")}
           onPress={() => props.page.saveCustomProvider(true)}
         />
         <SmeltButton
-          primary={true}
-          small={true}
+          variant="primary"
+          size="sm"
           loading={saving()}
           disabled={saving()}
           label={t("common.save")}
@@ -919,7 +905,7 @@ function ModelDiscoverySection(props: {
           ((props.discovery() as any)?.models?.length ?? 0) > 0
         }
       >
-        <View style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
+        <View style={{ gap: 6, width: "100%" }}>
           <StatusLine
             text={t("discovery.found", {
               count: (props.discovery() as any)?.models?.length ?? 0,
@@ -927,7 +913,6 @@ function ModelDiscoverySection(props: {
           />
           <View
             style={{
-              display: "flex",
               flexDirection: "row",
               flexWrap: "wrap",
               alignItems: "center",
@@ -939,7 +924,7 @@ function ModelDiscoverySection(props: {
                 const taken = () => props.adoptedIds().includes(m().id);
                 return (
                   <SmeltButton
-                    small={true}
+                    size="sm"
                     selected={taken()}
                     disabled={taken()}
                     label={discoveredModelLabel(m())}
@@ -962,48 +947,48 @@ function NativeFilesSection(props: { page: PageController }) {
   const isRemote = computed(() => props.page.machine() !== null);
 
   return (
-    <SettingsSection>
-      <SectionCell>
-        <SettingsRow
+    <SmeltSection>
+      <SmeltSectionCell>
+        <SmeltSettingRow
           title={t("config.native_files")}
           description={
             isRemote() ? t("config.remote_file", { name: props.page.currentMachineName() }) : null
           }
         >
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             label="settings.json"
             tooltip={paths().settings || undefined}
             disabled={isRemote()}
             onPress={() => props.page.openConfigFile("settings")}
           />
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             label="models.json"
             tooltip={paths().models || undefined}
             disabled={isRemote()}
             onPress={() => props.page.openConfigFile("models")}
           />
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             label="auth.json"
             tooltip={paths().auth || undefined}
             disabled={isRemote()}
             onPress={() => props.page.openConfigFile("credentials")}
           />
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             icon="icons/refresh.svg"
             accessibilityLabel={t("config.reload_tooltip")}
             tooltip={t("config.reload_tooltip")}
             onPress={() => props.page.refreshSettingsAndAuth()}
           />
-        </SettingsRow>
-      </SectionCell>
-    </SettingsSection>
+        </SmeltSettingRow>
+      </SmeltSectionCell>
+    </SmeltSection>
   );
 }

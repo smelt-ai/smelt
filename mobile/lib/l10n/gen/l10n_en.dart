@@ -1386,6 +1386,40 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get filesSystemOnly => 'Opens in the system viewer';
+
+  @override
+  String get filesSystemOnlyBody =>
+      'Videos, PDFs and documents like this one are downloaded to this phone and opened by the system.';
+
+  @override
+  String filesFetchOpen(String size) {
+    return 'Download and open · $size';
+  }
+
+  @override
+  String get filesOpenDownloaded => 'Open';
+
+  @override
+  String filesFetchProgress(String done, String total) {
+    return 'Downloading $done of $total';
+  }
+
+  @override
+  String filesPartial(String total) {
+    return 'Showing only the beginning of this $total file';
+  }
+
+  @override
+  String get filesOpenInSystem => 'Open in another app';
+
+  @override
+  String get filesFetchFailed => 'Download failed';
+
+  @override
+  String get filesSystemOpenFailed => 'No app on this phone can open this file';
+
+  @override
   String get launchTitle => 'New session';
 
   @override

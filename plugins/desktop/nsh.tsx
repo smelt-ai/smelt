@@ -146,18 +146,13 @@ function Placeholder(props: { message: string }) {
         flex: 1,
         width: "100%",
         height: "100%",
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
         padding: 24,
       }}
     >
       <Text
-        style={{
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-          color: look().palette.muted,
-        }}
+        class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
       >
         {props.message}
       </Text>
@@ -361,8 +356,6 @@ export function desktop(props: { args?: { machine?: string | null } | null }) {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       <If
@@ -375,17 +368,13 @@ export function desktop(props: { args?: { machine?: string | null } | null }) {
         >
           {/* 工具行（48px） */}
           <View
+            class="border-b border-b-border"
             style={{
               width: "100%",
               minHeight: 48,
               flexShrink: 0,
-              paddingLeft: 20,
-              paddingRight: 20,
-              paddingTop: 8,
-              paddingBottom: 8,
-              borderBottomWidth: 1,
-              borderBottomColor: look().palette.hair,
-              display: "flex",
+              paddingHorizontal: 20,
+              paddingVertical: 8,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
@@ -396,18 +385,14 @@ export function desktop(props: { args?: { machine?: string | null } | null }) {
               style={{
                 flex: 1,
                 minWidth: 0,
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 10,
               }}
             >
               <Text
+                class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
                 style={{
-                  fontSize: look().type.ui_medium.size,
-                  lineHeight: look().type.ui_medium.line_height,
-                  fontWeight: look().type.ui_medium.weight,
-                  color: look().palette.text,
                   flexShrink: 0,
                   numberOfLines: 1,
                 }}
@@ -415,11 +400,10 @@ export function desktop(props: { args?: { machine?: string | null } | null }) {
                 {entry()?.name ?? ""}
               </Text>
               <Text
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                 style={{
                   flex: 1,
                   minWidth: 0,
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
                   color: statusColor(),
                   numberOfLines: 1,
                 }}
@@ -430,7 +414,6 @@ export function desktop(props: { args?: { machine?: string | null } | null }) {
 
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 8,
@@ -439,24 +422,24 @@ export function desktop(props: { args?: { machine?: string | null } | null }) {
             >
               <If when={closed()}>
                 <SmeltButton
-                  primary={true}
-                  small={true}
+                  variant="primary"
+                  size="sm"
                   label={t("action.reconnect")}
                   onPress={handleReconnect}
                 />
               </If>
               <If when={connected()}>
                 <SmeltButton
-                  small={true}
-                  primary={!controlling()}
+                  size="sm"
+                  variant={controlling() ? "secondary" : "primary"}
                   label={controlling() ? t("action.view_only") : t("action.take_control")}
                   onPress={() => controlling.set(!controlling())}
                 />
               </If>
               <If when={!closed()}>
                 <SmeltButton
-                  quiet={true}
-                  small={true}
+                  variant="quiet"
+                  size="sm"
                   label={t("action.disconnect")}
                   onPress={handleDisconnect}
                 />
@@ -471,7 +454,6 @@ export function desktop(props: { args?: { machine?: string | null } | null }) {
               width: "100%",
               minWidth: 0,
               minHeight: 0,
-              display: "flex",
             }}
           >
             <SmeltNativeDesktop

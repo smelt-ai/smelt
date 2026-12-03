@@ -3,14 +3,8 @@
 //         主体用 1st-class Rust <SmeltEditor>、<SmeltMarkdown>、<Image>；正文和图片以 Blob 交给它们，不进插件的 JS 堆
 // - 右侧：<ResizablePanelGroup> 无 JS 往返拖动分栏，搜索框 + 钉目录按钮 + 键盘可控文件树 / 搜索结果树
 // - 全事件驱动：project.watch / project_changed / reconnected / window_activated / active_context，无轮询。
-import { cleanup, computed, effect, Image, Scroll, signal, Text, untracked, View } from "nsh";
-import {
-  Input,
-  MenuItem,
-  MenuSeparator,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "nsh/base";
+import { cleanup, computed, effect, Image, List, Scroll, signal, Text, untracked, View } from "nsh";
+import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import {
   activeContext,
@@ -24,10 +18,11 @@ import {
   DIALOG_SURFACE_CLASS,
   initHost,
   localOs,
-  MENU_ITEM_CLASS,
   onCommand,
   onEvent,
   onSlices,
+  fetchFile,
+  openPath,
   openUrl,
   pathFileName,
   pathJoin,
@@ -35,18 +30,24 @@ import {
   pathStartsWith,
   pathStripPrefix,
   pathStyle,
+  quickLook,
   registerCommands,
   registerFileOpener,
   registerViews,
   revealPath,
   run,
   SmeltButton,
+  SmeltConfirmDialog,
   SmeltContextMenu,
   SmeltDialog,
   SmeltDisclosureChevron,
   SmeltEditor,
   SmeltIcon,
+  SmeltInput,
   SmeltMarkdown,
+  SmeltMenuItem,
+  SmeltMenuSeparator,
+  SmeltRow,
   SmeltTooltip,
   stableMemo,
   store,
@@ -67,6 +68,7 @@ import {
   fileTreeRowId,
   fileTreeRowPath,
   flattenSearchTree,
+  formatSize,
   isHtmlPath,
   isMarkdownPath,
   MAX_TREE_WIDTH,
@@ -93,6 +95,7 @@ const FILE_OPEN_TIMEOUT_MS = 120_000;
 /** `file.open` 回复里的正文和图片字节以 Blob 交来，不进插件的 JS 堆：插件只是转交给原生组件。 */
 const FILE_OPEN_BLOBS: BlobAt[] = [
   "/content/text",
+  "/content/head",
   { at: "/content/data", base64: true, mime_at: "/content/mime" },
 ];
 
@@ -149,6 +152,8 @@ interface OpenFileState {
   reloadAgain: boolean;
   preview: boolean;
   pendingGotoLine: number | null;
+  /** 文件太大、只读到了开头：整个文件多少字节。 */
+  partial: number | null;
 }
 
 interface ParkedProjectUi {
@@ -273,6 +278,7 @@ function withText(of: OpenFileState, text: Blob, version: string | null): OpenFi
     image: null,
     readable: true,
     saveError: null,
+    partial: null,
   };
 }
 
@@ -734,6 +740,7 @@ function openFileNow(machine: string | null, path: string, gotoLine: number | nu
     reloadAgain: false,
     preview: defaultPreview,
     pendingGotoLine: gotoLine,
+    partial: null,
   });
   persistCurrentProject();
 
@@ -824,6 +831,17 @@ function openFileNow(machine: string | null, path: string, gotoLine: number | nu
         image,
         savedVersion: version,
         readable: false,
+      }));
+      return;
+    }
+    // 太大的文本：只读地看开头（日志这类够用），整个文件交给系统。
+    if (content.kind === "too_large" && content.head instanceof Blob) {
+      const head = content.head;
+      const size = Number(content.size ?? 0);
+      patchOpenFileById(id, (of) => ({
+        ...withText(of, head, null),
+        readable: false,
+        partial: size,
       }));
       return;
     }
@@ -994,6 +1012,70 @@ function openFileInBrowser() {
       openFile.set({ ...latest, saveError: error?.message ?? String(error) });
     }
   });
+}
+
+/** 大过这个的远程文件，下之前先问一句。 */
+const CONFIRM_DOWNLOAD_BYTES = 500 * 1024 * 1024;
+
+/**
+ * 正往本机拉的远程文件（同一时刻一个），进度画在查看器顶上。`confirm` 有值时是大文件
+ * 在等用户点「下载」。
+ */
+const systemFetch = signal<{
+  machine: string;
+  path: string;
+  fetched: number;
+  size: number;
+  confirm: ((ok: boolean) => void) | null;
+} | null>(null);
+let systemFetchSeq = 0;
+
+/** 交给系统看：远程的先拉进本机缓存（大文件先确认），本机的直接开。 */
+function openWithSystem(machine: string | null, path: string, how: "quick_look" | "default") {
+  const open = (local: string) => (how === "quick_look" ? quickLook(local) : openPath(local));
+  if (machine == null) {
+    void open(path).catch((error: any) => notifyError(error?.message ?? String(error)));
+    return;
+  }
+  const seq = ++systemFetchSeq;
+  const live = () => seq === systemFetchSeq;
+  systemFetch.set({ machine, path, fetched: 0, size: 0, confirm: null });
+  fetchFile(machine, path, {
+    onProgress: (p) => {
+      if (live()) systemFetch.set({ machine, path, fetched: p.fetched, size: p.size, confirm: null });
+    },
+    cancelled: () => !live(),
+    confirm: (p) =>
+      p.size - p.fetched <= CONFIRM_DOWNLOAD_BYTES ||
+      new Promise<boolean>((resolve) => {
+        if (!live()) return resolve(false);
+        systemFetch.set({ machine, path, fetched: p.fetched, size: p.size, confirm: resolve });
+      }),
+  })
+    .then((local) => {
+      if (!live()) return;
+      systemFetch.set(null);
+      if (local != null) return open(local);
+    })
+    .catch((error: any) => {
+      if (live()) systemFetch.set(null);
+      notifyError(error?.message ?? String(error));
+    });
+}
+
+function cancelSystemFetch() {
+  systemFetch()?.confirm?.(false);
+  systemFetchSeq += 1;
+  systemFetch.set(null);
+}
+
+/** 文件树里对一个文件「快速查看」：远程的先在查看器里打开，进度画在那里。 */
+function quickLookFromTree(machine: string | null, path: string) {
+  if (machine != null) {
+    const cur = openFile();
+    if (!cur || cur.machine !== machine || cur.path !== path) viewFileOn(machine, path);
+  }
+  openWithSystem(machine, path, localOs() === "darwin" ? "quick_look" : "default");
 }
 
 // ---- 发送到会话 / 删除 ----
@@ -1203,7 +1285,8 @@ function handleTreeKeyDown(e: any) {
     key !== "ArrowDown" &&
     key !== "ArrowLeft" &&
     key !== "ArrowRight" &&
-    key !== "Enter"
+    key !== "Enter" &&
+    key !== " "
   ) {
     return;
   }
@@ -1262,6 +1345,11 @@ function handleTreeKeyDown(e: any) {
     } else if (row.kind === "entry") {
       viewFileOn(treeMachine(), path, null);
     }
+    return;
+  }
+  // 空格和 Finder 一样快速查看选中的文件；远程的先下到本机。
+  if (key === " ") {
+    if (row.kind === "entry" && !row.isDir) quickLookFromTree(treeMachine(), path);
     return;
   }
   if (key === "Enter") {
@@ -1399,43 +1487,6 @@ onEvent(
 
 // ---- 子组件 ----
 
-
-function MenuRow(props: {
-  label: string;
-  iconPath?: string;
-  danger?: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-}) {
-  const look = currentTheme;
-  return (
-    <MenuItem
-      closeOnSelect={true}
-      disabled={props.disabled}
-      class={MENU_ITEM_CLASS}
-      style={{ height: 28, gap: 8 }}
-      onSelect={props.onSelect}
-    >
-      <If when={Boolean(props.iconPath)}>
-        <SmeltIcon
-          path={props.iconPath}
-          size={14}
-          color={props.danger ? look().palette.bad : look().palette.muted}
-        />
-      </If>
-      <Text
-        style={{
-          fontSize: look().type.ui_compact.size,
-          lineHeight: look().type.ui_compact.line_height,
-          color: props.danger ? look().palette.bad : look().palette.text,
-        }}
-      >
-        {props.label}
-      </Text>
-    </MenuItem>
-  );
-}
-
 function gitMarkColor(mark: string, palette: any): string {
   if (mark === "D") return palette.bad;
   if (mark === "A") return palette.ok;
@@ -1451,19 +1502,14 @@ function Placeholder(props: { text: string }) {
         flex: 1,
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        paddingLeft: 16,
-        paddingRight: 16,
+        paddingHorizontal: 16,
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground"
         style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.muted,
           textAlign: "center",
         }}
       >
@@ -1561,8 +1607,112 @@ function FileImage() {
 }
 
 /** 读不出来：居中说明，传输或运行时出错时给重试。 */
+/** 查看器里开着的文件。系统查看的按钮和下载进度都对着它。 */
+const openTarget = computed(() => {
+  const of = openFile();
+  return of ? { machine: of.machine ?? null, path: of.path } : null;
+});
+const openTargetFetch = computed(() => {
+  const f = systemFetch();
+  const cur = openTarget();
+  return f && cur && f.machine === cur.machine && f.path === cur.path ? f : null;
+});
+
+/** 「快速查看」「用默认应用打开」；远程的写「下载并……」。下载中不显示。 */
+function SystemOpenButtons(props: { quiet?: boolean }) {
+  const remote = () => openTarget()?.machine != null;
+  const variant = props.quiet ? "quiet" : "secondary";
+  return (
+    <If when={openTarget() != null && openTargetFetch() == null}>
+      <If when={localOs() === "darwin"}>
+        <SmeltButton
+          size="sm"
+          variant={variant}
+          icon="icons/eye.svg"
+          label={remote() ? t("fetch.quick_look") : t("quick_look")}
+          onPress={() => openWithSystem(openTarget()!.machine, openTarget()!.path, "quick_look")}
+        />
+      </If>
+      <SmeltButton
+        size="sm"
+        variant={variant}
+        icon="icons/external-link.svg"
+        label={remote() ? t("fetch.open_default") : t("open_default")}
+        onPress={() => openWithSystem(openTarget()!.machine, openTarget()!.path, "default")}
+      />
+    </If>
+  );
+}
+
+/** 查看器顶上一条：下载进度 + 取消；大文件先问要不要下。 */
+function SystemFetchBar() {
+  const percent = () => {
+    const f = openTargetFetch();
+    return f && f.size > 0 ? Math.min(100, Math.round((f.fetched / f.size) * 100)) : 0;
+  };
+  const label = () => {
+    const f = openTargetFetch();
+    if (!f) return "";
+    if (f.confirm) return t("fetch.confirm", { size: formatSize(f.size - f.fetched) });
+    return f.size > 0
+      ? t("fetch.progress", { done: formatSize(f.fetched), total: formatSize(f.size) })
+      : t("fetch.starting");
+  };
+  return (
+    <If when={openTargetFetch() != null}>
+      <View
+        class="border-b border-b-border"
+        style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, height: 36, flexShrink: 0 }}
+      >
+        <Text
+          class="text-(length:--type-text-xsmall) text-muted-foreground tabular-nums"
+          style={{ flexShrink: 1, numberOfLines: 1 }}
+        >
+          {label()}
+        </Text>
+        <If
+          when={openTargetFetch()?.confirm != null}
+          else={
+            <View class="bg-muted rounded-full overflow-hidden" style={{ flex: 1, height: 4 }}>
+              <View class="bg-primary rounded-full" style={{ width: `${percent()}%`, height: 4 }} />
+            </View>
+          }
+        >
+          <View style={{ flex: 1 }} />
+          <SmeltButton size="sm" label={t("fetch.download")} onPress={() => openTargetFetch()?.confirm?.(true)} />
+        </If>
+        <SmeltButton size="sm" variant="quiet" label={t("fetch.cancel")} onPress={cancelSystemFetch} />
+      </View>
+    </If>
+  );
+}
+
+/** 只读到开头的大文本：说明只显示了多少，整个文件交给系统。 */
+function PartialBanner() {
+  const label = () => {
+    const of = openFile();
+    if (of?.partial == null) return "";
+    return t("partial.notice", { shown: formatSize(of.text?.size ?? 0), total: formatSize(of.partial) });
+  };
+  return (
+    <If when={openFile()?.partial != null && openTargetFetch() == null}>
+      <View
+        class="border-b border-b-border"
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, height: 36, flexShrink: 0 }}
+      >
+        <Text
+          class="text-(length:--type-text-xsmall) text-muted-foreground"
+          style={{ flex: 1, minWidth: 0, numberOfLines: 1 }}
+        >
+          {label()}
+        </Text>
+        <SystemOpenButtons quiet={true} />
+      </View>
+    </If>
+  );
+}
+
 function UnreadableBody() {
-  const look = currentTheme;
   const status = computed(() => {
     const st = openFile()?.status;
     return st?.kind === "unreadable" ? st : null;
@@ -1573,30 +1723,28 @@ function UnreadableBody() {
         flex: 1,
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
         gap: 12,
-        paddingLeft: 16,
-        paddingRight: 16,
+        paddingHorizontal: 16,
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground"
         style={{
           maxWidth: 420,
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.muted,
           textAlign: "center",
         }}
       >
         {status()?.message ?? ""}
       </Text>
-      <If when={Boolean(status()?.canRetry)}>
-        <SmeltButton small={true} label={t("retry")} onPress={retryOpenFile} />
-      </If>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <If when={Boolean(status()?.canRetry)}>
+          <SmeltButton size="sm" label={t("retry")} onPress={retryOpenFile} />
+        </If>
+        {/* 视频、超大文件这类这里看不了的：交给系统看，远程的先下到本机。 */}
+        <SystemOpenButtons />
+      </View>
     </View>
   );
 }
@@ -1676,6 +1824,11 @@ export function Main() {
     return of != null && of.preview && isMarkdownPath(of.path);
   });
 
+  // 关上时框还在淡出：留着上一次的文件名，标题和说明不在淡出途中变样。
+  const deleteShown = computed(
+    (prev: DeleteDialog | null | undefined) => deleteDialog() ?? prev ?? null,
+  );
+
   const openFileDirty = computed(() => isDirty(openFile()));
   // 编辑器按文件 id 挂：换文件就换一个，撤销历史不串到别的文件。
   const editorFileIds = computed(() => {
@@ -1736,32 +1889,25 @@ export function Main() {
         height: "100%",
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
         overflow: "hidden",
       }}
     >
       {/* 路径面包屑栏（仅在打开文件时显示） */}
       <If when={openFile() != null}>
         <View
+          class="border-b border-b-border"
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
             gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-            paddingTop: 6,
-            paddingBottom: 6,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
+            paddingHorizontal: 12,
+            paddingVertical: 6,
             flexShrink: 0,
           }}
         >
           <View
             style={{
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 4,
@@ -1777,7 +1923,6 @@ export function Main() {
                 return (
                   <View
                     style={{
-                      display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 4,
@@ -1785,8 +1930,7 @@ export function Main() {
                       minWidth: 0,
                     }}
                   >
-                    <View
-                      class="rounded hover:bg-accent"
+                    <SmeltRow
                       onPress={() => {
                         if (!onTreeMachine()) return;
                         revealFromBreadcrumb(seg().path, !isLast());
@@ -1795,10 +1939,7 @@ export function Main() {
                         isLast() && showFullPathTip() ? (
                           <SmeltTooltip>
                             <Text
-                              style={{
-                                fontSize: look().type.text_xsmall.size,
-                                color: look().palette.text,
-                              }}
+                              class="text-(length:--type-text-xsmall) text-foreground"
                             >
                               {openFile()?.path ?? ""}
                             </Text>
@@ -1806,20 +1947,14 @@ export function Main() {
                         ) : undefined
                       }
                       style={{
-                        paddingLeft: 6,
-                        paddingRight: 6,
-                        paddingTop: 4,
-                        paddingBottom: 4,
+                        paddingHorizontal: 6,
+                        paddingVertical: 4,
                         minHeight: 26,
-                        display: "flex",
-                        alignItems: "center",
-                        cursor: onTreeMachine() ? "pointer" : "default",
                       }}
                     >
                       <Text
+                        class="text-(length:--type-ui) leading-(--leading-ui)"
                         style={{
-                          fontSize: look().type.ui.size,
-                          lineHeight: look().type.ui.line_height,
                           fontWeight: isLast()
                             ? look().type.ui_medium.weight
                             : look().type.ui.weight,
@@ -1829,16 +1964,9 @@ export function Main() {
                       >
                         {seg().label}
                       </Text>
-                    </View>
+                    </SmeltRow>
                     <If when={!isLast()}>
-                      <Text
-                        style={{
-                          fontSize: look().type.ui.size,
-                          color: look().palette.muted,
-                        }}
-                      >
-                        {">"}
-                      </Text>
+                      <SmeltIcon path="icons/chevron-right.svg" size={12} color={look().palette.muted} />
                     </If>
                   </View>
                 );
@@ -1846,23 +1974,18 @@ export function Main() {
             </Each>
             <If when={openFileDirty()}>
               <View
+                class="rounded-full bg-need"
                 style={{
                   width: 6,
                   height: 6,
-                  borderRadius: 3,
-                  backgroundColor: look().palette.need,
                   flexShrink: 0,
-                  marginLeft: 4,
                 }}
               />
             </If>
             <If when={Boolean(openFile()?.saveError)}>
               <Text
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
                 style={{
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
-                  color: look().palette.bad,
-                  marginLeft: 6,
                   flexShrink: 1,
                   numberOfLines: 1,
                 }}
@@ -1872,19 +1995,19 @@ export function Main() {
             </If>
           </View>
 
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
             <If when={canOpenInBrowser()}>
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 label={t("browser.open")}
                 onPress={openFileInBrowser}
               />
             </If>
             <If when={canUnlock()}>
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 icon="icons/pencil.svg"
                 label={t("readonly.edit")}
                 tooltip={t("readonly.tooltip")}
@@ -1893,15 +2016,15 @@ export function Main() {
             </If>
             <If when={canPreviewMarkdown()}>
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 label={showingMarkdownPreview() ? t("preview.show_source") : t("preview.show_preview")}
                 onPress={() => setFilePreview(!showingMarkdownPreview())}
               />
             </If>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               icon={treeOpen() ? "icons/panel-right.svg" : "icons/panel-left.svg"}
               tooltip={treeOpen() ? t("tree.collapse") : t("tree.expand")}
               onPress={() => {
@@ -1915,7 +2038,7 @@ export function Main() {
       </If>
 
       {/* 主体：左内容 + 右文件树（Rust 一等 ResizablePanelGroup，拖动零 JS 往返） */}
-      <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "row" }}>
+      <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "row" }}>
         <ResizablePanelGroup
           axis="horizontal"
           handleClass="bg-border group-hover:bg-muted-foreground/50 group-active:bg-muted-foreground/70"
@@ -1929,11 +2052,11 @@ export function Main() {
                 height: "100%",
                 minWidth: 0,
                 minHeight: 0,
-                display: "flex",
-                flexDirection: "column",
                 overflow: "hidden",
               }}
             >
+              <SystemFetchBar />
+              <PartialBanner />
               <If when={openFile() != null} else={<Placeholder text={t("title")} />}>
                 <If when={openFile()?.status.kind !== "loading"} else={<Placeholder text={t("loading")} />}>
                   <If when={openFile()?.status.kind !== "unreadable"} else={<UnreadableBody />}>
@@ -1964,7 +2087,6 @@ export function Main() {
                           width: "100%",
                           height: "100%",
                           padding: 16,
-                          display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
                           overflow: "hidden",
@@ -1999,28 +2121,23 @@ export function Main() {
                 height: "100%",
                 minWidth: 0,
                 minHeight: 0,
-                display: "flex",
-                flexDirection: "column",
                 overflow: "hidden",
               }}
             >
               {/* 搜索框 + 钉住目录按钮 */}
               <View
+                class="border-b border-b-border"
                 style={{
-                  display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 4,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  borderBottomWidth: 1,
-                  borderBottomColor: look().palette.hair,
+                  paddingHorizontal: 8,
+                  paddingVertical: 6,
                   flexShrink: 0,
                 }}
               >
-                <Input
+                <SmeltInput
+                  size="sm"
                   value={filterQuery()}
                   placeholder={t("search.placeholder")}
                   accessibilityLabel={t("search.placeholder")}
@@ -2034,19 +2151,12 @@ export function Main() {
                       scheduleSearch("");
                     }
                   }}
-                  class="rounded-(--radius) border border-input bg-card px-2 text-foreground"
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    height: 26,
-                    fontSize: look().type.small.size,
-                    lineHeight: look().type.small.line_height,
-                  }}
+                  class="flex-1 min-w-0"
                 />
                 <If when={isLocalTree()}>
                   <SmeltButton
-                    quiet={true}
-                    small={true}
+                    variant="quiet"
+                    size="sm"
                     icon="icons/plus.svg"
                     tooltip={t("pin.add")}
                     onPress={() => void pickPinnedRoots()}
@@ -2069,15 +2179,21 @@ export function Main() {
                       <View
                         focusable={true}
                         onKeyDown={handleTreeKeyDown}
-                        style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}
+                        style={{ flex: 1, minWidth: 0, minHeight: 0 }}
                       >
-                        <Scroll style={{ flex: 1, width: "100%", height: "100%" }}>
-                          <View style={{ display: "flex", flexDirection: "column", paddingTop: 2, paddingBottom: 4 }}>
-                            <Each of={rows()} key={(row: any) => fileTreeRowId(row)}>
+                        <List
+                          each={rows()}
+                          keyExtractor={(row: any) => fileTreeRowId(row)}
+                          estimatedItemSize={24}
+                          style={{ flex: 1, width: "100%", height: "100%" }}
+                          contentStyle={{ paddingTop: 2, paddingBottom: 4 }}
+                        >
                               {(row: () => any) => {
                                 const isLoading = () => row().kind === "loading";
                                 const isRoot = () => row().kind === "root_header";
                                 const rowPath = () => fileTreeRowPath(row()) ?? "";
+                                // 两种状态会分开：点目录、方向键移动只动选中，编辑器里还开着原来的文件。
+                                // 选中（点击和键盘的落点）铺底色；打开的文件名字换正文色、加中等字重。
                                 const isSelected = () =>
                                   selectedPath() != null && selectedPath() === rowPath();
                                 const isOpen = () =>
@@ -2097,8 +2213,9 @@ export function Main() {
                                           <SmeltContextMenu
                                             popupStyle={{ minWidth: 168 }}
                                             trigger={
-                                              <View
-                                                class="hover:bg-accent"
+                                              <SmeltRow
+                                                rounded={false}
+                                                selected={isSelected()}
                                                 onPress={() => {
                                                   const r = row();
                                                   selectedPath.set(r.path);
@@ -2112,10 +2229,7 @@ export function Main() {
                                                   nameLikelyTruncated(row().name, row().depth, treeWidth()) ? (
                                                     <SmeltTooltip>
                                                       <Text
-                                                        style={{
-                                                          fontSize: look().type.text_xsmall.size,
-                                                          color: look().palette.text,
-                                                        }}
+                                                        class="text-(length:--type-text-xsmall) text-foreground"
                                                       >
                                                         {row().name}
                                                       </Text>
@@ -2124,20 +2238,10 @@ export function Main() {
                                                 }
                                                 style={{
                                                   width: "100%",
-                                                  display: "flex",
-                                                  flexDirection: "row",
-                                                  alignItems: "center",
                                                   gap: 4,
                                                   height: 24,
-                                                  paddingLeft:
-                                                    8 + row().depth * 14 - (isSelected() ? 2 : 0),
+                                                  paddingLeft: 8 + row().depth * 14,
                                                   paddingRight: 8,
-                                                  borderLeftWidth: isSelected() ? 2 : 0,
-                                                  borderLeftColor: look().palette.ink,
-                                                  backgroundColor: isOpen()
-                                                    ? look().palette.row_selected
-                                                    : "transparent",
-                                                  cursor: "pointer",
                                                   overflow: "hidden",
                                                 }}
                                               >
@@ -2167,14 +2271,17 @@ export function Main() {
                                                   }
                                                 />
                                                 <Text
+                                                  class="text-(length:--type-ui) leading-(--leading-ui)"
                                                   style={{
                                                     flex: 1,
                                                     minWidth: 0,
-                                                    fontSize: look().type.ui.size,
-                                                    lineHeight: look().type.ui.line_height,
-                                                    color: row().isDir
-                                                      ? look().palette.text
-                                                      : look().palette.muted,
+                                                    fontWeight: isOpen()
+                                                      ? look().type.ui_medium.weight
+                                                      : look().type.ui.weight,
+                                                    color:
+                                                      row().isDir || isOpen()
+                                                        ? look().palette.text
+                                                        : look().palette.muted,
                                                     numberOfLines: 1,
                                                   }}
                                                 >
@@ -2182,9 +2289,9 @@ export function Main() {
                                                 </Text>
                                                 <If when={Boolean(row().gitMark)}>
                                                   <Text
+                                                    class="text-(length:--type-text-xsmall)"
                                                     style={{
                                                       flexShrink: 0,
-                                                      fontSize: look().type.text_xsmall.size,
                                                       fontWeight: 600,
                                                       color: gitMarkColor(
                                                         row().gitMark ?? "M",
@@ -2195,31 +2302,46 @@ export function Main() {
                                                     {row().gitMark ?? ""}
                                                   </Text>
                                                 </If>
-                                              </View>
+                                              </SmeltRow>
                                             }
                                           >
-                                            <MenuRow
+                                            <SmeltMenuItem
                                               label={t("send.path_menu")}
                                               onSelect={() => sendPathToSession(row().path)}
                                             />
-                                            <MenuRow
+                                            <SmeltMenuItem
                                               label={t("copy_path")}
                                               onSelect={() => void clipboardWrite(row().path)}
                                             />
+                                            <If when={!row().isDir}>
+                                              <If when={isMac}>
+                                                <SmeltMenuItem
+                                                  label={isLocalTree() ? t("quick_look") : t("fetch.quick_look")}
+                                                  onSelect={() => quickLookFromTree(treeMachine(), row().path)}
+                                                />
+                                              </If>
+                                              <SmeltMenuItem
+                                                label={isLocalTree() ? t("open_default") : t("fetch.open_default")}
+                                                onSelect={() => {
+                                                  if (!isLocalTree()) viewFileOn(treeMachine(), row().path);
+                                                  openWithSystem(treeMachine(), row().path, "default");
+                                                }}
+                                              />
+                                            </If>
                                             <If when={isLocalTree()}>
-                                              <MenuRow
+                                              <SmeltMenuItem
                                                 label={isMac ? t("reveal.finder") : t("reveal.file_manager")}
                                                 onSelect={() => void revealPath(row().path)}
                                               />
                                             </If>
-                                            <MenuSeparator class="my-1 bg-border" style={{ height: 1 }} />
-                                            <MenuRow
+                                            <SmeltMenuSeparator />
+                                            <SmeltMenuItem
                                               label={
                                                 row().isDir
                                                   ? t("delete.folder_menu")
                                                   : t("delete.file_menu")
                                               }
-                                              iconPath="icons/trash.svg"
+                                              icon="icons/trash.svg"
                                               danger={true}
                                               onSelect={() => startDelete(row().path, Boolean(row().isDir))}
                                             />
@@ -2230,23 +2352,18 @@ export function Main() {
                                         <If
                                           when={Boolean(row().pinned)}
                                           else={
-                                            <View
-                                              class="hover:bg-accent"
+                                            <SmeltRow
+                                              rounded={false}
+                                              selected={isSelected()}
                                               onPress={() => {
                                                 selectedPath.set(row().path);
                                                 toggleRootCollapsed(row().path);
                                               }}
                                               style={{
-                                                display: "flex",
-                                                flexDirection: "row",
-                                                alignItems: "center",
+                                                width: "100%",
                                                 gap: 4,
                                                 height: 24,
-                                                paddingLeft: isSelected() ? 6 : 8,
-                                                paddingRight: 8,
-                                                borderLeftWidth: isSelected() ? 2 : 0,
-                                                borderLeftColor: look().palette.ink,
-                                                cursor: "pointer",
+                                                paddingHorizontal: 8,
                                                 overflow: "hidden",
                                               }}
                                             >
@@ -2261,42 +2378,34 @@ export function Main() {
                                                 color={look().palette.text}
                                               />
                                               <Text
+                                                class="text-(length:--type-ui) font-[530] text-foreground"
                                                 style={{
                                                   flex: 1,
                                                   minWidth: 0,
-                                                  fontSize: look().type.ui_medium.size,
-                                                  fontWeight: look().type.ui_medium.weight,
-                                                  color: look().palette.text,
                                                   numberOfLines: 1,
                                                 }}
                                               >
                                                 {styleOpsFor(treeMachine()).fileName(row().path) ??
                                                   row().path}
                                               </Text>
-                                            </View>
+                                            </SmeltRow>
                                           }
                                         >
                                           <SmeltContextMenu
                                             popupStyle={{ minWidth: 168 }}
                                             trigger={
-                                              <View
-                                                class="hover:bg-accent"
+                                              <SmeltRow
+                                                rounded={false}
+                                                selected={isSelected()}
                                                 onPress={() => {
                                                   selectedPath.set(row().path);
                                                   toggleRootCollapsed(row().path);
                                                 }}
                                                 style={{
                                                   width: "100%",
-                                                  display: "flex",
-                                                  flexDirection: "row",
-                                                  alignItems: "center",
                                                   gap: 4,
                                                   height: 24,
-                                                  paddingLeft: isSelected() ? 6 : 8,
-                                                  paddingRight: 8,
-                                                  borderLeftWidth: isSelected() ? 2 : 0,
-                                                  borderLeftColor: look().palette.ink,
-                                                  cursor: "pointer",
+                                                  paddingHorizontal: 8,
                                                   overflow: "hidden",
                                                 }}
                                               >
@@ -2311,22 +2420,20 @@ export function Main() {
                                                   color={look().palette.text}
                                                 />
                                                 <Text
+                                                  class="text-(length:--type-ui) font-[530] text-foreground"
                                                   style={{
                                                     flex: 1,
                                                     minWidth: 0,
-                                                    fontSize: look().type.ui_medium.size,
-                                                    fontWeight: look().type.ui_medium.weight,
-                                                    color: look().palette.text,
                                                     numberOfLines: 1,
                                                   }}
                                                 >
                                                   {styleOpsFor(treeMachine()).fileName(row().path) ??
                                                     row().path}
                                                 </Text>
-                                              </View>
+                                              </SmeltRow>
                                             }
                                           >
-                                            <MenuRow
+                                            <SmeltMenuItem
                                               label={t("pin.remove")}
                                               onSelect={() => unpinRoot(row().path)}
                                             />
@@ -2337,19 +2444,16 @@ export function Main() {
                                   >
                                     <View
                                       style={{
+                                        width: "100%",
                                         height: 24,
                                         paddingLeft: 8 + row().depth * 14,
                                         paddingRight: 8,
-                                        display: "flex",
                                         flexDirection: "row",
                                         alignItems: "center",
                                       }}
                                     >
                                       <Text
-                                        style={{
-                                          fontSize: look().type.text_xsmall.size,
-                                          color: look().palette.muted,
-                                        }}
+                                        class="text-(length:--type-text-xsmall) text-muted-foreground"
                                       >
                                         {t("loading")}
                                       </Text>
@@ -2357,36 +2461,34 @@ export function Main() {
                                   </If>
                                 );
                               }}
-                            </Each>
-                          </View>
-                        </Scroll>
+                        </List>
                       </View>
                     </If>
                   </If>
                 }
               >
                 {/* 搜索结果视图 */}
-                <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
-                  <View style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4, flexShrink: 0 }}>
+                <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+                  <View style={{ paddingHorizontal: 8, paddingVertical: 4, flexShrink: 0 }}>
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
-                        color: look().palette.muted,
-                      }}
+                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                     >
                       {searchStatusText()}
                     </Text>
                   </View>
-                  <Scroll style={{ flex: 1, width: "100%", height: "100%" }}>
-                    <View style={{ display: "flex", flexDirection: "column", paddingBottom: 4 }}>
-                      <Each of={searchRows()} key={(r: any) => r.key}>
+                  <List
+                    each={searchRows()}
+                    keyExtractor={(r: any) => r.key}
+                    estimatedItemSize={24}
+                    style={{ flex: 1, width: "100%", height: "100%" }}
+                    contentStyle={{ paddingBottom: 4 }}
+                  >
                         {(row: () => any) => (
                           <If
                             when={row().kind === "dir"}
                             else={
-                              <View
-                                class="hover:bg-accent"
+                              <SmeltRow
+                                rounded={false}
                                 onPress={() =>
                                   viewFileOn(
                                     searchState()?.machine ?? treeMachine(),
@@ -2395,24 +2497,21 @@ export function Main() {
                                   )
                                 }
                                 style={{
-                                  display: "flex",
+                                  width: "100%",
                                   flexDirection: "column",
+                                  alignItems: "stretch",
                                   paddingLeft: 8 + row().depth * 12,
                                   paddingRight: 8,
-                                  paddingTop: 3,
-                                  paddingBottom: 3,
-                                  cursor: "pointer",
+                                  paddingVertical: 3,
                                 }}
                               >
-                                <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+                                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                                   <SmeltIcon path="icons/file.svg" size={13} color={look().palette.muted} />
                                   <Text
+                                    class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                                     style={{
                                       flex: 1,
                                       minWidth: 0,
-                                      fontSize: look().type.ui.size,
-                                      lineHeight: look().type.ui.line_height,
-                                      color: look().palette.text,
                                       numberOfLines: 1,
                                     }}
                                   >
@@ -2420,11 +2519,7 @@ export function Main() {
                                   </Text>
                                   <If when={row().line != null}>
                                     <Text
-                                      style={{
-                                        fontSize: look().type.text_xsmall.size,
-                                        color: look().palette.faint,
-                                        flexShrink: 0,
-                                      }}
+                                      class="shrink-0 text-(length:--type-text-xsmall) text-faint"
                                     >
                                       {`:${row().line}`}
                                     </Text>
@@ -2432,23 +2527,21 @@ export function Main() {
                                 </View>
                                 <If when={Boolean(row().snippet)}>
                                   <Text
+                                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                                     style={{
                                       paddingLeft: 17,
-                                      fontSize: look().type.text_xsmall.size,
-                                      lineHeight: look().type.text_xsmall.line_height,
-                                      color: look().palette.muted,
                                       numberOfLines: 1,
                                     }}
                                   >
                                     {row().snippet ?? ""}
                                   </Text>
                                 </If>
-                              </View>
+                              </SmeltRow>
                             }
                           >
                             <View
                               style={{
-                                display: "flex",
+                                width: "100%",
                                 flexDirection: "row",
                                 alignItems: "center",
                                 gap: 4,
@@ -2459,11 +2552,10 @@ export function Main() {
                             >
                               <SmeltIcon path="icons/folder-open.svg" size={13} color={look().palette.muted} />
                               <Text
+                                class="text-(length:--type-ui) text-muted-foreground"
                                 style={{
                                   flex: 1,
                                   minWidth: 0,
-                                  fontSize: look().type.ui.size,
-                                  color: look().palette.muted,
                                   numberOfLines: 1,
                                 }}
                               >
@@ -2472,9 +2564,7 @@ export function Main() {
                             </View>
                           </If>
                         )}
-                      </Each>
-                    </View>
-                  </Scroll>
+                  </List>
                 </View>
               </If>
             </View>
@@ -2495,32 +2585,24 @@ export function Main() {
       >
         <If when={unsavedDialog() != null}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {t("switch.title", { name: unsavedDialog()?.currentName ?? "" })}
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {t("switch.description", { name: unsavedDialog()?.targetName ?? "" })}
           </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={t("cancel")}
               onPress={() => unsavedDialog.set(null)}
             />
             <SmeltButton
-              small={true}
+              size="sm"
               label={t("switch.discard")}
               onPress={() => {
                 const dlg = unsavedDialog();
@@ -2529,8 +2611,8 @@ export function Main() {
               }}
             />
             <SmeltButton
-              primary={true}
-              small={true}
+              variant="primary"
+              size="sm"
               label={t("switch.save")}
               onPress={() => {
                 const dlg = unsavedDialog();
@@ -2549,55 +2631,20 @@ export function Main() {
       </SmeltDialog>
 
       {/* 删除确认框 */}
-      <SmeltDialog
+      <SmeltConfirmDialog
         open={deleteDialog() != null}
-        role="alertdialog"
-        accessibilityLabel={
-          deleteDialog()?.isDir ? t("delete.folder_confirm") : t("delete.file_confirm")
+        title={deleteShown()?.isDir ? t("delete.folder_confirm") : t("delete.file_confirm")}
+        description={
+          deleteShown()?.isDir
+            ? t("delete.folder_description", { name: deleteShown()?.name ?? "" })
+            : t("delete.file_description", { name: deleteShown()?.name ?? "" })
         }
-        onOpenChange={({ open }: { open: boolean }) => {
-          if (!open) deleteDialog.set(null);
-        }}
-        class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
-        style={{ width: 420, gap: 12 }}
-      >
-        <If when={deleteDialog() != null}>
-          <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
-          >
-            {deleteDialog()?.isDir ? t("delete.folder_confirm") : t("delete.file_confirm")}
-          </Text>
-          <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
-          >
-            {deleteDialog()?.isDir
-              ? t("delete.folder_description", { name: deleteDialog()?.name ?? "" })
-              : t("delete.file_description", { name: deleteDialog()?.name ?? "" })}
-          </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <SmeltButton
-              quiet={true}
-              small={true}
-              label={t("cancel")}
-              onPress={() => deleteDialog.set(null)}
-            />
-            <SmeltButton
-              danger={true}
-              small={true}
-              label={t("delete.action")}
-              onPress={() => void confirmDelete()}
-            />
-          </View>
-        </If>
-      </SmeltDialog>
+        confirmLabel={t("delete.action")}
+        cancelLabel={t("cancel")}
+        danger={true}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => deleteDialog.set(null)}
+      />
     </View>
   );
 }

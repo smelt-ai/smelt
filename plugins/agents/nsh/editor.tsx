@@ -1,15 +1,21 @@
 // 智能体编辑页：页头（返回/缩写/标题/页签分段/开始对话）、配置页签、自动化页签与记忆页签。
 
 import { cleanup, computed, Scroll, Text, View } from "nsh";
-import { Input, Submenu } from "nsh/base";
+import { Submenu } from "nsh/base";
 import {
   locale,
+  MENU_ITEM_CLASS,
   pathJoin,
   pathStyle,
   SmeltButton,
   SmeltDisclosure,
   SmeltDisclosureChevron,
   SmeltIcon,
+  SmeltInput,
+  SmeltMenuItem,
+  SmeltMenuSeparator,
+  SmeltRow,
+  SmeltSegmented,
   t,
   views,
   workspaceDirectory,
@@ -92,14 +98,8 @@ import {
   EngineChip,
   EngineMark,
   ErrorAlert,
-  INPUT_CLASS,
-  MENU_ITEM_CLASS,
-  MenuDivider,
-  MenuEntry,
   PageToolbar,
   QuietBadge,
-  SegmentedControl,
-  SegmentedOption,
   SurfaceCard,
   ToggleSwitch,
 } from "./ui.tsx";
@@ -173,9 +173,9 @@ function EngineControl(props: { agentId: () => string; engineId: () => string })
       >
         <Each of={engines()} key={(eng: any) => eng.id}>
           {(eng: () => any) => (
-            <MenuEntry
+            <SmeltMenuItem
               label={eng().label}
-              iconPath={eng().icon}
+              icon={eng().icon}
               checked={eng().id === props.engineId()}
               onSelect={() => setAgentEngine(props.agentId(), eng().id)}
             />
@@ -211,24 +211,21 @@ function ModelControl(props: {
       small={true}
       minWidth={196}
     >
-      <MenuEntry
+      <SmeltMenuItem
         label={t("model.inherit")}
         checked={inherit()}
         onSelect={() => setAgentModel(props.agentId(), "", "")}
       />
       <If when={groups().length > 0}>
-        <MenuDivider />
+        <SmeltMenuSeparator />
         <Each of={groups()} key={(g: any) => String(g.provider)}>
           {(group: () => any) => (
             <Submenu
               trigger={
                 <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: 8 }}>
                   <Text
-                    class="flex-1 min-w-0"
+                    class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                     style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui.size,
-                      lineHeight: look().type.ui.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -247,7 +244,7 @@ function ModelControl(props: {
                 key={(m: any) => `${m.provider}:${m.id}`}
               >
                 {(choice: () => any) => (
-                  <MenuEntry
+                  <SmeltMenuItem
                     label={modelChoiceShortLabel(choice())}
                     checked={
                       choice().provider === props.modelProvider() &&
@@ -320,40 +317,29 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
     <SurfaceCard>
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingTop: 16,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 8,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {t("context.title")}
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {t("context.description")}
           </Text>
         </View>
         <SmeltButton
-          quiet={true}
-          small={true}
+          variant="quiet"
+          size="sm"
           icon="icons/plus.svg"
           label={t("context.folder")}
           tooltip={t("context.folder_tooltip")}
@@ -367,13 +353,9 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
       <If
         when={rows().length > 0}
         else={
-          <View style={{ paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 12 }}>
+          <View style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
             <Text
-              style={{
-                color: look().palette.faint,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             >
               {t("context.empty")}
             </Text>
@@ -382,52 +364,39 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
       >
         <View
           style={{
-            paddingLeft: 8,
-            paddingRight: 8,
+            paddingHorizontal: 8,
             paddingBottom: 4,
-            display: "flex",
-            flexDirection: "column",
           }}
         >
           <Each of={rows()} key={(r: any) => r.key}>
             {(row: () => { value: string; isFolder: boolean; kindLabel: string }) => (
               <View
                 style={{
-                  paddingLeft: 12,
-                  paddingRight: 12,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  display: "flex",
+                  paddingHorizontal: 12,
+                  paddingVertical: 6,
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 12,
                 }}
               >
                 <Text
-                  style={{
-                    flexShrink: 0,
-                    color: look().palette.faint,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                  }}
+                  class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                 >
                   {row().kindLabel}
                 </Text>
                 <Text
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    color: look().palette.text,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
                     numberOfLines: 1,
                   }}
                 >
                   {row().value}
                 </Text>
                 <SmeltButton
-                  quiet={true}
-                  small={true}
+                  variant="quiet"
+                  size="sm"
                   icon="icons/trash.svg"
                   tooltip={
                     row().isFolder ? t("context.unbind_folder") : t("context.remove_link")
@@ -451,32 +420,28 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
       {/* 内联链接输入框 + 添加按钮（空时禁用，回车也可添加） */}
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingTop: 4,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
         }}
       >
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Input
+          <SmeltInput
             value={contextLinkInput()}
             placeholder={t("context.link_placeholder")}
             accessibilityLabel={t("context.link_label")}
-            onChange={({ value }: { value: string }) => contextLinkInput.set(value)}
+            onChange={({ value }) => contextLinkInput.set(value)}
             onSubmit={() => {
               const id = props.agent()?.id;
               if (id) addAgentContextLink(id);
             }}
-            class={INPUT_CLASS}
-            style={{ height: 28, fontSize: look().type.ui.size }}
           />
         </View>
         <SmeltButton
-          small={true}
+          size="sm"
           label={t("common.add")}
           disabled={contextLinkInput().trim().length === 0}
           onPress={() => {
@@ -486,13 +451,9 @@ function ContextCard(props: { ref: () => AgentRef | null; agent: () => any | nul
         />
       </View>
 
-      <View style={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 12 }}>
+      <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
         <Text
-          style={{
-            color: look().palette.faint,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
         >
           {workspaceText()}
         </Text>
@@ -515,23 +476,15 @@ function MemorySummaryCard(props: { agent: () => any | null }) {
   return (
     <SurfaceCard
       style={{
-        paddingLeft: 20,
-        paddingRight: 20,
-        paddingTop: 12,
-        paddingBottom: 12,
+        paddingHorizontal: 20,
+        paddingVertical: 12,
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
       }}
     >
       <Text
-        style={{
-          flexShrink: 0,
-          color: look().palette.text,
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-        }}
+        class="shrink-0 text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
       >
         {t("memory.title")}
       </Text>
@@ -552,18 +505,15 @@ function MemorySummaryCard(props: { agent: () => any | null }) {
         style={{
           flex: 1,
           minWidth: 0,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
         }}
       >
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           style={{
             minWidth: 0,
-            color: look().palette.muted,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
             numberOfLines: 1,
           }}
         >
@@ -571,20 +521,15 @@ function MemorySummaryCard(props: { agent: () => any | null }) {
         </Text>
         <If when={pending() > 0}>
           <Text
-            style={{
-              flexShrink: 0,
-              color: look().palette.bad,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
           >
             {t("memory.pending_count", { count: pending() })}
           </Text>
         </If>
       </View>
       <SmeltButton
-        quiet={true}
-        small={true}
+        variant="quiet"
+        size="sm"
         label={t("common.manage")}
         icon="icons/chevron-right.svg"
         tooltip={t("memory.manage_tooltip")}
@@ -626,49 +571,38 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
     <SurfaceCard>
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingTop: 16,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 8,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {t("capabilities.title")}
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {t("capabilities.selected", { count: selectedCount() })}
           </Text>
         </View>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             icon="icons/refresh.svg"
             tooltip={t("capabilities.rescan")}
             onPress={refreshAgentPiConfig}
           />
           <If when={hasCapabilitiesView()}>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={t("common.manage")}
               icon="icons/chevron-right.svg"
               tooltip={t("capabilities.manage_tooltip")}
@@ -682,28 +616,25 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
       <If when={allRows().length > 8}>
         <View
           style={{
-            paddingLeft: 20,
-            paddingRight: 20,
+            paddingHorizontal: 20,
             paddingBottom: 8,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
           }}
         >
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Input
+            <SmeltInput
               value={capabilityQuery()}
               placeholder={t("capabilities.filter_placeholder")}
               accessibilityLabel={t("capabilities.filter_placeholder")}
-              onChange={({ value }: { value: string }) => capabilityQuery.set(value)}
-              class={INPUT_CLASS}
-              style={{ height: 28, fontSize: look().type.ui.size }}
+              onChange={({ value }) => capabilityQuery.set(value)}
             />
           </View>
           <If when={capabilityQuery().length > 0}>
             <SmeltButton
-              dismiss={true}
+              variant="dismiss"
+              size="xs"
               icon="icons/close.svg"
               accessibilityLabel={t("common.cancel")}
               onPress={() => capabilityQuery.set("")}
@@ -720,11 +651,8 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
             else={
               <View
                 style={{
-                  paddingLeft: 8,
-                  paddingRight: 8,
+                  paddingHorizontal: 8,
                   paddingBottom: 8,
-                  display: "flex",
-                  flexDirection: "column",
                 }}
               >
                 <Each of={filteredRows()} key={(r: any) => r.key}>
@@ -735,11 +663,8 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
                     return (
                       <View
                         style={{
-                          paddingLeft: 12,
-                          paddingRight: 12,
-                          paddingTop: 8,
-                          paddingBottom: 8,
-                          display: "flex",
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 12,
@@ -763,24 +688,19 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
                           style={{
                             flex: 1,
                             minWidth: 0,
-                            display: "flex",
-                            flexDirection: "column",
                             gap: 2,
                           }}
                         >
                           <View
                             style={{
-                              display: "flex",
                               flexDirection: "row",
                               alignItems: "center",
                               gap: 8,
                             }}
                           >
                             <Text
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
                               style={{
-                                color: look().palette.text,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
                                 numberOfLines: 1,
                               }}
                             >
@@ -790,10 +710,9 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
                           </View>
                           <If when={Boolean(subtitle())}>
                             <Text
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                               style={{
                                 color: usable() ? look().palette.faint : look().palette.bad,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
                                 numberOfLines: 1,
                               }}
                             >
@@ -808,13 +727,9 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
               </View>
             }
           >
-            <View style={{ paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 16 }}>
+            <View style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
               <Text
-                style={{
-                  color: look().palette.faint,
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
-                }}
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
               >
                 {t("capabilities.no_match")}
               </Text>
@@ -822,13 +737,9 @@ function CapabilitiesCard(props: { agent: () => any | null }) {
           </If>
         }
       >
-        <View style={{ paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 16 }}>
+        <View style={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 16 }}>
           <Text
-            style={{
-              color: look().palette.faint,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
           >
             {pendingText() ?? t("capabilities.empty")}
           </Text>
@@ -861,39 +772,28 @@ function DeleteAgentRow(props: { ref: () => AgentRef | null }) {
   return (
     <SurfaceCard
       style={{
-        paddingLeft: 20,
-        paddingRight: 20,
-        paddingTop: 12,
-        paddingBottom: 12,
+        paddingHorizontal: 20,
+        paddingVertical: 12,
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
       }}
     >
-      <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text
-          style={{
-            color: look().palette.text,
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-          }}
+          class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
         >
           {t("delete.title")}
         </Text>
         <Text
-          style={{
-            color: look().palette.muted,
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
         >
           {description()}
         </Text>
       </View>
       <SmeltButton
-        danger={true}
-        small={true}
+        variant="danger"
+        size="sm"
         label={t("common.delete")}
         disabled={blocked()}
         onPress={() => {
@@ -908,7 +808,7 @@ function DeleteAgentRow(props: { ref: () => AgentRef | null }) {
 // ---- 记忆页签 ----
 
 function MemorySection(props: {
-  ref: () => AgentRef | null;
+  agentRef: () => AgentRef | null;
   layer: MemoryLayer;
   title: string;
   emptyHint: string;
@@ -918,7 +818,7 @@ function MemorySection(props: {
   narrowed: () => boolean;
 }) {
   const look = currentTheme;
-  const isLocal = () => props.ref()?.machine == null;
+  const isLocal = () => props.agentRef()?.machine == null;
   const rows = computed(() =>
     visibleMemories(props.listing().entries, props.query(), props.filter()),
   );
@@ -932,46 +832,33 @@ function MemorySection(props: {
   return (
     <View
       style={{
-        paddingLeft: 8,
-        paddingRight: 8,
+        paddingHorizontal: 8,
         paddingBottom: 12,
-        display: "flex",
-        flexDirection: "column",
       }}
     >
       <View
         style={{
-          paddingLeft: 12,
-          paddingRight: 12,
-          paddingTop: 4,
-          paddingBottom: 4,
-          display: "flex",
+          paddingHorizontal: 12,
+          paddingVertical: 4,
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
         }}
       >
         <Text
-          style={{
-            flex: 1,
-            minWidth: 0,
-            color: look().palette.muted,
-            fontSize: look().type.text_xsmall_medium.size,
-            lineHeight: look().type.text_xsmall_medium.line_height,
-            fontWeight: look().type.text_xsmall_medium.weight,
-          }}
+          class="min-w-0 flex-1 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
         >
           {headerTitle()}
         </Text>
         {/* 远程机器隐藏本机专用的「打开记忆文件夹」按钮 */}
         <If when={isLocal()}>
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             icon="icons/folder-open.svg"
             tooltip={t("memory.open_folder")}
             onPress={() => {
-              const r = props.ref();
+              const r = props.agentRef();
               if (r) openAgentMemoryFolder(r.id, props.layer);
             }}
           />
@@ -979,13 +866,9 @@ function MemorySection(props: {
       </View>
 
       <If when={props.listing().core_over_budget}>
-        <View style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 4, paddingBottom: 4 }}>
+        <View style={{ paddingHorizontal: 12, paddingVertical: 4 }}>
           <Text
-            style={{
-              color: look().palette.bad,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
           >
             {t("memory.over_budget", { kb: Math.floor(CORE_MEMORY_MAX_BYTES / 1000) })}
           </Text>
@@ -995,13 +878,9 @@ function MemorySection(props: {
       <If
         when={rows().length > 0}
         else={
-          <View style={{ paddingLeft: 12, paddingRight: 12, paddingTop: 6, paddingBottom: 6 }}>
+          <View style={{ paddingHorizontal: 12, paddingVertical: 6 }}>
             <Text
-              style={{
-                color: look().palette.faint,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             >
               {props.narrowed() && props.listing().entries.length > 0
                 ? t("memory.no_match")
@@ -1010,7 +889,7 @@ function MemorySection(props: {
           </View>
         }
       >
-        <View style={{ display: "flex", flexDirection: "column" }}>
+        <View>
           <Each of={rows()} key={(e: any) => `${props.layer}:${e.file_name}`}>
             {(entry: () => any) => {
               const isExpanded = () => {
@@ -1032,160 +911,107 @@ function MemorySection(props: {
                 return entry().description ? entry().description : entry().file_name;
               };
               const usage = () => memoryUsageInfo(entry());
-              const bodyLines = () => {
-                const body = String(entry().body ?? "");
-                if (!body) return [];
-                return body.split(/\r?\n/);
-              };
+              const bodyText = () => String(entry().body ?? "");
 
               return (
                 <SmeltDisclosure
                   open={isExpanded()}
                   content={
-                    <Scroll
-                      style={{
-                        marginLeft: 12,
-                        marginRight: 12,
-                        marginBottom: 8,
-                        maxHeight: 240,
-                        borderRadius: 6,
-                        backgroundColor: look().palette.side,
-                      }}
-                    >
+                    <View style={{ paddingHorizontal: 12, paddingBottom: 8 }}>
                       <View
+                        class="bg-sidebar rounded-(--radius-md)"
                         style={{
-                          paddingLeft: 12,
-                          paddingRight: 12,
-                          paddingTop: 8,
-                          paddingBottom: 8,
-                          display: "flex",
-                          flexDirection: "column",
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
                         }}
                       >
-                        <If
-                          when={bodyLines().length > 0}
-                          else={
-                            <Text
-                              style={{
-                                color: look().palette.faint,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
-                              }}
-                            >
-                              {t("memory.empty_body")}
-                            </Text>
-                          }
-                        >
-                          <Each of={bodyLines()} key={(_: string, ix: number) => String(ix)}>
-                            {(line: () => string) => (
-                              <View style={{ minHeight: 16 }}>
-                                <Text
-                                  style={{
-                                    color: look().palette.muted,
-                                    fontSize: look().type.text_xsmall.size,
-                                    lineHeight: look().type.text_xsmall.line_height,
-                                  }}
-                                >
-                                  {line()}
-                                </Text>
-                              </View>
-                            )}
-                          </Each>
-                        </If>
+                        <Scroll style={{ maxHeight: 224 }}>
+                          <Text
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
+                            style={{
+                              color: bodyText() ? look().palette.muted : look().palette.faint,
+                            }}
+                          >
+                            {bodyText() || t("memory.empty_body")}
+                          </Text>
+                        </Scroll>
                       </View>
-                    </Scroll>
+                    </View>
                   }
                 >
                   <View
                     style={{
-                      paddingLeft: 12,
-                      paddingRight: 12,
-                      paddingTop: 6,
-                      paddingBottom: 6,
-                      display: "flex",
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 12,
                     }}
                   >
                     <Text
+                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                       style={{
                         width: 48,
                         flexShrink: 0,
-                        color: look().palette.faint,
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
                         numberOfLines: 1,
                       }}
                     >
                       {memoryKindLabel(entry().kind)}
                     </Text>
 
-                    <View
-                      role="button"
+                    <SmeltRow
+                      accessibilityLabel={entry().name}
                       onPress={() => toggleMemoryExpanded(props.layer, entry().file_name)}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        paddingLeft: 4,
-                        paddingRight: 4,
-                        paddingTop: 2,
-                        paddingBottom: 2,
-                        borderRadius: look().radius.sm,
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 2,
-                        cursor: "default",
-                      }}
-                      hoverStyle={{
-                        backgroundColor: look().palette.row_hover,
-                      }}
+                      class="flex-1 min-w-0"
+                      style={{ paddingHorizontal: 4, paddingVertical: 2 }}
                     >
                       <View
                         style={{
-                          display: "flex",
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 4,
+                          flex: 1,
+                          minWidth: 0,
+                          gap: 2,
                         }}
                       >
-                        <SmeltDisclosureChevron
-                          open={isExpanded()}
-                          size={12}
-                          color={look().palette.faint}
-                        />
-                        <Text
+                        <View
                           style={{
-                            flex: 1,
-                            minWidth: 0,
-                            color: look().palette.text,
-                            fontSize: look().type.text_xsmall.size,
-                            lineHeight: look().type.text_xsmall.line_height,
-                            numberOfLines: 1,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
                           }}
                         >
-                          {entry().name}
+                          <SmeltDisclosureChevron
+                            open={isExpanded()}
+                            size={12}
+                            color={look().palette.faint}
+                          />
+                          <Text
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              numberOfLines: 1,
+                            }}
+                          >
+                            {entry().name}
+                          </Text>
+                        </View>
+                        <Text
+                          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
+                          style={{
+                            numberOfLines: 2,
+                          }}
+                        >
+                          {subtitle()}
                         </Text>
                       </View>
-                      <Text
-                        style={{
-                          color: look().palette.faint,
-                          fontSize: look().type.text_xsmall.size,
-                          lineHeight: look().type.text_xsmall.line_height,
-                          numberOfLines: 2,
-                        }}
-                      >
-                        {subtitle()}
-                      </Text>
-                    </View>
+                    </SmeltRow>
 
                     <If when={usage() != null}>
                       <Text
+                        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                         style={{
                           flexShrink: 0,
                           color: usage()?.alert ? look().palette.bad : look().palette.faint,
-                          fontSize: look().type.text_xsmall.size,
-                          lineHeight: look().type.text_xsmall.line_height,
                         }}
                       >
                         {usage()?.label ?? ""}
@@ -1195,8 +1021,8 @@ function MemorySection(props: {
                     {/* 远程机器隐藏本机专用的「用文本编辑器打开」按钮 */}
                     <If when={isLocal() && typeof entry().path === "string" && entry().path.length > 0}>
                       <SmeltButton
-                        quiet={true}
-                        small={true}
+                        variant="quiet"
+                        size="sm"
                         icon="icons/external-link.svg"
                         tooltip={t("memory.open_in_editor")}
                         onPress={() => openAgentMemoryFile(entry().path)}
@@ -1205,25 +1031,25 @@ function MemorySection(props: {
 
                     <If when={entry().pending_reason != null}>
                       <SmeltButton
-                        quiet={true}
-                        small={true}
+                        variant="quiet"
+                        size="sm"
                         icon="icons/check.svg"
                         accessibilityLabel={t("memory.accept")}
                         tooltip={t("memory.accept_tooltip")}
                         onPress={() => {
-                          const r = props.ref();
+                          const r = props.agentRef();
                           if (r) approveAgentMemory(r.id, props.layer, entry().file_name);
                         }}
                       />
                     </If>
 
                     <SmeltButton
-                      quiet={true}
-                      small={true}
+                      variant="quiet"
+                      size="sm"
                       icon="icons/close.svg"
                       tooltip={t("memory.delete_tooltip")}
                       onPress={() => {
-                        const r = props.ref();
+                        const r = props.agentRef();
                         if (!r) return;
                         requestDeleteMemory({
                           agent_id: r.id,
@@ -1244,23 +1070,23 @@ function MemorySection(props: {
   );
 }
 
-function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | null }) {
+function MemoryTabPanel(props: { agentRef: () => AgentRef | null; agent: () => any | null }) {
   const look = currentTheme;
   const query = () => memoryQuery();
   const filter = () => memoryFilter();
   const narrowed = () => query().trim().length > 0 || filter() !== "all";
 
-  const filterOptions = computed<SegmentedOption[]>(() => {
+  const filterOptions = computed<Array<{ value: MemoryFilter; label: string; tooltip: string }>>(() => {
     locale();
     return [
-      { key: "all", label: t("memory.filter.all"), tooltip: t("memory.filter.all_tooltip") },
+      { value: "all", label: t("memory.filter.all"), tooltip: t("memory.filter.all_tooltip") },
       {
-        key: "pending",
+        value: "pending",
         label: t("memory.filter.pending"),
         tooltip: t("memory.filter.pending_tooltip"),
       },
-      { key: "rules", label: t("memory.filter.rules"), tooltip: t("memory.filter.rules_tooltip") },
-      { key: "facts", label: t("memory.filter.facts"), tooltip: t("memory.filter.facts_tooltip") },
+      { value: "rules", label: t("memory.filter.rules"), tooltip: t("memory.filter.rules_tooltip") },
+      { value: "facts", label: t("memory.filter.facts"), tooltip: t("memory.filter.facts_tooltip") },
     ];
   });
 
@@ -1268,41 +1094,30 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
     <SurfaceCard>
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingTop: 16,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           alignItems: "flex-start",
           gap: 8,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {t("memory.title")}
           </Text>
           <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           >
             {props.agent()?.memory_enabled ? t("memory.description") : t("memory.description_off")}
           </Text>
         </View>
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             icon="icons/refresh.svg"
             tooltip={t("memory.reload")}
             onPress={refreshAgentMemories}
@@ -1325,10 +1140,8 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
 
       <View
         style={{
-          paddingLeft: 20,
-          paddingRight: 20,
+          paddingHorizontal: 20,
           paddingBottom: 8,
-          display: "flex",
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",
@@ -1339,40 +1152,38 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
           style={{
             flex: 1,
             minWidth: 200,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 4,
           }}
         >
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Input
+            <SmeltInput
               value={query()}
               placeholder={t("memory.search_placeholder")}
               accessibilityLabel={t("memory.search_placeholder")}
-              onChange={({ value }: { value: string }) => memoryQuery.set(value)}
-              class={INPUT_CLASS}
-              style={{ height: 28, fontSize: look().type.ui.size }}
+              onChange={({ value }) => memoryQuery.set(value)}
             />
           </View>
           <If when={query().length > 0}>
             <SmeltButton
-              dismiss={true}
+              variant="dismiss"
+              size="xs"
               icon="icons/close.svg"
               accessibilityLabel={t("common.cancel")}
               onPress={() => memoryQuery.set("")}
             />
           </If>
         </View>
-        <SegmentedControl
+        <SmeltSegmented
           options={filterOptions()}
-          selectedKey={filter()}
-          onSelect={(key) => memoryFilter.set(key as MemoryFilter)}
+          value={filter()}
+          onChange={(value) => memoryFilter.set(value)}
         />
       </View>
 
       <MemorySection
-        ref={props.ref}
+        agentRef={props.agentRef}
         layer="agent"
         title={t("memory.agent_title")}
         emptyHint={t("memory.agent_empty")}
@@ -1382,7 +1193,7 @@ function MemoryTabPanel(props: { ref: () => AgentRef | null; agent: () => any | 
         narrowed={narrowed}
       />
       <MemorySection
-        ref={props.ref}
+        agentRef={props.agentRef}
         layer="user"
         title={t("memory.user_title")}
         emptyHint={t("memory.user_empty")}
@@ -1412,16 +1223,19 @@ export function AgentEditorView() {
     return getAgentDefinition(r.machine, r.id);
   });
 
-  const tabOptions = computed<SegmentedOption[]>(() => {
+  type TabKey = "config" | "automations" | "memory";
+  const tabOptions = computed(() => {
     locale();
     views();
     const pending = memoryPendingCount(memoriesState());
-    const list: SegmentedOption[] = [{ key: "config", label: t("tab.config") }];
+    const list: Array<{ value: TabKey; label: string }> = [
+      { value: "config", label: t("tab.config") },
+    ];
     if (automationsViewRegistered()) {
-      list.push({ key: "automations", label: t("tab.automations") });
+      list.push({ value: "automations", label: t("tab.automations") });
     }
     list.push({
-      key: "memory",
+      value: "memory",
       label:
         pending > 0 ? t("tab.memory_pending", { count: pending }) : t("memory.title"),
     });
@@ -1430,7 +1244,7 @@ export function AgentEditorView() {
 
   const selectedTabKey = computed(() => editorTab().kind);
 
-  const handleTabSelect = (key: string) => {
+  const handleTabSelect = (key: TabKey) => {
     if (key === "config") {
       selectEditorTab({ kind: "config" });
     } else if (key === "automations") {
@@ -1464,13 +1278,11 @@ export function AgentEditorView() {
           height: "100%",
           minWidth: 0,
           minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
         }}
       >
         <PageToolbar>
           <SmeltButton
-            quiet={true}
+            variant="quiet"
             icon="icons/chevron-left.svg"
             tooltip={editingConversationDraft() ? t("editor.cancel") : t("editor.back")}
             onPress={closeAgentSettings}
@@ -1480,19 +1292,15 @@ export function AgentEditorView() {
             style={{
               flex: 1,
               minWidth: 0,
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 8,
             }}
           >
             <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
               style={{
                 minWidth: 0,
-                color: look().palette.text,
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
                 numberOfLines: 1,
               }}
             >
@@ -1500,11 +1308,9 @@ export function AgentEditorView() {
             </Text>
             <If when={editingConversationDraft()}>
               <Text
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                 style={{
                   minWidth: 0,
-                  color: look().palette.muted,
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
                   numberOfLines: 1,
                 }}
               >
@@ -1513,17 +1319,17 @@ export function AgentEditorView() {
             </If>
           </View>
 
-          <SegmentedControl
+          <SmeltSegmented
             options={tabOptions()}
-            selectedKey={selectedTabKey()}
-            onSelect={handleTabSelect}
+            value={selectedTabKey()}
+            onChange={handleTabSelect}
           />
 
           <If
             when={editingConversationDraft()}
             else={
               <SmeltButton
-                primary={true}
+                variant="primary"
                 label={t("new_conversation.title")}
                 tooltip={t("new_conversation.tooltip")}
                 onPress={() => {
@@ -1534,7 +1340,7 @@ export function AgentEditorView() {
             }
           >
             <SmeltButton
-              primary={true}
+              variant="primary"
               label={t("editor.start")}
               onPress={() => {
                 void commitConversationDraft();
@@ -1550,14 +1356,10 @@ export function AgentEditorView() {
               style={{
                 width: "100%",
                 maxWidth: 720,
-                marginLeft: "auto",
-                marginRight: "auto",
-                paddingLeft: 32,
-                paddingRight: 32,
+                marginHorizontal: "auto",
+                paddingHorizontal: 32,
                 paddingTop: 20,
                 paddingBottom: 24,
-                display: "flex",
-                flexDirection: "column",
                 gap: 16,
               }}
             >
@@ -1568,14 +1370,12 @@ export function AgentEditorView() {
               {/* 身份卡片：名称框占满整行，不重复引擎图标；引擎图标仅在下方芯片/下拉中出现 */}
               <SurfaceCard
                 style={{
-                  paddingLeft: 20,
-                  paddingRight: 20,
-                  paddingTop: 16,
-                  paddingBottom: 16,
+                  paddingHorizontal: 20,
+                  paddingVertical: 16,
                   gap: 10,
                 }}
               >
-                <Input
+                <SmeltInput
                   value={editorName()}
                   placeholder={t("editor.name_placeholder")}
                   accessibilityLabel={t("agent.name_label")}
@@ -1586,16 +1386,9 @@ export function AgentEditorView() {
                   onSubmit={() => {
                     void flushEditorText();
                   }}
-                  class={INPUT_CLASS}
-                  style={{
-                    height: 30,
-                    fontSize: look().type.ui_medium.size,
-                    fontWeight: 600,
-                  }}
                 />
                 <View
                   style={{
-                    display: "flex",
                     flexDirection: "row",
                     flexWrap: "wrap",
                     alignItems: "center",
@@ -1612,11 +1405,7 @@ export function AgentEditorView() {
                     modelId={() => agent()?.model_id ?? ""}
                   />
                   <Text
-                    style={{
-                      color: look().palette.faint,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                   >
                     {usageText()}
                   </Text>
@@ -1627,37 +1416,25 @@ export function AgentEditorView() {
               <SurfaceCard>
                 <View
                   style={{
-                    paddingLeft: 20,
-                    paddingRight: 20,
+                    paddingHorizontal: 20,
                     paddingTop: 16,
                     paddingBottom: 8,
-                    display: "flex",
-                    flexDirection: "column",
                     gap: 4,
                   }}
                 >
                   <Text
-                    style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui_medium.size,
-                      lineHeight: look().type.ui_medium.line_height,
-                      fontWeight: look().type.ui_medium.weight,
-                    }}
+                    class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
                   >
                     {t("instructions.title")}
                   </Text>
                   <Text
-                    style={{
-                      color: look().palette.muted,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                   >
                     {t("instructions.description")}
                   </Text>
                 </View>
-                <View style={{ paddingLeft: 20, paddingRight: 20, paddingBottom: 12 }}>
-                  <Input
+                <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
+                  <SmeltInput
                     multiline={true}
                     value={editorPrompt()}
                     placeholder={t("editor.instructions_placeholder")}
@@ -1666,22 +1443,12 @@ export function AgentEditorView() {
                     onBlur={() => {
                       void flushEditorText();
                     }}
-                    class="rounded-(--radius) border border-input bg-card p-2 text-foreground"
-                    style={{
-                      minHeight: 160,
-                      maxHeight: 360,
-                      fontSize: look().type.ui.size,
-                      lineHeight: look().type.ui.line_height,
-                    }}
+                    class="min-h-40 max-h-90"
                   />
                 </View>
-                <View style={{ paddingLeft: 20, paddingRight: 20, paddingTop: 2, paddingBottom: 12 }}>
+                <View style={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 12 }}>
                   <Text
-                    style={{
-                      color: look().palette.faint,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                   >
                     {agentInstructionsFooter(editorPrompt(), t)}
                   </Text>
@@ -1708,21 +1475,17 @@ export function AgentEditorView() {
               style={{
                 width: "100%",
                 maxWidth: 720,
-                marginLeft: "auto",
-                marginRight: "auto",
-                paddingLeft: 32,
-                paddingRight: 32,
+                marginHorizontal: "auto",
+                paddingHorizontal: 32,
                 paddingTop: 20,
                 paddingBottom: 24,
-                display: "flex",
-                flexDirection: "column",
                 gap: 16,
               }}
             >
               <If when={errorBanner() != null}>
                 <ErrorAlert message={errorBanner() ?? ""} />
               </If>
-              <MemoryTabPanel ref={() => ref()} agent={() => agent()} />
+              <MemoryTabPanel agentRef={() => ref()} agent={() => agent()} />
             </View>
           </Scroll>
         </If>

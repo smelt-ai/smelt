@@ -10,7 +10,9 @@
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use gpui::{
@@ -25,7 +27,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     apply_theme,
-    components::BackdropHooks,
+    components::{BackdropHooks, BackdropPlacement},
     host,
     manifest::{LoadedPluginInfo, ShellLive, ShellSource, ShellUpdate, SourceDir},
     plugins::{PluginHost, PluginLifecycle},
@@ -80,6 +82,8 @@ pub struct OutletTarget {
 /// 构造 [`MainShell`] 所需的宿主配置。
 pub struct ShellConfig {
     pub sources: Vec<SourceDir>,
+    /// 宿主私有插件字节码缓存目录（如 `~/.smelt/cache/plugins/`）；`None` 表示禁用磁盘缓存。
+    pub cache_dir: Option<PathBuf>,
     pub backdrop: BackdropHooks,
     pub corners: WindowCorners,
     pub padding: f32,
@@ -227,6 +231,8 @@ pub struct MainShell {
     loaded_plugins: Vec<LoadedPluginInfo>,
     /// 插件运行时致命错误（覆盖编译成功状态以便设置页展示）。
     runtime_errors: BTreeMap<String, String>,
+    /// 上次因运行中致命错误自动重建共享内置 VM 的时间。冷却期内再崩就不再重建，免得反复崩、反复建。
+    builtins_restarted_at: Option<Instant>,
     /// 已登记的主题文件来源，重载时整批替换。
     theme_owners: Vec<String>,
     /// 已登记的纯声明式页面与布局来源，重载时整批替换。
@@ -239,12 +245,18 @@ pub struct MainShell {
     initial_ready: bool,
     /// 当前绑定窗口的材质分块回调（关窗重开时通过 `attach_window` / `detach_window` 切换，不重建引擎）。
     backdrop_hooks: Rc<RefCell<BackdropHooks>>,
+    /// 当前活跃页实际需要上报材质坐标的停靠方位；为空时壳层不挂任何 `SmeltBackdropRegion`，
+    /// 避免原生组件节点把整棵 DockArea 标记为不可做 GPU 图块缓存。
+    backdrop_placements: BTreeSet<BackdropPlacement>,
     /// 只有 `self.app` 本帧确实被通知重画时才清空上一帧的材质分块；避免 `MainShell` 单独重画而
     /// `self.app` 走 GPUI Fast 缓存时把 `Regions` 清空闪一帧实色。
     app_dirty: Rc<Cell<bool>>,
     /// 同一轮 GPUI 更新内多次状态变更与离散信号事件合并成一次按脏切片位掩码的增量推送 + 去重转发，
     /// 避免休眠唤醒或流式输出把无关切片连重算并推给所有插件 VM。
     dirty_slices: host::SliceMask,
+    /// `render` 检测到窗口 `rem_size()` 变化时置位，在 `flush_pending` 里把按新 `rem` 缩放的
+    /// NSH 主题令牌推给 `AppView`（避免在 `render` 内再入更新子实体）。
+    nsh_theme_dirty: bool,
     flush_scheduled: bool,
     pending_events: Vec<HostEvent>,
     /// 绑定在当前主窗口上的激活/尺寸/外观观察器；关窗时清空，重开窗口时挂到新窗口。
@@ -253,6 +265,9 @@ pub struct MainShell {
     _tasks: [Task<()>; 3],
     _subscriptions: [Subscription; 3],
 }
+
+/// 自动重建共享内置 VM 的冷却期：期间再崩说明重建也救不回来，停在报错上等用户处理。
+const BUILTINS_RESTART_COOLDOWN: Duration = Duration::from_secs(10 * 60);
 
 impl EventEmitter<MainShellEvent> for MainShell {}
 
@@ -274,6 +289,12 @@ impl MainShell {
         let app = cx.new(|cx| AppView::new(options, window, cx));
         let shared_shell_view = Rc::new(RefCell::new(ComputedShellView::default()));
         let safe_area_reader = shared_shell_view.clone();
+        let initial_backdrop_placements = config
+            .backdrop
+            .record
+            .is_some()
+            .then(|| BackdropPlacement::ALL.into_iter().collect())
+            .unwrap_or_default();
         let backdrop_hooks = Rc::new(RefCell::new(config.backdrop));
         register_components(
             app.read(cx),
@@ -282,7 +303,8 @@ impl MainShell {
                 safe_area_reader.borrow().safe_area_of(id)
             })),
         );
-        apply_theme(&app, cx);
+        let rem = f32::from(window.rem_size());
+        apply_theme(&app, rem, cx);
 
         let plugins = PluginHost::new();
         let store_hub = store::StoreHub::global();
@@ -379,6 +401,7 @@ impl MainShell {
         let live = ShellLive::start(
             config.sources,
             stage,
+            config.cache_dir,
             ShellSource::Bytecode(MAIN_SHELL_BYTECODE),
             ui_sets(),
             updates_tx,
@@ -445,7 +468,8 @@ impl MainShell {
         });
 
         let themed = cx.observe_global::<smelt_ui::theme_catalog::ActiveTheme>(|this, cx| {
-            apply_theme(&this.app, cx);
+            this.nsh_theme_dirty = false;
+            apply_theme(&this.app, this.rem, cx);
             this.schedule_publish_slices(host::SliceMask::THEME, cx);
         });
         let events = cx.subscribe(&api::events(cx), |this, _, event: &HostEvent, cx| {
@@ -474,7 +498,6 @@ impl MainShell {
 
         bridge.sync_clients(cx);
 
-        let rem = f32::from(window.rem_size());
         let shell = Self {
             app,
             plugins,
@@ -493,14 +516,17 @@ impl MainShell {
             plugin_roots: BTreeSet::new(),
             loaded_plugins: Vec::new(),
             runtime_errors: BTreeMap::new(),
+            builtins_restarted_at: None,
             theme_owners: Vec::new(),
             layout_owners: Vec::new(),
             initial_pending: None,
             pending_fallback: BTreeSet::new(),
             initial_ready: false,
             backdrop_hooks,
+            backdrop_placements: initial_backdrop_placements,
             app_dirty,
             dirty_slices: host::SliceMask::EMPTY,
+            nsh_theme_dirty: false,
             flush_scheduled: false,
             pending_events: Vec::new(),
             window_subs: Vec::new(),
@@ -538,11 +564,19 @@ impl MainShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let has_record = backdrop.record.is_some();
         *self.backdrop_hooks.borrow_mut() = backdrop;
+        self.backdrop_placements = if has_record {
+            BackdropPlacement::ALL.into_iter().collect()
+        } else {
+            BTreeSet::new()
+        };
         self.corners = corners;
         self.padding = padding;
         self.labels = labels;
         self.rem = f32::from(window.rem_size());
+        self.nsh_theme_dirty = false;
+        apply_theme(&self.app, self.rem, cx);
         self.app_dirty.set(true);
         self.bind_window_observers(window, cx);
         self.recompute_shell_view(cx);
@@ -553,6 +587,7 @@ impl MainShell {
     /// 主窗口关闭时卸载全部页面与重组件，仅保留常驻引擎线程与插件无头根（`plugin_roots`）在后台运行。
     pub fn detach_window(&mut self, cx: &mut Context<Self>) {
         *self.backdrop_hooks.borrow_mut() = BackdropHooks::default();
+        self.backdrop_placements.clear();
         self.window_subs.clear();
         self.pages.clear();
         self.active_page.clear();
@@ -796,7 +831,11 @@ impl MainShell {
                 }
                 self.settle_initial_plugin(&plugin, cx);
             }
-            ShellInput::Lifecycle(PluginLifecycle::Fatal { plugin, message }) => {
+            ShellInput::Lifecycle(PluginLifecycle::Fatal {
+                plugin,
+                vm,
+                message,
+            }) => {
                 self.plugin_roots.remove(&plugin);
                 self.bridge.unregister_plugin(&plugin, cx);
                 let direct_fallback = self.loaded_plugins.iter().any(|info| {
@@ -834,6 +873,17 @@ impl MainShell {
                         self.live.request_builtin_fallback(mod_id, reason);
                     }
                 } else {
+                    // 共享内置 VM 运行中被判致命（多是内存超限）：会话、列表等内置界面一起停了，
+                    // 不重建就只能重启应用。同一次崩溃每个成员各报一次，只重建一回。
+                    if vm == crate::plugins::BUILTINS_VM_ID
+                        && self
+                            .builtins_restarted_at
+                            .is_none_or(|at| at.elapsed() >= BUILTINS_RESTART_COOLDOWN)
+                    {
+                        eprintln!("[smelt-nsh] 内置插件 VM 运行崩溃，自动重建：{message}");
+                        self.builtins_restarted_at = Some(Instant::now());
+                        self.live.request_builtins_restart();
+                    }
                     self.runtime_errors.insert(plugin.clone(), message);
                     self.settle_initial_plugin(&plugin, cx);
                 }
@@ -969,6 +1019,20 @@ impl MainShell {
         }
         self.padding = padding;
         self.labels = labels;
+        self.schedule_publish_slices(host::SliceMask::SHELL, cx);
+    }
+
+    /// 告知主壳当前活跃页哪些停靠方位需要材质坐标上报；其余方位不挂 `SmeltBackdropRegion`。
+    pub fn set_backdrop_placements(
+        &mut self,
+        placements: &[BackdropPlacement],
+        cx: &mut Context<Self>,
+    ) {
+        let next: BTreeSet<BackdropPlacement> = placements.iter().copied().collect();
+        if self.backdrop_placements == next {
+            return;
+        }
+        self.backdrop_placements = next;
         self.schedule_publish_slices(host::SliceMask::SHELL, cx);
     }
 
@@ -1133,6 +1197,10 @@ impl MainShell {
 
     fn flush_pending(&mut self, cx: &mut Context<Self>) {
         self.flush_scheduled = false;
+        if self.nsh_theme_dirty {
+            self.nsh_theme_dirty = false;
+            apply_theme(&self.app, self.rem, cx);
+        }
         let dirty = std::mem::replace(&mut self.dirty_slices, host::SliceMask::EMPTY);
         if !dirty.is_empty() {
             self.publish_dirty(dirty, cx);
@@ -1198,9 +1266,19 @@ impl MainShell {
                     })
                 })
                 .collect();
+            let backdrop_placements: Vec<&'static str> =
+                if self.backdrop_hooks.borrow().record.is_some() {
+                    self.backdrop_placements
+                        .iter()
+                        .copied()
+                        .map(BackdropPlacement::as_str)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
             json!({
                 "padding": self.padding,
-                "has_backdrop": self.backdrop_hooks.borrow().record.is_some(),
+                "backdrop_placements": backdrop_placements,
                 "pages": pages_json,
                 "settings_page": self.settings_page.as_ref().map(|(id, title)| json!({
                     "id": id,
@@ -1233,6 +1311,7 @@ impl Render for MainShell {
         let rem = f32::from(window.rem_size());
         if (self.rem - rem).abs() > f32::EPSILON {
             self.rem = rem;
+            self.nsh_theme_dirty = true;
             self.schedule_publish_slices(host::SliceMask::THEME, cx);
         }
         let reset = self.backdrop_hooks.borrow().reset.clone();

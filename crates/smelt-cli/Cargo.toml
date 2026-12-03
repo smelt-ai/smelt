@@ -17,6 +17,7 @@ smelt-paths = { path = "../smelt-paths" }
 smelt-runtime-client = { path = "../smelt-runtime-client" }
 smelt-client = { path = "../smelt-client" }
 smelt-version = { path = "../smelt-version" }
+clap.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }

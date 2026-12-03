@@ -8,12 +8,14 @@
 //!   原生重组件桥 `smelt.view`（[`view`]）、统一宿主状态/事件/动作桥（[`host`]）、
 //!   原生标题带/毛玻璃坐标（[`components`]）和主题投影（[`theme`]）。
 
+mod bytecode_cache;
 mod components;
 mod desktop;
 mod host;
 pub mod manifest;
 mod module;
 mod os_apps;
+mod quick_look;
 pub mod plugins;
 pub mod shell;
 pub mod shell_layout;
@@ -106,9 +108,9 @@ fn register_components(
     app.register_component(terminal::NAME, Rc::new(terminal::SmeltTerminal::make));
 }
 
-/// 把 smelt 当前的主题和深浅交给 NSH。建好时一次，换主题时再一次。
-pub(crate) fn apply_theme(app: &Entity<AppView>, cx: &mut App) {
-    let (nsh_theme, appearance) = (theme::nsh_theme(), theme::appearance());
+/// 把 smelt 当前的主题、界面字号（`rem`）与深浅交给 NSH。建好、换主题、切窗口或改 `rem` 时调用。
+pub(crate) fn apply_theme(app: &Entity<AppView>, rem: f32, cx: &mut App) {
+    let (nsh_theme, appearance) = (theme::nsh_theme(rem), theme::appearance());
     app.update(cx, |view, cx| {
         view.set_theme(Some(nsh_theme), cx);
         view.set_appearance(appearance, cx);

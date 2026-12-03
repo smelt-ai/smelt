@@ -3,8 +3,7 @@
 // - 连进来：远程访问开关、自建 relay、生成一次性配对串与二维码、管理已配对设备；
 // - 角标：有机器离线、不兼容、高延迟或机器表读取失败时在「远程」页挂 "!" 角标。
 
-import { Canvas, cleanup, computed, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Canvas, cleanup, computed, signal, Text, View } from "nsh";
 import {
   bootTask,
   call,
@@ -21,10 +20,12 @@ import {
   registerViews,
   run,
   SmeltButton,
+  SmeltConfirmDialog,
   SmeltDialog,
-  SmeltIcon,
+  SmeltInput,
+  SmeltPageScroll,
+  SmeltSection,
   SmeltSwitch,
-  SmeltTooltip,
   smeltVersion,
   t,
   text,
@@ -643,10 +644,10 @@ function toneColor(palette: any, tone: string): string {
 function StatusDot(props: { size: number; color: string }) {
   return (
     <View
+      class="rounded-full"
       style={{
         width: props.size,
         height: props.size,
-        borderRadius: props.size / 2,
         backgroundColor: props.color,
         flexShrink: 0,
       }}
@@ -655,14 +656,15 @@ function StatusDot(props: { size: number; color: string }) {
 }
 
 function QrCanvas(props: { matrix: { size: number; bits: string }; displaySize?: number }) {
+  const look = theme;
   const pxSize = props.displaySize ?? 132;
   const quiet = 2;
   return (
     <View
+      class="rounded-(--radius-lg)"
       style={{
         flexShrink: 0,
         padding: 8,
-        borderRadius: 8,
         // 二维码底必须是纯白，两种主题都一样：深色底上的二维码扫不出来。
         backgroundColor: "#ffffff",
       }}
@@ -694,40 +696,6 @@ function QrCanvas(props: { matrix: { size: number; bits: string }; displaySize?:
   );
 }
 
-function SectionCard(props: { title: string; description: string; children?: any }) {
-  const look = theme;
-  return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <View style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        <Text
-          style={{
-            fontSize: look().type.text_xsmall_medium.size,
-            fontWeight: look().type.text_xsmall_medium.weight,
-            color: look().palette.muted,
-          }}
-        >
-          {props.title}
-        </Text>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
-          {props.description}
-        </Text>
-      </View>
-      <View
-        style={{
-          borderRadius: look().radius.md,
-          borderWidth: 1,
-          borderColor: look().palette.hair,
-          backgroundColor: look().palette.surface,
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        {props.children}
-      </View>
-    </View>
-  );
-}
-
 export function remote() {
   if (!initializedPage) {
     initializedPage = true;
@@ -749,36 +717,23 @@ export function remote() {
   });
 
   return (
-    <Scroll style={{ flex: 1, width: "100%", height: "100%" }}>
-      <View
-        style={{
-          maxWidth: 680,
-          width: "100%",
-          padding: 24,
-          display: "flex",
-          flexDirection: "column",
-          gap: 24,
-        }}
-      >
-        {/* 连到其他机器 */}
-        <SectionCard title={t("outgoing.title")} description={t("outgoing.description")}>
+    <SmeltPageScroll>
+      {/* 连到其他机器 */}
+      <SmeltSection cardStyle={{ paddingVertical: 0 }} title={t("outgoing.title")} description={t("outgoing.description")}>
           <View
+            class="border-b border-b-border"
             style={{
               padding: 14,
-              borderBottomWidth: 1,
-              borderBottomColor: look().palette.hair,
-              display: "flex",
-              flexDirection: "column",
               gap: 10,
             }}
           >
             <If when={loadError() != null}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+              <Text class="text-(length:--type-text-xsmall) text-bad">
                 {loadError() ?? ""}
               </Text>
             </If>
             <If when={remotes().length === 0 && loadError() == null}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-ui) text-muted-foreground">
                 {t("outgoing.empty")}
               </Text>
             </If>
@@ -793,7 +748,6 @@ export function remote() {
                 return (
                   <View
                     style={{
-                      display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 10,
@@ -804,31 +758,29 @@ export function remote() {
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        display: "flex",
-                        flexDirection: "column",
                         gap: 2,
                       }}
                     >
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
+                      <Text class="text-(length:--type-text-xsmall)" style={{ color: p().text }}>
                         {conn().name}
                       </Text>
                       <Text
+                        class="text-(length:--type-text-xsmall)"
                         style={{
-                          fontSize: look().type.text_xsmall.size,
                           color: toneColor(p(), status().tone),
                         }}
                       >
                         {status().text}
                       </Text>
                       <If when={Boolean(conn().upgrade_note)}>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: p().need }}>
+                        <Text class="text-(length:--type-text-xsmall)" style={{ color: p().need }}>
                           {conn().upgrade_note ?? ""}
                         </Text>
                       </If>
                     </View>
                     <If when={Boolean(conn().can_upgrade)}>
                       <SmeltButton
-                        small={true}
+                        size="sm"
                         label={t("upgrade.action")}
                         tooltip={t("upgrade.tooltip", { version: smeltVersion() })}
                         onPress={() => {
@@ -840,7 +792,7 @@ export function remote() {
                       />
                     </If>
                     <SmeltButton
-                      small={true}
+                      size="sm"
                       label={t("remove.action")}
                       onPress={() => openRemoveDialog(conn().machine, conn().name)}
                     />
@@ -850,29 +802,26 @@ export function remote() {
             </Each>
           </View>
 
-          <View style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+          <View style={{ padding: 14, gap: 8 }}>
+            <View style={{ gap: 2 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("add.title")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("add.description")}
               </Text>
             </View>
-            <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Input
-                  value={pairingInput()}
-                  placeholder="smelt+iroh://…"
-                  disabled={adding()}
-                  onChange={({ value }: { value: string }) => pairingInput.set(value)}
-                  onSubmit={submitAddMachine}
-                  class="rounded-(--radius) border border-input bg-card px-2 text-foreground"
-                  style={{ height: 28, fontSize: look().type.ui.size }}
-                />
-              </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <SmeltInput
+                class="flex-1 min-w-0"
+                value={pairingInput()}
+                placeholder="smelt+iroh://…"
+                disabled={adding()}
+                onChange={({ value }: { value: string }) => pairingInput.set(value)}
+                onSubmit={submitAddMachine}
+              />
               <SmeltButton
-                small={true}
+                size="sm"
                 label={adding() ? t("add.adding") : t("add.action")}
                 loading={adding()}
                 disabled={adding()}
@@ -880,38 +829,35 @@ export function remote() {
               />
             </View>
             <If when={addError() != null}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+              <Text class="text-(length:--type-text-xsmall) text-bad">
                 {addError() ?? ""}
               </Text>
             </If>
           </View>
-        </SectionCard>
+        </SmeltSection>
 
         {/* 让其他设备连进来 */}
-        <SectionCard title={t("incoming.title")} description={t("incoming.description")}>
+        <SmeltSection cardStyle={{ paddingVertical: 0 }} title={t("incoming.title")} description={t("incoming.description")}>
           {/* 远程访问开关 */}
           <View
+            class="border-b border-b-border"
             style={{
               padding: 14,
-              borderBottomWidth: 1,
-              borderBottomColor: look().palette.hair,
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 12,
             }}
           >
-            <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("access.title")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("access.description")}
               </Text>
             </View>
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 6,
@@ -920,8 +866,8 @@ export function remote() {
             >
               <StatusDot size={6} color={toneColor(look().palette, accessInfo().tone)} />
               <Text
+                class="text-(length:--type-text-xsmall)"
                 style={{
-                  fontSize: look().type.text_xsmall.size,
                   color: toneColor(look().palette, accessInfo().tone),
                   numberOfLines: 1,
                 }}
@@ -939,26 +885,23 @@ export function remote() {
 
           {/* 已配对设备 + 配对新设备按钮 */}
           <View
+            class="border-b border-b-border"
             style={{
               padding: 14,
-              borderBottomWidth: 1,
-              borderBottomColor: look().palette.hair,
-              display: "flex",
-              flexDirection: "column",
               gap: 10,
             }}
           >
-            <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text class="text-(length:--type-ui) text-foreground">
                   {t("devices.title")}
                 </Text>
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                   {t("pairing.warning")}
                 </Text>
               </View>
               <SmeltButton
-                small={true}
+                size="sm"
                 label={t("pairing.begin")}
                 disabled={!running()}
                 tooltip={running() ? undefined : t("pairing.needs_access")}
@@ -970,13 +913,13 @@ export function remote() {
             </View>
 
             <If when={remoteError() != null}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+              <Text class="text-(length:--type-text-xsmall) text-bad">
                 {remoteError() ?? ""}
               </Text>
             </If>
 
             <If when={devices().length === 0}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("devices.empty")}
               </Text>
             </If>
@@ -991,7 +934,6 @@ export function remote() {
                 return (
                   <View
                     style={{
-                      display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 10,
@@ -1002,20 +944,18 @@ export function remote() {
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        display: "flex",
-                        flexDirection: "column",
                         gap: 2,
                       }}
                     >
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: p().text }}>
+                      <Text class="text-(length:--type-text-xsmall)" style={{ color: p().text }}>
                         {dev().name}
                       </Text>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: p().muted }}>
+                      <Text class="text-(length:--type-text-xsmall)" style={{ color: p().muted }}>
                         {seen()}
                       </Text>
                     </View>
                     <SmeltButton
-                      small={true}
+                      size="sm"
                       label={t("devices.revoke")}
                       onPress={() => revokeDevice(dev().endpoint_id)}
                     />
@@ -1029,36 +969,31 @@ export function remote() {
           <View
             style={{
               padding: 14,
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 12,
             }}
           >
-            <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("relay.custom")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("relay.custom_description")}
               </Text>
             </View>
-            <View style={{ width: 220, flexShrink: 0 }}>
-              <Input
-                value={relayInput()}
-                disabled={!loaded()}
-                accessibilityLabel={t("relay.custom")}
-                onChange={({ value }: { value: string }) => scheduleRelayCommit(value)}
-                onBlur={() => flushRelayCommit()}
-                onSubmit={() => flushRelayCommit()}
-                class="rounded-(--radius) border border-input bg-card px-2 text-foreground"
-                style={{ height: 28, fontSize: look().type.ui.size }}
-              />
-            </View>
+            <SmeltInput
+              class="w-55 shrink-0"
+              value={relayInput()}
+              disabled={!loaded()}
+              accessibilityLabel={t("relay.custom")}
+              onChange={({ value }: { value: string }) => scheduleRelayCommit(value)}
+              onBlur={() => flushRelayCommit()}
+              onSubmit={() => flushRelayCommit()}
+            />
           </View>
-        </SectionCard>
-      </View>
-    </Scroll>
+        </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 
@@ -1071,12 +1006,11 @@ function DialogInput(props: {
   onSubmit: () => void;
   onCancel: () => void;
 }) {
-  const look = theme;
   let inputEl: any = null;
   let initialSelected = false;
   let edited = false;
   return (
-    <Input
+    <SmeltInput
       ref={(el: any) => {
         inputEl = el ?? null;
         // 同步抢占焦点，避免右键菜单关闭时的 focus_back 把焦点拉回触发行。
@@ -1100,8 +1034,6 @@ function DialogInput(props: {
       onKeyPress={(e: any) => {
         if (e?.key === "Escape") props.onCancel();
       }}
-      class="rounded-(--radius) border border-input bg-card px-2 text-foreground"
-      style={{ height: 28, fontSize: look().type.ui.size }}
     />
   );
 }
@@ -1109,48 +1041,23 @@ function DialogInput(props: {
 /** 全局对话框（挂载在主壳无头根层，从会话列表右键菜单或设置页都能弹出）。 */
 export function root() {
   const look = theme;
+  // 关上时框还在淡出：留着上一次的机器名，说明不在淡出途中变空。
+  const removeShown = computed(
+    (prev: RemovePrompt | null | undefined) => removePrompt() ?? prev ?? null,
+  );
   return (
     <>
       {/* 移除机器确认框 */}
-      <SmeltDialog
+      <SmeltConfirmDialog
         open={removePrompt() != null}
-        role="alertdialog"
-        accessibilityLabel={t("remove.title")}
-        onOpenChange={({ open }: { open: boolean }) => {
-          if (!open) removePrompt.set(null);
-        }}
-        class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
-        style={{ width: 380, gap: 12 }}
-      >
-        <If when={removePrompt() != null}>
-          <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
-          >
-            {t("remove.title")}
-          </Text>
-          <Text style={{ color: look().palette.muted, fontSize: look().type.text_xsmall.size }}>
-            {t("remove.description", { name: removePrompt()?.name ?? "" })}
-          </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <SmeltButton
-              quiet={true}
-              small={true}
-              label={t("action.cancel")}
-              onPress={() => removePrompt.set(null)}
-            />
-            <SmeltButton
-              danger={true}
-              small={true}
-              label={t("remove.action")}
-              onPress={confirmRemove}
-            />
-          </View>
-        </If>
-      </SmeltDialog>
+        title={t("remove.title")}
+        description={t("remove.description", { name: removeShown()?.name ?? "" })}
+        confirmLabel={t("remove.action")}
+        cancelLabel={t("action.cancel")}
+        danger
+        onConfirm={confirmRemove}
+        onCancel={() => removePrompt.set(null)}
+      />
 
       {/* 重命名机器框 */}
       <SmeltDialog
@@ -1165,15 +1072,11 @@ export function root() {
       >
         <If when={renamePrompt() != null}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {t("rename.title")}
           </Text>
-          <Text style={{ color: look().palette.muted, fontSize: look().type.text_xsmall.size }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {t("rename.description")}
           </Text>
           <DialogInput
@@ -1186,16 +1089,16 @@ export function root() {
             onSubmit={submitRename}
             onCancel={() => renamePrompt.set(null)}
           />
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={t("action.cancel")}
               onPress={() => renamePrompt.set(null)}
             />
             <SmeltButton
-              primary={true}
-              small={true}
+              variant="primary"
+              size="sm"
               label={t("rename.action")}
               onPress={submitRename}
             />
@@ -1216,15 +1119,11 @@ export function root() {
       >
         <If when={relayPrompt() != null}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {t("relay.title", { name: relayPrompt()?.name ?? "" })}
           </Text>
-          <Text style={{ color: look().palette.muted, fontSize: look().type.text_xsmall.size }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {relayPrompt()?.online ? t("relay.hint_online") : t("relay.hint_offline")}
           </Text>
           <DialogInput
@@ -1239,25 +1138,25 @@ export function root() {
             onCancel={closeRelayDialog}
           />
           <If when={Boolean(relayPrompt()?.saving)}>
-            <Text style={{ color: look().palette.muted, fontSize: look().type.ui.size }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {t("relay.saving")}
             </Text>
           </If>
           <If when={relayPrompt()?.error != null}>
-            <Text style={{ color: look().palette.bad, fontSize: look().type.ui.size }}>
+            <Text class="text-(length:--type-ui) text-bad">
               {relayPrompt()?.error ?? ""}
             </Text>
           </If>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={t("action.cancel")}
               onPress={closeRelayDialog}
             />
             <SmeltButton
-              primary={true}
-              small={true}
+              variant="primary"
+              size="sm"
               loading={Boolean(relayPrompt()?.saving)}
               disabled={Boolean(relayPrompt()?.saving)}
               label={t("relay.save")}
@@ -1282,92 +1181,74 @@ export function root() {
         style={{ width: 520, gap: 12 }}
       >
         <Text
-          style={{
-            color: look().palette.text,
-            fontSize: look().type.ui_medium.size,
-            fontWeight: look().type.ui_medium.weight,
-          }}
+          class="text-(length:--type-ui) font-[530] text-foreground"
         >
           {t("pairing.title")}
         </Text>
-        <Text style={{ color: look().palette.need, fontSize: look().type.ui.size }}>
+        <Text class="text-(length:--type-ui) text-need">
           {t("pairing.warning")}
         </Text>
         <If when={remoteError() != null}>
-          <Text style={{ color: look().palette.bad, fontSize: look().type.text_xsmall.size }}>
+          <Text class="text-(length:--type-text-xsmall) text-bad">
             {remoteError() ?? ""}
           </Text>
         </If>
         <If
           when={offer() != null}
           else={
-            <Text style={{ color: look().palette.muted, fontSize: look().type.ui.size }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {generatingOffer() ? t("pairing.generating") : t("pairing.none")}
             </Text>
           }
         >
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
             <If when={offer()?.qr != null}>
               <QrCanvas matrix={offer()!.qr!} displaySize={132} />
             </If>
-            <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
-              <Text style={{ color: look().palette.text, fontSize: look().type.ui.size }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("pairing.instructions")}
               </Text>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Text
+                  class="text-(length:--type-text-xsmall) font-mono text-muted-foreground"
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    color: look().palette.muted,
-                    fontSize: look().type.text_xsmall.size,
-                    fontFamily: look().fonts?.mono,
                     numberOfLines: 1,
                   }}
                 >
                   {offer()?.uri ?? ""}
                 </Text>
-                <View
-                  role="button"
+                <SmeltButton
+                  variant="quiet"
+                  size="sm"
+                  icon={pairingCopied() ? "icons/check.svg" : "icons/copy.svg"}
                   accessibilityLabel={t("pairing.copy")}
-                  class="items-center justify-center rounded-(--radius) hover:bg-accent"
-                  style={{ width: 24, height: 24, flexShrink: 0 }}
-                  tooltip={
-                    <SmeltTooltip>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.text }}>
-                        {pairingCopied() ? t("pairing.copied") : t("pairing.copy")}
-                      </Text>
-                    </SmeltTooltip>
-                  }
+                  tooltip={pairingCopied() ? t("pairing.copied") : t("pairing.copy")}
                   onPress={() => {
                     const uri = offer()?.uri;
                     if (!uri) return;
                     void clipboardWrite(uri).then(() => pairingCopied.set(true));
                   }}
-                >
-                  <SmeltIcon
-                    path={pairingCopied() ? "icons/check.svg" : "icons/copy.svg"}
-                    size={13}
-                    color={pairingCopied() ? look().palette.ok : look().palette.muted}
-                  />
-                </View>
+                />
               </View>
-              <Text style={{ color: look().palette.muted, fontSize: look().type.text_xsmall.size }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("pairing.expiry")}
               </Text>
             </View>
           </View>
         </If>
-        <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             disabled={generatingOffer()}
             label={t("pairing.regenerate")}
             onPress={beginPairing}
           />
           <SmeltButton
-            small={true}
+            size="sm"
             label={t("pairing.done")}
             onPress={() => {
               pairingOpen.set(false);

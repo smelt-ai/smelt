@@ -1,6 +1,7 @@
 // Smelt NSH Guest SDK（通过 `import { ... } from "smelt/sdk"` 导入）。
 // 封装通用的宿主状态、离散事件、命令双向派发、SQLite 存储、纯同步模型函数，以及原子原生能力组件。
 // 不含任何具体插件逻辑，也不提供插件嵌插件的跨 VM 插槽。
+import type { AccessibilityRole } from "nsh";
 import {
   cleanup,
   computed,
@@ -11,6 +12,7 @@ import {
   nativeComponent,
   nativeModule,
   reduceMotion,
+  Scroll,
   signal,
   Text,
   View,
@@ -23,12 +25,17 @@ import {
   Dialog,
   DiffView as BaseDiffView,
   Editor as BaseEditor,
+  Input as BaseInput,
   Menu,
+  MenuItem as BaseMenuItem,
+  MenuSeparator as BaseMenuSeparator,
   Popover,
   Radio as BaseRadio,
   Select,
   Switch as BaseSwitch,
   TextView,
+  Toggle as BaseToggle,
+  ToggleGroup as BaseToggleGroup,
   Tooltip,
 } from "nsh/base";
 import { Icon as NativeSvgIcon, Vector as NativeSvgVector } from "smelt/host";
@@ -177,6 +184,8 @@ export interface EntryWindow {
   revision: number;
   history_session_id: string | null;
   acp_session_id: string | null;
+  /** 快照的 `entries_reset`：整窗替换，不和手里的窗口拼。 */
+  reset?: boolean;
 }
 
 /**
@@ -1334,6 +1343,50 @@ export function revealPath(path: string): Promise<void> {
   return host.call("fs.reveal_path", { path });
 }
 
+export function quickLook(path: string): Promise<void> {
+  return host.call("fs.quick_look", { path });
+}
+
+export function openPath(path: string): Promise<void> {
+  return host.call("fs.open_path", { path });
+}
+
+export interface FileFetchProgress {
+  path: string;
+  size: number;
+  modified: number | null;
+  fetched: number;
+  /** 下一段要多少字节（按上一段的速度定），原样交回。 */
+  chunk: number;
+  done: boolean;
+  local: string;
+}
+
+export async function fetchFile(
+  machine: string | null,
+  path: string,
+  options?: {
+    onProgress?: (progress: FileFetchProgress) => void;
+    cancelled?: () => boolean;
+    /** 问清大小、还没开始下时问一句要不要下（大文件先确认）；回 false 就不下，回 null。 */
+    confirm?: (progress: FileFetchProgress) => boolean | Promise<boolean>;
+  },
+): Promise<string | null> {
+  let state: FileFetchProgress = await host.call("fs.fetch_begin", { machine, path });
+  options?.onProgress?.(state);
+  if (!state.done && options?.confirm && !(await options.confirm(state))) return null;
+  while (!state.done) {
+    if (options?.cancelled?.()) return null;
+    const { size, modified, fetched, chunk } = state;
+    state = await host.call("fs.fetch_step", {
+      machine,
+      state: { path: state.path, size, modified, fetched, chunk },
+    });
+    options?.onProgress?.(state);
+  }
+  return state.local;
+}
+
 export interface ProcessMemoryBreakdown {
   total: number;
   graphics: number;
@@ -1518,22 +1571,13 @@ export function ViewInstance(props: {
     ...(props.reuseKey ? { reuseKey: props.reuseKey } : {}),
   }));
   return (
-    <View
-      class={props.class}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        minWidth: 0,
-        minHeight: 0,
-        ...(props.style ?? {}),
-      }}
-    >
+    <View class={props.class} style={props.style}>
       <SmeltNativeView
         spec={nativeSpec()}
         safeArea={props.safeArea}
         focusSeq={props.focusSeq}
         onFocusIn={props.onFocusIn}
-        style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+        style={{ flex: 1 }}
       />
     </View>
   );
@@ -1642,6 +1686,8 @@ export function SmeltDisclosureChevron(props: {
 const CONTROL_TRANSITION = "duration-[200ms] ease-[cubic-bezier(0.32,0.72,0,1)]";
 const FOCUS_RING =
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";
+// 列表行的焦点环画在行内，不被相邻行和滚动区裁掉。
+const ROW_FOCUS_RING = "focus-visible:inset-ring-2 focus-visible:inset-ring-ring";
 // 复选框、单选整行可点，焦点环只圈指示块：行上挂 `group`，指示块跟着它的键盘焦点。
 const INDICATOR_FOCUS_RING =
   "group-focus-visible:ring-2 group-focus-visible:ring-ring group-focus-visible:ring-offset-1 group-focus-visible:ring-offset-background";
@@ -1755,27 +1801,82 @@ export function SmeltRadio(props: {
   );
 }
 
+/** 按钮的颜色角色（docs/ui-design-language.md 第 5 节）。 */
+export type SmeltButtonVariant =
+  | "secondary"
+  | "primary"
+  | "quiet"
+  | "danger"
+  | "danger-quiet"
+  | "floating"
+  | "dismiss";
+/** 控件尺寸：一档同时决定高度、字档、图标、左右内边距和圆角，见 `CONTROL`。 */
+export type SmeltControlSize = "xs" | "sm" | "md";
+
+/**
+ * 控件尺寸表：按钮（纯图标按钮见方，边长等于高度）和输入框都从这里取，同一档的控件并排时一样高。
+ * 图标跟同档的字配（字号约 1.2 倍取偶数），有字没字都一样大；要大图标就换大一档，不单改图标。
+ * 场合定档：行里的就地操作 `xs`，面板顶栏、工具条 `sm`，标题栏、表单、对话框 `md`。
+ */
+const CONTROL = {
+  xs: {
+    height: 20,
+    icon: 14,
+    px: 6,
+    gap: 4,
+    radius: "sm",
+    text: "small",
+    textMedium: "small_medium",
+    inputTypeClass: "text-(length:--type-small) leading-(--leading-small)",
+  },
+  sm: {
+    height: 24,
+    icon: 14,
+    px: 8,
+    gap: 4,
+    radius: "md",
+    text: "text_xsmall",
+    textMedium: "text_xsmall_medium",
+    inputTypeClass: "text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)",
+  },
+  md: {
+    height: 28,
+    icon: 16,
+    px: 12,
+    gap: 6,
+    radius: "md",
+    text: "ui",
+    textMedium: "ui_medium",
+    inputTypeClass: "text-(length:--type-ui) leading-(--leading-ui)",
+  },
+} as const;
+/** 按钮外形：`rounded` 走主题圆角，`pill` 两端全圆，`circle` 只用在纯图标按钮上。 */
+export type SmeltButtonShape = "rounded" | "pill" | "circle";
+
 export interface SmeltButtonProps {
   label?: string;
   icon?: string;
   trailingIcon?: string;
   tooltip?: string;
   accessibilityLabel?: string;
+  /** 读屏角色，默认 `button`；页签传 `tab`、列表项传 `option`，选中态随 `selected` 播报。 */
+  role?: AccessibilityRole;
+  /** 读屏补充：按下会做什么（「插入到输入框」）。 */
+  accessibilityHint?: string;
   command?: string;
-  quiet?: boolean;
-  primary?: boolean;
-  danger?: boolean;
-  dismiss?: boolean;
-  floating?: boolean;
-  circle?: boolean;
-  small?: boolean;
+  /** 默认 `secondary`。 */
+  variant?: SmeltButtonVariant;
+  /** 默认 `md`。 */
+  size?: SmeltControlSize;
+  /** 默认 `rounded`。 */
+  shape?: SmeltButtonShape;
+  /** 撑满父级宽度（文字过长时截断）。 */
   fill?: boolean;
   disabled?: boolean;
   loading?: boolean;
   selected?: boolean;
-  toggled?: boolean;
+  /** 只放布局：宽度、`flex`、外边距、对齐。颜色、圆角、内边距、字由 `variant` / `size` / `shape` 决定。 */
   class?: string;
-  style?: any;
   testID?: string;
   onPress?: (e?: any) => void;
   children?: any;
@@ -1872,6 +1973,8 @@ export function SmeltTooltip(props: any) {
 export const MENU_ITEM_CLASS =
   "flex-row items-center rounded-(--radius) px-2 hover:bg-accent focus:bg-accent";
 export const INPUT_CLASS = "rounded-(--radius) border border-input bg-card px-2 text-foreground";
+// 多行文本框四边同距。
+const INPUT_MULTILINE_CLASS = "rounded-(--radius) border border-input bg-card p-2 text-foreground";
 /** 对话框的面：`surface` 底，收边的细圈在 `overlay` 投影里。 */
 export const DIALOG_SURFACE_CLASS = "rounded-xl bg-popover shadow-overlay";
 
@@ -1894,6 +1997,8 @@ export function SmeltDialog(props: any) {
 /** 统一纯 JS/NSH 按钮（建在 `nsh/base <Button>` 上）：无 `BlockMouse` 悬停断层，完整遵循宿主主题色阶。 */
 export function SmeltButton(props: SmeltButtonProps) {
   const look = theme;
+  const variant = (): SmeltButtonVariant => props.variant ?? "secondary";
+  const size = (): SmeltControlSize => props.size ?? "md";
   const iconOnly = () => !props.label && !props.children && Boolean(props.icon) && !props.trailingIcon;
   const interactive = () => !props.disabled && !props.loading;
   const hasTooltip = computed(() => Boolean(props.tooltip));
@@ -1905,143 +2010,110 @@ export function SmeltButton(props: SmeltButtonProps) {
     const primaryFg = iconOnly() ? p.button_submit_foreground : p.button_primary_foreground;
     const neutral = p.button_secondary;
     const neutralFg = p.button_secondary_foreground;
-
-    if (props.dismiss) {
-      return {
-        bg: "transparent",
-        fg: p.faint,
-        hoverBg: p.row_hover,
-        hoverFg: p.text,
-        pressBg: p.row_selected,
-        pressFg: p.text,
-        surfaceClass: "",
-        disabledOpacity: 0.5,
-      };
+    switch (variant()) {
+      case "dismiss":
+        return {
+          bg: "transparent",
+          fg: p.faint,
+          hoverBg: p.row_hover,
+          hoverFg: p.text,
+          pressBg: p.row_selected,
+          pressFg: p.text,
+          surfaceClass: "",
+          disabledOpacity: 0.5,
+        };
+      case "floating":
+        return {
+          bg: p.surface,
+          fg: p.text,
+          hoverBg: p.soft,
+          hoverFg: p.text,
+          pressBg: p.soft_hover,
+          pressFg: p.text,
+          surfaceClass: "shadow-button-floating",
+          disabledOpacity: 0.45,
+        };
+      case "primary":
+        return {
+          bg: primary[0],
+          fg: primaryFg,
+          hoverBg: primary[1],
+          hoverFg: primaryFg,
+          pressBg: primary[2],
+          pressFg: primaryFg,
+          surfaceClass: "shadow-button-primary",
+          disabledOpacity: 0.35,
+        };
+      case "danger-quiet":
+        return {
+          bg: "transparent",
+          fg: p.bad,
+          hoverBg: p.row_hover,
+          hoverFg: p.bad,
+          pressBg: p.row_selected,
+          pressFg: p.bad,
+          surfaceClass: "",
+          disabledOpacity: 0.5,
+        };
+      case "danger":
+        return {
+          bg: neutral[0],
+          fg: p.bad,
+          hoverBg: neutral[1],
+          hoverFg: p.bad,
+          pressBg: neutral[2],
+          pressFg: p.bad,
+          surfaceClass: "shadow-button",
+          disabledOpacity: 0.5,
+        };
+      case "quiet":
+        return {
+          bg: props.selected ? p.row_selected : "transparent",
+          fg: props.selected ? p.text : p.muted,
+          hoverBg: p.row_hover,
+          hoverFg: p.text,
+          pressBg: p.row_selected,
+          pressFg: p.text,
+          surfaceClass: "",
+          disabledOpacity: 0.5,
+        };
+      default:
+        return {
+          bg: props.selected ? p.soft_hover : neutral[0],
+          fg: neutralFg,
+          hoverBg: neutral[1],
+          hoverFg: neutralFg,
+          pressBg: neutral[2],
+          pressFg: neutralFg,
+          surfaceClass: "shadow-button",
+          disabledOpacity: 0.5,
+        };
     }
-    if (props.floating) {
-      return {
-        bg: p.surface,
-        fg: p.text,
-        hoverBg: p.soft,
-        hoverFg: p.text,
-        pressBg: p.soft_hover,
-        pressFg: p.text,
-        surfaceClass: "shadow-button-floating",
-        disabledOpacity: 0.45,
-      };
-    }
-    if (props.primary) {
-      return {
-        bg: primary[0],
-        fg: primaryFg,
-        hoverBg: primary[1],
-        hoverFg: primaryFg,
-        pressBg: primary[2],
-        pressFg: primaryFg,
-        surfaceClass: "shadow-button-primary",
-        disabledOpacity: 0.35,
-      };
-    }
-    if (props.danger && props.quiet) {
-      return {
-        bg: "transparent",
-        fg: p.bad,
-        hoverBg: p.row_hover,
-        hoverFg: p.bad,
-        pressBg: p.row_selected,
-        pressFg: p.bad,
-        surfaceClass: "",
-        disabledOpacity: 0.5,
-      };
-    }
-    if (props.danger) {
-      return {
-        bg: neutral[0],
-        fg: p.bad,
-        hoverBg: neutral[1],
-        hoverFg: p.bad,
-        pressBg: neutral[2],
-        pressFg: p.bad,
-        surfaceClass: "shadow-button",
-        disabledOpacity: 0.5,
-      };
-    }
-    if (props.quiet) {
-      return {
-        bg: props.selected ? p.row_selected : "transparent",
-        fg: props.selected ? p.text : p.muted,
-        hoverBg: p.row_hover,
-        hoverFg: p.text,
-        pressBg: p.row_selected,
-        pressFg: p.text,
-        surfaceClass: "",
-        disabledOpacity: 0.5,
-      };
-    }
-    return {
-      bg: props.selected ? p.soft_hover : neutral[0],
-      fg: neutralFg,
-      hoverBg: neutral[1],
-      hoverFg: neutralFg,
-      pressBg: neutral[2],
-      pressFg: neutralFg,
-      surfaceClass: "shadow-button",
-      disabledOpacity: 0.5,
-    };
   });
 
+  // 尺寸档：高度、左右内边距、图标、间距、字档一起变；外形只改圆角。
   const metrics = computed(() => {
-    const r = look().radius;
-    const ty = look().type;
-    if (props.dismiss) {
-      return {
-        width: 20,
-        height: 20,
-        px: 0,
-        radius: r.md ?? 6,
-        iconSize: 13,
-        gap: 0,
-        textStyle: ty.ui,
-      };
-    }
-    if (props.circle && iconOnly()) {
-      return props.small
-        ? { width: 24, height: 24, px: 0, radius: 999, iconSize: 13, gap: 0, textStyle: ty.small }
-        : { width: 28, height: 28, px: 0, radius: 999, iconSize: 15, gap: 0, textStyle: ty.ui };
-    }
-    if (iconOnly()) {
-      return props.small
-        ? { width: 22, height: 22, px: 0, radius: r.md ?? 6, iconSize: 14, gap: 0, textStyle: ty.small }
-        : { width: 28, height: 28, px: 0, radius: r.md ?? 6, iconSize: 15, gap: 0, textStyle: ty.ui };
-    }
-    if (props.small) {
-      return {
-        width: undefined,
-        height: 26,
-        px: 9,
-        radius: props.floating ? 999 : (r.md ?? 6),
-        iconSize: 14,
-        gap: 5,
-        textStyle: props.quiet ? (ty.text_xsmall ?? ty.small) : (ty.text_xsmall_medium ?? ty.small_medium),
-      };
-    }
+    const c = CONTROL[size()];
+    const light = variant() === "quiet" || variant() === "danger-quiet" || variant() === "dismiss";
+    const round = props.shape === "pill" || props.shape === "circle";
     return {
-      width: undefined,
-      height: 28,
-      px: 12,
-      radius: props.floating ? 999 : (r.lg ?? r.md ?? 8),
-      iconSize: 15,
-      gap: 6,
-      textStyle: props.quiet ? ty.ui : ty.ui_medium,
+      width: iconOnly() ? c.height : undefined,
+      height: c.height,
+      px: iconOnly() ? 0 : c.px,
+      radius: round ? 999 : look().radius[c.radius],
+      iconSize: c.icon,
+      gap: c.gap,
+      textStyle: look().type[light ? c.text : c.textMedium],
     };
   });
 
   const a11yLabel = () => props.accessibilityLabel || props.label || props.tooltip || undefined;
   const buttonClass = () => {
-    const parts: string[] = [];
+    const parts: string[] = ["relative flex-row items-center justify-center cursor-default"];
     if (interactive() && colors().surfaceClass) parts.push(colors().surfaceClass);
+    parts.push(FOCUS_RING);
     if (props.class) parts.push(props.class);
-    return parts.length > 0 ? parts.join(" ") : undefined;
+    return parts.join(" ");
   };
 
   return (
@@ -2049,8 +2121,10 @@ export function SmeltButton(props: SmeltButtonProps) {
       class={buttonClass()}
       testID={props.testID}
       disabled={!interactive()}
-      selected={Boolean(props.selected || props.toggled)}
+      selected={Boolean(props.selected)}
       accessibilityLabel={a11yLabel()}
+      accessibilityHint={props.accessibilityHint}
+      role={props.role}
       onPress={(e: any) => {
         if (!interactive()) return;
         props.onPress?.(e);
@@ -2068,23 +2142,15 @@ export function SmeltButton(props: SmeltButtonProps) {
         ) : undefined
       }
       style={{
-        position: "relative",
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
         flexShrink: props.fill ? 1 : 0,
-        ...(props.fill ? { width: "100%", minWidth: 0 } : {}),
+        ...(props.fill ? { width: "100%" } : {}),
         ...(metrics().width != null ? { width: metrics().width } : {}),
         minHeight: metrics().height,
-        height: iconOnly() || props.dismiss ? metrics().height : undefined,
-        paddingLeft: metrics().px,
-        paddingRight: metrics().px,
+        height: iconOnly() ? metrics().height : undefined,
+        paddingHorizontal: metrics().px,
         borderRadius: metrics().radius,
         backgroundColor: props.loading ? look().palette.soft_hover : colors().bg,
         color: props.loading ? look().palette.text : colors().fg,
-        cursor: "default",
-        ...(props.style ?? {}),
       }}
       hoverStyle={{
         backgroundColor: colors().hoverBg,
@@ -2099,16 +2165,10 @@ export function SmeltButton(props: SmeltButtonProps) {
       }}
     >
       <View
+        class="flex-row items-center justify-center shrink overflow-hidden"
         style={{
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "center",
           gap: metrics().gap,
           // NSH 按 RN 默认不收缩：按钮被 maxWidth / 父级压窄时，内容行和文字都得能缩，文字才截断，不撑出底色。
-          flexShrink: 1,
-          minWidth: 0,
-          overflow: "hidden",
           opacity: props.loading ? 0 : 1,
           pointerEvents: "none",
         }}
@@ -2135,25 +2195,483 @@ export function SmeltButton(props: SmeltButtonProps) {
         </If>
       </View>
       <If when={Boolean(props.loading)}>
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            pointerEvents: "none",
-          }}
-        >
+        <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
           <SmeltIcon spin={true} size={12} color={look().palette.text} />
         </View>
       </If>
     </BaseButton>
   );
 }
+
+/**
+ * 列表行：可点、可聚焦的一行（文件树、提交、会话、设置里的可选行）。悬停 `row_hover`、选中 `row_selected`，
+ * 选中只靠底色，不画竖条；光标是箭头。行高、内边距、缩进、间距由调用方的 `class` / `style` 给，颜色和圆角归这里。
+ */
+export function SmeltRow(props: {
+  selected?: boolean;
+  disabled?: boolean;
+  /** 圆角：列表里默认 `radius.row`；贴边铺满的行传 `false`。 */
+  rounded?: boolean;
+  accessibilityLabel?: string;
+  /** 读屏角色，默认 `button`；页签传 `tab`、列表项传 `option`，选中态随 `selected` 播报。 */
+  role?: AccessibilityRole;
+  /** 读屏补充：按下会做什么（「插入到输入框」）。 */
+  accessibilityHint?: string;
+  tooltip?: any;
+  testID?: string;
+  class?: string;
+  style?: any;
+  onPress?: (e?: any) => void;
+  onPressDown?: () => void;
+  onMouseEnter?: (e: any) => void;
+  onMouseLeave?: (e: any) => void;
+  ref?: any;
+  children?: any;
+}) {
+  return (
+    <BaseButton
+      ref={props.ref}
+      onMouseEnter={props.onMouseEnter}
+      onMouseLeave={props.onMouseLeave}
+      class={`flex-row items-center cursor-default disabled:opacity-50 bg-transparent hover:bg-accent active:bg-row-selected selected:bg-row-selected selected:hover:bg-row-selected ${
+        props.rounded === false ? "" : "rounded-(--radius-row)"
+      } ${ROW_FOCUS_RING} ${props.class ?? ""}`}
+      testID={props.testID}
+      disabled={Boolean(props.disabled)}
+      selected={Boolean(props.selected)}
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
+      role={props.role}
+      tooltip={props.tooltip}
+      onPress={props.onPress}
+      onPressDown={props.onPressDown}
+      style={props.style}
+    >
+      {props.children}
+    </BaseButton>
+  );
+}
+
+/** 文本框：`card` 底、`input` 色细边、主题圆角。单行高度和字号见 `size`；多行高度由 `class` 给最小值。 */
+export function SmeltInput(props: {
+  value?: string;
+  defaultValue?: string;
+  placeholder?: string;
+  masked?: boolean;
+  multiline?: boolean;
+  disabled?: boolean;
+  readonly?: boolean;
+  autoFocus?: boolean;
+  selectTextOnFocus?: boolean;
+  maxLength?: number;
+  /** 校验没过：边框换 `bad`。 */
+  invalid?: boolean;
+  /** 不画底和边：嵌在已有外框里的输入框（搜索条、菜单里的过滤框）。 */
+  bare?: boolean;
+  /** 高度和字档见 `CONTROL`，默认 `md`。行里就地改名用 `md`：字和行标题同为 ui，进出编辑不跳。 */
+  size?: SmeltControlSize;
+  /** 等宽字（命令、路径、代码）。 */
+  mono?: boolean;
+  accessibilityLabel?: string;
+  testID?: string;
+  ref?: any;
+  /** 只放布局：宽度、`flex`、最小高度、外边距。 */
+  class?: string;
+  onChange?: (e: { value: string }) => void;
+  onSubmit?: (e: { text: string }) => void;
+  onKeyPress?: (e: { key: string }) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  onLayout?: (e: any) => void;
+}) {
+  const control = () => CONTROL[props.size ?? "md"];
+  return (
+    <BaseInput
+      ref={props.ref}
+      value={props.value}
+      defaultValue={props.defaultValue}
+      placeholder={props.placeholder}
+      masked={props.masked}
+      multiline={props.multiline}
+      disabled={props.disabled}
+      readonly={props.readonly}
+      autoFocus={props.autoFocus}
+      selectTextOnFocus={props.selectTextOnFocus}
+      maxLength={props.maxLength}
+      accessibilityLabel={props.accessibilityLabel}
+      testID={props.testID}
+      onChange={props.onChange}
+      onSubmit={props.onSubmit}
+      onKeyPress={props.onKeyPress}
+      onFocus={props.onFocus}
+      onBlur={props.onBlur}
+      onLayout={props.onLayout}
+      class={`${props.bare ? "text-foreground" : props.multiline ? INPUT_MULTILINE_CLASS : INPUT_CLASS} ${control().inputTypeClass} ${props.mono ? "font-mono" : ""} ${props.invalid && !props.bare ? "border-bad" : ""} ${props.class ?? ""}`}
+      style={{
+        ...(props.multiline ? {} : { height: control().height }),
+        ...(props.size === "xs" ? { paddingHorizontal: control().px } : {}),
+      }}
+    />
+  );
+}
+
+/**
+ * 分段控件：一组互斥（或 `multiple` 时可多选）的选项。轨道 `soft` 底加 `hair` 细边，选中段 `bg` 底加 `hair_strong` 细边。
+ * 整组是 Tab 的一站，左右键在段之间移焦点，空格 / 回车按下。
+ */
+export function SmeltSegmented<T extends string>(props: {
+  /** `tooltip` 给这一段的悬停说明。 */
+  options: ReadonlyArray<{ value: T; label: string; disabled?: boolean; tooltip?: string }>;
+  /** 单选：当前值。`multiple` 时传选中的值数组。 */
+  value: T | ReadonlyArray<T>;
+  multiple?: boolean;
+  /** 单选：按下的那段的值；`multiple` 时是被切换的那段的值，增删由调用方定。 */
+  onChange: (value: T) => void;
+  disabled?: boolean;
+  accessibilityLabel?: string;
+  testID?: string;
+  /** 只放布局。 */
+  class?: string;
+}) {
+  const isOn = (v: T) =>
+    props.multiple ? (props.value as ReadonlyArray<T>).includes(v) : props.value === v;
+  return (
+    <BaseToggleGroup
+      disabled={props.disabled}
+      accessibilityLabel={props.accessibilityLabel}
+      testID={props.testID}
+      class={`flex-row items-center shrink-0 p-0.5 gap-0.5 rounded-(--radius-md) bg-soft border border-border ${props.class ?? ""}`}
+    >
+      <Each of={props.options} key={(o: { value: T }) => o.value}>
+        {(opt: () => { value: T; label: string; disabled?: boolean; tooltip?: string }) => {
+          const on = () => isOn(opt().value);
+          return (
+            <BaseToggle
+              pressed={on()}
+              disabled={opt().disabled}
+              accessibilityLabel={opt().label}
+              tooltip={
+                opt().tooltip ? (
+                  <SmeltTooltip>
+                    <Text class="text-xs text-foreground">{opt().tooltip}</Text>
+                  </SmeltTooltip>
+                ) : undefined
+              }
+              onChange={() => props.onChange(opt().value)}
+              class={`h-6 px-2.5 items-center justify-center rounded-(--radius-sm) border cursor-default disabled:opacity-50 ${FOCUS_RING} ${
+                on()
+                  ? "border-input bg-background"
+                  : "border-transparent bg-transparent hover:bg-accent"
+              }`}
+            >
+              <Text
+                class={
+                  on()
+                    ? "text-(length:--type-small) leading-(--leading-small) font-[530] text-foreground"
+                    : "text-(length:--type-small) leading-(--leading-small) font-[440] text-muted-foreground"
+                }
+                style={{ numberOfLines: 1 }}
+              >
+                {opt().label}
+              </Text>
+            </BaseToggle>
+          );
+        }}
+      </Each>
+    </BaseToggleGroup>
+  );
+}
+
+/** 菜单项：28 高，左边可选 14 的图标或图片，右边可选勾。`danger` 字和图标用 `bad`。放在 `SmeltMenu` / `SmeltContextMenu` 里。 */
+export function SmeltMenuItem(props: {
+  label: string;
+  icon?: string | null;
+  image?: string | null;
+  iconColor?: string;
+  /** 给了就留勾的位置（`false` 只留空位），对齐一组可勾选的项。 */
+  checked?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+  /** 默认 `true`。 */
+  closeOnSelect?: boolean;
+  testID?: string;
+  onSelect: () => void;
+}) {
+  const look = theme;
+  const iconFg = () => props.iconColor ?? (props.danger ? look().palette.bad : look().palette.muted);
+  return (
+    <BaseMenuItem
+      checked={props.checked}
+      disabled={props.disabled}
+      closeOnSelect={props.closeOnSelect ?? true}
+      testID={props.testID}
+      onSelect={props.onSelect}
+      class={MENU_ITEM_CLASS}
+      style={{ height: 28, gap: 8 }}
+      disabledStyle={{ opacity: 0.45 }}
+    >
+      <If when={Boolean(props.image)}>
+        <Image src={props.image ?? ""} style={{ width: 14, height: 14, flexShrink: 0, objectFit: "contain" }} />
+      </If>
+      <If when={!props.image && Boolean(props.icon)}>
+        <SmeltIcon path={props.icon ?? ""} size={14} color={iconFg()} style={{ flexShrink: 0 }} />
+      </If>
+      <Text
+        class={
+          props.danger
+            ? "flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-bad"
+            : "flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
+        }
+        style={{ numberOfLines: 1 }}
+      >
+        {props.label}
+      </Text>
+      <If when={props.checked != null}>
+        <View class="items-center justify-center shrink-0" style={{ width: 14, height: 14 }}>
+          <If when={Boolean(props.checked)}>
+            <SmeltIcon path="icons/check.svg" size={13} color={look().palette.text} />
+          </If>
+        </View>
+      </If>
+    </BaseMenuItem>
+  );
+}
+
+/** 菜单分隔线。 */
+export function SmeltMenuSeparator() {
+  return <BaseMenuSeparator class="my-1 bg-border" style={{ height: 1 }} />;
+}
+
+/** 菜单分组名：`small_medium`、`faint`，不可点。 */
+export function SmeltMenuLabel(props: { label: string }) {
+  return (
+    <View class="px-2 py-1">
+      <Text
+        class="text-(length:--type-small) leading-(--leading-small) font-[530] text-faint"
+        style={{ numberOfLines: 1 }}
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * 确认框：标题、说明、可选的补充（`children`，放在说明下面），右下角取消 + 确认。确认 `danger` 时是危险按钮，否则主按钮。
+ * 只能用按钮或 Esc 关；`busy` 时确认转圈、取消和 Esc 都不可用。开关归调用方：`onConfirm` 里自己把 `open` 置回。
+ */
+export function SmeltConfirmDialog(props: {
+  open: boolean;
+  title: string;
+  description?: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  children?: any;
+}) {
+  return (
+    <SmeltDialog
+      open={props.open}
+      role="alertdialog"
+      closeOnBackdropPress={false}
+      closeOnEscape={!props.busy}
+      accessibilityLabel={props.title}
+      accessibilityDescription={props.description ?? ""}
+      onOpenChange={({ open }: { open: boolean }) => {
+        if (!open && !props.busy) props.onCancel();
+      }}
+      class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
+      style={{ width: 440, gap: 12 }}
+    >
+      <Text class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground">
+        {props.title}
+      </Text>
+      <If when={Boolean(props.description)}>
+        <Text class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground">
+          {props.description ?? ""}
+        </Text>
+      </If>
+      {props.children}
+      <View class="flex-row items-center justify-end gap-2 pt-1">
+        <SmeltButton
+          variant="quiet"
+          size="sm"
+          disabled={Boolean(props.busy)}
+          label={props.cancelLabel}
+          onPress={props.onCancel}
+        />
+        <SmeltButton
+          variant={props.danger ? "danger" : "primary"}
+          size="sm"
+          loading={Boolean(props.busy)}
+          label={props.confirmLabel}
+          onPress={props.onConfirm}
+        />
+      </View>
+    </SmeltDialog>
+  );
+}
+
+/**
+ * 居中限宽的滚动页骨架（设置页、说明页、能力库等共用）：单层 `alignSelf: "center"` 居中，
+ * 默认 `maxWidth: 720`、左右 24pt、顶 16pt、底 32pt、组间 24pt；给 `scrollKey` 时换键自动回顶。
+ */
+export function SmeltPageScroll(props: {
+  maxWidth?: number;
+  gap?: number;
+  scrollKey?: string;
+  style?: any;
+  contentStyle?: any;
+  children?: any;
+}) {
+  let scrollRef: any = null;
+  effect(() => {
+    const k = props.scrollKey;
+    if (k) scrollRef?.scrollTo?.({ y: 0, animated: false });
+  });
+  return (
+    <Scroll
+      ref={(api: any) => {
+        scrollRef = api;
+      }}
+      style={{ flex: 1, ...(props.style ?? {}) }}
+    >
+      <View
+        style={{
+          width: "100%",
+          maxWidth: props.maxWidth ?? 720,
+          alignSelf: "center",
+          paddingHorizontal: 24,
+          paddingTop: 16,
+          paddingBottom: 32,
+          gap: props.gap ?? 24,
+          ...(props.contentStyle ?? {}),
+        }}
+      >
+        {props.children}
+      </View>
+    </Scroll>
+  );
+}
+
+/** 一组设置或信息卡片：可选分组标题与说明（左缩进 16pt 对齐卡片内容）+ 描边卡片（不做圆角裁剪以免阻断图层缓存）。 */
+export function SmeltSection(props: {
+  title?: string | null;
+  description?: string | null;
+  cardStyle?: any;
+  children?: any;
+}) {
+  const hasHeader = () => Boolean(props.title || props.description);
+  return (
+    <View class="w-full gap-2">
+      <If when={hasHeader()}>
+        <View class="px-4 gap-0.5">
+          <If when={Boolean(props.title)}>
+            <Text class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground">
+              {props.title ?? ""}
+            </Text>
+          </If>
+          <If when={Boolean(props.description)}>
+            <Text class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground">
+              {props.description ?? ""}
+            </Text>
+          </If>
+        </View>
+      </If>
+      <View
+        class="w-full py-1 rounded-(--radius-xl) border border-border bg-card"
+        style={props.cardStyle}
+      >
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
+/** 卡片内左右各缩进 16pt 的 1pt 分隔线。 */
+export function SmeltSectionDivider() {
+  return <View class="mx-4 h-px bg-border" />;
+}
+
+/** `SmeltSection` 内的标准单元格（左右 16pt、上下 8pt），`divider` 为真时在上方加一条缩进分隔线。 */
+export function SmeltSectionCell(props: {
+  divider?: boolean;
+  style?: any;
+  children?: any;
+}) {
+  return (
+    <>
+      <If when={Boolean(props.divider)}>
+        <SmeltSectionDivider />
+      </If>
+      <View class="px-4 py-2" style={props.style}>
+        {props.children}
+      </View>
+    </>
+  );
+}
+
+/** 设置行：左侧标题/说明/附注/错误占满余宽，右侧放控件（开关、下拉、按钮等）。 */
+export function SmeltSettingRow(props: {
+  title: string;
+  description?: string | null;
+  clampDescription?: number;
+  note?: string | null;
+  error?: string | null;
+  children?: any;
+}) {
+  return (
+    <View class="w-full flex-row items-center justify-between gap-4" style={{ minHeight: 28 }}>
+      <View class="flex-1 min-w-0 gap-0.5">
+        <Text class="text-(length:--type-ui) leading-(--leading-ui) text-foreground">
+          {props.title}
+        </Text>
+        <If when={Boolean(props.description)}>
+          <Text
+            class="text-(length:--type-text-small) leading-(--leading-text-small) text-muted-foreground"
+            tooltip={
+              props.clampDescription != null && props.description ? (
+                <SmeltTooltip>
+                  <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
+                    style={{ maxWidth: 440 }}
+                  >
+                    {props.description}
+                  </Text>
+                </SmeltTooltip>
+              ) : undefined
+            }
+            style={
+              props.clampDescription != null
+                ? { numberOfLines: props.clampDescription }
+                : undefined
+            }
+          >
+            {props.description ?? ""}
+          </Text>
+        </If>
+        <If when={Boolean(props.note)}>
+          <Text class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint">
+            {props.note ?? ""}
+          </Text>
+        </If>
+        <If when={Boolean(props.error)}>
+          <Text class="text-(length:--type-text-small) leading-(--leading-text-small) text-bad">
+            {props.error ?? ""}
+          </Text>
+        </If>
+      </View>
+      <If when={Boolean(props.children)}>
+        <View class="flex-row items-center shrink-0 gap-2">{props.children}</View>
+      </If>
+    </View>
+  );
+}
+
+const TOP_BAR_HEIGHT = 34;
 
 export function SmeltWindowBar(props: { view: string }) {
   // 停靠区收起期间视图不可见，`safe_areas` 会暂时清空；保留上次可见时的标题带高度，
@@ -2169,7 +2687,10 @@ export function SmeltWindowBar(props: { view: string }) {
   });
   return (
     <If when={area().title_bar}>
-      <SmeltNativeWindowBar safeArea={area()} style={{ width: "100%", flexShrink: 0 }} />
+      <SmeltNativeWindowBar
+        safeArea={area()}
+        style={{ width: "100%", height: TOP_BAR_HEIGHT, flexShrink: 0 }}
+      />
     </If>
   );
 }
@@ -2293,6 +2814,13 @@ const DEFAULT_MARKDOWN_STYLE = { width: "100%", minWidth: 0 };
 const renderMermaidCustom = (node: any) =>
   node?.name === "mermaid" ? <MermaidDiagramBlock source={node.text ?? ""} /> : null;
 
+export interface FileLinkPress {
+  machine: string | null;
+  path: string;
+  line: number | null;
+  modifiers: { control?: boolean; alt?: boolean; shift?: boolean; platform?: boolean };
+}
+
 export function SmeltMarkdown(props: {
   /** 二选一：正文，或 blob 里正文的 `blob:` 地址（大文件不进插件的 JS 堆）。 */
   markdown?: string;
@@ -2304,6 +2832,10 @@ export function SmeltMarkdown(props: {
   style?: any;
   styles?: Record<string, any>;
   onLinkError?: (error: unknown) => void;
+  /**
+   * 接管文件链接的点按（默认交给 `openFile`）。`modifiers` 是按下时按住的键（`platform` 在 macOS 是 ⌘）。
+   */
+  onFileLinkPress?: (link: FileLinkPress) => void;
 }) {
   const look = theme;
   const tvStyles = computed(() => {
@@ -2359,12 +2891,19 @@ export function SmeltMarkdown(props: {
       renderCustom={renderMermaidCustom}
       styles={tvStyles()}
       style={rootStyle()}
-      onLinkPress={(event: { url?: string }) => {
+      onLinkPress={(event: { url?: string; modifiers?: FileLinkPress["modifiers"] }) => {
         const url = event?.url ?? "";
         if (!url || url.startsWith("#")) return;
         const machine = props.machine ?? null;
         const parsed = parseFileLink(pathStyle(machine), url, props.cwd ?? null);
-        if (parsed) {
+        if (parsed && props.onFileLinkPress) {
+          props.onFileLinkPress({
+            machine,
+            path: parsed.path,
+            line: parsed.line ?? null,
+            modifiers: event?.modifiers ?? {},
+          });
+        } else if (parsed) {
           openFile({ machine, path: parsed.path, line: parsed.line }).catch((error) => {
             if (props.onLinkError) props.onLinkError(error);
             else console.error("[smelt/sdk] openFile failed:", error);

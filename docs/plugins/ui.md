@@ -89,10 +89,20 @@ export function Panel() {
 ### `SmeltButton`
 
 ```tsx
-<SmeltButton label="保存" primary onPress={save} />
-<SmeltButton icon="icons/trash.svg" tooltip="删除" quiet onPress={remove} />
-<SmeltButton label="刷新" icon="icons/refresh.svg" small loading={busy()} onPress={refresh} />
+<SmeltButton label="保存" variant="primary" onPress={save} />
+<SmeltButton icon="icons/trash.svg" tooltip="删除" variant="quiet" onPress={remove} />
+<SmeltButton label="刷新" icon="icons/refresh.svg" size="sm" loading={busy()} onPress={refresh} />
 ```
+
+颜色由 `variant` 定，几何（高度、内边距、字档、图标）由 `size` 定，`shape` 只改圆角。不接 `style`：颜色、圆角、内边距不能在调用处改，`class` 只放布局（宽度、`flex`、外边距）。
+
+按钮和输入框共用一张尺寸表，同一档并排时一样高；只有图标的按钮见方，边长等于高度。图标跟同档的字配，有字没字一样大，嫌图标小就换大一档，不单调图标。
+
+| 档 | 高 | 字 | 图标 | 用在 |
+| --- | --- | --- | --- | --- |
+| `xs` | 20 | `small` | 14 | 行里的就地操作（关闭、暂存、加号） |
+| `sm` | 24 | `text_xsmall` | 14 | 面板顶栏、工具条 |
+| `md` | 28 | `ui` | 16 | 标题栏、表单、对话框 |
 
 | Prop | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
@@ -102,21 +112,26 @@ export function Panel() {
 | `tooltip` | `string` | | 悬停提示 |
 | `command` | `string` | | 命令 id。只用来在提示里显示这条命令的快捷键，**不会**替你执行，执行写在 `onPress` 里 |
 | `onPress` | `(e) => void` | | 点了。`disabled`、`loading` 时不调 |
-| `primary` | `boolean` | `false` | 主按钮。一块界面里最多一个 |
-| `quiet` | `boolean` | `false` | 没有底，悬停才有。工具栏、行内操作用 |
-| `danger` | `boolean` | `false` | 危险操作，红字。可以和 `quiet` 一起用 |
-| `dismiss` | `boolean` | `false` | 关闭按钮：20×20，最淡的字色 |
-| `floating` | `boolean` | `false` | 浮在内容上的按钮：表面色、带投影、胶囊形 |
-| `circle` | `boolean` | `false` | 只有图标时画成圆的 |
-| `small` | `boolean` | `false` | 小一号 |
+| `variant` | `"secondary"` `"primary"` `"quiet"` `"danger"` `"danger-quiet"` `"floating"` `"dismiss"` | `"secondary"` | `primary` 主按钮，一块界面里最多一个；`quiet` 没有底、悬停才有，工具栏和行内操作用；`danger` 红字；`danger-quiet` 安静的红字；`floating` 浮在内容上（表面色、带投影）；`dismiss` 卡片角上的关闭，最淡的字色 |
+| `size` | `"xs"` `"sm"` `"md"` | `"md"` | 见上表 |
+| `shape` | `"rounded"` `"pill"` `"circle"` | `"rounded"` | `pill` 两端全圆；`circle` 用在只有图标的按钮上 |
 | `fill` | `boolean` | `false` | 撑满宽度 |
 | `disabled` | `boolean` | `false` | 不能点 |
 | `loading` | `boolean` | `false` | 在忙：不能点，显示转圈 |
-| `selected` | `boolean` | `false` | 选中的样子。`quiet` 按钮选中时有底 |
-| `toggled` | `boolean` | `false` | 开关按钮按下的状态（无障碍上算选中） |
+| `selected` | `boolean` | `false` | 选中的样子（无障碍上算选中）。`quiet` 按钮选中时有底 |
 | `accessibilityLabel` | `string` | `label` 或 `tooltip` | 读屏念的名字。只有图标时一定要给 `tooltip` 或它 |
-| `class`、`style`、`testID` | | | |
+| `class`、`testID` | | | `class` 只放布局 |
 | `children` | `JSX.Element` | | 自定义内容，代替 `label` |
+
+### 行、输入框、分段、菜单项、确认框
+
+| 组件 | 基于 | 用途 |
+| --- | --- | --- |
+| `SmeltRow` | `Button` | 可点的列表行、树行。键盘可聚焦，悬停 `row_hover`、选中 `row_selected`（只靠底色，不画竖条），箭头光标。行高、内边距、缩进放 `class` / `style`，颜色和圆角归组件。不要用 `<View onPress>` 搭行 |
+| `SmeltInput` | `Input` | 文本框：`size` 同按钮的尺寸表（行里就地改名用 `md`，字和行标题一样），`invalid` 红边，`bare` 不画底和边（嵌在已有外框里），`multiline` 多行，`mono` 等宽字；`onFocus` / `onBlur` / `onLayout` 照常转发 |
+| `SmeltSegmented` | `ToggleGroup` | 分段控件：`options`（每项可带 `tooltip`）、`value`、`onChange`；`multiple` 时可多选 |
+| `SmeltMenuItem`、`SmeltMenuSeparator`、`SmeltMenuLabel` | `MenuItem`、`MenuSeparator` | 菜单项（图标、勾、危险色）、分隔线、分组名。放在 `SmeltMenu` / `SmeltContextMenu` 里 |
+| `SmeltConfirmDialog` | `SmeltDialog` | 确认框：标题、说明、取消 + 确认（`danger` 时是危险按钮）。只能按钮或 Esc 关，`busy` 时确认转圈 |
 
 ### 浮层
 
@@ -171,6 +186,11 @@ const open = signal(false);
 | `SmeltDiffView` | 显示差异：给 `patch`，或给 `oldValue` 和 `newValue`。`layout` 是 `"split"` 或 `"unified"`，`inline` 定行内高亮的粒度，可以在行上加注释（`annotations` + `renderAnnotation`） |
 | `SmeltVector` | 画一段 SVG 源码：`markup`、`width`、`height`。自带图标里没有的图形用它 |
 | `SmeltWindowBar` | 自己画顶栏的视图用它让出红绿灯，见[视图](views.md#自己画顶栏) |
+| `SmeltPageScroll` | 居中限宽（默认 720pt）的滚动页骨架，设置页与说明页共用；传 `scrollKey` 可在切页时自动回顶 |
+| `SmeltSection` | 分组卡片：可选标题/说明 + 主题描边卡片（不做圆角裁剪以免阻断 GPU 图块缓存） |
+| `SmeltSectionDivider` | 卡片内左右缩进 16pt 的 1pt 分隔线 |
+| `SmeltSectionCell` | `SmeltSection` 内标准单元格（左右 16pt、上下 8pt），`divider` 为真时在上方加分隔线 |
+| `SmeltSettingRow` | 设置行：左侧标题/说明/附注/错误，右侧放控件 |
 | `ViewInstance` | 嵌一个登记过的视图，见[视图](views.md#嵌入别的视图) |
 
 `SmeltNative*` 开头的几个（终端、桌面、头像等）是给内置插件用的原生组件，props 跟着内置插件变，用户插件不要依赖。
@@ -226,6 +246,20 @@ const open = signal(false);
 
 阴影用 `shadow-<档>`，跟主题走：主题 `elevation` 的每一档都有类名（键里的下划线换连字符，`shadow-raised`、`shadow-floating`、`shadow-overlay`、`shadow-md`、`shadow-switch-on`……）；按钮另用 `shadow-button` / `shadow-button-primary` / `shadow-button-floating`，宿主已按底色透不透换好。
 
+圆角也可在 `class` 里直接引用主题令牌：`rounded-(--radius-xs)`、`rounded-(--radius-sm)`、`rounded-(--radius-md)`、`rounded-(--radius-lg)`、`rounded-(--radius-xl)`、`rounded-(--radius-row)`。
+
+字阶（字号与行高，随界面字号 `rem` 自动缩放）同样可直接写在 `class` 里，走引擎原生样式缓存、不订阅 JS `theme()`：
+
+| 字档 | `class` 写法 | 字重 |
+| --- | --- | --- |
+| `ui` / `ui_medium` | `text-(length:--type-ui) leading-(--leading-ui)` | `font-[440]` / `font-[530]` |
+| `ui_compact` | `text-(length:--type-ui-compact) leading-(--leading-ui-compact)` | `font-[440]` |
+| `small` / `small_medium` | `text-(length:--type-small) leading-(--leading-small)` | `font-[440]` / `font-[530]` |
+| `body` / `body_medium` | `text-(length:--type-body) leading-(--leading-body)` | `font-normal` / `font-medium` |
+| `text_small` / `text_small_medium` | `text-(length:--type-text-small) leading-(--leading-text-small)` | `font-normal` / `font-medium` |
+| `text_xsmall` / `text_xsmall_medium` | `text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)` | `font-normal` / `font-medium` |
+| `mono` | `text-(length:--type-mono) leading-(--leading-mono) font-mono` | `font-normal` |
+
 > [!IMPORTANT]
 > 不要写死颜色（`#3a6ee1`、`text-blue-500`）。写死的颜色在别的主题、深色模式下会对不上，内置插件也一律不写。
 
@@ -279,6 +313,11 @@ t.radius.md;                 // 圆角
 | `class="text-gray-500"`、`color: "#888"` | `class="text-muted-foreground"`、`theme().palette.muted` |
 | `<SmeltButton command="x/y" />` 指望它执行 | `onPress={() => run("x/y")}` |
 | 组件函数里 `await call(...)` | 放进 `bootTask`、事件回调或 `resource` |
+| `width: "100%"` 同时写左右 `margin` | 省掉 `width: "100%"`（列容器默认拉伸），或把左右留白放到父容器 `paddingHorizontal` |
+| 在 `<Scroll>` 上设 `borderRadius`，或用圆角 + `overflow: "hidden"` 包 `<Scroll>`/`<List>`/`<SmeltDiffView>` | 圆角底色放在外层容器、不加 `overflow: "hidden"`，避免圆角裁剪整棵子树阻断 GPU 图块缓存 |
+| `SmeltDisclosure` 的 `content` 根节点写 `margin` | 改写 `padding`，确保展开高度动画量到的尺寸与视觉一致 |
+| `style={{ display: "flex", flexDirection: "column" }}` 或 `paddingLeft: 8, paddingRight: 8` | `<View>` 默认即列向 flex，行向用 `class="flex-row"`；对称内边距用 `paddingHorizontal` / `px-*` 或 `paddingVertical` / `py-*` |
+| 静态文本在 `style` 里读 `theme().type.*.size` / `theme().palette.*` | 优先用 `class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"`，走 NSH 原生类缓存 |
 
 ## 相关
 

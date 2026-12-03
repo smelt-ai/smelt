@@ -27,7 +27,7 @@ pub const PROCESS_RUN_MAX_TIMEOUT_MS: u64 = 30 * 60_000;
 /// stdout、stderr 各自最多交回这么多字节，多出来的读掉丢弃，`truncated` 为真。
 pub const PROCESS_OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessRunParams {
     /// 程序：绝对路径，或在登录 shell 的 `PATH` 里找的名字。
     pub program: String,
@@ -44,7 +44,7 @@ pub struct ProcessRunParams {
     pub timeout_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessRunResult {
     /// 退出码。被信号结束（含超时被杀）时没有。
     pub code: Option<i32>,

@@ -1,6 +1,6 @@
 // 历史会话（NSH A2 独立 VM 版本）：复用纯逻辑 model.js 与 Rust 一等 <TextView>（SmeltMarkdown）。
 import { computed, List, Scroll, signal, Text, View } from "nsh";
-import { Input, MenuItem, MenuSeparator, Submenu } from "nsh/base";
+import { Submenu } from "nsh/base";
 import {
   activeContext,
   agentCatalog,
@@ -24,10 +24,16 @@ import {
   request,
   run,
   SmeltButton,
+  SmeltConfirmDialog,
   SmeltContextMenu,
   SmeltDialog,
   SmeltIcon,
+  SmeltInput,
   SmeltMarkdown,
+  SmeltMenuItem,
+  SmeltMenuSeparator,
+  SmeltRow,
+  SmeltSegmented,
   stableMemo,
   t,
   text,
@@ -728,41 +734,9 @@ bootTask(async () => {
 
 // ---- 视图组件 ----
 
-
-function MenuRow(props: {
-  label: string;
-  iconPath?: string | null;
-  danger?: boolean;
-  onSelect: () => void;
-}) {
-  const look = currentTheme;
-  const fg = () => (props.danger ? look().palette.bad : look().palette.text);
-  const iconColor = () => (props.danger ? look().palette.bad : look().palette.muted);
-  return (
-    <MenuItem
-      closeOnSelect={true}
-      onSelect={props.onSelect}
-      class={MENU_ITEM_CLASS}
-      style={{ height: 28, gap: 8 }}
-    >
-      <If when={Boolean(props.iconPath)}>
-        <View style={{ width: 14, height: 14, flexShrink: 0 }}>
-          <SmeltIcon path={props.iconPath!} size={14} color={iconColor()} />
-        </View>
-      </If>
-      <Text
-        class="flex-1 min-w-0"
-        style={{
-          color: fg(),
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-          numberOfLines: 1,
-        }}
-      >
-        {props.label}
-      </Text>
-    </MenuItem>
-  );
+/** 来源标签的值：引擎加自定义 Agent 的 id。 */
+function sourceTabKey(kind: string, profileId: string | null | undefined): string {
+  return `${kind}:${profileId ?? ""}`;
 }
 
 function Placeholder(props: { message: string }) {
@@ -773,19 +747,14 @@ function Placeholder(props: { message: string }) {
         flex: 1,
         minWidth: 0,
         minHeight: 0,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        paddingLeft: 16,
-        paddingRight: 16,
+        paddingHorizontal: 16,
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground"
         style={{
-          color: look().palette.muted,
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
           textAlign: "center",
         }}
       >
@@ -806,11 +775,9 @@ function HistoryTurnItem(props: { turn: Turn; cwd: string; machine: string | nul
     <View
       style={{
         width: "100%",
-        display: "flex",
         flexDirection: "row",
         justifyContent: "center",
-        paddingLeft: 16,
-        paddingRight: 16,
+        paddingHorizontal: 16,
         paddingBottom: 16,
       }}
     >
@@ -825,8 +792,6 @@ function HistoryTurnItem(props: { turn: Turn; cwd: string; machine: string | nul
                   style={{
                     width: "100%",
                     minWidth: 0,
-                    display: "flex",
-                    flexDirection: "column",
                     gap: 4,
                   }}
                 >
@@ -841,7 +806,6 @@ function HistoryTurnItem(props: { turn: Turn; cwd: string; machine: string | nul
                   <If when={tools() != null}>
                     <View
                       style={{
-                        display: "flex",
                         flexDirection: "row",
                         alignItems: "center",
                         gap: 6,
@@ -849,11 +813,7 @@ function HistoryTurnItem(props: { turn: Turn; cwd: string; machine: string | nul
                     >
                       <SmeltIcon path="icons/wrench.svg" size={12} color={look().palette.muted} />
                       <Text
-                        style={{
-                          color: look().palette.muted,
-                          fontSize: look().type.text_xsmall.size,
-                          lineHeight: look().type.text_xsmall.line_height,
-                        }}
+                        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                       >
                         {tools() ?? ""}
                       </Text>
@@ -865,21 +825,17 @@ function HistoryTurnItem(props: { turn: Turn; cwd: string; machine: string | nul
               <View
                 style={{
                   width: "100%",
-                  display: "flex",
                   flexDirection: "row",
                   justifyContent: "flex-end",
                 }}
               >
                 <View
+                  class="bg-soft rounded-(--radius-xl)"
                   style={{
                     maxWidth: "72%",
                     minWidth: 160,
-                    paddingLeft: 16,
-                    paddingRight: 16,
-                    paddingTop: 10,
-                    paddingBottom: 10,
-                    borderRadius: 12,
-                    backgroundColor: look().palette.soft,
+                    paddingHorizontal: 16,
+                    paddingVertical: 10,
                   }}
                 >
                   <SmeltMarkdown
@@ -896,23 +852,18 @@ function HistoryTurnItem(props: { turn: Turn; cwd: string; machine: string | nul
           <View
             style={{
               width: "100%",
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 8,
             }}
           >
-            <View style={{ flex: 1, height: 1, backgroundColor: look().palette.hair }} />
+            <View class="h-px flex-1 bg-border" />
             <Text
-              style={{
-                color: look().palette.muted,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             >
               {t("interrupted")}
             </Text>
-            <View style={{ flex: 1, height: 1, backgroundColor: look().palette.hair }} />
+            <View class="h-px flex-1 bg-border" />
           </View>
         </If>
       </View>
@@ -926,12 +877,11 @@ function RenameDialogInput(props: {
   onSubmit: () => void;
   onCancel: () => void;
 }) {
-  const look = currentTheme;
   let inputEl: any = null;
   let initialSelected = false;
   let edited = false;
   return (
-    <Input
+    <SmeltInput
       ref={(el: any) => {
         inputEl = el ?? null;
         // 同步抢占焦点，避免右键菜单关闭时的 focus_back 把焦点拉回行。
@@ -953,8 +903,6 @@ function RenameDialogInput(props: {
       onKeyPress={(e: any) => {
         if (e?.key === "Escape") props.onCancel();
       }}
-      class="rounded-(--radius) border border-input bg-card px-2 text-foreground"
-      style={{ height: 28, fontSize: look().type.ui.size }}
     />
   );
 }
@@ -995,6 +943,13 @@ export function Main() {
       return Boolean(list && list.sessions.length > 0);
     });
   });
+  const tabOptions = computed(() =>
+    visibleTabs().map((tab) => ({ value: sourceTabKey(tab.kind, tab.profile_id), label: tab.label })),
+  );
+  // 关上时框还在淡出：留着上一次的名字，说明不在淡出途中变空。
+  const deleteShown = computed(
+    (prev: DeleteDialogState | null | undefined) => deleteDialog() ?? prev ?? null,
+  );
 
   const bindings = computed(() => {
     const project = currentProject();
@@ -1032,15 +987,7 @@ export function Main() {
 
   return (
     <View
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        width: "100%",
-        height: "100%",
-        minWidth: 0,
-        minHeight: 0,
-        backgroundColor: look().palette.bg,
-      }}
+      class="min-h-0 min-w-0 h-full w-full bg-background"
     >
       <If
         when={currentProject() != null}
@@ -1048,24 +995,22 @@ export function Main() {
       >
         {/* 顶栏：刷新按钮 + 来源分段切换 */}
         <View
+          class="border-border"
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             width: "100%",
             height: 38,
             minWidth: 0,
             flexShrink: 0,
-            paddingLeft: 12,
-            paddingRight: 12,
+            paddingHorizontal: 12,
             gap: 8,
             borderBottomWidth: 1,
-            borderColor: look().palette.hair,
           }}
         >
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             icon="icons/refresh.svg"
             tooltip={t("refresh")}
             onPress={refreshNow}
@@ -1076,70 +1021,18 @@ export function Main() {
               horizontal={true}
               style={{ maxWidth: "85%", minWidth: 0, flexShrink: 1 }}
             >
-              <View
-                style={{
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  padding: 2,
-                  gap: 2,
-                  borderRadius: look().radius.md,
-                  backgroundColor: look().palette.soft,
+              <SmeltSegmented
+                options={tabOptions()}
+                value={sourceTabKey(activeSource().kind, activeSource().profile_id)}
+                onChange={(value: string) => {
+                  const tab = visibleTabs().find(
+                    (it) => sourceTabKey(it.kind, it.profile_id) === value,
+                  );
+                  if (!tab) return;
+                  sourcePickedByUser = true;
+                  selectSource(tab.kind, tab.profile_id);
                 }}
-              >
-                <Each
-                  of={visibleTabs()}
-                  key={(tab: { kind: string; profile_id: string | null }) =>
-                    `${tab.kind}:${tab.profile_id ?? ""}`
-                  }
-                >
-                  {(tab: () => { kind: string; profile_id: string | null; label: string }) => {
-                    const isSelected = computed(() => {
-                      const cur = activeSource();
-                      return (
-                        tab().kind === cur.kind &&
-                        (tab().profile_id ?? null) === (cur.profile_id ?? null)
-                      );
-                    });
-                    return (
-                      <View
-                        role="button"
-                        onPress={() => {
-                          sourcePickedByUser = true;
-                          selectSource(tab().kind, tab().profile_id);
-                        }}
-                        style={{
-                          paddingLeft: 8,
-                          paddingRight: 8,
-                          height: 22,
-                          display: "flex",
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
-                          borderRadius: look().radius.sm,
-                          backgroundColor: isSelected() ? look().palette.surface : "transparent",
-                          cursor: "default",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: isSelected() ? look().palette.text : look().palette.muted,
-                            fontSize: look().type.small.size,
-                            lineHeight: look().type.small.line_height,
-                            fontWeight: isSelected()
-                              ? look().type.small_medium.weight
-                              : look().type.small.weight,
-                            numberOfLines: 1,
-                          }}
-                        >
-                          {tab().label}
-                        </Text>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
+              />
             </Scroll>
           </If>
         </View>
@@ -1147,7 +1040,6 @@ export function Main() {
         {/* 主体：左对话详情 + 右会话列表 */}
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             flex: 1,
             minWidth: 0,
@@ -1158,8 +1050,6 @@ export function Main() {
           {/* 左：详情区 */}
           <View
             style={{
-              display: "flex",
-              flexDirection: "column",
               flex: 1,
               minWidth: 0,
               minHeight: 0,
@@ -1168,50 +1058,34 @@ export function Main() {
           >
             <If when={activeOpened() != null}>
               <View
+                class="border-border"
                 style={{
-                  display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
                   flexShrink: 0,
                   gap: 12,
-                  paddingLeft: 12,
-                  paddingRight: 12,
-                  paddingTop: 8,
-                  paddingBottom: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
                   borderBottomWidth: 1,
-                  borderColor: look().palette.hair,
                 }}
               >
                 <Text
+                  class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    color: look().palette.text,
-                    fontSize: look().type.ui_medium.size,
-                    lineHeight: look().type.ui_medium.line_height,
-                    fontWeight: look().type.ui_medium.weight,
                     numberOfLines: 1,
                   }}
                 >
                   {activeOpened()?.session.title ?? ""}
                 </Text>
                 <Text
-                  style={{
-                    flexShrink: 0,
-                    color: look().palette.muted,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                  }}
+                  class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                 >
                   {activeOpened() ? sessionWhen(activeOpened()!.session, t) : ""}
                 </Text>
                 <Text
-                  style={{
-                    flexShrink: 0,
-                    color: look().palette.muted,
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
-                  }}
+                  class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                 >
                   {activeOpened()
                     ? t("row.messages", { count: activeOpened()!.session.message_count })
@@ -1219,12 +1093,7 @@ export function Main() {
                 </Text>
                 <If when={(activeOpened()?.session.total_tokens ?? 0) > 0}>
                   <Text
-                    style={{
-                      flexShrink: 0,
-                      color: look().palette.muted,
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
-                    }}
+                    class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                   >
                     {formatCount(activeOpened()?.session.total_tokens ?? 0)}
                   </Text>
@@ -1262,41 +1131,38 @@ export function Main() {
 
           {/* 右：搜索 + 会话列表 */}
           <View
+            class="border-border"
             style={{
-              display: "flex",
-              flexDirection: "column",
               width: "38%",
               minWidth: LIST_MIN_WIDTH,
               maxWidth: LIST_MAX_WIDTH,
               flexShrink: 0,
               minHeight: 0,
               borderLeftWidth: 1,
-              borderColor: look().palette.hair,
               overflow: "hidden",
             }}
           >
             <View
               style={{
                 flexShrink: 0,
-                paddingLeft: 8,
-                paddingRight: 8,
+                paddingHorizontal: 8,
                 paddingTop: 8,
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 4,
               }}
             >
-              <Input
+              <SmeltInput
+                size="sm"
                 value={filterText()}
                 placeholder={t("search")}
                 onChange={({ value }: { value: string }) => filterText.set(value)}
-                class="flex-1 min-w-0 rounded-(--radius) border border-input bg-card px-2 text-foreground"
-                style={{ height: 26, fontSize: look().type.small.size }}
+                class="flex-1 min-w-0"
               />
               <If when={filterText().length > 0}>
                 <SmeltButton
-                  dismiss={true}
+                  variant="dismiss"
+                  size="xs"
                   icon="icons/close.svg"
                   onPress={() => filterText.set("")}
                 />
@@ -1315,12 +1181,13 @@ export function Main() {
                   when={filteredSessions().length > 0}
                   else={<Placeholder message={t("empty.no_match")} />}
                 >
-                  <Scroll style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-                    <View style={{ paddingTop: 8, paddingBottom: 8 }}>
-                      <Each
-                        of={filteredSessions()}
-                        key={(session: SessionSummary) => rowKey(session)}
-                      >
+                  <List
+                    each={filteredSessions()}
+                    keyExtractor={(session: SessionSummary) => rowKey(session)}
+                    estimatedItemSize={58}
+                    style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+                    contentStyle={{ paddingVertical: 8 }}
+                  >
                         {(session: () => SessionSummary) => {
                           const isSelected = computed(
                             () => activeOpened()?.path === session().path,
@@ -1331,67 +1198,53 @@ export function Main() {
                             isAgentSession(spaceEngineId() != null, boundDef()),
                           );
                           return (
-                            <View style={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 4 }}>
+                            <View style={{ width: "100%", paddingHorizontal: 8, paddingBottom: 4 }}>
                               <SmeltContextMenu
                                 popupStyle={{ minWidth: 184 }}
                                 trigger={
-                                  <View
-                                    role="button"
+                                  <SmeltRow
+                                    selected={isSelected()}
                                     onPress={() => openSessionDetail(session().path)}
                                     style={{
-                                      display: "flex",
                                       flexDirection: "column",
+                                      alignItems: "stretch",
                                       justifyContent: "center",
                                       width: "100%",
                                       height: 54,
                                       gap: 2,
-                                      paddingLeft: 8,
-                                      paddingRight: 8,
-                                      borderRadius: look().radius.row,
-                                      backgroundColor: isSelected()
-                                        ? look().palette.row_selected
-                                        : "transparent",
-                                      cursor: "default",
+                                      paddingHorizontal: 8,
                                     }}
-                                    hoverStyle={
-                                      isSelected()
-                                        ? undefined
-                                        : { backgroundColor: look().palette.row_hover }
-                                    }
                                   >
                                     <Text
+                                      class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                                       style={{
-                                        color: look().palette.text,
-                                        fontSize: look().type.ui.size,
-                                        lineHeight: look().type.ui.line_height,
                                         numberOfLines: 1,
                                       }}
                                     >
                                       {labels().title}
                                     </Text>
                                     <Text
+                                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                                       style={{
                                         color: isSelected()
                                           ? look().palette.muted_selected
                                           : look().palette.muted,
-                                        fontSize: look().type.text_xsmall.size,
-                                        lineHeight: look().type.text_xsmall.line_height,
                                         numberOfLines: 1,
                                       }}
                                     >
                                       {labels().secondary}
                                     </Text>
-                                  </View>
+                                  </SmeltRow>
                                 }
                               >
                                 <If when={sourceMeta().acp_id != null}>
-                                  <MenuRow
+                                  <SmeltMenuItem
                                     label={continueLabel(isAgent(), t)}
                                     onSelect={() => resumeSession(session(), false, boundDef())}
                                   />
                                 </If>
                                 <If when={!isAgent()}>
-                                  <MenuRow
+                                  <SmeltMenuItem
                                     label={t("menu.continue_cli")}
                                     onSelect={() => resumeSession(session(), true, null)}
                                   />
@@ -1403,11 +1256,8 @@ export function Main() {
                                           style={{ height: 28, gap: 8 }}
                                         >
                                           <Text
-                                            class="flex-1 min-w-0"
+                                            class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                                             style={{
-                                              color: look().palette.text,
-                                              fontSize: look().type.ui.size,
-                                              lineHeight: look().type.ui.line_height,
                                               numberOfLines: 1,
                                             }}
                                           >
@@ -1428,7 +1278,7 @@ export function Main() {
                                         }
                                       >
                                         {(target: () => any) => (
-                                          <MenuRow
+                                          <SmeltMenuItem
                                             label={target().label}
                                             onSelect={() =>
                                               handOffSession(session(), target())
@@ -1439,26 +1289,26 @@ export function Main() {
                                     </Submenu>
                                   </If>
                                 </If>
-                                <MenuSeparator class="my-1 bg-border" style={{ height: 1 }} />
-                                <MenuRow
+                                <SmeltMenuSeparator />
+                                <SmeltMenuItem
                                   label={t("rename")}
                                   onSelect={() => startRename(session())}
                                 />
                                 <If when={session().custom_title != null}>
-                                  <MenuRow
+                                  <SmeltMenuItem
                                     label={t("menu.reset_title")}
                                     onSelect={() => resetTitle(session())}
                                   />
                                 </If>
-                                <MenuRow
+                                <SmeltMenuItem
                                   label={t("menu.copy_path")}
                                   onSelect={() => void clipboardWrite(session().path)}
                                 />
                                 <If when={sourceMeta().deletable}>
-                                  <MenuSeparator class="my-1 bg-border" style={{ height: 1 }} />
-                                  <MenuRow
+                                  <SmeltMenuSeparator />
+                                  <SmeltMenuItem
                                     label={t("delete.action")}
-                                    iconPath="icons/trash.svg"
+                                    icon="icons/trash.svg"
                                     danger={true}
                                     onSelect={() =>
                                       startDelete(session(), sourceMeta().short_label)
@@ -1469,9 +1319,7 @@ export function Main() {
                             </View>
                           );
                         }}
-                      </Each>
-                    </View>
-                  </Scroll>
+                  </List>
                 </If>
               </If>
             </If>
@@ -1492,11 +1340,7 @@ export function Main() {
       >
         <If when={renameDialog() != null}>
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {t("rename")}
           </Text>
@@ -1509,16 +1353,16 @@ export function Main() {
             onSubmit={submitRename}
             onCancel={() => renameDialog.set(null)}
           />
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={t("cancel")}
               onPress={() => renameDialog.set(null)}
             />
             <SmeltButton
-              primary={true}
-              small={true}
+              variant="primary"
+              size="sm"
               label={t("rename")}
               onPress={submitRename}
             />
@@ -1527,54 +1371,19 @@ export function Main() {
       </SmeltDialog>
 
       {/* 删除确认框 */}
-      <SmeltDialog
+      <SmeltConfirmDialog
         open={deleteDialog() != null}
-        role="alertdialog"
-        accessibilityLabel={t("delete.confirm")}
-        onOpenChange={({ open }: { open: boolean }) => {
-          if (!open) deleteDialog.set(null);
-        }}
-        class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
-        style={{ width: 420, gap: 12 }}
-      >
-        <If when={deleteDialog() != null}>
-          <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
-          >
-            {t("delete.confirm")}
-          </Text>
-          <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
-          >
-            {t("delete.description", {
-              agent: deleteDialog()?.agentShortLabel ?? "",
-              title: deleteDialog()?.title ?? "",
-            })}
-          </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <SmeltButton
-              quiet={true}
-              small={true}
-              label={t("cancel")}
-              onPress={() => deleteDialog.set(null)}
-            />
-            <SmeltButton
-              danger={true}
-              small={true}
-              label={t("delete.action")}
-              onPress={confirmDelete}
-            />
-          </View>
-        </If>
-      </SmeltDialog>
+        title={t("delete.confirm")}
+        description={t("delete.description", {
+          agent: deleteShown()?.agentShortLabel ?? "",
+          title: deleteShown()?.title ?? "",
+        })}
+        confirmLabel={t("delete.action")}
+        cancelLabel={t("cancel")}
+        danger={true}
+        onConfirm={confirmDelete}
+        onCancel={() => deleteDialog.set(null)}
+      />
     </View>
   );
 }

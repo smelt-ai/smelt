@@ -1,34 +1,26 @@
 // 能力库共享 UI 原语（严格遵循 docs/ui-design-language.md 与 smelt-ui::settings 视觉语言）。
 
-import { computed, Scroll, signal, Text, View } from "nsh";
-import {
-  Button as BaseButton,
-  Input,
-  MenuItem,
-  MenuSeparator,
-  Submenu,
-} from "nsh/base";
+import { computed, signal, Text, View } from "nsh";
+import { Submenu } from "nsh/base";
 import {
   clipboardWrite,
-  DIALOG_SURFACE_CLASS,
-  INPUT_CLASS,
   MENU_ITEM_CLASS,
   SmeltButton,
   SmeltCheckbox,
-  SmeltDialog,
   SmeltIcon,
+  SmeltInput,
   SmeltMenu,
+  SmeltMenuItem,
   SmeltPopover,
+  SmeltSegmented,
   SmeltTooltip,
   t,
 } from "smelt/sdk";
-export { INPUT_CLASS, MENU_ITEM_CLASS };
 import { agentUsesItem } from "../model.js";
 import {
   agentSettingsOn,
   allMachineList,
   type CapabilitiesTab,
-  type ConfirmRequest,
   currentTheme,
   type PageController,
 } from "./state.ts";
@@ -61,9 +53,8 @@ export function StatusLine(props: { text: string; error?: boolean; tone?: "muted
   };
   return (
     <Text
+      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
       style={{
-        fontSize: look().type.text_xsmall.size,
-        lineHeight: look().type.text_xsmall.line_height,
         color: color(),
       }}
     >
@@ -83,24 +74,21 @@ export function BadgePill(props: { label: string; tone?: "neutral" | "ok" | "nee
   });
   return (
     <View
+      class="rounded-(--radius-sm)"
       style={{
-        paddingLeft: 6,
-        paddingRight: 6,
+        paddingHorizontal: 6,
         height: 18,
-        borderRadius: look().radius.sm,
         backgroundColor: colors().bg,
         borderWidth: 1,
         borderColor: colors().border,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
       }}
     >
       <Text
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
         style={{
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
           color: colors().fg,
           numberOfLines: 1,
         }}
@@ -116,220 +104,10 @@ export function PageIntro(props: { text: string }) {
   return (
     <View style={{ paddingHorizontal: 16 }}>
       <Text
-        style={{
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-          color: look().palette.muted,
-        }}
+        class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
       >
         {props.text}
       </Text>
-    </View>
-  );
-}
-
-/** 居中限宽的设置/能力库滚动骨架（对齐 smelt-ui::SettingsPage）。 */
-export function SettingsPageShell(props: { maxWidth?: number; children?: any }) {
-  return (
-    <Scroll style={{ flex: 1, width: "100%", height: "100%" }}>
-      <View
-        style={{
-          width: "100%",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-        }}
-      >
-        <View
-          style={{
-            width: "100%",
-            maxWidth: props.maxWidth ?? 720,
-            paddingLeft: 24,
-            paddingRight: 24,
-            paddingTop: 16,
-            paddingBottom: 32,
-            display: "flex",
-            flexDirection: "column",
-            gap: 24,
-          }}
-        >
-          {props.children}
-        </View>
-      </View>
-    </Scroll>
-  );
-}
-
-/** 一组设置：可选标题/说明 + surface 描边卡片。 */
-export function SettingsSection(props: {
-  title?: string;
-  description?: string;
-  children?: any;
-}) {
-  const look = currentTheme;
-  const hasHeader = () => Boolean(props.title || props.description);
-  return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%" }}>
-      <If when={hasHeader()}>
-        <View
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            paddingHorizontal: 16,
-          }}
-        >
-          <If when={Boolean(props.title)}>
-            <Text
-              style={{
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
-                color: look().palette.muted,
-              }}
-            >
-              {props.title ?? ""}
-            </Text>
-          </If>
-          <If when={Boolean(props.description)}>
-            <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.muted,
-              }}
-            >
-              {props.description ?? ""}
-            </Text>
-          </If>
-        </View>
-      </If>
-      <View
-        style={{
-          width: "100%",
-          paddingVertical: 4,
-          borderRadius: look().radius.lg,
-          borderWidth: 1,
-          borderColor: look().palette.hair,
-          backgroundColor: look().palette.surface,
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        {props.children}
-      </View>
-    </View>
-  );
-}
-
-export function SectionDivider() {
-  const look = currentTheme;
-  return (
-    <View
-      style={{
-        marginHorizontal: 16,
-        height: 1,
-        backgroundColor: look().palette.hair,
-      }}
-    />
-  );
-}
-
-export function SectionCell(props: { divider?: boolean; children?: any }) {
-  return (
-    <>
-      <If when={Boolean(props.divider)}>
-        <SectionDivider />
-      </If>
-      <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>{props.children}</View>
-    </>
-  );
-}
-
-/** 一行设置：左文字（标题、可选说明、可选附注）+ 右控件。 */
-export function SettingsRow(props: {
-  title: string;
-  description?: string | null;
-  clampDescription?: number;
-  note?: string | null;
-  children?: any;
-}) {
-  const look = currentTheme;
-  return (
-    <View
-      style={{
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 16,
-        minHeight: 28,
-        width: "100%",
-      }}
-    >
-      <View
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          flex: 1,
-          minWidth: 0,
-          gap: 2,
-        }}
-      >
-        <Text
-          style={{
-            fontSize: look().type.ui.size,
-            lineHeight: look().type.ui.line_height,
-            color: look().palette.text,
-          }}
-        >
-          {props.title}
-        </Text>
-        <If when={Boolean(props.description)}>
-          <View
-            tooltip={
-              props.clampDescription && props.description ? (
-                <Tip text={props.description} maxWidth={440} />
-              ) : undefined
-            }
-          >
-            <Text
-              style={{
-                fontSize: look().type.small.size,
-                lineHeight: look().type.small.line_height,
-                color: look().palette.muted,
-                ...(props.clampDescription ? { numberOfLines: props.clampDescription } : {}),
-              }}
-            >
-              {props.description ?? ""}
-            </Text>
-          </View>
-        </If>
-        <If when={Boolean(props.note)}>
-          <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              color: look().palette.muted,
-            }}
-          >
-            {props.note ?? ""}
-          </Text>
-        </If>
-      </View>
-      <If when={props.children != null}>
-        <View
-          style={{
-            display: "flex",
-            flexDirection: "row",
-            alignItems: "center",
-            flexShrink: 0,
-            gap: 8,
-          }}
-        >
-          {props.children}
-        </View>
-      </If>
     </View>
   );
 }
@@ -345,107 +123,45 @@ export function TextField(props: {
 }) {
   const look = currentTheme;
   return (
-    <View style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, gap: 4 }}>
+    <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
       <If when={Boolean(props.label)}>
         <Text
-          style={{
-            fontSize: look().type.text_xsmall_medium.size,
-            lineHeight: look().type.text_xsmall_medium.line_height,
-            fontWeight: look().type.text_xsmall_medium.weight,
-            color: look().palette.text,
-          }}
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
         >
           {props.label ?? ""}
         </Text>
       </If>
-      <Input
+      <SmeltInput
         value={props.value}
         placeholder={props.placeholder ?? ""}
         masked={Boolean(props.masked)}
         disabled={Boolean(props.disabled)}
         accessibilityLabel={props.label || props.placeholder || undefined}
-        onChange={({ value }: { value: string }) => props.onChange(value)}
+        onChange={({ value }) => props.onChange(value)}
         onSubmit={props.onSubmit}
-        class={INPUT_CLASS}
-        style={{ height: 28, fontSize: look().type.ui.size, width: "100%" }}
+        class="w-full"
       />
     </View>
   );
 }
 
 export function CopyButton(props: { value: string; tooltip: string }) {
-  const look = currentTheme;
   const copiedValue = signal<string | null>(null);
   const isCopied = () => Boolean(props.value) && copiedValue() === props.value;
 
   return (
     <SmeltButton
-      quiet={true}
-      small={true}
+      variant="quiet"
+      size="sm"
       icon={isCopied() ? "icons/check.svg" : "icons/copy.svg"}
       accessibilityLabel={props.tooltip}
       tooltip={isCopied() ? t("auth.copied") : props.tooltip}
-      style={isCopied() ? { color: look().palette.ok } : undefined}
       onPress={() => {
         const val = props.value;
         if (!val) return;
         void clipboardWrite(val).then(() => copiedValue.set(val));
       }}
     />
-  );
-}
-
-export function MenuEntry(props: {
-  label: string;
-  checked?: boolean;
-  danger?: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-}) {
-  const look = currentTheme;
-  const color = () =>
-    props.disabled
-      ? look().palette.faint
-      : props.danger
-        ? look().palette.bad
-        : look().palette.text;
-  return (
-    <MenuItem
-      checked={props.checked}
-      disabled={props.disabled}
-      closeOnSelect={true}
-      onSelect={props.onSelect}
-      class={MENU_ITEM_CLASS}
-      style={{ height: 28, gap: 8 }}
-    >
-      <Text
-        class="flex-1 min-w-0"
-        style={{
-          color: color(),
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-          numberOfLines: 1,
-        }}
-      >
-        {props.label}
-      </Text>
-      <If when={props.checked != null}>
-        <View
-          style={{
-            width: 14,
-            height: 14,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
-        >
-          <If when={Boolean(props.checked)}>
-            <SmeltIcon path="icons/check.svg" size={13} color={look().palette.text} />
-          </If>
-        </View>
-      </If>
-    </MenuItem>
   );
 }
 
@@ -460,11 +176,8 @@ export function MenuSub(props: {
       trigger={
         <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: 8 }}>
           <Text
-            class="flex-1 min-w-0"
+            class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
             style={{
-              color: look().palette.text,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
               numberOfLines: 1,
             }}
           >
@@ -480,10 +193,6 @@ export function MenuSub(props: {
       {props.children}
     </Submenu>
   );
-}
-
-export function MenuDivider() {
-  return <MenuSeparator class="my-1 bg-border" style={{ height: 1 }} />;
 }
 
 /** 带小箭头的下拉菜单触发器按钮（保持菜单打开态选中视觉）。 */
@@ -514,8 +223,8 @@ export function DropdownMenuButton(props: {
   const renderTrigger = () =>
     props.iconOnly ? (
       <SmeltButton
-        quiet={true}
-        small={true}
+        variant="quiet"
+        size="sm"
         selected={open()}
         disabled={props.disabled}
         icon={props.iconOnly}
@@ -525,15 +234,13 @@ export function DropdownMenuButton(props: {
       <View
         role="button"
         accessibilityLabel={props.accessibilityLabel || props.label}
-        class="hover:bg-accent"
+        class="hover:bg-accent rounded-(--radius-md)"
         style={{
           height: 24,
           paddingLeft: 10,
           paddingRight: 8,
-          borderRadius: look().radius.md,
           backgroundColor: bg(),
           opacity: props.disabled ? 0.45 : 1,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 6,
@@ -542,9 +249,8 @@ export function DropdownMenuButton(props: {
         }}
       >
         <Text
+          class="text-(length:--type-small) leading-(--leading-small)"
           style={{
-            fontSize: look().type.small_medium.size,
-            lineHeight: look().type.small_medium.line_height,
             fontWeight: props.quiet
               ? look().type.small.weight
               : look().type.small_medium.weight,
@@ -573,80 +279,6 @@ export function DropdownMenuButton(props: {
   );
 }
 
-/** 破坏性确认对话框（alertdialog、居中 m-auto、无右上角 ×、安静取消 + 危险确认）。 */
-export function ConfirmDialog(props: {
-  request: () => ConfirmRequest | null;
-  onDismiss: () => void;
-}) {
-  const look = currentTheme;
-  const req = props.request;
-  return (
-    <SmeltDialog
-      open={req() != null}
-      role="alertdialog"
-      accessibilityLabel={req()?.title ?? ""}
-      accessibilityDescription={req()?.description ?? ""}
-      onOpenChange={({ open }: { open: boolean }) => {
-        if (!open) props.onDismiss();
-      }}
-      class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
-      style={{ width: 420, gap: 12 }}
-    >
-      <If when={req() != null}>
-        <Text
-          style={{
-            color: look().palette.text,
-            fontSize: look().type.ui_medium.size,
-            lineHeight: look().type.ui_medium.line_height,
-            fontWeight: look().type.ui_medium.weight,
-          }}
-        >
-          {req()?.title ?? ""}
-        </Text>
-        <If when={Boolean(req()?.description)}>
-          <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
-          >
-            {req()?.description ?? ""}
-          </Text>
-        </If>
-        <View
-          style={{
-            display: "flex",
-            flexDirection: "row",
-            justifyContent: "flex-end",
-            alignItems: "center",
-            gap: 8,
-            marginTop: 4,
-          }}
-        >
-          <SmeltButton
-            quiet={true}
-            small={true}
-            label={t("common.cancel")}
-            onPress={props.onDismiss}
-          />
-          <SmeltButton
-            primary={!req()?.danger}
-            danger={Boolean(req()?.danger)}
-            small={true}
-            label={req()?.action ?? ""}
-            onPress={() => {
-              const fn = req()?.onConfirm;
-              props.onDismiss();
-              fn?.();
-            }}
-          />
-        </View>
-      </If>
-    </SmeltDialog>
-  );
-}
-
 /** 技能 / 扩展 / MCP 行内的「给智能体用」弹层。 */
 export function UsesPopover(props: {
   page: PageController;
@@ -671,16 +303,14 @@ export function UsesPopover(props: {
           <View
             role="button"
             accessibilityLabel={t("uses.button")}
-            class="hover:bg-accent"
+            class="hover:bg-accent rounded-(--radius-md)"
             style={{
               height: 24,
               paddingLeft: 10,
               paddingRight: 8,
-              borderRadius: look().radius.md,
               backgroundColor: open()
                 ? look().palette.soft_hover
                 : look().palette.button_secondary[0],
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 6,
@@ -689,10 +319,8 @@ export function UsesPopover(props: {
             }}
           >
             <Text
+              class="text-(length:--type-small) leading-(--leading-small) font-[530]"
               style={{
-                fontSize: look().type.small_medium.size,
-                lineHeight: look().type.small_medium.line_height,
-                fontWeight: look().type.small_medium.weight,
                 color: look().palette.button_secondary_foreground,
                 numberOfLines: 1,
               }}
@@ -703,13 +331,12 @@ export function UsesPopover(props: {
           </View>
         }
       >
-        <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 4 }}>
+        <View style={{ width: "100%", gap: 4 }}>
           <Text
+            class="text-(length:--type-text-xsmall) text-muted-foreground"
             style={{
               paddingHorizontal: 6,
               paddingVertical: 2,
-              fontSize: look().type.text_xsmall.size,
-              color: look().palette.muted,
             }}
           >
             {t("uses.title")}
@@ -718,11 +345,10 @@ export function UsesPopover(props: {
             when={agents().length > 0}
             else={
               <Text
+                class="text-(length:--type-text-xsmall) text-muted-foreground"
                 style={{
                   paddingHorizontal: 6,
                   paddingBottom: 4,
-                  fontSize: look().type.text_xsmall.size,
-                  color: look().palette.muted,
                 }}
               >
                 {t("uses.no_agents")}
@@ -743,9 +369,8 @@ export function UsesPopover(props: {
                       onChange={(next) => props.page.setAgentUse(props.usable, agent().id, next)}
                     >
                       <Text
+                        class="text-(length:--type-small) leading-(--leading-small)"
                         style={{
-                          fontSize: look().type.small.size,
-                          lineHeight: look().type.small.line_height,
                           color: p().text,
                           numberOfLines: 1,
                         }}
@@ -786,20 +411,19 @@ export function PageToolbar(props: { page: PageController }) {
   const severalMachines = computed(() => machineList().length > 1);
   const showTabs = props.page.tabs.length > 1;
   const showBar = computed(() => showTabs || severalMachines());
+  const tabOptions = computed(() =>
+    props.page.tabs.map((tab) => ({ value: tab, label: tabLabel(tab) })),
+  );
 
   return (
     <If when={showBar()}>
       <View
+        class="border-b border-b-border"
         style={{
           width: "100%",
           minHeight: 48,
-          paddingLeft: 20,
-          paddingRight: 20,
-          paddingTop: 8,
-          paddingBottom: 8,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
-          display: "flex",
+          paddingHorizontal: 20,
+          paddingVertical: 8,
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
@@ -807,63 +431,11 @@ export function PageToolbar(props: { page: PageController }) {
         }}
       >
         <If when={showTabs}>
-          <View
-            style={{
-              display: "flex",
-              flexDirection: "row",
-              alignItems: "center",
-              height: 28,
-              padding: 2,
-              borderRadius: look().radius.md,
-              backgroundColor: look().palette.soft,
-              borderWidth: 1,
-              borderColor: look().palette.hair,
-              gap: 2,
-            }}
-          >
-            <Each of={[...props.page.tabs]} key={(item: CapabilitiesTab) => item}>
-              {(item: () => CapabilitiesTab) => {
-                const selected = () => props.page.tab() === item();
-                const p = () => look().palette;
-                return (
-                  <BaseButton
-                    selected={selected()}
-                    onPress={() => props.page.selectTab(item())}
-                    style={{
-                      height: 22,
-                      paddingLeft: 12,
-                      paddingRight: 12,
-                      borderRadius: look().radius.sm,
-                      backgroundColor: selected() ? p().bg : "transparent",
-                      borderWidth: selected() ? 1 : 0,
-                      borderColor: selected() ? p().hair_strong : "transparent",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      cursor: "default",
-                    }}
-                    hoverStyle={{
-                      backgroundColor: selected() ? p().bg : p().row_hover,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: look().type.ui.size,
-                        lineHeight: look().type.ui.line_height,
-                        fontWeight: selected()
-                          ? look().type.ui_medium.weight
-                          : look().type.ui.weight,
-                        color: selected() ? p().text : p().muted,
-                        numberOfLines: 1,
-                      }}
-                    >
-                      {tabLabel(item())}
-                    </Text>
-                  </BaseButton>
-                );
-              }}
-            </Each>
-          </View>
+          <SmeltSegmented
+            options={tabOptions()}
+            value={props.page.tab()}
+            onChange={(tab) => props.page.selectTab(tab)}
+          />
         </If>
 
         <View style={{ flex: 1 }} />
@@ -880,7 +452,7 @@ export function PageToolbar(props: { page: PageController }) {
                 const label = () =>
                   m().unavailable ? `${m().name}（${m().unavailable}）` : m().name;
                 return (
-                  <MenuEntry
+                  <SmeltMenuItem
                     label={label()}
                     checked={props.page.machine() === key()}
                     onSelect={() => props.page.selectMachine(key())}

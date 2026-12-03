@@ -1,7 +1,16 @@
 // 能力库「MCP」页签：内置预设一键添加、已配置服务器启停/登录/移除/智能体勾选、mcp.json 入口。
 
 import { computed, Text, View } from "nsh";
-import { openUrl, piMcpPresets, SmeltButton, t } from "smelt/sdk";
+import {
+  openUrl,
+  piMcpPresets,
+  SmeltButton,
+  SmeltPageScroll,
+  SmeltSection,
+  SmeltSectionCell,
+  SmeltSettingRow,
+  t,
+} from "smelt/sdk";
 import {
   formatMcpTransportDetail,
   formatUsedByLine,
@@ -9,15 +18,7 @@ import {
 } from "../model.js";
 import { LoginPanel } from "./auth.tsx";
 import { agentSettingsOn, currentTheme, type PageController } from "./state.ts";
-import {
-  BadgePill,
-  SectionCell,
-  SettingsPageShell,
-  SettingsRow,
-  SettingsSection,
-  StatusLine,
-  UsesPopover,
-} from "./ui.tsx";
+import { BadgePill, StatusLine, UsesPopover } from "./ui.tsx";
 
 export function McpTab(props: { page: PageController }) {
   const look = currentTheme;
@@ -43,17 +44,17 @@ export function McpTab(props: { page: PageController }) {
   });
 
   return (
-    <SettingsPageShell maxWidth={760}>
+    <SmeltPageScroll maxWidth={760}>
       {/* 内置预设 */}
-      <SettingsSection title={t("mcp.builtin")}>
+      <SmeltSection title={t("mcp.builtin")}>
         <Each of={presets()} key={(p: any) => p.id}>
           {(preset: () => any, ix: () => number) => (
-            <SectionCell divider={ix() > 0}>
-              <SettingsRow title={preset().name} description={preset().summary}>
+            <SmeltSectionCell divider={ix() > 0}>
+              <SmeltSettingRow title={preset().name} description={preset().summary}>
                 <If when={Boolean(preset().extension_url)}>
                   <SmeltButton
-                    quiet={true}
-                    small={true}
+                    variant="quiet"
+                    size="sm"
                     label={t("mcp.install_extension")}
                     tooltip={t("mcp.install_extension_tooltip")}
                     onPress={() => {
@@ -66,7 +67,7 @@ export function McpTab(props: { page: PageController }) {
                   when={preset().added}
                   else={
                     <SmeltButton
-                      small={true}
+                      size="sm"
                       label={t("mcp.add")}
                       tooltip={
                         preset().needs_sign_in
@@ -79,36 +80,36 @@ export function McpTab(props: { page: PageController }) {
                 >
                   <BadgePill label={t("mcp.added")} tone="neutral" />
                 </If>
-              </SettingsRow>
-            </SectionCell>
+              </SmeltSettingRow>
+            </SmeltSectionCell>
           )}
         </Each>
-      </SettingsSection>
+      </SmeltSection>
 
       {/* 已配置服务器 */}
-      <SettingsSection title={t("mcp.configured")}>
+      <SmeltSection title={t("mcp.configured")}>
         <If when={props.page.mcpError() != null}>
-          <SectionCell>
+          <SmeltSectionCell>
             <StatusLine
               text={t("common.action_failed", { error: props.page.mcpError() ?? "" })}
               error={true}
             />
-          </SectionCell>
+          </SmeltSectionCell>
         </If>
 
         <If when={props.page.agentEditError() != null}>
-          <SectionCell divider={props.page.mcpError() != null}>
+          <SmeltSectionCell divider={props.page.mcpError() != null}>
             <StatusLine
               text={t("uses.failed", { error: props.page.agentEditError() ?? "" })}
               error={true}
             />
-          </SectionCell>
+          </SmeltSectionCell>
         </If>
 
         <If
           when={mcpResult().ok}
           else={
-            <SectionCell divider={props.page.mcpError() != null || props.page.agentEditError() != null}>
+            <SmeltSectionCell divider={props.page.mcpError() != null || props.page.agentEditError() != null}>
               <StatusLine
                 text={
                   cfg() == null
@@ -117,15 +118,15 @@ export function McpTab(props: { page: PageController }) {
                 }
                 error={cfg() != null || props.page.piConfigError() != null}
               />
-            </SectionCell>
+            </SmeltSectionCell>
           }
         >
           <If
             when={servers().length > 0}
             else={
-              <SectionCell divider={props.page.mcpError() != null || props.page.agentEditError() != null}>
+              <SmeltSectionCell divider={props.page.mcpError() != null || props.page.agentEditError() != null}>
                 <StatusLine text={t("mcp.empty")} />
-              </SectionCell>
+              </SmeltSectionCell>
             }
           >
             <Each of={servers()} key={(s: any) => s.name}>
@@ -145,10 +146,9 @@ export function McpTab(props: { page: PageController }) {
 
                 return (
                   <>
-                    <SectionCell divider={needsDivider()}>
+                    <SmeltSectionCell divider={needsDivider()}>
                       <View
                         style={{
-                          display: "flex",
                           flexDirection: "row",
                           alignItems: "center",
                           justifyContent: "space-between",
@@ -158,8 +158,6 @@ export function McpTab(props: { page: PageController }) {
                       >
                         <View
                           style={{
-                            display: "flex",
-                            flexDirection: "column",
                             flex: 1,
                             minWidth: 0,
                             gap: 2,
@@ -167,17 +165,14 @@ export function McpTab(props: { page: PageController }) {
                         >
                           <View
                             style={{
-                              display: "flex",
                               flexDirection: "row",
                               alignItems: "center",
                               gap: 8,
                             }}
                           >
                             <Text
+                              class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                               style={{
-                                fontSize: look().type.ui.size,
-                                lineHeight: look().type.ui.line_height,
-                                color: look().palette.text,
                                 numberOfLines: 1,
                               }}
                             >
@@ -191,10 +186,8 @@ export function McpTab(props: { page: PageController }) {
                             </If>
                           </View>
                           <Text
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                             style={{
-                              fontSize: look().type.text_xsmall.size,
-                              lineHeight: look().type.text_xsmall.line_height,
-                              color: look().palette.muted,
                               numberOfLines: 1,
                             }}
                           >
@@ -202,10 +195,8 @@ export function McpTab(props: { page: PageController }) {
                           </Text>
                           <If when={usedBy() != null}>
                             <Text
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                               style={{
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
-                                color: look().palette.muted,
                                 numberOfLines: 1,
                               }}
                             >
@@ -216,7 +207,6 @@ export function McpTab(props: { page: PageController }) {
 
                         <View
                           style={{
-                            display: "flex",
                             flexDirection: "row",
                             alignItems: "center",
                             flexShrink: 0,
@@ -226,7 +216,7 @@ export function McpTab(props: { page: PageController }) {
                           <UsesPopover page={props.page} usable={usable()} />
                           <If when={isMcpServerHttp(server()) && server().enabled}>
                             <SmeltButton
-                              small={true}
+                              size="sm"
                               label={
                                 loggingIn()
                                   ? t("mcp.waiting")
@@ -240,8 +230,8 @@ export function McpTab(props: { page: PageController }) {
                             />
                           </If>
                           <SmeltButton
-                            quiet={true}
-                            small={true}
+                            variant="quiet"
+                            size="sm"
                             label={server().enabled ? t("mcp.disable") : t("mcp.enable")}
                             disabled={loggingIn()}
                             onPress={() =>
@@ -249,8 +239,8 @@ export function McpTab(props: { page: PageController }) {
                             }
                           />
                           <SmeltButton
-                            quiet={true}
-                            small={true}
+                            variant="quiet"
+                            size="sm"
                             icon="icons/trash.svg"
                             accessibilityLabel={t("mcp.remove_tooltip")}
                             tooltip={t("mcp.remove_tooltip")}
@@ -259,11 +249,11 @@ export function McpTab(props: { page: PageController }) {
                           />
                         </View>
                       </View>
-                    </SectionCell>
+                    </SmeltSectionCell>
                     <If when={loginTargetMatches()}>
-                      <SectionCell divider={true}>
+                      <SmeltSectionCell divider={true}>
                         <LoginPanel page={props.page} view={() => props.page.loginView()!} />
-                      </SectionCell>
+                      </SmeltSectionCell>
                     </If>
                   </>
                 );
@@ -271,32 +261,26 @@ export function McpTab(props: { page: PageController }) {
             </Each>
           </If>
         </If>
-      </SettingsSection>
+      </SmeltSection>
 
       {/* 原生文件入口与生效说明 */}
       <View
+        class="border-t border-t-border"
         style={{
-          display: "flex",
-          flexDirection: "column",
           width: "100%",
           gap: 8,
           paddingTop: 12,
-          borderTopWidth: 1,
-          borderTopColor: look().palette.hair,
         }}
       >
-        <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text
-            style={{
-              fontSize: look().type.text_xsmall.size,
-              color: look().palette.muted,
-            }}
+            class="text-(length:--type-text-xsmall) text-muted-foreground"
           >
             {t("config.native_files")}
           </Text>
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             label="mcp.json"
             tooltip={mcpPath() || undefined}
             disabled={isRemote()}
@@ -308,6 +292,6 @@ export function McpTab(props: { page: PageController }) {
         </If>
         <StatusLine text={t("mcp.footer")} />
       </View>
-    </SettingsPageShell>
+    </SmeltPageScroll>
   );
 }

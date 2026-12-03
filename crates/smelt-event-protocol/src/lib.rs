@@ -163,9 +163,7 @@ pub const FIRST_PARTY_DESKTOP_PLUGIN_ID: &str = "core.desktop";
 
 macro_rules! string_id {
     ($name:ident) => {
-        #[derive(
-            Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema,
-        )]
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
         #[serde(transparent)]
         pub struct $name(String);
 
@@ -253,7 +251,7 @@ fn validate_identifier(label: &str, value: &str) -> Result<(), ValidationError> 
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct Topic(String);
 
@@ -330,7 +328,7 @@ fn validate_topic(value: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct Capability(String);
 
@@ -375,7 +373,7 @@ impl fmt::Display for Capability {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AggregateRef {
     pub kind: String,
     pub id: String,
@@ -391,7 +389,7 @@ impl AggregateRef {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventSource {
     Core,
@@ -415,7 +413,7 @@ impl PublisherIdentity {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EventEnvelope<P> {
     pub event_id: EventId,
     pub topic: Topic,
@@ -430,7 +428,7 @@ pub struct EventEnvelope<P> {
     pub payload: P,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DataSensitivity {
     Public,
@@ -438,13 +436,11 @@ pub enum DataSensitivity {
     Sensitive,
 }
 
-#[derive(
-    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SnapshotKind(pub String);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TopicDescriptor {
     pub topic: Topic,
     pub schema_version: u16,
@@ -457,9 +453,7 @@ pub struct TopicDescriptor {
 
 /// Stable session phase vocabulary. Daemon-internal reducers may evolve independently.
 /// 不设兜底值：相位决定客户端怎么判断会话在不在忙，所以加值要升协议版本。
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoreSessionPhase {
     Connecting,
@@ -476,7 +470,7 @@ pub enum CoreSessionPhase {
 
 /// Public session projection. Runtime locks, blocker identities, and capability tokens are
 /// intentionally absent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStateChanged {
     #[serde(rename = "id")]
     pub session_id: String,
@@ -537,7 +531,7 @@ pub struct SessionStateChanged {
     pub runtime: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStateRemoved {
     pub session_id: String,
     pub generation: u64,
@@ -545,7 +539,7 @@ pub struct SessionStateRemoved {
     pub removed_at_ms: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStatesSnapshot {
     pub revision: u64,
     pub sessions: Vec<SessionStateChanged>,
@@ -553,24 +547,24 @@ pub struct SessionStatesSnapshot {
 
 /// Escape hatch for projections whose complete domain DTO is not yet stabilized.
 /// `data` is the projection snapshot, never a provider hook or command envelope.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CoreProjectionEvent {
     pub revision: u64,
     pub data: serde_json::Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConversationWakeRequested {
     pub session_id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectChanged {
     /// 关注时传入的项目根目录（运行时那台机器上的路径）。
     pub root: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentMemoryChanged {
     /// 哪个智能体自己的记忆变了。`None` 是用户全局记忆，所有智能体都读它。
     pub agent_id: Option<String>,
@@ -583,7 +577,7 @@ pub struct AgentMemoryChanged {
 ///
 /// 这个话题加在事件协议 v7 之后、没有升版本，所以只放在单独的一条订阅里，v7 的运行时会拒掉
 /// 那一条。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PiConfigChanged {}
 
 /// 对端节点变了。没有字段：读的一方重取 `peer.list`。
@@ -594,10 +588,10 @@ pub struct PeersChanged {}
 /// 写新会话不在内（运行时不盯存档目录）。没有字段：读的一方重取自己在看的那几份列表。
 ///
 /// 加在事件协议 v7 之后、没有升版本，所以单独占一条订阅，旧运行时只会拒掉那一条。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryChanged {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalNotification {
     pub session_id: String,
     /// 智能体主动发的通知（`notify_user` 工具）带的标题。终端程序的 OSC 通知没有。
@@ -608,7 +602,7 @@ pub struct TerminalNotification {
 }
 
 /// 要告诉用户的一件事是什么。会增长：认不出的值读成 [`Self::Unknown`]。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionKind {
     /// 等你批准。
@@ -656,7 +650,7 @@ impl AttentionKind {
 }
 
 /// 一条提醒。给人看用 [`AttentionItem::title_text`]、[`AttentionItem::message_text`]。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttentionItem {
     pub kind: AttentionKind,
     /// 短标题：等批准、等输入、完成、失败这几种是运行时按英文说的种类名（客户端按种类自己说），
@@ -686,7 +680,7 @@ impl AttentionItem {
 }
 
 /// 一段会话此刻的提醒。两样都没有的会话不在快照里。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionAttention {
     pub session_id: String,
     /// 等你处理的事（等批准、等输入、失败）。看过也留着，会话往下走了才清掉。
@@ -706,14 +700,14 @@ impl SessionAttention {
 
 /// [`CORE_SNAPSHOT_ATTENTION`] 的载荷：所有有提醒的会话。只在内存里：运行时重启后从空开始，
 /// 重启前的提醒不补。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttentionSnapshot {
     pub revision: u64,
     pub sessions: Vec<SessionAttention>,
 }
 
 /// [`CORE_TOPIC_ATTENTION_CHANGED`] 的载荷。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttentionChanged {
     pub revision: u64,
     /// 这段会话现在的提醒，整份替换。空的就是没有了（看过、处理掉、会话删了）。
@@ -725,7 +719,7 @@ pub struct AttentionChanged {
 }
 
 /// 会增长：认不出的值读成 [`Self::Unknown`]。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminalProgressState {
     Normal,
@@ -737,14 +731,14 @@ pub enum TerminalProgressState {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalProgress {
     pub state: TerminalProgressState,
     /// 0..=100。不确定进度（indeterminate）时没有。
     pub percent: Option<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsUsageProgressChanged {
     /// `fs.usage.scan` 给的扫描 id。
     pub scan: String,
@@ -755,7 +749,7 @@ pub struct FsUsageProgressChanged {
     pub done: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalProgressChanged {
     pub session_id: String,
     /// `None`：进度条清掉了。
@@ -763,20 +757,20 @@ pub struct TerminalProgressChanged {
 }
 
 /// v7 话题 [`CORE_TOPIC_APPEARANCE_CHANGE_REQUESTED`] 的载荷，形状不能动。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppearanceChangeRequested {
     /// 已由运行时按可脚本目录校验过的外观键值。
     pub settings: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// 单播给本机桌面的外观修改（独立订阅）；请求 id 用来关联回执。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppearanceApplyRequested {
     pub request_id: String,
     pub settings: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum AppearanceApplyOutcome {
     Applied,
@@ -784,20 +778,20 @@ pub enum AppearanceApplyOutcome {
     Failed { message: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppearanceApplyReceipt {
     pub request_id: String,
     pub outcome: AppearanceApplyOutcome,
 }
 
 /// 单播给本机桌面的 App 命令请求（独立订阅）；请求 id 用来关联回执。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppCommandRequested {
     pub request_id: String,
     pub request: AppCommandRequest,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppCommandRequest {
     /// 列出开给命令行的命令。
@@ -810,7 +804,7 @@ pub enum AppCommandRequest {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum AppCommandOutcome {
     /// 做完了。列出时是命令表，执行时是命令交回的值（没有就是 `null`）。
@@ -819,7 +813,7 @@ pub enum AppCommandOutcome {
     Failed { message: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppCommandReceipt {
     pub request_id: String,
     pub outcome: AppCommandOutcome,
@@ -987,19 +981,19 @@ pub fn core_topic_schema_version(topic: &str) -> u16 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FirstPartyClientKind {
     Desktop,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventClientAuth {
     FirstParty { kind: FirstPartyClientKind },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProtocolRange {
     pub min: u16,
@@ -1012,21 +1006,21 @@ impl ProtocolRange {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubscriptionDeclaration {
     pub id: SubscriptionId,
     pub topics: Vec<Topic>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubscribeRequest {
     pub protocol: ProtocolRange,
     pub subscription: SubscriptionDeclaration,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventSubscribeRequest {
     pub auth: EventClientAuth,
@@ -1034,7 +1028,7 @@ pub struct EventSubscribeRequest {
 }
 
 /// 会增长：认不出的值读成 [`Self::Unknown`]。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubscribeErrorCode {
     Rejected,
@@ -1044,7 +1038,7 @@ pub enum SubscribeErrorCode {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SubscribeMessage<P = serde_json::Value> {
     Snapshot {

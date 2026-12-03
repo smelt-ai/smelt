@@ -2,7 +2,7 @@
 // 所有数据与本地化文案由宿主 `crates/smelt` 经 `smelt.state.shell.host_settings` 推送，
 // 交互经 `shell.host_settings_action`（受 `SHELL_OWNER` 校验）回传宿主。
 import { computed, effect, host, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, Combobox, Input, Progress, Slider } from "nsh/base";
+import { Button as BaseButton, Combobox, Progress, Slider } from "nsh/base";
 import {
   DIALOG_SURFACE_CLASS,
   INPUT_CLASS,
@@ -13,8 +13,15 @@ import {
   SmeltButton,
   SmeltDialog,
   SmeltIcon,
+  SmeltInput,
   SmeltNativeWindowDrag,
+  SmeltPageScroll,
+  SmeltRow,
+  SmeltSection,
+  SmeltSectionCell,
+  SmeltSegmented,
   SmeltSelect,
+  SmeltSettingRow,
   SmeltSwitch,
   stableMemo,
   theme as currentTheme,
@@ -92,207 +99,7 @@ function hostSettingsState(): HostSettingsSnapshot | null {
   return (snap?.host_settings as HostSettingsSnapshot | null | undefined) ?? null;
 }
 
-// ===================== 通用设置骨架 =====================
-
-function SettingsPageLayout(props: { pageKey?: string; children: any }) {
-  let scrollRef: any = null;
-  effect(() => {
-    const k = props.pageKey;
-    if (k) scrollRef?.scrollTo?.({ y: 0, animated: false });
-  });
-  return (
-    <Scroll
-      ref={(api: any) => {
-        scrollRef = api;
-      }}
-      style={{ flex: 1, width: "100%", height: "100%" }}
-    >
-      <View
-        style={{
-          width: "100%",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-        }}
-      >
-        <View
-          style={{
-            width: "100%",
-            maxWidth: 720,
-            paddingLeft: 24,
-            paddingRight: 24,
-            paddingTop: 16,
-            paddingBottom: 32,
-            display: "flex",
-            flexDirection: "column",
-            gap: 24,
-          }}
-        >
-          {props.children}
-        </View>
-      </View>
-    </Scroll>
-  );
-}
-
-function SettingsSectionCard(props: {
-  title?: string | null;
-  description?: string | null;
-  children?: any;
-}) {
-  const theme = currentTheme;
-  const hasHeader = () => Boolean(props.title || props.description);
-  return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%" }}>
-      <If when={hasHeader()}>
-        <View
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            paddingLeft: 16,
-            paddingRight: 16,
-          }}
-        >
-          <If when={Boolean(props.title)}>
-            <Text
-              style={{
-                fontSize: theme().type.ui_medium.size,
-                lineHeight: theme().type.ui_medium.line_height,
-                fontWeight: theme().type.ui_medium.weight,
-                color: theme().palette.muted,
-              }}
-            >
-              {props.title ?? ""}
-            </Text>
-          </If>
-          <If when={Boolean(props.description)}>
-            <Text
-              style={{
-                fontSize: theme().type.text_xsmall.size,
-                lineHeight: theme().type.text_xsmall.line_height,
-                color: theme().palette.muted,
-              }}
-            >
-              {props.description ?? ""}
-            </Text>
-          </If>
-        </View>
-      </If>
-      <View
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          paddingTop: 4,
-          paddingBottom: 4,
-          backgroundColor: theme().palette.surface,
-          borderWidth: 1,
-          borderColor: theme().palette.hair,
-          borderRadius: theme().radius.xl,
-          width: "100%",
-        }}
-      >
-        {props.children}
-      </View>
-    </View>
-  );
-}
-
-function SectionDivider() {
-  const theme = currentTheme;
-  return (
-    <View
-      style={{
-        marginLeft: 16,
-        marginRight: 16,
-        height: 1,
-        backgroundColor: theme().palette.hair,
-      }}
-    />
-  );
-}
-
-function SectionCell(props: { dividerAbove?: boolean; children: any }) {
-  return (
-    <>
-      <If when={Boolean(props.dividerAbove)}>
-        <SectionDivider />
-      </If>
-      <View style={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 8 }}>
-        {props.children}
-      </View>
-    </>
-  );
-}
-
-function SettingsRowItem(props: {
-  title: string;
-  description?: string | null;
-  error?: string | null;
-  children?: any;
-}) {
-  const theme = currentTheme;
-  return (
-    <View
-      style={{
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 16,
-        minHeight: 28,
-        width: "100%",
-      }}
-    >
-      <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-        <Text
-          style={{
-            fontSize: theme().type.ui.size,
-            lineHeight: theme().type.ui.line_height,
-            color: theme().palette.text,
-          }}
-        >
-          {props.title}
-        </Text>
-        <If when={Boolean(props.description)}>
-          <Text
-            style={{
-              fontSize: theme().type.text_small.size,
-              lineHeight: theme().type.text_small.line_height,
-              color: theme().palette.muted,
-            }}
-          >
-            {props.description ?? ""}
-          </Text>
-        </If>
-        <If when={Boolean(props.error)}>
-          <Text
-            style={{
-              fontSize: theme().type.text_small.size,
-              lineHeight: theme().type.text_small.line_height,
-              color: theme().palette.bad,
-            }}
-          >
-            {props.error ?? ""}
-          </Text>
-        </If>
-      </View>
-      <If when={Boolean(props.children)}>
-        <View
-          style={{
-            display: "flex",
-            flexDirection: "row",
-            flexShrink: 0,
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          {props.children}
-        </View>
-      </If>
-    </View>
-  );
-}
+// ===================== 通用设置控件 =====================
 
 function SettingsSelectControl(props: {
   items: SelectOption[];
@@ -317,17 +124,12 @@ function SettingsSelectControl(props: {
       itemClass={`${MENU_ITEM_CLASS} py-1 text-sm text-foreground`}
       trigger={
         <View
+          class="bg-soft rounded-(--radius-sm) border border-input"
           style={{
             minWidth: props.minWidth ?? 180,
             maxWidth: 260,
             height: 28,
-            paddingLeft: 10,
-            paddingRight: 10,
-            borderRadius: theme().radius.sm,
-            borderWidth: 1,
-            borderColor: theme().palette.hair_strong,
-            backgroundColor: theme().palette.soft,
-            display: "flex",
+            paddingHorizontal: 10,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
@@ -335,11 +137,10 @@ function SettingsSelectControl(props: {
           }}
         >
           <Text
+            class="text-(length:--type-ui) text-foreground"
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: theme().type.ui.size,
-              color: theme().palette.text,
               numberOfLines: 1,
             }}
           >
@@ -364,10 +165,8 @@ function SettingsLinkButton(props: { label: string; url: string; onPress?: () =>
         }
       }}
       style={{
-        paddingLeft: 4,
-        paddingRight: 4,
-        paddingTop: 2,
-        paddingBottom: 2,
+        paddingHorizontal: 4,
+        paddingVertical: 2,
         borderRadius: theme().radius.sm,
         backgroundColor: "transparent",
         cursor: "pointer",
@@ -377,9 +176,8 @@ function SettingsLinkButton(props: { label: string; url: string; onPress?: () =>
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui)"
         style={{
-          fontSize: theme().type.ui.size,
-          lineHeight: theme().type.ui.line_height,
           color: theme().palette.accent,
         }}
       >
@@ -400,7 +198,7 @@ function SettingsSliderControl(props: {
 }) {
   const theme = currentTheme;
   return (
-    <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Slider
         value={props.value}
         min={props.min}
@@ -410,15 +208,13 @@ function SettingsSliderControl(props: {
         onChange={({ value }: { value: number | [number, number] }) => {
           if (typeof value === "number") props.onChange(value);
         }}
-        style={{ width: 200, display: "flex", flexDirection: "row", alignItems: "center" }}
+        style={{ width: 200, flexDirection: "row", alignItems: "center" }}
         trackStyle={{
           height: 16,
           flex: 1,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
-          paddingLeft: 6,
-          paddingRight: 6,
+          paddingHorizontal: 6,
         }}
         indicatorStyle={{
           height: 4,
@@ -441,11 +237,10 @@ function SettingsSliderControl(props: {
         }}
       />
       <Text
+        class="text-(length:--type-text-xsmall) text-muted-foreground"
         style={{
           width: 44,
           textAlign: "right",
-          fontSize: theme().type.text_xsmall.size,
-          color: theme().palette.muted,
         }}
       >
         {props.formattedValue}
@@ -503,8 +298,6 @@ export function SettingsNavPanel() {
   return (
     <View
       style={{
-        display: "flex",
-        flexDirection: "column",
         flex: 1,
         width: "100%",
         height: "100%",
@@ -522,83 +315,57 @@ export function SettingsNavPanel() {
       {/* 固定顶部的返回与搜索框 */}
       <View
         style={{
-          display: "flex",
-          flexDirection: "column",
           gap: 6,
           paddingTop: 12,
-          paddingLeft: 12,
-          paddingRight: 12,
+          paddingHorizontal: 12,
           paddingBottom: 8,
           flexShrink: 0,
         }}
       >
-        <BaseButton
+        <SmeltRow
           onPress={() => sendSettingsAction({ page: "nav", kind: "back" })}
-          style={{
-            height: 30,
-            paddingLeft: 8,
-            paddingRight: 8,
-            borderRadius: theme().radius.row,
-            display: "flex",
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            backgroundColor: "transparent",
-            cursor: "default",
-          }}
-          hoverStyle={{ backgroundColor: theme().palette.row_hover }}
-          activeStyle={{ backgroundColor: theme().palette.row_selected }}
+          class="gap-2"
+          style={{ height: 30, paddingHorizontal: 8 }}
         >
           <SmeltIcon path="icons/chevron-left.svg" size={16} color={theme().palette.muted} />
           <Text
+            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: theme().type.ui.size,
-              lineHeight: theme().type.ui.line_height,
-              color: theme().palette.text,
               numberOfLines: 1,
             }}
           >
             {nav()?.labels?.back ?? ""}
           </Text>
-        </BaseButton>
+        </SmeltRow>
 
         <View
           class={INPUT_CLASS}
           style={{
             height: 30,
-            paddingLeft: 8,
-            paddingRight: 8,
-            display: "flex",
+            paddingHorizontal: 8,
             flexDirection: "row",
             alignItems: "center",
             gap: 6,
           }}
         >
           <SmeltIcon path="icons/search.svg" size={14} color={theme().palette.muted} />
-          <Input
+          <SmeltInput
+            bare
             value={query()}
             placeholder={nav()?.labels?.search ?? ""}
+            accessibilityLabel={nav()?.labels?.search ?? ""}
             onChange={({ value }: { value: string }) => query.set(value)}
-            style={{
-              flex: 1,
-              minWidth: 0,
-              height: 28,
-              fontSize: theme().type.ui.size,
-              color: theme().palette.text,
-            }}
+            class="flex-1 min-w-0"
           />
         </View>
 
         <If when={query().trim().length > 0}>
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             style={{
-              paddingLeft: 4,
-              paddingRight: 4,
-              fontSize: theme().type.text_xsmall.size,
-              lineHeight: theme().type.text_xsmall.line_height,
-              color: theme().palette.muted,
+              paddingHorizontal: 4,
             }}
           >
             {resultText()}
@@ -610,34 +377,24 @@ export function SettingsNavPanel() {
       <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
         <View
           style={{
-            display: "flex",
-            flexDirection: "column",
             gap: 16,
-            paddingLeft: 12,
-            paddingRight: 12,
+            paddingHorizontal: 12,
             paddingBottom: 12,
           }}
         >
           <Each of={filtered()} key={(cat: NavCategorySnapshot) => cat.title}>
             {(cat: () => NavCategorySnapshot) => (
-              <View style={{ display: "flex", flexDirection: "column" }}>
+              <View>
                 <View
                   style={{
                     height: 24,
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    display: "flex",
+                    paddingHorizontal: 8,
                     flexDirection: "row",
                     alignItems: "center",
                   }}
                 >
                   <Text
-                    style={{
-                      fontSize: theme().type.text_xsmall_medium.size,
-                      lineHeight: theme().type.text_xsmall_medium.line_height,
-                      fontWeight: theme().type.text_xsmall_medium.weight,
-                      color: theme().palette.muted,
-                    }}
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
                   >
                     {cat().title}
                   </Text>
@@ -646,32 +403,13 @@ export function SettingsNavPanel() {
                   {(leaf: () => NavLeafSnapshot) => {
                     const selected = computed(() => nav()?.selected === leaf().id);
                     return (
-                      <BaseButton
+                      <SmeltRow
+                        selected={selected()}
                         onPress={() =>
                           sendSettingsAction({ page: "nav", kind: "select", id: leaf().id })
                         }
-                        style={{
-                          height: 30,
-                          paddingLeft: 8,
-                          paddingRight: 8,
-                          borderRadius: theme().radius.row,
-                          display: "flex",
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 8,
-                          backgroundColor: selected()
-                            ? theme().palette.row_selected
-                            : "transparent",
-                          cursor: "default",
-                        }}
-                        hoverStyle={{
-                          backgroundColor: selected()
-                            ? theme().palette.row_selected
-                            : theme().palette.row_hover,
-                        }}
-                        activeStyle={{
-                          backgroundColor: theme().palette.row_selected,
-                        }}
+                        class="gap-2"
+                        style={{ height: 30, paddingHorizontal: 8 }}
                       >
                         <SmeltIcon
                           path={leaf().icon}
@@ -679,15 +417,13 @@ export function SettingsNavPanel() {
                           color={selected() ? theme().palette.text : theme().palette.muted}
                         />
                         <Text
+                          class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                           style={{
                             flex: 1,
                             minWidth: 0,
-                            fontSize: theme().type.ui.size,
-                            lineHeight: theme().type.ui.line_height,
                             fontWeight: selected()
                               ? theme().type.ui_medium.weight
                               : theme().type.ui.weight,
-                            color: theme().palette.text,
                             numberOfLines: 1,
                           }}
                         >
@@ -695,16 +431,16 @@ export function SettingsNavPanel() {
                         </Text>
                         <If when={leaf().attention}>
                           <View
+                            class="bg-bad"
                             style={{
                               width: 6,
                               height: 6,
                               borderRadius: 999,
-                              backgroundColor: theme().palette.bad,
                               flexShrink: 0,
                             }}
                           />
                         </If>
-                      </BaseButton>
+                      </SmeltRow>
                     );
                   }}
                 </Each>
@@ -721,10 +457,10 @@ export function SettingsNavPanel() {
 
 function LanguageSettingsView(props: { data: () => any }) {
   return (
-    <SettingsPageLayout pageKey="language">
-      <SettingsSectionCard title={props.data().section_title}>
-        <SectionCell>
-          <SettingsRowItem
+    <SmeltPageScroll scrollKey="language">
+      <SmeltSection title={props.data().section_title}>
+        <SmeltSectionCell>
+          <SmeltSettingRow
             title={props.data().row_title}
             description={props.data().row_description}
           >
@@ -734,25 +470,25 @@ function LanguageSettingsView(props: { data: () => any }) {
               label={props.data().row_title}
               onChange={(value) => sendSettingsAction({ page: "language", kind: "set", value })}
             />
-          </SettingsRowItem>
-        </SectionCell>
-      </SettingsSectionCard>
-    </SettingsPageLayout>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 
 function TerminalSettingsView(props: { data: () => any }) {
   const theme = currentTheme;
   return (
-    <SettingsPageLayout pageKey="terminal">
-      <SettingsSectionCard title={props.data().section_title}>
-        <SectionCell>
-          <SettingsRowItem
+    <SmeltPageScroll scrollKey="terminal">
+      <SmeltSection title={props.data().section_title}>
+        <SmeltSectionCell>
+          <SmeltSettingRow
             title={props.data().row_title}
             description={props.data().row_description}
           >
             <SmeltButton
-              small={true}
+              size="sm"
               label="−"
               accessibilityLabel={props.data().smaller_label}
               disabled={props.data().current <= props.data().min}
@@ -765,17 +501,16 @@ function TerminalSettingsView(props: { data: () => any }) {
               }
             />
             <Text
+              class="text-(length:--type-ui) text-foreground"
               style={{
                 minWidth: 40,
                 textAlign: "center",
-                fontSize: theme().type.ui.size,
-                color: theme().palette.text,
               }}
             >
               {`${props.data().current}px`}
             </Text>
             <SmeltButton
-              small={true}
+              size="sm"
               label="+"
               accessibilityLabel={props.data().larger_label}
               disabled={props.data().current >= props.data().max}
@@ -787,30 +522,30 @@ function TerminalSettingsView(props: { data: () => any }) {
                 })
               }
             />
-          </SettingsRowItem>
-        </SectionCell>
-      </SettingsSectionCard>
-    </SettingsPageLayout>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 
 function CliSettingsView(props: { data: () => any }) {
   return (
-    <SettingsPageLayout pageKey="cli">
-      <SettingsSectionCard>
-        <SectionCell>
-          <SettingsRowItem title={props.data().row_title} description={props.data().description}>
+    <SmeltPageScroll scrollKey="cli">
+      <SmeltSection>
+        <SmeltSectionCell>
+          <SmeltSettingRow title={props.data().row_title} description={props.data().description}>
             <SmeltButton
-              small={true}
+              size="sm"
               label={props.data().button_label}
               loading={Boolean(props.data().installing)}
               disabled={Boolean(props.data().disabled)}
               onPress={() => sendSettingsAction({ page: "cli", kind: "install" })}
             />
-          </SettingsRowItem>
-        </SectionCell>
-      </SettingsSectionCard>
-    </SettingsPageLayout>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 
@@ -819,32 +554,32 @@ function CleanupSettingsView(props: { data: () => any }) {
   const confirmOpen = signal(false);
   return (
     <>
-      <SettingsPageLayout pageKey="cleanup">
-        <SettingsSectionCard>
-          <SectionCell>
-            <SettingsRowItem title={props.data().row_title} description={props.data().summary}>
+      <SmeltPageScroll scrollKey="cleanup">
+        <SmeltSection>
+          <SmeltSectionCell>
+            <SmeltSettingRow title={props.data().row_title} description={props.data().summary}>
               <SmeltButton
-                small={true}
+                size="sm"
                 label={props.data().action_label}
                 loading={Boolean(props.data().cleaning)}
                 disabled={!props.data().can_clean}
                 onPress={() => confirmOpen.set(true)}
               />
-            </SettingsRowItem>
-          </SectionCell>
+            </SmeltSettingRow>
+          </SmeltSectionCell>
           <Each of={props.data().items ?? []} key={(item: any) => item.path}>
             {(item: () => any) => (
-              <SectionCell dividerAbove={true}>
-                <SettingsRowItem title={item().label} description={item().error}>
-                  <Text style={{ fontSize: theme().type.ui.size, color: theme().palette.muted }}>
+              <SmeltSectionCell divider={true}>
+                <SmeltSettingRow title={item().label} description={item().error}>
+                  <Text class="text-(length:--type-ui) text-muted-foreground">
                     {item().size}
                   </Text>
-                </SettingsRowItem>
-              </SectionCell>
+                </SmeltSettingRow>
+              </SmeltSectionCell>
             )}
           </Each>
-        </SettingsSectionCard>
-      </SettingsPageLayout>
+        </SmeltSection>
+      </SmeltPageScroll>
 
       <SmeltDialog
         open={confirmOpen()}
@@ -857,34 +592,25 @@ function CleanupSettingsView(props: { data: () => any }) {
       >
         <If when={confirmOpen()}>
           <Text
-            style={{
-              fontSize: theme().type.ui_medium.size,
-              lineHeight: theme().type.ui_medium.line_height,
-              fontWeight: theme().type.ui_medium.weight,
-              color: theme().palette.text,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           >
             {props.data().confirm?.title ?? ""}
           </Text>
           <Text
-            style={{
-              fontSize: theme().type.ui.size,
-              lineHeight: theme().type.ui.line_height,
-              color: theme().palette.muted,
-            }}
+            class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
           >
             {props.data().confirm?.description ?? ""}
           </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={props.data().confirm?.cancel ?? ""}
               onPress={() => confirmOpen.set(false)}
             />
             <SmeltButton
-              danger={true}
-              small={true}
+              variant="danger"
+              size="sm"
               label={props.data().confirm?.action ?? ""}
               onPress={() => {
                 confirmOpen.set(false);
@@ -909,33 +635,32 @@ function AboutSettingsView(props: { data: () => any }) {
   });
 
   return (
-    <SettingsPageLayout pageKey="about">
-      <SettingsSectionCard>
-        <SectionCell>
-          <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+    <SmeltPageScroll scrollKey="about">
+      <SmeltSection>
+        <SmeltSectionCell>
+          <View style={{ gap: 4 }}>
             <Text
+              class="text-foreground"
               style={{
                 fontSize: theme().type.ui_medium.size + 2,
                 fontWeight: "600",
-                color: theme().palette.text,
               }}
             >
               Smelt
             </Text>
-            <Text style={{ fontSize: theme().type.ui.size, color: theme().palette.muted }}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {props.data().version ?? ""}
             </Text>
           </View>
-        </SectionCell>
-      </SettingsSectionCard>
+        </SmeltSectionCell>
+      </SmeltSection>
 
       <If when={upd() != null}>
-        <SettingsSectionCard title={upd()?.section_title}>
-          <SectionCell>
-            <View style={{ display: "flex", flexDirection: "column", gap: 4, width: "100%" }}>
+        <SmeltSection title={upd()?.section_title}>
+          <SmeltSectionCell>
+            <View style={{ gap: 4, width: "100%" }}>
               <View
                 style={{
-                  display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
                   flexWrap: "wrap",
@@ -948,7 +673,6 @@ function AboutSettingsView(props: { data: () => any }) {
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    display: "flex",
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 8,
@@ -964,9 +688,8 @@ function AboutSettingsView(props: { data: () => any }) {
                     }}
                   />
                   <Text
+                    class="text-(length:--type-ui) font-[530]"
                     style={{
-                      fontSize: theme().type.ui_medium.size,
-                      fontWeight: theme().type.ui_medium.weight,
                       color: statusColor(),
                       numberOfLines: 1,
                     }}
@@ -975,17 +698,17 @@ function AboutSettingsView(props: { data: () => any }) {
                   </Text>
                 </View>
 
-                <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <SmeltButton
-                    small={true}
+                    size="sm"
                     label={upd()?.check_label ?? ""}
                     disabled={!upd()?.can_check_request}
                     onPress={() => sendSettingsAction({ page: "about", kind: "check" })}
                   />
                   <If when={Boolean(upd()?.move_label)}>
                     <SmeltButton
-                      primary={true}
-                      small={true}
+                      variant="primary"
+                      size="sm"
                       label={upd()?.move_label ?? ""}
                       disabled={Boolean(upd()?.moving_app)}
                       onPress={() => sendSettingsAction({ page: "about", kind: "move_app" })}
@@ -993,23 +716,23 @@ function AboutSettingsView(props: { data: () => any }) {
                   </If>
                   <If when={Boolean(upd()?.download_label)}>
                     <SmeltButton
-                      primary={true}
-                      small={true}
+                      variant="primary"
+                      size="sm"
                       label={upd()?.download_label ?? ""}
                       onPress={() => sendSettingsAction({ page: "about", kind: "download" })}
                     />
                   </If>
                   <If when={Boolean(upd()?.restart_label)}>
                     <SmeltButton
-                      primary={true}
-                      small={true}
+                      variant="primary"
+                      size="sm"
                       label={upd()?.restart_label ?? ""}
                       onPress={() => sendSettingsAction({ page: "about", kind: "restart" })}
                     />
                   </If>
                   <If when={Boolean(upd()?.manual_download_label && upd()?.manual_download_url)}>
                     <SmeltButton
-                      small={true}
+                      size="sm"
                       label={upd()?.manual_download_label ?? ""}
                       onPress={() =>
                         sendSettingsAction({
@@ -1024,11 +747,9 @@ function AboutSettingsView(props: { data: () => any }) {
               </View>
 
               <Text
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                 style={{
                   paddingLeft: 15,
-                  fontSize: theme().type.text_xsmall.size,
-                  lineHeight: theme().type.text_xsmall.line_height,
-                  color: theme().palette.muted,
                 }}
               >
                 {upd()?.status_detail ?? ""}
@@ -1057,53 +778,27 @@ function AboutSettingsView(props: { data: () => any }) {
                 </View>
               </If>
             </View>
-          </SectionCell>
+          </SmeltSectionCell>
 
-          <SectionCell dividerAbove={true}>
-            <SettingsRowItem
+          <SmeltSectionCell divider={true}>
+            <SmeltSettingRow
               title={upd()?.channel_label ?? ""}
               description={upd()?.channel_description ?? ""}
             >
-              <View
-                style={{
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 2,
-                  padding: 2,
-                  borderRadius: theme().radius.md,
-                  backgroundColor: theme().palette.soft,
-                  borderWidth: 1,
-                  borderColor: theme().palette.hair,
-                }}
-              >
-                <Each of={upd()?.channels ?? []} key={(ch: any) => ch.value}>
-                  {(ch: () => any) => {
-                    const active = computed(() => upd()?.selected_channel === ch().value);
-                    return (
-                      <SmeltButton
-                        quiet={!active()}
-                        small={true}
-                        selected={active()}
-                        disabled={!upd()?.can_change_channel}
-                        label={ch().label}
-                        onPress={() =>
-                          sendSettingsAction({
-                            page: "about",
-                            kind: "set_channel",
-                            value: ch().value,
-                          })
-                        }
-                      />
-                    );
-                  }}
-                </Each>
-              </View>
-            </SettingsRowItem>
-          </SectionCell>
+              <SmeltSegmented
+                options={upd()?.channels ?? []}
+                value={upd()?.selected_channel ?? ""}
+                disabled={!upd()?.can_change_channel}
+                accessibilityLabel={upd()?.channel_label ?? ""}
+                onChange={(value: string) =>
+                  sendSettingsAction({ page: "about", kind: "set_channel", value })
+                }
+              />
+            </SmeltSettingRow>
+          </SmeltSectionCell>
 
-          <SectionCell dividerAbove={true}>
-            <SettingsRowItem
+          <SmeltSectionCell divider={true}>
+            <SmeltSettingRow
               title={upd()?.auto_install_label ?? ""}
               description={upd()?.auto_install_description ?? ""}
             >
@@ -1114,28 +809,28 @@ function AboutSettingsView(props: { data: () => any }) {
                   sendSettingsAction({ page: "about", kind: "set_auto_install", checked })
                 }
               />
-            </SettingsRowItem>
-          </SectionCell>
-        </SettingsSectionCard>
+            </SmeltSettingRow>
+          </SmeltSectionCell>
+        </SmeltSection>
       </If>
 
-      <SettingsSectionCard title={props.data().help?.section_title}>
-        <SectionCell>
-          <SettingsRowItem title={props.data().help?.docs_row ?? ""}>
+      <SmeltSection title={props.data().help?.section_title}>
+        <SmeltSectionCell>
+          <SmeltSettingRow title={props.data().help?.docs_row ?? ""}>
             <SettingsLinkButton
               label={props.data().help?.docs_label ?? ""}
               url={props.data().help?.docs_url ?? ""}
             />
-          </SettingsRowItem>
-        </SectionCell>
-        <SectionCell dividerAbove={true}>
-          <SettingsRowItem
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+        <SmeltSectionCell divider={true}>
+          <SmeltSettingRow
             title={props.data().help?.report_row ?? ""}
             description={props.data().help?.report_description ?? ""}
           >
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={props.data().help?.open_log_label ?? ""}
               onPress={() => sendSettingsAction({ page: "about", kind: "open_log" })}
             />
@@ -1143,18 +838,18 @@ function AboutSettingsView(props: { data: () => any }) {
               label={props.data().help?.report_label ?? ""}
               url={props.data().help?.report_url ?? ""}
             />
-          </SettingsRowItem>
-        </SectionCell>
-        <SectionCell dividerAbove={true}>
-          <SettingsRowItem title={props.data().help?.source_row ?? ""}>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+        <SmeltSectionCell divider={true}>
+          <SmeltSettingRow title={props.data().help?.source_row ?? ""}>
             <SettingsLinkButton
               label={props.data().help?.source_label ?? ""}
               url={props.data().help?.source_url ?? ""}
             />
-          </SettingsRowItem>
-        </SectionCell>
-      </SettingsSectionCard>
-    </SettingsPageLayout>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 
@@ -1164,70 +859,62 @@ function PanelPluginsSettingsView(props: { data: () => any }) {
   const plugins = computed(() => (props.data().plugins ?? []) as any[]);
 
   return (
-    <SettingsPageLayout pageKey="panel_plugins">
+    <SmeltPageScroll scrollKey="panel_plugins">
       <If when={Boolean(props.data().error)}>
-        <SettingsSectionCard title={props.data().last_failed_title}>
-          <SectionCell>
+        <SmeltSection title={props.data().last_failed_title}>
+          <SmeltSectionCell>
             <Text
-              style={{
-                fontSize: theme().type.text_xsmall.size,
-                lineHeight: theme().type.text_xsmall.line_height,
-                color: theme().palette.bad,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
             >
               {props.data().error ?? ""}
             </Text>
-          </SectionCell>
-        </SettingsSectionCard>
+          </SmeltSectionCell>
+        </SmeltSection>
       </If>
 
-      <SettingsSectionCard title={props.data().list_title} description={props.data().list_hint}>
-        <SectionCell>
-          <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <SettingsRowItem
+      <SmeltSection title={props.data().list_title} description={props.data().list_hint}>
+        <SmeltSectionCell>
+          <View style={{ gap: 8 }}>
+            <SmeltSettingRow
               title={props.data().import_title ?? ""}
               description={props.data().import_hint ?? ""}
             >
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 label={props.data().open_dir_label ?? ""}
                 onPress={() => sendSettingsAction({ page: "panel_plugins", kind: "open_dir" })}
               />
               <SmeltButton
-                small={true}
+                size="sm"
                 label={props.data().import_button_label ?? ""}
                 loading={Boolean(props.data().busy)}
                 disabled={Boolean(props.data().busy)}
                 onPress={() => sendSettingsAction({ page: "panel_plugins", kind: "import" })}
               />
-            </SettingsRowItem>
+            </SmeltSettingRow>
             <Text
-              style={{
-                fontSize: theme().type.text_xsmall.size,
-                lineHeight: theme().type.text_xsmall.line_height,
-                color: theme().palette.need,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-need"
             >
               {props.data().trust_warning ?? ""}
             </Text>
           </View>
-        </SectionCell>
+        </SmeltSectionCell>
 
         <If when={plugins().length === 0}>
-          <SectionCell dividerAbove={true}>
-            <Text style={{ fontSize: theme().type.ui.size, color: theme().palette.muted }}>
+          <SmeltSectionCell divider={true}>
+            <Text class="text-(length:--type-ui) text-muted-foreground">
               {props.data().empty_label ?? ""}
             </Text>
-          </SectionCell>
+          </SmeltSectionCell>
         </If>
 
         <Each of={plugins()} key={(p: any) => p.id}>
           {(plugin: () => any) => {
             const isPending = computed(() => pendingDelete() === plugin().id);
             return (
-              <SectionCell dividerAbove={true}>
-                <SettingsRowItem
+              <SmeltSectionCell divider={true}>
+                <SmeltSettingRow
                   title={plugin().name}
                   description={plugin().detail}
                   error={plugin().error}
@@ -1236,8 +923,8 @@ function PanelPluginsSettingsView(props: { data: () => any }) {
                     when={isPending()}
                     else={
                       <SmeltButton
-                        quiet={true}
-                        small={true}
+                        variant="quiet"
+                        size="sm"
                         label={plugin().action_label}
                         disabled={Boolean(props.data().busy)}
                         onPress={() => pendingDelete.set(plugin().id)}
@@ -1245,8 +932,8 @@ function PanelPluginsSettingsView(props: { data: () => any }) {
                     }
                   >
                     <SmeltButton
-                      danger={true}
-                      small={true}
+                      variant="danger"
+                      size="sm"
                       label={plugin().confirm_label}
                       disabled={Boolean(props.data().busy)}
                       onPress={() => {
@@ -1256,28 +943,28 @@ function PanelPluginsSettingsView(props: { data: () => any }) {
                       }}
                     />
                     <SmeltButton
-                      quiet={true}
-                      small={true}
+                      variant="quiet"
+                      size="sm"
                       label={props.data().cancel_label ?? ""}
                       onPress={() => pendingDelete.set(null)}
                     />
                   </If>
-                </SettingsRowItem>
-              </SectionCell>
+                </SmeltSettingRow>
+              </SmeltSectionCell>
             );
           }}
         </Each>
-      </SettingsSectionCard>
+      </SmeltSection>
 
-      <SettingsSectionCard title={props.data().authoring?.section_title}>
-        <SectionCell>
-          <SettingsRowItem
+      <SmeltSection title={props.data().authoring?.section_title}>
+        <SmeltSectionCell>
+          <SmeltSettingRow
             title={props.data().authoring?.row_title ?? ""}
             description={props.data().authoring?.description ?? ""}
           >
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={props.data().authoring?.open_log_label ?? ""}
               onPress={() => sendSettingsAction({ page: "panel_plugins", kind: "open_log" })}
             />
@@ -1285,10 +972,10 @@ function PanelPluginsSettingsView(props: { data: () => any }) {
               label={props.data().authoring?.examples_label ?? ""}
               url={props.data().authoring?.examples_url ?? ""}
             />
-          </SettingsRowItem>
-        </SectionCell>
-      </SettingsSectionCard>
-    </SettingsPageLayout>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 
@@ -1296,19 +983,18 @@ function ThemeDots(props: { swatch: [string, string, string] | null }) {
   const theme = currentTheme;
   const dot = (idx: 0 | 1 | 2) => (
     <View
+      class="border border-input"
       style={{
         width: 10,
         height: 10,
         borderRadius: 999,
         backgroundColor: props.swatch?.[idx] ?? "transparent",
-        borderWidth: 1,
-        borderColor: theme().palette.hair_strong,
       }}
     />
   );
   return (
     <If when={props.swatch != null}>
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
         {dot(0)}
         {dot(1)}
         {dot(2)}
@@ -1355,10 +1041,10 @@ function AppearanceSettingsView(props: { data: () => any }) {
   const layouts = computed(() => (props.data().layouts ?? []) as SelectOption[]);
 
   return (
-    <SettingsPageLayout pageKey="appearance">
-      <SettingsSectionCard title={props.data().interface_title}>
-        <SectionCell>
-          <SettingsRowItem
+    <SmeltPageScroll scrollKey="appearance">
+      <SmeltSection title={props.data().interface_title}>
+        <SmeltSectionCell>
+          <SmeltSettingRow
             title={props.data().theme_label ?? ""}
             description={props.data().theme_hint ?? ""}
           >
@@ -1396,7 +1082,7 @@ function AppearanceSettingsView(props: { data: () => any }) {
               }
               empty={
                 <View style={{ padding: 12 }}>
-                  <Text style={{ fontSize: theme().type.text_xsmall.size, color: theme().palette.muted }}>
+                  <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                     {props.data().theme_empty ?? ""}
                   </Text>
                 </View>
@@ -1404,7 +1090,6 @@ function AppearanceSettingsView(props: { data: () => any }) {
               renderItem={(item: any) => (
                 <View
                   style={{
-                    display: "flex",
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 8,
@@ -1413,11 +1098,10 @@ function AppearanceSettingsView(props: { data: () => any }) {
                 >
                   <ThemeDots swatch={swatchByName().get(item.value) ?? null} />
                   <Text
+                    class="text-(length:--type-ui) text-foreground"
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      fontSize: theme().type.ui.size,
-                      color: theme().palette.text,
                       numberOfLines: 1,
                     }}
                   >
@@ -1426,11 +1110,11 @@ function AppearanceSettingsView(props: { data: () => any }) {
                 </View>
               )}
             />
-          </SettingsRowItem>
-        </SectionCell>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
 
-        <SectionCell dividerAbove={true}>
-          <SettingsRowItem
+        <SmeltSectionCell divider={true}>
+          <SmeltSettingRow
             title={props.data().ui_font_size_label ?? ""}
             description={props.data().ui_font_size_hint ?? ""}
           >
@@ -1449,11 +1133,11 @@ function AppearanceSettingsView(props: { data: () => any }) {
                 })
               }
             />
-          </SettingsRowItem>
-        </SectionCell>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
 
-        <SectionCell dividerAbove={true}>
-          <SettingsRowItem title={props.data().ui_font_label ?? ""}>
+        <SmeltSectionCell divider={true}>
+          <SmeltSettingRow title={props.data().ui_font_label ?? ""}>
             <SettingsSelectControl
               items={uiFontOptions()}
               value={props.data().ui_font_family ?? ""}
@@ -1463,13 +1147,13 @@ function AppearanceSettingsView(props: { data: () => any }) {
                 sendSettingsAction({ page: "appearance", kind: "set_ui_font_family", value })
               }
             />
-          </SettingsRowItem>
-        </SectionCell>
-      </SettingsSectionCard>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+      </SmeltSection>
 
-      <SettingsSectionCard title={props.data().code_title}>
-        <SectionCell>
-          <SettingsRowItem
+      <SmeltSection title={props.data().code_title}>
+        <SmeltSectionCell>
+          <SmeltSettingRow
             title={props.data().code_font_label ?? ""}
             description={props.data().code_font_hint ?? ""}
           >
@@ -1482,33 +1166,30 @@ function AppearanceSettingsView(props: { data: () => any }) {
                 sendSettingsAction({ page: "appearance", kind: "set_code_font_family", value })
               }
             />
-          </SettingsRowItem>
-        </SectionCell>
-      </SettingsSectionCard>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
+      </SmeltSection>
 
-      <SettingsSectionCard title={props.data().layout_title}>
+      <SmeltSection title={props.data().layout_title}>
         <If
           when={layouts().length > 0}
           else={
-            <SectionCell>
-              <SettingsRowItem
+            <SmeltSectionCell>
+              <SmeltSettingRow
                 title={props.data().layout_label ?? ""}
                 description={props.data().layout_none_hint ?? ""}
               >
                 <Text
-                  style={{
-                    fontSize: theme().type.text_xsmall.size,
-                    color: theme().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) text-muted-foreground"
                 >
                   {props.data().no_layouts_label ?? ""}
                 </Text>
-              </SettingsRowItem>
-            </SectionCell>
+              </SmeltSettingRow>
+            </SmeltSectionCell>
           }
         >
-          <SectionCell>
-            <SettingsRowItem
+          <SmeltSectionCell>
+            <SmeltSettingRow
               title={props.data().layout_label ?? ""}
               description={props.data().layout_hint ?? ""}
             >
@@ -1520,27 +1201,27 @@ function AppearanceSettingsView(props: { data: () => any }) {
                   sendSettingsAction({ page: "appearance", kind: "set_layout", value })
                 }
               />
-            </SettingsRowItem>
-          </SectionCell>
-          <SectionCell dividerAbove={true}>
-            <SettingsRowItem
+            </SmeltSettingRow>
+          </SmeltSectionCell>
+          <SmeltSectionCell divider={true}>
+            <SmeltSettingRow
               title={props.data().reset_layout_label ?? ""}
               description={props.data().reset_layout_hint ?? ""}
             >
               <SmeltButton
-                small={true}
+                size="sm"
                 label={props.data().reset_action_label ?? ""}
                 onPress={() => sendSettingsAction({ page: "appearance", kind: "reset_layout" })}
               />
-            </SettingsRowItem>
-          </SectionCell>
+            </SmeltSettingRow>
+          </SmeltSectionCell>
         </If>
-      </SettingsSectionCard>
+      </SmeltSection>
 
-      <SettingsSectionCard title={props.data().background_title}>
+      <SmeltSection title={props.data().background_title}>
         <If when={Boolean(props.data().backdrop_available)}>
-          <SectionCell>
-            <SettingsRowItem
+          <SmeltSectionCell>
+            <SmeltSettingRow
               title={props.data().glass_label ?? ""}
               description={props.data().glass_hint ?? ""}
             >
@@ -1559,21 +1240,20 @@ function AppearanceSettingsView(props: { data: () => any }) {
                   })
                 }
               />
-            </SettingsRowItem>
-          </SectionCell>
+            </SmeltSettingRow>
+          </SmeltSectionCell>
         </If>
 
-        <SectionCell dividerAbove={Boolean(props.data().backdrop_available)}>
-          <SettingsRowItem
+        <SmeltSectionCell divider={Boolean(props.data().backdrop_available)}>
+          <SmeltSettingRow
             title={props.data().image_label ?? ""}
             description={props.data().image_hint ?? ""}
           >
             <If when={Boolean(props.data().image_name)}>
               <Text
+                class="text-(length:--type-text-xsmall) text-muted-foreground"
                 style={{
                   maxWidth: 160,
-                  fontSize: theme().type.text_xsmall.size,
-                  color: theme().palette.muted,
                   numberOfLines: 1,
                 }}
               >
@@ -1581,24 +1261,24 @@ function AppearanceSettingsView(props: { data: () => any }) {
               </Text>
             </If>
             <SmeltButton
-              small={true}
+              size="sm"
               label={props.data().image_button_label ?? ""}
               onPress={() => sendSettingsAction({ page: "appearance", kind: "pick_bg_image" })}
             />
             <If when={Boolean(props.data().image_name)}>
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 label={props.data().clear_label ?? ""}
                 onPress={() => sendSettingsAction({ page: "appearance", kind: "clear_bg_image" })}
               />
             </If>
-          </SettingsRowItem>
-        </SectionCell>
+          </SmeltSettingRow>
+        </SmeltSectionCell>
 
         <If when={Boolean(props.data().image_name)}>
-          <SectionCell dividerAbove={true}>
-            <SettingsRowItem
+          <SmeltSectionCell divider={true}>
+            <SmeltSettingRow
               title={props.data().image_opacity_label ?? ""}
               description={props.data().image_opacity_hint ?? ""}
             >
@@ -1617,41 +1297,32 @@ function AppearanceSettingsView(props: { data: () => any }) {
                   })
                 }
               />
-            </SettingsRowItem>
-          </SectionCell>
+            </SmeltSettingRow>
+          </SmeltSectionCell>
         </If>
-      </SettingsSectionCard>
-    </SettingsPageLayout>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 
 function KeycapRow(props: { caps: string[] }) {
   const theme = currentTheme;
   return (
-    <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 2 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
       <Each of={props.caps}>
         {(cap: () => string) => (
           <View
+            class="bg-soft rounded-(--radius-xs) border border-border"
             style={{
               minWidth: 18,
               height: 20,
-              paddingLeft: 5,
-              paddingRight: 5,
-              borderRadius: theme().radius.xs,
-              backgroundColor: theme().palette.soft,
-              borderWidth: 1,
-              borderColor: theme().palette.hair,
-              display: "flex",
+              paddingHorizontal: 5,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
             <Text
-              style={{
-                fontSize: theme().type.text_xsmall.size,
-                fontWeight: theme().type.text_xsmall_medium.weight,
-                color: theme().palette.muted,
-              }}
+              class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
             >
               {cap()}
             </Text>
@@ -1666,21 +1337,18 @@ function KeycapTextBadge(props: { text: string; focused?: boolean }) {
   const theme = currentTheme;
   return (
     <View
+      class="bg-card rounded-(--radius-md)"
       style={{
         minWidth: 34,
         height: 24,
-        paddingLeft: 8,
-        paddingRight: 8,
-        borderRadius: theme().radius.md,
+        paddingHorizontal: 8,
         borderWidth: 1,
         borderColor: props.focused ? theme().palette.focus : theme().palette.hair,
-        backgroundColor: theme().palette.surface,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <Text style={{ fontSize: theme().type.text_xsmall.size, color: theme().palette.muted }}>
+      <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
         {props.text}
       </Text>
     </View>
@@ -1692,14 +1360,11 @@ function ShortcutsSettingsView(props: { data: () => any }) {
   const labels = computed(() => props.data().labels ?? {});
 
   return (
-    <SettingsPageLayout pageKey="shortcuts">
+    <SmeltPageScroll scrollKey="shortcuts">
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
         style={{
-          paddingLeft: 16,
-          paddingRight: 16,
-          fontSize: theme().type.ui.size,
-          lineHeight: theme().type.ui.line_height,
-          color: theme().palette.muted,
+          paddingHorizontal: 16,
         }}
       >
         {props.data().hint ?? ""}
@@ -1707,13 +1372,12 @@ function ShortcutsSettingsView(props: { data: () => any }) {
 
       <Each of={props.data().groups ?? []} key={(g: any) => g.title}>
         {(group: () => any) => (
-          <SettingsSectionCard title={group().title}>
+          <SmeltSection title={group().title}>
             <Each of={group().rows ?? []} key={(r: any) => r.id}>
               {(row: () => any, ix: () => number) => (
-                <SectionCell dividerAbove={ix() > 0}>
+                <SmeltSectionCell divider={ix() > 0}>
                   <View
                     style={{
-                      display: "flex",
                       flexDirection: "row",
                       alignItems: "center",
                       justifyContent: "space-between",
@@ -1722,21 +1386,16 @@ function ShortcutsSettingsView(props: { data: () => any }) {
                       width: "100%",
                     }}
                   >
-                    <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text
-                        style={{
-                          fontSize: theme().type.ui.size,
-                          lineHeight: theme().type.ui.line_height,
-                          color: theme().palette.text,
-                        }}
+                        class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                       >
                         {row().title}
                       </Text>
                       <If when={row().note != null}>
                         <Text
+                          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                           style={{
-                            fontSize: theme().type.text_xsmall.size,
-                            lineHeight: theme().type.text_xsmall.line_height,
                             color:
                               row().note?.tone === "bad"
                                 ? theme().palette.bad
@@ -1750,7 +1409,6 @@ function ShortcutsSettingsView(props: { data: () => any }) {
 
                     <View
                       style={{
-                        display: "flex",
                         flexDirection: "row",
                         flexShrink: 0,
                         alignItems: "center",
@@ -1759,15 +1417,15 @@ function ShortcutsSettingsView(props: { data: () => any }) {
                     >
                       <If when={Boolean(row().reassigning)}>
                         <SmeltButton
-                          quiet={true}
-                          small={true}
+                          variant="quiet"
+                          size="sm"
                           label={labels().never_mind ?? ""}
                           onPress={() =>
                             sendSettingsAction({ page: "shortcuts", kind: "cancel_reassign" })
                           }
                         />
                         <SmeltButton
-                          small={true}
+                          size="sm"
                           label={labels().reassign ?? ""}
                           onPress={() =>
                             sendSettingsAction({ page: "shortcuts", kind: "confirm_reassign" })
@@ -1776,8 +1434,8 @@ function ShortcutsSettingsView(props: { data: () => any }) {
                       </If>
                       <If when={Boolean(row().overridden && !row().recording && !row().reassigning)}>
                         <SmeltButton
-                          quiet={true}
-                          small={true}
+                          variant="quiet"
+                          size="sm"
                           label={labels().reset ?? ""}
                           onPress={() =>
                             sendSettingsAction({ page: "shortcuts", kind: "reset", id: row().id })
@@ -1812,20 +1470,19 @@ function ShortcutsSettingsView(props: { data: () => any }) {
                       </BaseButton>
                     </View>
                   </View>
-                </SectionCell>
+                </SmeltSectionCell>
               )}
             </Each>
-          </SettingsSectionCard>
+          </SmeltSection>
         )}
       </Each>
 
-      <SettingsSectionCard title={props.data().view_keys_title}>
+      <SmeltSection title={props.data().view_keys_title}>
         <Each of={props.data().view_keys ?? []}>
           {(item: () => any, ix: () => number) => (
-            <SectionCell dividerAbove={ix() > 0}>
+            <SmeltSectionCell divider={ix() > 0}>
               <View
                 style={{
-                  display: "flex",
                   flexDirection: "row",
                   alignItems: "center",
                   justifyContent: "space-between",
@@ -1834,20 +1491,20 @@ function ShortcutsSettingsView(props: { data: () => any }) {
                   width: "100%",
                 }}
               >
-                <Text style={{ fontSize: theme().type.ui.size, color: theme().palette.text }}>
+                <Text class="text-(length:--type-ui) text-foreground">
                   {item().label}
                 </Text>
-                <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Each of={item().steps ?? []}>
                     {(caps: () => string[]) => <KeycapRow caps={caps()} />}
                   </Each>
                 </View>
               </View>
-            </SectionCell>
+            </SmeltSectionCell>
           )}
         </Each>
-      </SettingsSectionCard>
-    </SettingsPageLayout>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }
 
@@ -1858,8 +1515,6 @@ export function HostSettingsPage(props: { pageId: string }) {
   return (
     <View
       style={{
-        display: "flex",
-        flexDirection: "column",
         flex: 1,
         width: "100%",
         height: "100%",

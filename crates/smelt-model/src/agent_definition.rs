@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_kind::ConversationAgentKind;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentDefinition {
     pub id: String,
     pub name: String,

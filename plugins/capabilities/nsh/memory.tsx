@@ -1,7 +1,15 @@
 // 设置「记忆」页：重排模型选择 + OpenAI 兼容向量检索服务配置与连通性测试。
 
 import { computed, Text, View } from "nsh";
-import { SmeltButton, t } from "smelt/sdk";
+import {
+  SmeltButton,
+  SmeltMenuItem,
+  SmeltMenuSeparator,
+  SmeltPageScroll,
+  SmeltSection,
+  SmeltSectionCell,
+  t,
+} from "smelt/sdk";
 import {
   memoryKeyPlaceholder,
   memoryStatusLine,
@@ -11,13 +19,8 @@ import {
 import { currentTheme, type PageController } from "./state.ts";
 import {
   DropdownMenuButton,
-  MenuDivider,
-  MenuEntry,
   MenuSub,
   PageIntro,
-  SectionCell,
-  SettingsPageShell,
-  SettingsSection,
   StatusLine,
   TextField,
 } from "./ui.tsx";
@@ -36,26 +39,26 @@ export function MemoryTab(props: { page: PageController }) {
   const testResult = computed(() => props.page.memoryTestResult());
 
   return (
-    <SettingsPageShell>
+    <SmeltPageScroll>
       <PageIntro text={t("memory.description")} />
 
       {/* 重排模型 */}
-      <SettingsSection title={t("memory.rerank_title")}>
-        <SectionCell>
-          <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 8 }}>
-            <View style={{ display: "flex", flexDirection: "row", alignItems: "center" }}>
+      <SmeltSection title={t("memory.rerank_title")}>
+        <SmeltSectionCell>
+          <View style={{ width: "100%", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
               <DropdownMenuButton
                 label={rerankModelLabel(rerank(), t)}
                 align="start"
                 minWidth={220}
               >
-                <MenuEntry
+                <SmeltMenuItem
                   label={rerankModelLabel(null, t)}
                   checked={rerank() == null}
                   onSelect={() => props.page.setRerankModel(null)}
                 />
                 <If when={groups().length > 0}>
-                  <MenuDivider />
+                  <SmeltMenuSeparator />
                 </If>
                 <Each of={groups()} key={(g: any) => g.provider}>
                   {(group: () => any) => {
@@ -64,7 +67,7 @@ export function MemoryTab(props: { page: PageController }) {
                       <MenuSub label={group().provider_name} checked={inGroup()}>
                         <Each of={group().models} key={(c: any) => c.id}>
                           {(choice: () => any) => (
-                            <MenuEntry
+                            <SmeltMenuItem
                               label={modelChoiceShortLabel(choice())}
                               checked={inGroup() && rerank()?.id === choice().id}
                               onSelect={() =>
@@ -84,20 +87,16 @@ export function MemoryTab(props: { page: PageController }) {
             </View>
             <StatusLine text={t("memory.rerank_description")} />
           </View>
-        </SectionCell>
-      </SettingsSection>
+        </SmeltSectionCell>
+      </SmeltSection>
 
       {/* 向量检索服务 */}
-      <SettingsSection title={t("memory.vector_title")}>
-        <SectionCell>
-          <View style={{ display: "flex", flexDirection: "column", width: "100%", gap: 12 }}>
+      <SmeltSection title={t("memory.vector_title")}>
+        <SmeltSectionCell>
+          <View style={{ width: "100%", gap: 12 }}>
             <StatusLine text={t("memory.form_description")} />
             <Text
-              style={{
-                fontSize: look().type.ui.size,
-                lineHeight: look().type.ui.line_height,
-                color: look().palette.text,
-              }}
+              class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
             >
               {status()}
             </Text>
@@ -158,7 +157,6 @@ export function MemoryTab(props: { page: PageController }) {
 
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 flexWrap: "wrap",
@@ -166,7 +164,7 @@ export function MemoryTab(props: { page: PageController }) {
               }}
             >
               <SmeltButton
-                small={true}
+                size="sm"
                 label={testing() ? t("memory.testing") : t("memory.test")}
                 tooltip={t("memory.test_tooltip")}
                 loading={testing()}
@@ -174,8 +172,8 @@ export function MemoryTab(props: { page: PageController }) {
                 onPress={() => props.page.testMemoryEmbedding()}
               />
               <SmeltButton
-                primary={true}
-                small={true}
+                variant="primary"
+                size="sm"
                 label={t("common.save")}
                 loading={saving()}
                 disabled={saving()}
@@ -183,16 +181,16 @@ export function MemoryTab(props: { page: PageController }) {
               />
               <If when={saved().apiKeySet}>
                 <SmeltButton
-                  quiet={true}
-                  small={true}
+                  variant="quiet"
+                  size="sm"
                   label={t("memory.clear_key")}
                   disabled={saving()}
                   onPress={() => props.page.clearMemoryApiKey()}
                 />
               </If>
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 label={t("memory.clear_all")}
                 disabled={saving()}
                 onPress={() => props.page.clearMemoryAll()}
@@ -202,8 +200,8 @@ export function MemoryTab(props: { page: PageController }) {
               </If>
             </View>
           </View>
-        </SectionCell>
-      </SettingsSection>
-    </SettingsPageShell>
+        </SmeltSectionCell>
+      </SmeltSection>
+    </SmeltPageScroll>
   );
 }

@@ -22,6 +22,13 @@ class FilesBackend extends DemoBackend {
   final searched = <String>[];
   final opened = <String>[];
   final texts = <_TrackedText>[];
+  final systemOpened = <String>[];
+
+  @override
+  Future<bool> openDownloaded(String localPath) async {
+    systemOpened.add(localPath);
+    return true;
+  }
 
   @override
   Future<List<FileEntry>> listProjectDir(
@@ -46,6 +53,16 @@ class FilesBackend extends DemoBackend {
   @override
   Future<OpenedFile> openFile(String runtimeId, String path) async {
     opened.add(path);
+    // 太大的文本：运行时给开头一段。
+    if (path.endsWith('/huge.log')) {
+      final head = _TrackedText(PlainTextSource('line 1\nline 2\n'));
+      texts.add(head);
+      return OpenedTooLarge(
+        size: 120 * 1024 * 1024,
+        limit: 8 * 1024 * 1024,
+        head: head,
+      );
+    }
     final file = await super.openFile(runtimeId, path);
     if (file case OpenedText(:final text)) {
       final tracked = _TrackedText(text);
@@ -132,6 +149,14 @@ class _Host extends StatelessWidget {
 Future<void> _enterFiles(WidgetTester tester, FilesBackend backend) async {
   await _pump(tester, backend, const _Host());
   await tester.tap(find.text('host'));
+  await tester.pumpAndSettle();
+}
+
+/// 演示后端一段一段地假装下载（每段有延时），推着时间走到下完。
+Future<void> _pumpDownload(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 150));
+  }
   await tester.pumpAndSettle();
 }
 
@@ -266,6 +291,94 @@ void main() {
     );
     expect(find.text('Too large to preview'), findsOneWidget);
     expect(find.textContaining('12.0 MB'), findsOneWidget);
+  });
+
+  testWidgets('视频不读内容，下载到手机后交给系统打开，可以取消', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      const FilePreviewPage(runtimeId: 'r1', path: '$_root/media/demo.mp4'),
+    );
+    expect(backend.opened, isEmpty, reason: '视频不走应用内预览');
+    expect(find.text('Opens in the system viewer'), findsOneWidget);
+
+    // 下到一半取消：不交给系统，按钮回来。
+    await tester.tap(find.text('Download and open · 48.0 MB'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(find.textContaining('Downloading'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(backend.systemOpened, isEmpty);
+    expect(find.textContaining('Download and open'), findsOneWidget);
+
+    // 下完交给系统。
+    await tester.tap(find.textContaining('Download and open'));
+    await _pumpDownload(tester);
+    expect(backend.systemOpened, ['$_root/media/demo.mp4']);
+  });
+
+  testWidgets('太大的文本看开头，也能整个下载后交给系统；离开时释放开头', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      const FilePreviewPage(runtimeId: 'r1', path: '$_root/logs/huge.log'),
+    );
+    expect(
+      find.text('Showing only the beginning of this 120.0 MB file'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('line 2'), findsOneWidget);
+    await tester.tap(find.textContaining('Download and open'));
+    await _pumpDownload(tester);
+    expect(backend.systemOpened, ['$_root/logs/huge.log']);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(backend.texts.single.disposed, isTrue);
+  });
+
+  testWidgets('App 里看得了的图片也能从顶栏交给系统，点了直接下载，打开后收起面板', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      const FilePreviewPage(runtimeId: 'r1', path: '$_root/assets/logo.svg'),
+    );
+    await tester.tap(find.byTooltip('Open in another app'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(find.textContaining('Downloading'), findsOneWidget);
+    await _pumpDownload(tester);
+    expect(backend.systemOpened, ['$_root/assets/logo.svg']);
+    expect(find.textContaining('Downloading'), findsNothing);
+    expect(find.byType(BottomSheet), findsNothing);
+  });
+
+  testWidgets('看不了的说明在正文正中', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      const FilePreviewPage(runtimeId: 'r1', path: '$_root/media/demo.mp4'),
+    );
+    final page = tester.getRect(find.byType(Scaffold).first);
+    final title = tester.getCenter(find.text('Opens in the system viewer'));
+    expect(title.dx, moreOrLessEquals(page.center.dx, epsilon: 1));
+    expect(title.dy, greaterThan(page.top + page.height * 0.3));
+  });
+
+  testWidgets('过大的文件也能下载后交给系统', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      const FilePreviewPage(runtimeId: 'r1', path: '$_root/logs/build.log'),
+    );
+    await tester.tap(find.textContaining('Download and open'));
+    await _pumpDownload(tester);
+    expect(backend.systemOpened, ['$_root/logs/build.log']);
   });
 
   testWidgets('对话里的文件链接带行号在 App 里预览', (tester) async {

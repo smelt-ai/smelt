@@ -1,6 +1,7 @@
 //! `smelt agent …`：产品智能体定义。
 
-use crate::{control, fail, flag_value, id_arg, json_id, on_off, print_ok, respond, usage};
+use crate::{OnOff, control, fail, json_id, non_empty_message, print_ok, respond, usage};
+use clap::{Args, Subcommand};
 use rust_i18n::t;
 use smelt_model::agent_definition_store::{AgentDefinitionCreate, AgentDefinitionPatch};
 use smelt_model::control_api::{
@@ -12,83 +13,149 @@ use smelt_model::pi_plugin_catalog::PiPluginKind;
 use smelt_model::pi_service::PiConfig;
 use smelt_runtime_client::protocol::control::EmptyParams;
 
-pub(crate) fn run(args: &[String]) -> i32 {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first().map(String::as_str) {
-        Some("list") => respond(control::<AgentDefinitionList>(EmptyParams::default()).map(
+#[derive(Subcommand, Debug)]
+pub(crate) enum AgentCommand {
+    /// List saved agent definitions
+    List,
+    /// Show one agent definition
+    Get {
+        /// Agent definition id
+        id: String,
+    },
+    /// Create a new agent definition
+    Create(AgentCreateArgs),
+    /// Update an existing agent definition
+    Update(AgentUpdateArgs),
+    /// Delete an agent definition
+    Delete {
+        /// Agent definition id
+        id: String,
+    },
+    /// Show an agent's memory and shared user memory (read-only)
+    Memory {
+        /// Agent definition id
+        id: String,
+    },
+    /// Start a conversation from an agent definition
+    Chat {
+        /// Agent definition id
+        id: String,
+        /// Optional first message to send right after opening the conversation
+        #[arg(long, value_parser = non_empty_message)]
+        message: Option<String>,
+    },
+}
+
+#[derive(Args, Debug, Default)]
+pub(crate) struct AgentCommonArgs {
+    #[arg(long)]
+    prompt: Option<String>,
+    #[arg(long = "engine")]
+    engine_kind_id: Option<String>,
+    #[arg(long = "memory", value_enum)]
+    memory: Option<OnOff>,
+    /// Replace bound Pi skills (pass "" to clear)
+    #[arg(long = "skill")]
+    skills: Option<Vec<String>>,
+    /// Replace bound Pi extensions (pass "" to clear)
+    #[arg(long = "extension")]
+    extensions: Option<Vec<String>>,
+    /// Replace bound MCP servers (pass "" to clear)
+    #[arg(long = "mcp")]
+    mcp_servers: Option<Vec<String>>,
+    /// Replace context folders (pass "" to clear)
+    #[arg(long = "folder")]
+    folders: Option<Vec<String>>,
+    /// Replace context links (pass "" to clear)
+    #[arg(long = "link")]
+    links: Option<Vec<String>>,
+    /// Model as <provider>/<model id>, or `default`
+    #[arg(long, value_parser = parse_model)]
+    model: Option<(String, String)>,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct AgentCreateArgs {
+    #[arg(long)]
+    id: Option<String>,
+    #[arg(long, value_parser = non_empty_name)]
+    name: String,
+    #[command(flatten)]
+    common: AgentCommonArgs,
+}
+
+#[derive(Args, Debug)]
+pub(crate) struct AgentUpdateArgs {
+    /// Agent definition id
+    id: String,
+    #[arg(long)]
+    name: Option<String>,
+    #[command(flatten)]
+    common: AgentCommonArgs,
+}
+
+pub(crate) fn run(command: AgentCommand) -> i32 {
+    match command {
+        AgentCommand::List => respond(control::<AgentDefinitionList>(EmptyParams::default()).map(
             |result| {
                 let agents: Vec<_> = result.agents.into_iter().map(to_json).collect();
                 serde_json::json!({ "agents": agents })
             },
         )),
-        Some("get") => match id_arg(rest) {
-            Some(id) => respond(
-                control::<AgentDefinitionGet>(AgentDefinitionIdParams { id: id.to_string() })
-                    .map(|result| to_json(result.agent)),
-            ),
-            None => usage("smelt agent get <id>"),
+        AgentCommand::Get { id } => respond(
+            control::<AgentDefinitionGet>(AgentDefinitionIdParams { id })
+                .map(|result| to_json(result.agent)),
+        ),
+        AgentCommand::Create(args) => respond(create(args)),
+        AgentCommand::Update(args) => match update(args) {
+            Ok(value) => print_ok(&value),
+            Err(UpdateError::Usage(message)) => usage(&message),
+            Err(UpdateError::Runtime(message)) => fail(&message),
         },
-        Some("create") => match parse_flags(rest) {
-            Ok(flags) => respond(create(flags)),
-            Err(message) => usage(&message),
-        },
-        Some("update") => {
-            let Some(id) = id_arg(rest) else {
-                return usage("smelt agent update <id> [--name ...] [--prompt ...]");
-            };
-            match parse_flags(&rest[1..]) {
-                Ok(flags) => respond(update(id, flags)),
-                Err(message) => usage(&message),
-            }
-        }
-        Some("delete") => match id_arg(rest) {
-            Some(id) => respond(
-                control::<AgentDefinitionDelete>(AgentDefinitionIdParams { id: id.to_string() })
-                    .map(|_| json_id(id)),
-            ),
-            None => usage("smelt agent delete <id>"),
-        },
+        AgentCommand::Delete { id } => respond(
+            control::<AgentDefinitionDelete>(AgentDefinitionIdParams { id: id.clone() })
+                .map(|_| json_id(&id)),
+        ),
         // 只读。采纳、删除要用户在桌面上点：运行时拒绝智能体会话里发来的这两种请求。
-        Some("memory") => match id_arg(rest) {
-            Some(id) => respond(control::<AgentMemoryList>(AgentDefinitionIdParams {
-                id: id.to_string(),
-            })),
-            None => usage("smelt agent memory <id>"),
-        },
-        Some("chat") => {
-            let Some(id) = id_arg(rest) else {
-                return usage(&t!("agent.chat_usage"));
-            };
-            match message_flag(&rest[1..]) {
-                Ok(message) => chat(id, message),
-                Err(message) => usage(&message),
-            }
+        AgentCommand::Memory { id } => {
+            respond(control::<AgentMemoryList>(AgentDefinitionIdParams { id }))
         }
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
-        None => usage("smelt agent list|get|create|update|delete|chat|memory"),
+        AgentCommand::Chat { id, message } => chat(&id, message),
     }
 }
 
-fn create(flags: Flags) -> Result<serde_json::Value, String> {
-    let input = create_input(flags)?;
+enum UpdateError {
+    Usage(String),
+    Runtime(String),
+}
+
+fn create(args: AgentCreateArgs) -> Result<serde_json::Value, String> {
+    let input = create_input(args)?;
     check_bindings(&input.plugins, &input.mcp_servers, model_of(&input))?;
     control::<AgentDefinitionCreateCall>(input).map(|result| to_json(result.agent))
 }
 
-fn update(id: &str, flags: Flags) -> Result<serde_json::Value, String> {
+fn update(args: AgentUpdateArgs) -> Result<serde_json::Value, UpdateError> {
+    let id = args.id;
+    let name = args.name;
+    let common = args.common;
+    if name.is_none() && common.is_empty() {
+        return Err(UpdateError::Usage(t!("agent.update_empty").into_owned()));
+    }
     // 只对这次写了的查有没有；照抄过来的另一类是原先就绑着的，不因为目录里没了就改不动。
     let given: Vec<String> = [
-        (PiPluginKind::Skill, &flags.skills),
-        (PiPluginKind::Extension, &flags.extensions),
+        (PiPluginKind::Skill, &common.skills),
+        (PiPluginKind::Extension, &common.extensions),
     ]
     .into_iter()
     .flat_map(|(kind, names)| catalog_ids(kind, names.as_deref().unwrap_or_default()))
     .collect();
     // 只写了一类时，另一类照旧，得先知道现在绑着哪些。
-    let patch = patch_input(flags, || {
-        control::<AgentDefinitionGet>(AgentDefinitionIdParams { id: id.to_string() })
+    let patch = patch_input(name, common, || {
+        control::<AgentDefinitionGet>(AgentDefinitionIdParams { id: id.clone() })
             .map(|result| result.agent.plugins)
-    })?;
+    })
+    .map_err(UpdateError::Runtime)?;
     let model = match (&patch.model_provider, &patch.model_id) {
         (Some(provider), Some(model)) if !provider.is_empty() => Some((provider, model)),
         _ => None,
@@ -97,12 +164,25 @@ fn update(id: &str, flags: Flags) -> Result<serde_json::Value, String> {
         &given,
         patch.mcp_servers.as_deref().unwrap_or_default(),
         model,
-    )?;
-    control::<AgentDefinitionUpdateCall>(AgentDefinitionUpdateParams {
-        id: id.to_string(),
-        patch,
-    })
-    .map(|result| to_json(result.agent))
+    )
+    .map_err(UpdateError::Runtime)?;
+    control::<AgentDefinitionUpdateCall>(AgentDefinitionUpdateParams { id, patch })
+        .map(|result| to_json(result.agent))
+        .map_err(UpdateError::Runtime)
+}
+
+impl AgentCommonArgs {
+    fn is_empty(&self) -> bool {
+        self.prompt.is_none()
+            && self.engine_kind_id.is_none()
+            && self.memory.is_none()
+            && self.skills.is_none()
+            && self.extensions.is_none()
+            && self.mcp_servers.is_none()
+            && self.folders.is_none()
+            && self.links.is_none()
+            && self.model.is_none()
+    }
 }
 
 /// 智能体定义转 JSON。绑着的 Pi 技能和扩展在定义里是一份 `plugins`（`<类别>:<名字>`），
@@ -272,67 +352,55 @@ fn chat(id: &str, message: Option<String>) -> i32 {
     print_ok(&created)
 }
 
-fn message_flag(args: &[String]) -> Result<Option<String>, String> {
-    match args {
-        [] => Ok(None),
-        [flag, text] if flag == "--message" && !text.trim().is_empty() => Ok(Some(text.clone())),
-        [flag, ..] if flag == "--message" => Err(t!("agent.message_missing").into_owned()),
-        [other, ..] => Err(t!("unknown_argument", arg = other).into_owned()),
-    }
-}
-
-fn create_input(flags: Flags) -> Result<AgentDefinitionCreate, String> {
-    let name = flags
-        .name
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| t!("agent.create_usage").into_owned())?;
+fn create_input(args: AgentCreateArgs) -> Result<AgentDefinitionCreate, String> {
+    let common = args.common;
     // `--model default` 就是不写。
-    let (model_provider, model_id) = match flags.model {
+    let (model_provider, model_id) = match common.model {
         Some((provider, model)) if !provider.is_empty() => (Some(provider), Some(model)),
         _ => (None, None),
     };
     Ok(AgentDefinitionCreate {
-        id: flags.id,
-        name,
-        prompt: flags.prompt.unwrap_or_default(),
-        engine_kind_id: flags.engine_kind_id,
-        plugins: merged_bindings(flags.skills.as_deref(), flags.extensions.as_deref(), || {
-            Ok(Vec::new())
-        })?
+        id: args.id,
+        name: args.name,
+        prompt: common.prompt.unwrap_or_default(),
+        engine_kind_id: common.engine_kind_id,
+        plugins: merged_bindings(
+            common.skills.as_deref(),
+            common.extensions.as_deref(),
+            || Ok(Vec::new()),
+        )?
         .unwrap_or_default(),
-        mcp_servers: flags.mcp_servers.unwrap_or_default(),
-        context_folders: flags.folders.unwrap_or_default(),
-        context_links: flags.links.unwrap_or_default(),
+        mcp_servers: common.mcp_servers.unwrap_or_default(),
+        context_folders: common.folders.unwrap_or_default(),
+        context_links: common.links.unwrap_or_default(),
         model_provider,
         model_id,
-        memory_enabled: flags.memory_enabled,
+        memory_enabled: common.memory.map(bool::from),
     })
 }
 
 /// `current` 读这个智能体现在绑着的技能和扩展，只写了其中一类时才调。
 fn patch_input(
-    flags: Flags,
+    name: Option<String>,
+    common: AgentCommonArgs,
     current: impl FnOnce() -> Result<Vec<String>, String>,
 ) -> Result<AgentDefinitionPatch, String> {
-    if flags.id.is_some() {
-        return Err(t!("agent.update_id").into_owned());
-    }
-    let (model_provider, model_id) = flags.model.unzip();
+    let (model_provider, model_id) = common.model.unzip();
     let patch = AgentDefinitionPatch {
-        name: flags.name,
-        prompt: flags.prompt,
-        engine_kind_id: flags.engine_kind_id,
+        name,
+        prompt: common.prompt,
+        engine_kind_id: common.engine_kind_id,
         plugins: merged_bindings(
-            flags.skills.as_deref(),
-            flags.extensions.as_deref(),
+            common.skills.as_deref(),
+            common.extensions.as_deref(),
             current,
         )?,
-        mcp_servers: flags.mcp_servers,
-        context_folders: flags.folders,
-        context_links: flags.links,
+        mcp_servers: common.mcp_servers,
+        context_folders: common.folders,
+        context_links: common.links,
         model_provider,
         model_id,
-        memory_enabled: flags.memory_enabled,
+        memory_enabled: common.memory.map(bool::from),
     };
     if patch == AgentDefinitionPatch::default() {
         return Err(t!("agent.update_empty").into_owned());
@@ -340,52 +408,11 @@ fn patch_input(
     Ok(patch)
 }
 
-#[derive(Default)]
-struct Flags {
-    id: Option<String>,
-    name: Option<String>,
-    prompt: Option<String>,
-    engine_kind_id: Option<String>,
-    /// 列表类选项写了就是整份替换（`None` 是没写）。技能和扩展各算一份。
-    skills: Option<Vec<String>>,
-    extensions: Option<Vec<String>>,
-    mcp_servers: Option<Vec<String>>,
-    folders: Option<Vec<String>>,
-    links: Option<Vec<String>>,
-    /// 空的 provider / 模型 id 表示跟随 Pi 的默认模型。
-    model: Option<(String, String)>,
-    memory_enabled: Option<bool>,
-}
-
-fn parse_flags(args: &[String]) -> Result<Flags, String> {
-    let mut flags = Flags::default();
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
-        if !arg.starts_with('-') {
-            return Err(t!("extra_argument", arg = arg).into_owned());
-        }
-        let value = flag_value(args, index)?;
-        let push = |list: &mut Option<Vec<String>>, value: String| {
-            list.get_or_insert_with(Vec::new).push(value)
-        };
-        match arg {
-            "--id" => flags.id = Some(value),
-            "--name" => flags.name = Some(value),
-            "--prompt" => flags.prompt = Some(value),
-            "--engine" => flags.engine_kind_id = Some(value),
-            "--memory" => flags.memory_enabled = Some(on_off(arg, &value)?),
-            "--skill" => push(&mut flags.skills, value),
-            "--extension" => push(&mut flags.extensions, value),
-            "--mcp" => push(&mut flags.mcp_servers, value),
-            "--folder" => push(&mut flags.folders, value),
-            "--link" => push(&mut flags.links, value),
-            "--model" => flags.model = Some(parse_model(&value)?),
-            other => return Err(t!("unknown_argument", arg = other).into_owned()),
-        }
-        index += 2;
+fn non_empty_name(value: &str) -> Result<String, String> {
+    if value.is_empty() {
+        return Err(t!("agent.create_usage").into_owned());
     }
-    Ok(flags)
+    Ok(value.to_string())
 }
 
 /// `provider/模型id`；模型 id 里可以再有 `/`（OpenRouter 之类），只按第一个切。
@@ -405,28 +432,53 @@ fn parse_model(value: &str) -> Result<(String, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::args;
+    use crate::test_parse;
+
+    fn parse_create(list: &[&str]) -> Result<AgentDefinitionCreate, String> {
+        let mut argv = vec!["smelt", "agent", "create"];
+        argv.extend_from_slice(list);
+        match test_parse(&argv)? {
+            crate::Command::Agent {
+                command: AgentCommand::Create(args),
+            } => create_input(args),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    fn parse_patch(
+        list: &[&str],
+        current: impl FnOnce() -> Result<Vec<String>, String>,
+    ) -> Result<AgentDefinitionPatch, String> {
+        let mut argv = vec!["smelt", "agent", "update", "agent-1"];
+        argv.extend_from_slice(list);
+        match test_parse(&argv)? {
+            crate::Command::Agent {
+                command: AgentCommand::Update(args),
+            } => patch_input(args.name, args.common, current),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn memory_flag_turns_agent_memory_on_or_off() {
-        let patch = |list: &[&str]| patch_input(parse_flags(&args(list))?, no_current);
-        let create = |list: &[&str]| create_input(parse_flags(&args(list))?);
         assert_eq!(
-            patch(&["--memory", "off"]).unwrap().memory_enabled,
+            parse_patch(&["--memory", "off"], no_current)
+                .unwrap()
+                .memory_enabled,
             Some(false)
         );
         assert_eq!(
-            create(&["--name", "写作", "--memory", "on"])
+            parse_create(&["--name", "写作", "--memory", "on"])
                 .unwrap()
                 .memory_enabled,
             Some(true)
         );
         assert_eq!(
-            create(&["--name", "写作"]).unwrap().memory_enabled,
+            parse_create(&["--name=写作"]).unwrap().memory_enabled,
             None,
             "不写就用默认（开）"
         );
-        assert!(patch(&["--memory", "maybe"]).is_err());
+        assert!(parse_patch(&["--memory", "maybe"], no_current).is_err());
     }
 
     /// 两类都写了或都没写时用不到现在绑着的。
@@ -437,18 +489,24 @@ mod tests {
     #[test]
     fn writing_one_kind_keeps_the_other() {
         let current = || Ok(vec!["skill:old".to_string(), "extension:keep".to_string()]);
-        let flags = parse_flags(&args(&["--skill", "new"])).unwrap();
         assert_eq!(
-            patch_input(flags, current).unwrap().plugins.unwrap(),
+            parse_patch(&["--skill", "new"], current)
+                .unwrap()
+                .plugins
+                .unwrap(),
             ["skill:new", "extension:keep"]
         );
-        let cleared = parse_flags(&args(&["--extension", ""])).unwrap();
         assert_eq!(
-            patch_input(cleared, current).unwrap().plugins.unwrap(),
+            parse_patch(&["--extension", ""], current)
+                .unwrap()
+                .plugins
+                .unwrap(),
             ["skill:old"]
         );
-        let untouched = parse_flags(&args(&["--prompt", "x"])).unwrap();
-        assert_eq!(patch_input(untouched, no_current).unwrap().plugins, None);
+        assert_eq!(
+            parse_patch(&["--prompt", "x"], no_current).unwrap().plugins,
+            None
+        );
     }
 
     #[test]
@@ -464,27 +522,27 @@ mod tests {
 
     #[test]
     fn create_requires_a_name() {
-        assert!(create_input(parse_flags(&[]).unwrap()).is_err());
-        let created =
-            create_input(parse_flags(&args(&["--name", "写作", "--skill", "a"])).unwrap()).unwrap();
+        assert!(parse_create(&[]).is_err());
+        assert!(parse_create(&["--name", ""]).is_err());
+        let created = parse_create(&["--name", "写作", "--skill", "a"]).unwrap();
         assert_eq!(created.name, "写作");
         assert_eq!(created.plugins, ["skill:a"]);
     }
 
     #[test]
-    fn update_treats_repeated_list_flags_as_a_replace() {
-        let patch = patch_input(
-            parse_flags(&args(&[
+    fn update_rejects_id_flag_and_treats_repeated_list_flags_as_a_replace() {
+        assert!(parse_patch(&["--id", "other"], no_current).is_err());
+        assert!(parse_patch(&[], no_current).is_err());
+        let patch = parse_patch(
+            &[
                 "--skill",
                 "a",
-                "--skill",
-                "skill:b",
+                "--skill=skill:b",
                 "--extension",
                 "e",
                 "--mcp",
                 "figma",
-            ]))
-            .unwrap(),
+            ],
             no_current,
         )
         .unwrap();
@@ -505,7 +563,7 @@ mod tests {
         );
         assert_eq!(patch.context_folders, None, "没写的列表不动");
 
-        let cleared = patch_input(parse_flags(&args(&["--mcp", ""])).unwrap(), no_current).unwrap();
+        let cleared = parse_patch(&["--mcp", ""], no_current).unwrap();
         assert_eq!(
             cleared.mcp_servers.as_deref(),
             Some([String::new()].as_slice()),
@@ -515,29 +573,19 @@ mod tests {
 
     #[test]
     fn model_flag_picks_a_model_or_follows_the_default() {
-        let patch = patch_input(
-            parse_flags(&args(&["--model", "openrouter/anthropic/claude"])).unwrap(),
-            no_current,
-        )
-        .unwrap();
+        let patch = parse_patch(&["--model", "openrouter/anthropic/claude"], no_current).unwrap();
         assert_eq!(patch.model_provider.as_deref(), Some("openrouter"));
         assert_eq!(patch.model_id.as_deref(), Some("anthropic/claude"));
 
-        let reset = patch_input(
-            parse_flags(&args(&["--model", "default"])).unwrap(),
-            no_current,
-        )
-        .unwrap();
+        let reset = parse_patch(&["--model=default"], no_current).unwrap();
         assert_eq!(reset.model_provider.as_deref(), Some(""));
         assert_eq!(reset.model_id.as_deref(), Some(""));
 
-        let created =
-            create_input(parse_flags(&args(&["--name", "a", "--model", "default"])).unwrap())
-                .unwrap();
+        let created = parse_create(&["--name", "a", "--model", "default"]).unwrap();
         assert_eq!(created.model_provider, None);
 
-        assert!(parse_flags(&args(&["--model", "claude"])).is_err());
-        assert!(parse_flags(&args(&["--model", "/claude"])).is_err());
+        assert!(parse_patch(&["--model", "claude"], no_current).is_err());
+        assert!(parse_patch(&["--model", "/claude"], no_current).is_err());
     }
 
     #[test]
@@ -578,12 +626,26 @@ mod tests {
 
     #[test]
     fn chat_takes_an_optional_first_message() {
-        assert_eq!(message_flag(&[]).unwrap(), None);
+        let chat_msg = |list: &[&str]| -> Result<Option<String>, String> {
+            let mut argv = vec!["smelt", "agent", "chat", "a1"];
+            argv.extend_from_slice(list);
+            match test_parse(&argv)? {
+                crate::Command::Agent {
+                    command: AgentCommand::Chat { message, .. },
+                } => Ok(message),
+                other => panic!("unexpected command: {other:?}"),
+            }
+        };
+        assert_eq!(chat_msg(&[]).unwrap(), None);
         assert_eq!(
-            message_flag(&args(&["--message", "开始吧"])).unwrap(),
+            chat_msg(&["--message", "开始吧"]).unwrap(),
             Some("开始吧".into())
         );
-        assert!(message_flag(&args(&["--message", " "])).is_err());
-        assert!(message_flag(&args(&["--title", "x"])).is_err());
+        assert_eq!(
+            chat_msg(&["--message=开始吧"]).unwrap(),
+            Some("开始吧".into())
+        );
+        assert!(chat_msg(&["--message", " "]).is_err());
+        assert!(chat_msg(&["--title", "x"]).is_err());
     }
 }

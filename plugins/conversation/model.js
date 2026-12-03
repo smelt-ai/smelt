@@ -169,6 +169,7 @@ export function entryWindowOf(snap) {
     revision: snap?.snapshot_revision ?? 0,
     history_session_id: snap?.history_session_id ?? null,
     acp_session_id: snap?.acp_session_id ?? null,
+    reset: snap?.entries_reset === true,
   };
 }
 
@@ -1346,4 +1347,69 @@ export function createBottomStickController({
     cancel,
     isActive: () => active,
   };
+}
+
+/**
+ * 系统快速查看比应用内预览合适的文件：应用内只看得了文本和图片，这些交给 Quick Look 直接播放、翻页。
+ * 按扩展名认，不先读文件。
+ */
+const QUICK_LOOK_FIRST_EXTENSIONS = new Set([
+  "mp4", "mov", "m4v", "avi", "mkv", "webm", "mpg", "mpeg", "3gp",
+  "mp3", "wav", "m4a", "aac", "flac", "aiff", "aif", "ogg",
+  "pdf",
+  "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "rtf",
+  "heic", "psd", "tif", "tiff",
+]);
+
+export function prefersQuickLook(path) {
+  const name = String(path ?? "").split(/[\\/]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return QUICK_LOOK_FIRST_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * 点文件链接要做什么：按住 ⌘（macOS）/ Ctrl（其它系统）是在文件视图里定位；不按是预览——
+ * 本机能快速查看的类型直接交给系统，其余在应用内弹窗。
+ */
+export function fileLinkIntent(link, os) {
+  const mods = link?.modifiers ?? {};
+  const mac = os === "darwin";
+  if (mac ? mods.platform : mods.control) return "reveal";
+  if (mac && link?.machine == null && prefersQuickLook(link?.path)) return "quick_look";
+  return "preview";
+}
+
+/** 文件预览弹窗里正文用的语言：和文件视图一样按扩展名，没有扩展名用文件名。 */
+export function previewLanguageForPath(path) {
+  const name = String(path ?? "").split(/[\\/]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot > 0) return name.slice(dot + 1).toLowerCase();
+  return name ? name.toLowerCase() : "text";
+}
+
+export function isMarkdownFile(path) {
+  const lang = previewLanguageForPath(path);
+  return lang === "md" || lang === "markdown";
+}
+
+/** 「12.3 MB」：只给人看大概。 */
+export function formatBytes(bytes) {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = Number(bytes) || 0;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** 下载进度的一行字；还没问到大小时说在准备。`t` 是插件的取词函数。 */
+export function formatFetchProgress(progress, t) {
+  if (!progress || !(progress.size > 0)) return t("file.fetch_starting");
+  return t("file.fetch_progress", {
+    done: formatBytes(progress.fetched),
+    total: formatBytes(progress.size),
+  });
 }

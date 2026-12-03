@@ -1323,6 +1323,39 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get filesSystemOnly => '交给系统查看';
+
+  @override
+  String get filesSystemOnlyBody => '视频、PDF、文档这类文件下载到手机上，由系统打开。';
+
+  @override
+  String filesFetchOpen(String size) {
+    return '下载并打开 · $size';
+  }
+
+  @override
+  String get filesOpenDownloaded => '打开';
+
+  @override
+  String filesFetchProgress(String done, String total) {
+    return '正在下载 $done / $total';
+  }
+
+  @override
+  String filesPartial(String total) {
+    return '文件有 $total，只显示开头';
+  }
+
+  @override
+  String get filesOpenInSystem => '用系统打开';
+
+  @override
+  String get filesFetchFailed => '下载失败';
+
+  @override
+  String get filesSystemOpenFailed => '手机上没有能打开这个文件的应用';
+
+  @override
   String get launchTitle => '新建会话';
 
   @override

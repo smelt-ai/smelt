@@ -6,7 +6,8 @@
 //! `send` 把一句话作为一次外部投递发进对话（正在跑就排在这一轮后面），立刻返回投递 id；
 //! 这一轮的结果之后用 `result` 按 id 取，命令行不替调用方守着等。
 
-use crate::{control, control_within, flag_value, id_arg, respond, usage};
+use crate::{control, control_within, non_empty_message, respond};
+use clap::{Args, Subcommand};
 use rust_i18n::t;
 use smelt_model::control_api::{
     ConversationPrompt, ConversationPromptParams, ConversationTurnResult,
@@ -18,69 +19,77 @@ use smelt_model::workspace_directory::{
 };
 use smelt_runtime_client::protocol::control::EmptyParams;
 
-pub(crate) fn run(args: &[String]) -> i32 {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first().map(String::as_str) {
-        Some("list") => match parse_list_args(rest) {
-            Ok(filter) => respond(list(&filter)),
-            Err(message) => usage(&message),
-        },
-        Some("rename") => {
-            let Some(id) = id_arg(rest) else {
-                return usage(&t!("conversation.rename_usage"));
-            };
-            match title_flag(&rest[1..]) {
-                Ok(title) => respond(rename(id, &title)),
-                Err(message) => usage(&message),
-            }
-        }
-        Some("send") => {
-            let Some(id) = id_arg(rest) else {
-                return usage(&t!("conversation.send_usage"));
-            };
-            match message_flag(&rest[1..]) {
-                Ok(text) => respond(send(id, text)),
-                Err(message) => usage(&message),
-            }
-        }
-        Some("result") => match rest {
-            [id, delivery_id] => respond(turn_result(id, delivery_id)),
-            _ => usage("smelt conversation result <id> <delivery_id>"),
-        },
-        Some(verb @ ("archive" | "unarchive" | "delete")) => {
-            let Some(id) = id_arg(rest) else {
-                return usage(&format!("smelt conversation {verb} <id>"));
-            };
-            respond(change(verb, id))
-        }
-        Some(command) => usage(&t!("unknown_subcommand", command = command)),
-        None => usage("smelt conversation list|send|result|rename|archive|unarchive|delete"),
-    }
+#[derive(Subcommand, Debug)]
+pub(crate) enum ConversationCommand {
+    /// List conversations
+    List(ListFilter),
+    /// Queue a turn in an agent conversation and return a delivery_id
+    Send {
+        /// Conversation id, session_id, or native history_session_id
+        id: String,
+        /// Message text to send
+        #[arg(long, value_parser = non_empty_message)]
+        message: String,
+    },
+    /// Fetch the result of a previously queued delivery
+    Result {
+        /// Conversation id, session_id, or native history_session_id
+        id: String,
+        /// Delivery id returned by `send`
+        delivery_id: String,
+    },
+    /// Rename an agent conversation
+    Rename {
+        /// Conversation id, session_id, or native history_session_id
+        id: String,
+        /// New title
+        #[arg(long, value_parser = non_empty_title)]
+        title: String,
+    },
+    /// Archive a conversation
+    Archive {
+        /// Conversation id, session_id, or native history_session_id
+        id: String,
+    },
+    /// Unarchive a conversation
+    Unarchive {
+        /// Conversation id, session_id, or native history_session_id
+        id: String,
+    },
+    /// Delete a conversation
+    Delete {
+        /// Conversation id, session_id, or native history_session_id
+        id: String,
+    },
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-struct ListFilter {
+#[derive(Args, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListFilter {
+    /// Filter to conversations belonging to one agent definition id
+    #[arg(long)]
     agent: Option<String>,
+    /// Include archived conversations
+    #[arg(long)]
     archived: bool,
 }
 
-fn parse_list_args(args: &[String]) -> Result<ListFilter, String> {
-    let mut filter = ListFilter::default();
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--archived" => {
-                filter.archived = true;
-                index += 1;
-            }
-            "--agent" => {
-                filter.agent = Some(flag_value(args, index)?);
-                index += 2;
-            }
-            other => return Err(t!("unknown_argument", arg = other).into_owned()),
-        }
+pub(crate) fn run(command: ConversationCommand) -> i32 {
+    match command {
+        ConversationCommand::List(filter) => respond(list(&filter)),
+        ConversationCommand::Rename { id, title } => respond(rename(&id, &title)),
+        ConversationCommand::Send { id, message } => respond(send(&id, message)),
+        ConversationCommand::Result { id, delivery_id } => respond(turn_result(&id, &delivery_id)),
+        ConversationCommand::Archive { id } => respond(change("archive", &id)),
+        ConversationCommand::Unarchive { id } => respond(change("unarchive", &id)),
+        ConversationCommand::Delete { id } => respond(change("delete", &id)),
     }
-    Ok(filter)
+}
+
+fn non_empty_title(value: &str) -> Result<String, String> {
+    if value.trim().is_empty() {
+        return Err(t!("conversation.title_missing").into_owned());
+    }
+    Ok(value.to_string())
 }
 
 fn directory() -> Result<Vec<WorkspaceConversation>, String> {
@@ -174,11 +183,8 @@ fn rename(id: &str, title: &str) -> Result<serde_json::Value, String> {
     let Some(acp) = &conversation.acp else {
         return Err(t!("conversation.terminal_rename").into_owned());
     };
-    let renamed = smelt_client::session_ops::rename_agent_conversation(
-        &crate::runtime(),
-        &acp.sid,
-        title,
-    )?;
+    let renamed =
+        smelt_client::session_ops::rename_agent_conversation(&crate::runtime(), &acp.sid, title)?;
     serde_json::to_value(renamed).map_err(|error| error.to_string())
 }
 
@@ -219,15 +225,6 @@ fn turn_result(id: &str, delivery_id: &str) -> Result<serde_json::Value, String>
     serde_json::to_value(status).map_err(|error| error.to_string())
 }
 
-fn message_flag(args: &[String]) -> Result<String, String> {
-    match args {
-        [flag, text] if flag == "--message" && !text.trim().is_empty() => Ok(text.clone()),
-        [flag, ..] if flag == "--message" => Err(t!("agent.message_missing").into_owned()),
-        [other, ..] => Err(t!("unknown_argument", arg = other).into_owned()),
-        [] => Err(t!("conversation.send_usage").into_owned()),
-    }
-}
-
 fn change(verb: &str, id: &str) -> Result<serde_json::Value, String> {
     let conversations = directory()?;
     let conversation_id = find(&conversations, id)?.id.clone();
@@ -246,19 +243,10 @@ fn change(verb: &str, id: &str) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "id": conversation_id }))
 }
 
-fn title_flag(args: &[String]) -> Result<String, String> {
-    match args {
-        [flag, title] if flag == "--title" && !title.trim().is_empty() => Ok(title.clone()),
-        [flag, ..] if flag == "--title" => Err(t!("conversation.title_missing").into_owned()),
-        [other, ..] => Err(t!("unknown_argument", arg = other).into_owned()),
-        [] => Err(t!("conversation.rename_usage").into_owned()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::args;
+    use crate::test_parse;
     use smelt_model::workspace_directory::WorkspaceAcp;
 
     fn conversation(
@@ -276,6 +264,28 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
+        }
+    }
+
+    fn parse_list(list: &[&str]) -> Result<ListFilter, String> {
+        let mut argv = vec!["smelt", "conversation", "list"];
+        argv.extend_from_slice(list);
+        match test_parse(&argv)? {
+            crate::Command::Conversation {
+                command: ConversationCommand::List(filter),
+            } => Ok(filter),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    fn parse_send(list: &[&str]) -> Result<String, String> {
+        let mut argv = vec!["smelt", "conversation", "send", "c1"];
+        argv.extend_from_slice(list);
+        match test_parse(&argv)? {
+            crate::Command::Conversation {
+                command: ConversationCommand::Send { message, .. },
+            } => Ok(message),
+            other => panic!("unexpected command: {other:?}"),
         }
     }
 
@@ -328,18 +338,23 @@ mod tests {
         };
         assert_eq!(ids(&ListFilter::default()), ["b", "c", "a"]);
         assert_eq!(
-            ids(&parse_list_args(&args(&["--agent", "writer", "--archived"])).unwrap()),
+            ids(&parse_list(&["--agent", "writer", "--archived"]).unwrap()),
             ["old", "c", "a"]
         );
-        assert!(parse_list_args(&args(&["--agent"])).is_err());
+        assert_eq!(
+            ids(&parse_list(&["--agent=writer", "--archived"]).unwrap()),
+            ["old", "c", "a"]
+        );
+        assert!(parse_list(&["--agent"]).is_err());
     }
 
     #[test]
     fn send_takes_exactly_one_message() {
-        assert_eq!(message_flag(&args(&["--message", "hi"])).unwrap(), "hi");
-        assert!(message_flag(&args(&["--message", " "])).is_err());
-        assert!(message_flag(&args(&["--message"])).is_err());
-        assert!(message_flag(&args(&["hi"])).is_err());
-        assert!(message_flag(&args(&[])).is_err());
+        assert_eq!(parse_send(&["--message", "hi"]).unwrap(), "hi");
+        assert_eq!(parse_send(&["--message=hi"]).unwrap(), "hi");
+        assert!(parse_send(&["--message", " "]).is_err());
+        assert!(parse_send(&["--message"]).is_err());
+        assert!(parse_send(&["hi"]).is_err());
+        assert!(parse_send(&[]).is_err());
     }
 }

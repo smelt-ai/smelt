@@ -1,20 +1,26 @@
-// 会话列表插件（NSH A2 独立 Guest VM 正式版）：
+// 会话列表插件：
 // 复用 `plugins/session-list/` 全部纯 JS 逻辑与 SQLite 存储，导出：
-// - `root`：承载 ⌘N 新建会话面板与项目仓库管理对话框（挂在主壳 0×0 无头根层）；
+// - `root`：承载新建会话面板与项目仓库管理对话框（挂在主壳 0×0 无头根层）；
 // - `main`：侧栏会话列表视图（行首会话头像 `<Avatar>`（共享模块 `smelt/avatar`，智能体会话的眼睛是智能体图标）、分组折叠弹簧动画、悬停图标切换、
 //   拖拽浮卡与落点线、新建会话「+」弹层、搜索、分组/机器菜单、可视区外提示胶囊、动效与外部拖入项目）；
 // - `settings`：设置「通用 → 会话列表」行首头像选择。
 
 import { cleanup, computed, createAnimatedValue, Easing, effect, Overlay, Scroll, signal, Text, View } from "nsh";
-import { Input, Submenu } from "nsh/base";
+import { Submenu } from "nsh/base";
 import {
   fileUriToPath,
   SmeltButton,
+  SmeltConfirmDialog,
   SmeltContextMenu,
   SmeltDisclosure,
   SmeltDisclosureChevron,
   SmeltIcon,
+  SmeltInput,
   SmeltMenu,
+  SmeltMenuItem,
+  SmeltMenuLabel,
+  SmeltMenuSeparator,
+  SmeltRow,
   SmeltWindowBar,
   viewShown,
 } from "smelt/sdk";
@@ -59,7 +65,6 @@ import {
   tick,
 } from "./bridge.ts";
 import {
-  ConfirmDialog,
   ConfirmRequest,
   ContributedMenuItems,
   fetchMachinesMenuGroups,
@@ -67,9 +72,6 @@ import {
   MachineMenuGroup,
   MachinesMenuEntries,
   MENU_ITEM_CLASS,
-  MenuDivider,
-  MenuEntry,
-  MenuSectionTitle,
   Tip,
 } from "./menus.tsx";
 import { NewSessionPopover, PaletteDialog } from "./new_session_view.tsx";
@@ -318,6 +320,7 @@ function DropLine(props: { edge: "top" | "bottom" | null }) {
   return (
     <If when={props.edge != null}>
       <View
+        class="rounded-full"
         style={{
           position: "absolute",
           top: props.edge === "top" ? -1 : undefined,
@@ -325,7 +328,6 @@ function DropLine(props: { edge: "top" | "bottom" | null }) {
           left: 4,
           right: 4,
           height: 2,
-          borderRadius: 1,
           backgroundColor: look().palette.accent,
           pointerEvents: "none",
         }}
@@ -361,13 +363,13 @@ function WashLayer(props: { serial: () => number | null }) {
 
   return (
     <View
+      class="rounded-(--radius-row)"
       style={{
         position: "absolute",
         top: 0,
         right: 0,
         bottom: 0,
         left: 0,
-        borderRadius: look().radius.row,
         backgroundColor: look().palette.text,
         opacity,
         pointerEvents: "none",
@@ -415,20 +417,19 @@ function CollapsedSummary(props: { status: string; count: number; selected?: boo
     <View class="flex-row items-center" style={{ gap: 6, flexShrink: 0 }}>
       <If when={props.status !== "idle"}>
         <View
+          class="rounded-full"
           style={{
             width: 6,
             height: 6,
-            borderRadius: 3,
             backgroundColor: dotColor(look().palette, props.status),
           }}
         />
       </If>
       <If when={props.count > 0}>
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
           style={{
             color: rowFaint(look().palette, !!props.selected),
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
           }}
         >
           {String(props.count)}
@@ -444,7 +445,6 @@ function InlineRenameInput(props: {
   onCommit: () => void;
   onCancel: () => void;
 }) {
-  const look = () => theme();
   const anchorEl = signal<any>(null);
   let inputEl: any = null;
   let initialSelected = false;
@@ -456,7 +456,7 @@ function InlineRenameInput(props: {
       onPress={(e: any) => e?.stopPropagation?.()}
       onPressDown={(e: any) => e?.stopPropagation?.()}
     >
-      <Input
+      <SmeltInput
         ref={(el: any) => {
           inputEl = el ?? null;
           // 同步请求焦点，保证右键菜单关闭时的 focus_back 不会把焦点抢回行容器。
@@ -483,12 +483,6 @@ function InlineRenameInput(props: {
         onKeyPress={(e: any) => {
           if (e?.key === "Escape") props.onCancel();
         }}
-        class="rounded-(--radius) border border-input bg-card px-1.5 text-foreground"
-        style={{
-          height: 22,
-          fontSize: look().type.ui.size,
-          lineHeight: look().type.ui.line_height,
-        }}
       />
       <If when={anchorEl() != null}>
         <Overlay
@@ -509,7 +503,6 @@ function ProjectSearchInput(props: {
   onClose: () => void;
   onClearAndClose: () => void;
 }) {
-  const look = () => theme();
   const anchorEl = signal<any>(null);
   const focused = signal(true);
   let inputEl: any = null;
@@ -520,7 +513,8 @@ function ProjectSearchInput(props: {
       style={{ marginLeft: -6 }}
       onPressDown={(e: any) => e?.stopPropagation?.()}
     >
-      <Input
+      <SmeltInput
+        size="sm"
         ref={(el: any) => {
           inputEl = el ?? null;
           el?.focus?.();
@@ -538,12 +532,6 @@ function ProjectSearchInput(props: {
         }}
         onKeyPress={(e: any) => {
           if (e?.key === "Escape") props.onClearAndClose();
-        }}
-        class="rounded-(--radius) border border-input bg-card px-1.5 text-foreground"
-        style={{
-          height: 22,
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
         }}
       />
       <If when={anchorEl() != null && (focused() || props.value().trim() === "")}>
@@ -572,21 +560,15 @@ function DragPreviewCard(props: { drag: () => DragState | null }) {
   return (
     <If when={d() != null && d()!.active}>
       <View
-        class="shadow-floating"
+        class="shadow-floating bg-card rounded-(--radius-row) border border-border"
         style={{
           position: "absolute",
           left: d()!.previewLeft,
           top: d()!.pointerY - d()!.grabOffsetY,
           width: d()!.previewWidth,
           height: d()!.previewHeight,
-          paddingLeft: EDGE,
-          paddingRight: EDGE,
-          borderRadius: look().radius.row,
-          backgroundColor: look().palette.surface,
-          borderWidth: 1,
-          borderColor: look().palette.hair,
+          paddingHorizontal: EDGE,
           opacity: 0.65,
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: space(2),
@@ -610,12 +592,8 @@ function DragPreviewCard(props: { drag: () => DragState | null }) {
           />
         </View>
         <Text
-          class="flex-1 min-w-0"
+          class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
           style={{
-            color: look().palette.text,
-            fontSize: look().type.ui.size,
-            lineHeight: look().type.ui.line_height,
-            fontWeight: look().type.ui_medium.weight,
             numberOfLines: 1,
           }}
         >
@@ -623,10 +601,8 @@ function DragPreviewCard(props: { drag: () => DragState | null }) {
         </Text>
         <If when={Boolean(d()!.previewSub)}>
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             style={{
-              color: look().palette.faint,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
               flexShrink: 0,
               numberOfLines: 1,
             }}
@@ -869,7 +845,6 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                 width: AVATAR,
                 height: AVATAR,
                 flexShrink: 0,
-                display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
               }}
@@ -891,7 +866,7 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
             else={
               <View class="flex-1 min-w-0 flex-row items-center" style={{ gap: space(1.5) }}>
                 <Text
-                  class="flex-1 min-w-0"
+                  class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui)"
                   style={{
                     color:
                       row().unavailable != null
@@ -899,8 +874,6 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                         : quiet()
                           ? rowMuted(look().palette, selected())
                           : look().palette.text,
-                    fontSize: look().type.ui.size,
-                    lineHeight: look().type.ui.line_height,
                     fontWeight:
                       selected() || loud()
                         ? look().type.ui_medium.weight
@@ -920,10 +893,9 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                 </If>
                 <If when={row().machine_name != null}>
                   <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                     style={{
                       color: rowMuted(look().palette, selected()),
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
                       flexShrink: 0,
                       numberOfLines: 1,
                     }}
@@ -940,13 +912,11 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                             <Tip text={row().origin.workset.tooltip} />
                           ) : undefined
                         }
-                        class="flex-row items-center"
+                        class="flex-row items-center bg-border rounded-(--radius-sm)"
                         style={{
                           gap: 3,
                           paddingHorizontal: 5,
                           height: 18,
-                          borderRadius: look().radius.sm,
-                          backgroundColor: look().palette.hair,
                           flexShrink: 0,
                         }}
                       >
@@ -957,10 +927,9 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                           opacity={iconAlpha()}
                         />
                         <Text
+                          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                           style={{
                             color: rowMuted(look().palette, selected()),
-                            fontSize: look().type.text_xsmall.size,
-                            lineHeight: look().type.text_xsmall.line_height,
                             numberOfLines: 1,
                           }}
                         >
@@ -969,10 +938,9 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
                       </View>
                     </If>
                     <Text
+                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                       style={{
                         color: rowFaint(look().palette, selected()),
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
                         numberOfLines: 1,
                       }}
                     >
@@ -1014,19 +982,18 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
             >
               <If when={Boolean(info().unread)}>
                 <View
+                  class="rounded-full"
                   style={{
                     width: 6,
                     height: 6,
-                    borderRadius: 3,
                     backgroundColor: look().palette.accent,
                   }}
                 />
               </If>
               <Text
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                 style={{
                   color: info().color,
-                  fontSize: look().type.text_xsmall.size,
-                  lineHeight: look().type.text_xsmall.line_height,
                   numberOfLines: 1,
                 }}
               >
@@ -1037,7 +1004,8 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
             <If when={!renaming()}>
               <View class="absolute inset-0 items-end justify-center opacity-0 invisible pointer-events-none group-hover/row:opacity-100 group-hover/row:visible group-hover/row:pointer-events-auto">
                 <SmeltButton
-                  dismiss={true}
+                  variant="dismiss"
+                  size="xs"
                   icon={icon("close")}
                   tooltip={t("close.confirm")}
                   accessibilityLabel={t("close.confirm")}
@@ -1053,14 +1021,14 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
         </View>
       }
     >
-      <MenuEntry
+      <SmeltMenuItem
         label={row().pinned ? t("menu.unpin") : t("menu.pin")}
-        iconPath={icon(row().pinned ? "pin-off" : "pin")}
+        icon={icon(row().pinned ? "pin-off" : "pin")}
         onSelect={() => actions.pin_session(list, row().key, row().group, !row().pinned)}
       />
-      <MenuEntry
+      <SmeltMenuItem
         label={t("menu.rename")}
-        iconPath={icon("pencil")}
+        icon={icon("pencil")}
         onSelect={() => props.startRename({ kind: "conversation", key: row().key }, row().title)}
       />
       <ContributedMenuItems
@@ -1073,26 +1041,26 @@ function SessionRow(props: SharedRowProps & { row: () => any; level: number }) {
           )
         }
       />
-      <MenuDivider />
-      <MenuEntry
+      <SmeltMenuSeparator />
+      <SmeltMenuItem
         label={t("archive.confirm")}
-        iconPath={icon("archive")}
+        icon={icon("archive")}
         onSelect={() => actions.archive_session(list, props.ask, row().key, row().title, row().status)}
       />
       {row().session_id != null ? (
-        <MenuEntry
+        <SmeltMenuItem
           label={t("menu.copy_session_id")}
-          iconPath={icon("copy")}
+          icon={icon("copy")}
           onSelect={() => {
             const copyText = list.session_id_to_copy(row().key.machine, row().session_id);
             clipboardWrite(copyText).catch(() => {});
           }}
         />
       ) : null}
-      <MenuDivider />
-      <MenuEntry
+      <SmeltMenuSeparator />
+      <SmeltMenuItem
         label={t("close.confirm")}
-        iconPath={icon("close")}
+        icon={icon("close")}
         danger={true}
         onSelect={triggerClose}
       />
@@ -1320,7 +1288,7 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
 
             <View class="flex-1 min-w-0 flex-row items-center" style={{ gap: space(1.5) }}>
               <Text
-                class="min-w-0"
+                class="min-w-0 text-(length:--type-ui) leading-(--leading-ui)"
                 style={{
                   color:
                     project().link?.unavailable != null
@@ -1328,8 +1296,6 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
                       : !collapsible()
                         ? rowMuted(look().palette, selected())
                         : look().palette.text,
-                  fontSize: look().type.ui.size,
-                  lineHeight: look().type.ui.line_height,
                   fontWeight: selected()
                     ? look().type.ui_medium.weight
                     : look().type.ui.weight,
@@ -1365,10 +1331,9 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
                     />
                   </If>
                   <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                     style={{
                       color: rowMuted(look().palette, selected()),
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
                       flexShrink: 0,
                       numberOfLines: 1,
                     }}
@@ -1383,10 +1348,9 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
                   style={{ maxWidth: 120, flexShrink: 1, minWidth: 0 }}
                 >
                   <Text
+                    class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                     style={{
                       color: rowFaint(look().palette, selected()),
-                      fontSize: look().type.text_xsmall.size,
-                      lineHeight: look().type.text_xsmall.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -1396,10 +1360,9 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
               </If>
               <If when={(project().repositories ?? 0) > 1}>
                 <Text
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
                   style={{
                     color: rowFaint(look().palette, selected()),
-                    fontSize: look().type.text_xsmall.size,
-                    lineHeight: look().type.text_xsmall.line_height,
                     flexShrink: 0,
                     numberOfLines: 1,
                   }}
@@ -1435,14 +1398,14 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
       >
         {project().root ? (
           <>
-            <MenuEntry
+            <SmeltMenuItem
               label={t("menu.new_workset")}
-              iconPath={icon("git-branch")}
+              icon={icon("git-branch")}
               onSelect={() => list.open_repositories(project().machine, project().root, "create")}
             />
-            <MenuEntry
+            <SmeltMenuItem
               label={t("menu.manage_repositories")}
-              iconPath={icon("repositories")}
+              icon={icon("repositories")}
               onSelect={() => list.open_repositories(project().machine, project().root, "manage")}
             />
             <ContributedMenuItems
@@ -1455,16 +1418,16 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
                 )
               }
             />
-            <MenuDivider />
-            <MenuEntry
+            <SmeltMenuSeparator />
+            <SmeltMenuItem
               label={t("menu.copy_project_path")}
-              iconPath={icon("copy")}
+              icon={icon("copy")}
               onSelect={() => clipboardWrite(project().root).catch(() => {})}
             />
             {project().branch ? (
-              <MenuEntry
+              <SmeltMenuItem
                 label={t("menu.copy_branch")}
-                iconPath={icon("git-branch")}
+                icon={icon("git-branch")}
                 onSelect={() => clipboardWrite(project().branch).catch(() => {})}
               />
             ) : null}
@@ -1472,16 +1435,13 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
         ) : null}
         {project().machine_name != null && machineItems().length > 0 ? (
           <>
-            <MenuDivider />
+            <SmeltMenuSeparator />
             <Submenu
               trigger={
                 <View class={MENU_ITEM_CLASS} style={{ height: 28, gap: space(2) }}>
                   <Text
-                    class="flex-1 min-w-0"
+                    class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                     style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui.size,
-                      lineHeight: look().type.ui.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -1505,18 +1465,18 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
             </Submenu>
           </>
         ) : null}
-        {project().root ? <MenuDivider /> : null}
-        <MenuEntry
+        {project().root ? <SmeltMenuSeparator /> : null}
+        <SmeltMenuItem
           label={project().pinned ? t("menu.unpin") : t("menu.pin")}
-          iconPath={icon(project().pinned ? "pin-off" : "pin")}
+          icon={icon(project().pinned ? "pin-off" : "pin")}
           onSelect={() => actions.pin_project(list, project().machine, project().root, !project().pinned)}
         />
         {project().root ? (
           <>
-            <MenuDivider />
-            <MenuEntry
+            <SmeltMenuSeparator />
+            <SmeltMenuItem
               label={project().opened ? t("menu.close_project") : t("menu.close_group")}
-              iconPath={icon("close")}
+              icon={icon("close")}
               danger={true}
               onSelect={() => {
                 const cur = project();
@@ -1585,9 +1545,8 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
       <SmeltContextMenu
         popupStyle={{ minWidth: 184 }}
         trigger={
-          <View
+          <SmeltRow
             ref={(el: any) => props.registerRowRef(key(), el)}
-            role="button"
             tooltip={props.rename() == null && workset().tooltip ? <Tip text={workset().tooltip} /> : undefined}
             onPress={() => {
               if (renaming() || !collapsible()) return;
@@ -1596,14 +1555,12 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
                 !workset().collapsed,
               );
             }}
-            class="group/row flex-row items-center hover:bg-accent"
+            class="group/row"
             style={{
               height: ROW_MD,
               paddingLeft: indent(props.level),
               paddingRight: space(1),
               gap: space(2),
-              borderRadius: look().radius.row,
-              cursor: "default",
             }}
           >
             <DisclosureSlot
@@ -1620,11 +1577,8 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
               else={
                 <View class="flex-1 min-w-0 flex-row items-center" style={{ gap: space(1.5) }}>
                   <Text
-                    class="flex-1 min-w-0"
+                    class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                     style={{
-                      color: look().palette.text,
-                      fontSize: look().type.ui.size,
-                      lineHeight: look().type.ui.line_height,
                       numberOfLines: 1,
                     }}
                   >
@@ -1683,17 +1637,17 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
             </If>
 
             <FailureMark target={{ kind: "workset", machine: workset().machine, id: workset().id }} />
-          </View>
+          </SmeltRow>
         }
       >
-        <MenuEntry
+        <SmeltMenuItem
           label={workset().pinned ? t("menu.unpin") : t("menu.pin")}
-          iconPath={icon(workset().pinned ? "pin-off" : "pin")}
+          icon={icon(workset().pinned ? "pin-off" : "pin")}
           onSelect={() => actions.pin_workset(list, workset().machine, workset().id, !workset().pinned)}
         />
-        <MenuEntry
+        <SmeltMenuItem
           label={t("menu.rename_workset")}
-          iconPath={icon("pencil")}
+          icon={icon("pencil")}
           onSelect={() =>
             props.startRename(
               { kind: "workset", machine: workset().machine, id: workset().id },
@@ -1701,11 +1655,11 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
             )
           }
         />
-        <MenuDivider />
+        <SmeltMenuSeparator />
         {repos().length <= 1 ? (
-          <MenuEntry
+          <SmeltMenuItem
             label={t("menu.create_pr")}
-            iconPath={icon("external-link")}
+            icon={icon("external-link")}
             disabled={repos().length === 0}
             onSelect={() => {
               const first = repos()[0];
@@ -1722,11 +1676,8 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
                   <SmeltIcon path={icon("external-link")} size={14} color={look().palette.muted} />
                 </View>
                 <Text
-                  class="flex-1 min-w-0"
+                  class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                   style={{
-                    color: look().palette.text,
-                    fontSize: look().type.ui.size,
-                    lineHeight: look().type.ui.line_height,
                     numberOfLines: 1,
                   }}
                 >
@@ -1738,7 +1689,7 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
           >
             <Each of={repos()} key={(r: any) => r.worktree}>
               {(repo: () => any) => (
-                <MenuEntry
+                <SmeltMenuItem
                   label={repo().name}
                   onSelect={() =>
                     actions.open_pull_request(
@@ -1753,15 +1704,15 @@ function WorksetSection(props: SharedRowProps & { workset: () => any; level: num
             </Each>
           </Submenu>
         )}
-        <MenuEntry
+        <SmeltMenuItem
           label={workset().checking ? t("menu.checking_merge") : t("menu.check_merge")}
-          iconPath={icon("refresh")}
+          icon={icon("refresh")}
           disabled={workset().checking}
           onSelect={() => actions.check_workset(list, workset().machine, workset().id)}
         />
-        <MenuEntry
+        <SmeltMenuItem
           label={t("menu.finish_workset")}
-          iconPath={icon("close")}
+          icon={icon("close")}
           danger={true}
           onSelect={() =>
             actions.finish_workset(list, props.ask, workset().machine, workset().id, workset().task)
@@ -1807,17 +1758,14 @@ function MachineHeaderRow(props: {
         if (open) loadMenu();
       }}
       trigger={
-        <View
+        <SmeltRow
           ref={(el: any) => props.registerRowRef(key(), el)}
-          role="button"
-          class="group/row flex-row items-center hover:bg-accent"
+          class="group/row"
           style={{
             height: ROW_SM,
             paddingHorizontal: space(2),
             marginTop: space(1),
             gap: space(2),
-            borderRadius: look().radius.row,
-            cursor: "default",
           }}
           onPress={() => {
             if (!collapsible()) return;
@@ -1834,12 +1782,8 @@ function MachineHeaderRow(props: {
             collapsible={collapsible()}
           />
           <Text
-            class="flex-1 min-w-0"
+            class="flex-1 min-w-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
             style={{
-              color: look().palette.text,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              fontWeight: look().type.text_xsmall_medium.weight,
               numberOfLines: 1,
             }}
           >
@@ -1847,12 +1791,7 @@ function MachineHeaderRow(props: {
           </Text>
           <If when={statusText() != null}>
             <Text
-              style={{
-                color: look().palette.faint,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                flexShrink: 0,
-              }}
+              class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
             >
               {statusText() ?? ""}
             </Text>
@@ -1924,7 +1863,7 @@ function MachineHeaderRow(props: {
               </SmeltMenu>
             </If>
           </View>
-        </View>
+        </SmeltRow>
       }
     >
       <ContributedMenuItems
@@ -1958,12 +1897,11 @@ function WaitingMachineRow(props: { machine: () => any }) {
         <View
           tooltip={props.machine().link?.detail ? <Tip text={props.machine().link.detail} /> : undefined}
           onMouseEnter={refreshConnectionsThrottled}
-          class="flex-row items-center hover:bg-accent"
+          class="flex-row items-center hover:bg-accent rounded-(--radius-row)"
           style={{
             height: ROW_SM,
             paddingHorizontal: space(2),
             gap: space(2),
-            borderRadius: look().radius.row,
             cursor: "default",
           }}
         >
@@ -1983,23 +1921,15 @@ function WaitingMachineRow(props: { machine: () => any }) {
             />
           </View>
           <Text
-            class="flex-1 min-w-0"
+            class="flex-1 min-w-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             style={{
-              color: look().palette.muted,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
               numberOfLines: 1,
             }}
           >
             {props.machine().name}
           </Text>
           <Text
-            style={{
-              color: look().palette.faint,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              flexShrink: 0,
-            }}
+            class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
           >
             {props.machine().link?.unavailable ?? t("machine.connecting")}
           </Text>
@@ -2060,12 +1990,7 @@ function OffscreenPill(props: { side: () => { tally: any; nearest: any }; up: bo
             color={look().palette.text}
           />
           <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
-              fontWeight: look().type.text_xsmall_medium.weight,
-            }}
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-foreground"
           >
             {tally_label(props.side().tally, t)}
           </Text>
@@ -2537,12 +2462,12 @@ export function main() {
           </View>
         }
       >
-        <MenuSectionTitle text={t("menu.open_on_machine")} />
+        <SmeltMenuLabel label={t("menu.open_on_machine")} />
         <Each of={sidebar().machines} key={(m: any) => machine_flip(m.machine)}>
           {(m: () => any) => (
-            <MenuEntry
+            <SmeltMenuItem
               label={m().name}
-              iconPath={m().os_icon}
+              icon={m().os_icon}
               iconColor={lightColor(look().palette, m().link?.light ?? "good")}
               disabled={m().link?.unavailable != null}
               onSelect={() => actions.open_project(list, m().machine)}
@@ -2577,12 +2502,8 @@ export function main() {
             onPress={() => searching.set(true)}
           >
             <Text
-              class="flex-1 min-w-0"
+              class="flex-1 min-w-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
               style={{
-                color: look().palette.muted,
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                fontWeight: look().type.text_xsmall_medium.weight,
                 numberOfLines: 1,
               }}
             >
@@ -2661,8 +2582,6 @@ export function main() {
         minHeight: 0,
         width: "100%",
         height: "100%",
-        display: "flex",
-        flexDirection: "column",
       }}
       onMouseMove={dragPending() ? handleRootMouseMove : undefined}
       onMouseUp={dragPending() ? finishDrag : undefined}
@@ -2755,16 +2674,13 @@ export function main() {
                     </View>
                   }
                 >
-                  <View
+                  <SmeltRow
                     ref={(el: any) => registerRowRef(CONVERSATIONS_KEY, el)}
-                    role="button"
-                    class="group/row flex-row items-center hover:bg-accent"
+                    class="group/row"
                     style={{
                       height: ROW_SM,
                       paddingHorizontal: space(2),
                       gap: space(2),
-                      borderRadius: look().radius.row,
-                      cursor: "default",
                     }}
                     onPress={() =>
                       list.set_collapsed(
@@ -2780,13 +2696,7 @@ export function main() {
                       collapsible={true}
                     />
                     <Text
-                      class="flex-1 min-w-0"
-                      style={{
-                        color: look().palette.muted,
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
-                        fontWeight: look().type.text_xsmall_medium.weight,
-                      }}
+                      class="flex-1 min-w-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium text-muted-foreground"
                     >
                       {t("kind.conversation_section")}
                     </Text>
@@ -2796,7 +2706,7 @@ export function main() {
                         count={sidebar().conversations.rows.length}
                       />
                     </If>
-                  </View>
+                  </SmeltRow>
                 </SmeltDisclosure>
               </View>
             </If>
@@ -2870,17 +2780,14 @@ export function main() {
                                     </View>
                                   }
                                 >
-                                  <View
+                                  <SmeltRow
                                     ref={(el: any) => registerRowRef(bKey(), el)}
-                                    role="button"
-                                    class="group/row flex-row items-center hover:bg-accent"
+                                    class="group/row"
                                     style={{
                                       height: ROW_MD,
                                       paddingLeft: indent(bucketLevel()),
                                       paddingRight: space(1),
                                       gap: space(2),
-                                      borderRadius: look().radius.row,
-                                      cursor: "default",
                                     }}
                                     onPress={() =>
                                       list.set_bucket_collapsed(bKey(), !group().collapsed)
@@ -2893,11 +2800,8 @@ export function main() {
                                       collapsible={true}
                                     />
                                     <Text
-                                      class="flex-1 min-w-0"
+                                      class="flex-1 min-w-0 text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                                       style={{
-                                        color: look().palette.text,
-                                        fontSize: look().type.ui.size,
-                                        lineHeight: look().type.ui.line_height,
                                         numberOfLines: 1,
                                       }}
                                     >
@@ -2909,7 +2813,7 @@ export function main() {
                                         count={group().rows.length}
                                       />
                                     </If>
-                                  </View>
+                                  </SmeltRow>
                                 </SmeltDisclosure>
                               );
                             }}
@@ -2917,11 +2821,7 @@ export function main() {
                           <If when={area().buckets.length === 0}>
                             <View style={{ paddingHorizontal: space(2), paddingVertical: space(3) }}>
                               <Text
-                                style={{
-                                  color: look().palette.faint,
-                                  fontSize: look().type.text_xsmall.size,
-                                  lineHeight: look().type.text_xsmall.line_height,
-                                }}
+                                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                               >
                                 {t("list.no_sessions")}
                               </Text>
@@ -2946,24 +2846,18 @@ export function main() {
                         </Each>
 
                         <If when={hiddenCountOf(area()) > 0}>
-                          <View
-                            role="button"
-                            class="flex-row items-center rounded-(--radius) hover:bg-accent"
-                            style={{ height: ROW_SM, paddingHorizontal: space(2), cursor: "default" }}
+                          <SmeltRow
+                            style={{ height: ROW_SM, paddingHorizontal: space(2) }}
                             onPress={() => list.set_hide_empty_projects(false)}
                           >
                             <Text
-                              style={{
-                                color: look().palette.faint,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
-                              }}
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                             >
                               {hiddenCountOf(area()) === 1
                                 ? t("list.hidden_projects.one")
                                 : t("list.hidden_projects.other", { count: hiddenCountOf(area()) })}
                             </Text>
-                          </View>
+                          </SmeltRow>
                         </If>
 
                         <If
@@ -2973,11 +2867,7 @@ export function main() {
                         >
                           <View style={{ paddingHorizontal: space(2), paddingVertical: space(3) }}>
                             <Text
-                              style={{
-                                color: look().palette.faint,
-                                fontSize: look().type.text_xsmall.size,
-                                lineHeight: look().type.text_xsmall.line_height,
-                              }}
+                              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-faint"
                             >
                               {sidebar().filtering
                                 ? t("list.no_matching_projects")
@@ -3022,12 +2912,25 @@ export function main() {
         </Overlay>
       </If>
 
-      <ConfirmDialog request={confirm} onDismiss={() => confirm.set(null)} />
+      <SmeltConfirmDialog
+        open={confirm() != null}
+        title={confirm()?.title ?? ""}
+        description={confirm()?.description ?? ""}
+        confirmLabel={confirm()?.action ?? ""}
+        cancelLabel={t("action.cancel")}
+        danger={Boolean(confirm()?.danger)}
+        onConfirm={() => {
+          const req = confirm();
+          confirm.set(null);
+          req?.confirm();
+        }}
+        onCancel={() => confirm.set(null)}
+      />
     </View>
   );
 }
 
-/** 插件无头根：承载 ⌘N 新建会话面板和项目仓库对话框。 */
+/** 插件无头根：承载新建会话面板和项目仓库对话框。 */
 export function root() {
   return (
     <>

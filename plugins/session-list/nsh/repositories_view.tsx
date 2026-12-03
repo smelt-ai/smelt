@@ -1,8 +1,7 @@
-// 项目的仓库对话框（NSH A2 版）：复用纯逻辑 `../repositories.js`。
+// 项目的仓库对话框的界面，逻辑在 `../repositories.js`。
 
 import { computed, Scroll, Text, View } from "nsh";
-import { Input } from "nsh/base";
-import { DIALOG_SURFACE_CLASS, SmeltButton, SmeltCheckbox, SmeltDialog, SmeltIcon } from "smelt/sdk";
+import { DIALOG_SURFACE_CLASS, SmeltButton, SmeltCheckbox, SmeltDialog, SmeltIcon, SmeltInput } from "smelt/sdk";
 
 import { icon } from "../util.js";
 import { list, MemoryInputState, t, theme, tick } from "./bridge.ts";
@@ -31,13 +30,12 @@ function FieldInput(props: {
   autoFocus?: boolean;
   onCancel?: () => void;
 }) {
-  const look = () => theme();
   const value = () => {
     tick();
     return props.field()?.value() ?? "";
   };
   return (
-    <Input
+    <SmeltInput
       ref={(el: any) => {
         if (props.autoFocus) el?.focus?.();
       }}
@@ -50,12 +48,6 @@ function FieldInput(props: {
       onSubmit={() => props.field()?.submit()}
       onKeyPress={(e: any) => {
         if (e?.key === "Escape") props.onCancel?.();
-      }}
-      class="rounded-(--radius) border border-input bg-card px-2 text-foreground"
-      style={{
-        height: 30,
-        fontSize: look().type.ui.size,
-        lineHeight: look().type.ui.line_height,
       }}
     />
   );
@@ -98,27 +90,27 @@ export function RepositoriesDialog() {
       style={{ width: WIDTH, gap: 16 }}
     >
       <If when={isOpen()}>
-        <View style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%" }}>
+        <View style={{ gap: 14, width: "100%" }}>
           {/* 标题与项目路径 */}
-          <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <View style={{ gap: 4 }}>
             <Text
+              class="text-foreground"
               style={{
                 fontSize: look().type.ui_medium.size + 1,
                 fontWeight: 600,
-                color: look().palette.text,
               }}
             >
               {t(TITLES[mode()] ?? "repo.title_manage")}
             </Text>
-            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted, numberOfLines: 1 }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground" style={{ numberOfLines: 1 }}>
               {dialog()?.project_root ?? ""}
             </Text>
           </View>
 
           {/* create 模式的任务/分支/基准表单 */}
           <If when={mode() === "create"}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>{t("repo.task")}</Text>
+            <View style={{ gap: 8 }}>
+              <Text class="text-(length:--type-ui) text-foreground">{t("repo.task")}</Text>
               <FieldInput
                 field={() => dialog()?.task}
                 label={t("repo.task")}
@@ -126,22 +118,22 @@ export function RepositoriesDialog() {
                 autoFocus={true}
                 onCancel={() => dialog()?.dismiss()}
               />
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("repo.task_hint")}
               </Text>
 
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>{t("repo.branch")}</Text>
+              <Text class="text-(length:--type-ui) text-foreground">{t("repo.branch")}</Text>
               <FieldInput
                 field={() => dialog()?.branch}
                 label={t("repo.branch")}
                 disabled={busy()}
                 onCancel={() => dialog()?.dismiss()}
               />
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("repo.branch_hint", { task: taskToken() })}
               </Text>
 
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>{t("repo.base")}</Text>
+              <Text class="text-(length:--type-ui) text-foreground">{t("repo.base")}</Text>
               <FieldInput
                 field={() => dialog()?.base}
                 label={t("repo.base")}
@@ -156,12 +148,12 @@ export function RepositoriesDialog() {
             when={mode() === "manage" || mode() === "create"}
             else={
               /* bind / clone 表单 */
-              <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <View style={{ gap: 8 }}>
                 <If
                   when={mode() === "bind"}
                   else={
-                    <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>Git URL</Text>
+                    <View style={{ gap: 8 }}>
+                      <Text class="text-(length:--type-ui) text-foreground">Git URL</Text>
                       <FieldInput
                         field={() => dialog()?.url}
                         label="Git URL"
@@ -169,30 +161,30 @@ export function RepositoriesDialog() {
                         autoFocus={true}
                         onCancel={() => dialog()?.dismiss()}
                       />
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                      <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                         {t("repo.clone_hint")}
                       </Text>
                     </View>
                   }
                 >
-                  <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+                  <View style={{ gap: 8 }}>
+                    <Text class="text-(length:--type-ui) text-muted-foreground">
                       {t("repo.bind_hint")}
                     </Text>
-                    <View style={{ display: "flex", flexDirection: "row" }}>
+                    <View style={{ flexDirection: "row" }}>
                       <SmeltButton
-                        small={true}
+                        size="sm"
                         label={t("repo.choose_folder")}
                         disabled={busy()}
                         onPress={() => dialog()?.choose_folder()}
                       />
                     </View>
-                    <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+                    <Text class="text-(length:--type-ui) text-foreground">
                       {dialog()?.source ?? t("repo.no_folder")}
                     </Text>
                   </View>
                 </If>
-                <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>{t("repo.name")}</Text>
+                <Text class="text-(length:--type-ui) text-foreground">{t("repo.name")}</Text>
                 <FieldInput
                   field={() => dialog()?.name}
                   label={t("repo.name")}
@@ -200,25 +192,25 @@ export function RepositoriesDialog() {
                   autoFocus={mode() === "bind"}
                   onCancel={() => dialog()?.dismiss()}
                 />
-                <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-ui) text-muted-foreground">
                   {t("repo.name_line", { name: repoName() || t("repo.name_token"), destination: destination() })}
                 </Text>
               </View>
             }
           >
-            <View style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <View style={{ gap: 14 }}>
               <If
                 when={repos().length > 0}
                 else={
                   <View style={{ paddingVertical: 12 }}>
-                    <Text style={{ fontSize: look().type.ui.size, color: look().palette.muted }}>
+                    <Text class="text-(length:--type-ui) text-muted-foreground">
                       {t(busy() ? "repo.loading" : "repo.empty")}
                     </Text>
                   </View>
                 }
               >
                 <Scroll style={{ maxHeight: LIST_HEIGHT, width: "100%" }}>
-                  <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <View style={{ gap: 8 }}>
                     <Each of={repos()} key={(r: any) => r.name}>
                       {(repo: () => any) => {
                         const r = () => repo();
@@ -242,16 +234,13 @@ export function RepositoriesDialog() {
                         const checked = () => Boolean(dialog()?.selected?.has(r().name));
                         return (
                           <View
+                            class="rounded-(--radius-row) border border-border"
                             style={{
-                              display: "flex",
                               flexDirection: "row",
                               alignItems: "center",
                               gap: 10,
                               paddingHorizontal: 10,
                               paddingVertical: 8,
-                              borderWidth: 1,
-                              borderColor: look().palette.hair,
-                              borderRadius: look().radius.row,
                             }}
                           >
                             <If when={mode() === "create"}>
@@ -263,15 +252,15 @@ export function RepositoriesDialog() {
                               />
                             </If>
 
-                            <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+                            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                              <Text class="text-(length:--type-ui) text-foreground">
                                 {`${r().name} · ${source()}`}
                               </Text>
-                              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                                 {location()}
                               </Text>
                               <If when={mode() === "create"}>
-                                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                                   {`${dialog()?.project_root ?? ""}/worktrees/${taskToken()}/${r().name}`}
                                 </Text>
                               </If>
@@ -279,8 +268,8 @@ export function RepositoriesDialog() {
 
                             <If when={mode() === "manage"}>
                               <SmeltButton
-                                quiet={true}
-                                small={true}
+                                variant="quiet"
+                                size="sm"
                                 label={t("repo.remove")}
                                 disabled={busy() || referenced() !== ""}
                                 tooltip={
@@ -299,22 +288,22 @@ export function RepositoriesDialog() {
                 </Scroll>
               </If>
 
-              <View style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+              <View style={{ flexDirection: "row", gap: 8 }}>
                 <SmeltButton
-                  small={true}
+                  size="sm"
                   label={t("repo.bind_more")}
                   disabled={busy()}
                   onPress={() => dialog()?.switch("bind")}
                 />
                 <SmeltButton
-                  small={true}
+                  size="sm"
                   label={t("repo.clone_more")}
                   disabled={busy()}
                   onPress={() => dialog()?.switch("clone")}
                 />
                 <If when={mode() === "manage"}>
                   <SmeltButton
-                    small={true}
+                    size="sm"
                     label={t("menu.new_workset")}
                     disabled={busy() || repos().length === 0}
                     onPress={() => dialog()?.switch("create")}
@@ -326,21 +315,21 @@ export function RepositoriesDialog() {
 
           {/* 取消关联二次确认 */}
           <If when={dialog()?.pending_remove != null}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <Text style={{ fontSize: look().type.ui.size, color: look().palette.text }}>
+            <View style={{ gap: 8 }}>
+              <Text class="text-(length:--type-ui) text-foreground">
                 {t("repo.remove_question", { name: dialog()?.pending_remove ?? "" })}
               </Text>
-              <View style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+              <View style={{ flexDirection: "row", gap: 8 }}>
                 <SmeltButton
-                  quiet={true}
-                  small={true}
+                  variant="quiet"
+                  size="sm"
                   label={t("repo.keep")}
                   disabled={busy()}
                   onPress={() => dialog()?.keep()}
                 />
                 <SmeltButton
-                  danger={true}
-                  small={true}
+                  variant="danger"
+                  size="sm"
                   label={t("repo.confirm_remove")}
                   disabled={busy()}
                   onPress={() => dialog()?.confirm_remove()}
@@ -350,7 +339,7 @@ export function RepositoriesDialog() {
           </If>
 
           <If when={dialog()?.error != null}>
-            <Text style={{ fontSize: look().type.ui.size, color: look().palette.bad }}>
+            <Text class="text-(length:--type-ui) text-bad">
               {dialog()?.error ?? ""}
             </Text>
           </If>
@@ -358,7 +347,6 @@ export function RepositoriesDialog() {
           {/* 底部按钮行 */}
           <View
             style={{
-              display: "flex",
               flexDirection: "row",
               justifyContent: "flex-end",
               alignItems: "center",
@@ -368,8 +356,8 @@ export function RepositoriesDialog() {
           >
             <If when={dialog()?.back?.() != null}>
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 label={t("repo.back")}
                 disabled={busy()}
                 onPress={() => dialog()?.go_back()}
@@ -377,16 +365,16 @@ export function RepositoriesDialog() {
             </If>
             <If when={mode() !== "manage"}>
               <SmeltButton
-                quiet={true}
-                small={true}
+                variant="quiet"
+                size="sm"
                 label={t("close.confirm")}
                 disabled={busy()}
                 onPress={() => dialog()?.dismiss()}
               />
             </If>
             <SmeltButton
-              primary={true}
-              small={true}
+              variant="primary"
+              size="sm"
               label={t(busy() ? "repo.busy" : (SUBMIT[mode()] ?? "repo.done"))}
               loading={busy()}
               disabled={submitDisabled()}

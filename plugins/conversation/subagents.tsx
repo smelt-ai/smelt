@@ -6,10 +6,11 @@ import {
   mergeEntryWindow,
   SmeltButton,
   SmeltIcon,
-  SmeltMarkdown,
   SmeltPopover,
+  SmeltRow,
   theme,
 } from "smelt/sdk";
+import { LinkedMarkdown } from "./file_preview.tsx";
 import type { BlobAt, EntryWindow } from "smelt/sdk";
 import { ct } from "./i18n.ts";
 import {
@@ -42,24 +43,23 @@ export function SubagentsControl(props: {
         popupStyle={{ width: 344 }}
         trigger={
           <SmeltButton
-            quiet
-            small
+            variant="quiet"
+            size="sm"
             selected={open()}
             icon="icons/bot.svg"
             label={ct("subagent.summary", { count: active().length })}
-            style={{ borderRadius: 999 }}
+            shape="pill"
           />
         }
       >
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <Text style={{ fontSize: look().type.small_medium.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-small) text-muted-foreground">
               {ct("subagent.title")}
             </Text>
             <SmeltButton
-              quiet
-              danger
-              small
+              variant="danger-quiet"
+              size="sm"
               label={ct("subagent.stop_all")}
               onPress={() => {
                 for (const s of active()) props.onStop(s.id);
@@ -70,37 +70,28 @@ export function SubagentsControl(props: {
             <View style={{ gap: 4 }}>
               <Each of={active()}>
                 {(sub) => (
-                  <View
+                  <SmeltRow
                     onPress={() => {
                       open.set(false);
                       props.onInspect(sub());
                     }}
-                    class="hover:bg-accent"
-                    style={{
-                      paddingHorizontal: 8,
-                      paddingVertical: 6,
-                      borderRadius: 6,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
+                    style={{ paddingHorizontal: 8, paddingVertical: 6, gap: 8 }}
                   >
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text style={{ fontSize: look().type.small.size, color: look().palette.text, numberOfLines: 1 }}>
+                      <Text class="text-(length:--type-small) text-foreground" style={{ numberOfLines: 1 }}>
                         {sub().title}
                       </Text>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint, numberOfLines: 1 }}>
+                      <Text class="text-(length:--type-text-xsmall) text-faint" style={{ numberOfLines: 1 }}>
                         {sub().lastActivity || sub().last_activity || ct("subagent.preparing")}
                       </Text>
                     </View>
                     <SmeltButton
-                      quiet
-                      danger
-                      small
+                      variant="danger-quiet"
+                      size="sm"
                       label={ct("action.stop")}
                       onPress={() => props.onStop(sub().id)}
                     />
-                  </View>
+                  </SmeltRow>
                 )}
               </Each>
             </View>
@@ -131,17 +122,17 @@ export function BackgroundTasksControl(props: {
         popupStyle={{ width: 344 }}
         trigger={
           <SmeltButton
-            quiet
-            small
+            variant="quiet"
+            size="sm"
             selected={open()}
             icon="icons/terminal.svg"
             label={ct("task.summary", { count: active().length })}
-            style={{ borderRadius: 999 }}
+            shape="pill"
           />
         }
       >
         <View style={{ gap: 8 }}>
-          <Text style={{ fontSize: look().type.small_medium.size, color: look().palette.muted }}>
+          <Text class="text-(length:--type-small) text-muted-foreground">
             {ct("task.title")}
           </Text>
           <Scroll style={{ maxHeight: 240 }}>
@@ -149,10 +140,10 @@ export function BackgroundTasksControl(props: {
               <Each of={active()}>
                 {(task) => (
                   <View
+                    class="rounded-(--radius-md)"
                     style={{
                       paddingHorizontal: 8,
                       paddingVertical: 6,
-                      borderRadius: 6,
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 8,
@@ -160,25 +151,22 @@ export function BackgroundTasksControl(props: {
                   >
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text
+                        class="text-(length:--type-text-xsmall) font-mono text-foreground"
                         style={{
-                          fontFamily: look().fonts?.mono,
-                          fontSize: look().type.text_xsmall.size,
-                          color: look().palette.text,
                           numberOfLines: 1,
                         }}
                       >
                         {task().command || task().id}
                       </Text>
                       <If when={(task().startedAtMs ?? task().started_at_ms) != null}>
-                        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                        <Text class="text-(length:--type-text-xsmall) text-faint">
                           {formatDuration(Math.max(0, Date.now() - (task().startedAtMs ?? task().started_at_ms)))}
                         </Text>
                       </If>
                     </View>
                     <SmeltButton
-                      quiet
-                      danger
-                      small
+                      variant="danger-quiet"
+                      size="sm"
                       label={ct("action.stop")}
                       onPress={() => props.onStop(task().id)}
                     />
@@ -344,41 +332,35 @@ export function SubagentDrawer(props: {
   return (
     <If when={props.inspected() != null}>
       <View
+        class="bg-card border-l border-l-border"
         style={{
           width: 380,
           height: "100%",
-          borderLeftWidth: 1,
-          borderLeftColor: look().palette.hair,
-          backgroundColor: look().palette.surface,
-          display: "flex",
-          flexDirection: "column",
           flexShrink: 0,
         }}
       >
         <View
+          class="border-b border-b-border"
           style={{
             height: 40,
             paddingHorizontal: 12,
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
           }}
         >
           <SmeltIcon path="icons/bot.svg" size={14} color={look().palette.muted} />
           <Text
+            class="text-(length:--type-small) text-foreground"
             style={{
               flex: 1,
               minWidth: 0,
-              fontSize: look().type.small_medium.size,
-              color: look().palette.text,
               numberOfLines: 1,
             }}
           >
             {props.inspected()?.title ?? ct("subagent.title")}
           </Text>
-          <SmeltButton quiet small icon="icons/close.svg" onPress={props.onClose} />
+          <SmeltButton variant="quiet" size="sm" icon="icons/close.svg" onPress={props.onClose} />
         </View>
         <List
           each={nestedEntries()}
@@ -395,8 +377,8 @@ export function SubagentDrawer(props: {
           header={
             <If when={hasOlder()}>
               <SmeltButton
-                quiet
-                small
+                variant="quiet"
+                size="sm"
                 loading={loadingOlder()}
                 label={ct("status.load_older")}
                 onPress={loadOlder}
@@ -421,7 +403,7 @@ function SubagentEntry(props: { entry: any; cwd: string | null; machine: string 
   return (
     <View style={{ gap: 4 }}>
       <If when={answer() != null}>
-        <SmeltMarkdown
+        <LinkedMarkdown
           markdown={typeof answer()?.text === "string" ? answer().text : undefined}
           markdownUrl={markdownUrl()}
           cwd={props.cwd}
@@ -435,16 +417,13 @@ function SubagentEntry(props: { entry: any; cwd: string | null; machine: string 
       </If>
       <If when={props.entry?.ToolCall != null}>
         <View
+          class="bg-background rounded-(--radius-md) border border-border"
           style={{
             paddingHorizontal: 8,
             paddingVertical: 5,
-            borderRadius: 6,
-            backgroundColor: look().palette.bg,
-            borderWidth: 1,
-            borderColor: look().palette.hair,
           }}
         >
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {props.entry.ToolCall.title}
           </Text>
         </View>

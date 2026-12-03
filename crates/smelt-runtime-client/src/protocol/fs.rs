@@ -63,7 +63,7 @@ fs_calls! {
     FsUsageReleaseCall => FsUsageRelease(FsUsageScanParams) -> EmptyParams;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FsKind {
     File,
@@ -74,7 +74,7 @@ pub enum FsKind {
 }
 
 /// 一个路径本身（不跟随符号链接）的信息。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsStat {
     pub kind: FsKind,
     /// 符号链接指向的是什么。不是链接、或者链接指向的东西不存在时没有。
@@ -90,26 +90,26 @@ pub struct FsStat {
     pub identity: Option<FsIdentity>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsIdentity {
     pub dev: u64,
     pub ino: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsDirEntry {
     pub name: String,
     #[serde(flatten)]
     pub stat: FsStat,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsReadDirResult {
     /// 列的过程中消失的子项不在里面。
     pub entries: Vec<FsDirEntry>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsDeleteParams {
     pub path: String,
     /// 移进系统废纸篓（可以找回），不永久删除。
@@ -121,7 +121,7 @@ pub struct FsDeleteParams {
     pub expect: Option<FsIdentity>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsVolume {
     /// 卷的挂载点。
     pub mount: String,
@@ -136,7 +136,7 @@ pub struct FsVolume {
 }
 
 /// 常用位置，都是绝对路径。这台机器上没有这个概念的给 `None`。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsKnownDirs {
     pub home: String,
     /// 程序缓存，可以删的那种：macOS `~/Library/Caches`，Linux `~/.cache`，Windows
@@ -158,7 +158,7 @@ pub struct FsKnownDirs {
     pub trash: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsMoveParams {
     pub from: String,
     pub to: String,
@@ -171,9 +171,7 @@ pub struct FsMoveParams {
 pub const FS_READ_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// 文件内容在线上的写法。
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FsEncoding {
     /// 原始字节，标准 base64。
@@ -183,7 +181,7 @@ pub enum FsEncoding {
     Utf8,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsReadParams {
     pub path: String,
     /// 从第几个字节开始。
@@ -196,7 +194,7 @@ pub struct FsReadParams {
     pub encoding: FsEncoding,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsReadResult {
     /// 整个文件现在的长度，字节。分段读时据此算下一段。
     pub size: u64,
@@ -204,9 +202,7 @@ pub struct FsReadResult {
     pub content: String,
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FsWriteMode {
     /// 有就整个替换，没有就新建。
@@ -218,7 +214,7 @@ pub enum FsWriteMode {
     Append,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsWriteParams {
     pub path: String,
     pub content: String,
@@ -228,17 +224,17 @@ pub struct FsWriteParams {
     pub mode: FsWriteMode,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsUsageScanResult {
     pub scan: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsUsageScanParams {
     pub scan: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsUsageChildrenParams {
     pub scan: String,
     /// 扫描根或它下面的一个目录，绝对路径。
@@ -252,7 +248,7 @@ pub struct FsUsageChildrenParams {
 /// - 不跟随符号链接，链接只算它自己。
 /// - 不进别的卷。macOS 上系统卷和数据卷算同一个。
 /// - APFS 克隆文件共享的块查不出来，各算各的，所以总数可能比实际占用大。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsUsageEntry {
     pub name: String,
     pub kind: FsKind,
@@ -266,7 +262,7 @@ pub struct FsUsageEntry {
     pub identity: Option<FsIdentity>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsUsageChildrenResult {
     /// 扫完了。没扫完时 `entry`、`children` 都是空的，只看进度。
     pub done: bool,
@@ -278,9 +274,7 @@ pub struct FsUsageChildrenResult {
     pub children: Vec<FsUsageEntry>,
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsUsageProgress {
     pub files: u64,
     pub bytes: u64,

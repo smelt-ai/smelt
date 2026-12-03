@@ -18,12 +18,25 @@ pub(crate) const WINDOW_DRAG: &str = "smelt.window-drag";
 pub(crate) const BACKDROP_REGION: &str = "smelt.backdrop-region";
 
 /// 主窗口材质分块的方位。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BackdropPlacement {
     Center,
     Left,
     Right,
     Bottom,
+}
+
+impl BackdropPlacement {
+    pub const ALL: [Self; 4] = [Self::Center, Self::Left, Self::Right, Self::Bottom];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Center => "center",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+        }
+    }
 }
 
 /// 记录单块 Dock 区域坐标的回调类型（`None` 表示该区域已收起或无面积）。
@@ -51,13 +64,11 @@ impl WindowBar {
         Box::new(Self {
             cx,
             area: SafeArea::default(),
-            height: None,
+            height: Some(0.),
         })
     }
-}
 
-impl NativeComponent for WindowBar {
-    fn render(&mut self, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+    fn sync_size(&mut self) {
         let height = if self.area.title_bar {
             f32::from(TOP_BAR_HEIGHT)
         } else {
@@ -67,6 +78,12 @@ impl NativeComponent for WindowBar {
             self.height = Some(height);
             self.cx.set_size(0., height);
         }
+    }
+}
+
+impl NativeComponent for WindowBar {
+    fn render(&mut self, _: &mut Window, _: &mut App) -> Option<AnyElement> {
+        self.sync_size();
         self.area.title_bar.then(|| {
             smelt_ui::window_bar::window_bar("nsh-window-bar", &self.area).into_any_element()
         })
@@ -76,10 +93,12 @@ impl NativeComponent for WindowBar {
         match name {
             "safeArea" => {
                 self.area = value.and_then(parse_safe_area).unwrap_or_default();
+                self.sync_size();
                 self.cx.redraw();
             }
             "titleBar" => {
                 self.area.title_bar = value.and_then(Value::as_bool).unwrap_or(false);
+                self.sync_size();
                 self.cx.redraw();
             }
             _ => {}

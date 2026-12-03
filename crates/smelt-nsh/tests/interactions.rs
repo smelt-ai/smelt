@@ -344,6 +344,8 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
 
     let local_online = Arc::new(AtomicBool::new(false));
     let rpc_methods = Arc::new(Mutex::new(Vec::<String>::new()));
+    let settings_clicked = Arc::new(AtomicBool::new(false));
+    let settings_clicked_cmd = settings_clicked.clone();
 
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -365,18 +367,33 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
         api::register_commands(
             "smelt.app",
             "App",
-            vec![api::CommandSpec {
-                name: "open-view".into(),
-                title: "Open view".into(),
-                key: None,
-                context: "Workspace".into(),
-                requires_args: false,
-                args: None,
-                cli: false,
-                handler: Rc::new(|_, _, _| {
-                    api::Handled::Done(gpui::Task::ready(Ok(json!(true))))
-                }),
-            }],
+            vec![
+                api::CommandSpec {
+                    name: "open-view".into(),
+                    title: "Open view".into(),
+                    key: None,
+                    context: "Workspace".into(),
+                    requires_args: false,
+                    args: None,
+                    cli: false,
+                    handler: Rc::new(|_, _, _| {
+                        api::Handled::Done(gpui::Task::ready(Ok(json!(true))))
+                    }),
+                },
+                api::CommandSpec {
+                    name: "settings".into(),
+                    title: "Settings".into(),
+                    key: None,
+                    context: "Workspace".into(),
+                    requires_args: false,
+                    args: None,
+                    cli: false,
+                    handler: Rc::new(move |_, _, _| {
+                        settings_clicked_cmd.store(true, Ordering::SeqCst);
+                        api::Handled::Done(gpui::Task::ready(Ok(json!(true))))
+                    }),
+                },
+            ],
             cx,
         )
         .unwrap();
@@ -412,6 +429,7 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
                     source: PluginSource::Builtin,
                     watch: false,
                 }],
+                cache_dir: None,
                 backdrop: hooks,
                 corners: WindowCorners {
                     lights: px(78.),
@@ -462,8 +480,19 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
     local_online.store(true, Ordering::SeqCst);
     cx.update(|_, cx| api::emit(HostEvent::MachinesChanged, cx));
     wait_for(cx, "额度栏渲染出 Claude 芯片", |cx| {
-        has_a11y(cx, None, "Claude")
+        has_a11y(cx, None, "Claude") && has_a11y(cx, Some("Button"), "Settings")
     });
+
+    // 1b. 左侧栏底部嵌套横排 fit 栏（设置 / 归档 / 额度）必须保留内容高度、完整落在 800px 窗口内，
+    // 不能因 `flex: 1` 泄漏 `flexBasis: 0` 而被压成 0px 贴底截断（正常约 y=764..800，点击 y=776 必命中 Settings）。
+    let settings_btn = point(px(40.), px(776.));
+    cx.simulate_mouse_move(settings_btn, None, Modifiers::default());
+    cx.simulate_click(settings_btn, Modifiers::default());
+    wait_for(
+        cx,
+        "点击底部左侧 Settings 按钮触发 smelt.app/settings",
+        |_| settings_clicked.load(Ordering::SeqCst),
+    );
 
     // 2. 悬停项目行：icons/folder-open.svg 隐藏、折叠箭头按钮露出来。
     let a_rect = session_avatar(0);

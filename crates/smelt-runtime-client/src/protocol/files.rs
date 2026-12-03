@@ -37,20 +37,20 @@ file_calls! {
     ProjectWatchCall => ProjectWatch(ProjectRootParams) -> EmptyParams;
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectRootParams {
     /// 项目根，绝对路径。
     pub root: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSearchParams {
     pub root: String,
     /// 大小写不敏感。
     pub query: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSearchHit {
     /// 命中文件的绝对路径。
     pub path: String,
@@ -60,7 +60,7 @@ pub struct ProjectSearchHit {
     pub line: Option<(usize, String)>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSearchResult {
     /// 文件名命中在前、内容命中在后。
     pub hits: Vec<ProjectSearchHit>,
@@ -68,7 +68,7 @@ pub struct ProjectSearchResult {
     pub truncated: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilePathParams {
     /// 运行时那台机器上的绝对路径。
     pub path: String,
@@ -86,7 +86,7 @@ impl FilePathParams {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FileContent {
     Text {
@@ -109,15 +109,25 @@ pub enum FileContent {
     /// 不是 UTF-8 文本。
     Binary,
     /// 超过查看器的大小上限。
-    TooLarge { size: u64, limit: u64 },
+    TooLarge {
+        size: u64,
+        limit: u64,
+        /// 是文本时的开头一段（约 [`TOO_LARGE_HEAD_BYTES`]，截在整行处），日志这类看开头就够；
+        /// 不是 UTF-8 文本、或旧运行时不带。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        head: Option<String>,
+    },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+/// 过大的文本给出的开头有多长。
+pub const TOO_LARGE_HEAD_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileOpenResult {
     pub content: FileContent,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileSaveParams {
     pub path: String,
     pub text: String,
@@ -125,19 +135,19 @@ pub struct FileSaveParams {
     pub base_version: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileSaveResult {
     /// 写入后的新版本。
     pub version: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompleteFilesParams {
     /// 会话的工作目录。
     pub cwd: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompleteFilesResult {
     /// 相对 `cwd` 的文件，以及它们的上级目录（目录以 `/` 结尾），已排序。
     pub entries: Vec<String>,
@@ -178,20 +188,6 @@ impl Serialize for Base64Bytes {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use base64::Engine as _;
         serializer.serialize_str(&base64::engine::general_purpose::STANDARD.encode(&self.0))
-    }
-}
-
-impl schemars::JsonSchema for Base64Bytes {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "Base64Bytes".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "string", "contentEncoding": "base64" })
     }
 }
 
@@ -299,4 +295,31 @@ mod tests {
         assert!(!is_previewable_image("/a/app.icns"));
         assert!(!is_previewable_image("/a/README"));
     }
+}
+
+/// `op=file_read` 的首帧：读 `path` 从 `offset` 起的至多 `length` 字节（`length` 为 0 只问
+/// 长度和修改时间）。比控制方法 `fs.read` 省掉 base64 和逐段的一来一回，下载大文件用。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReadRequest {
+    pub path: String,
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default)]
+    pub length: u64,
+}
+
+/// `op=file_read` 的回执行。`ok` 时紧跟着 `min(length, size - offset)` 字节的原文，
+/// 发完关掉连接；`is_file` 为假（目录之类）时不发字节。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileReadReply {
+    pub ok: bool,
+    #[serde(default)]
+    pub size: u64,
+    /// 修改时间，Unix 毫秒。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<i64>,
+    #[serde(default)]
+    pub is_file: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }

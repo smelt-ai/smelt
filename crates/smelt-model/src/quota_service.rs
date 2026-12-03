@@ -72,7 +72,7 @@ impl QuotaTarget {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QuotaStatus {
     pub quota: Option<ProviderQuotaData>,
     pub checked_at_ms: u64,
@@ -94,35 +94,20 @@ impl<'de> Deserialize<'de> for QuotaTarget {
     }
 }
 
-/// 线上是 [`QuotaTarget::id`] 那串：agent id，Pi 的是 `pi:<provider>`。
-impl schemars::JsonSchema for QuotaTarget {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "QuotaTarget".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "string" })
-    }
-}
-
 /// 客户端启动时要的：开着查询的全部账户（决定展示顺序）和缓存里还不旧的结果。
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct QuotaSnapshot {
     pub targets: Vec<QuotaTarget>,
     pub statuses: Vec<(QuotaTarget, QuotaStatus)>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct QuotaRefreshParams {
     /// `None`：后台刷新全部账户；否则是用户点了这一个，可以弹钥匙串窗口。
     pub target: Option<QuotaTarget>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct QuotaRefreshResult {
     /// 开着查询的全部账户。全量刷新时客户端据此更新展示顺序（新登录的 Pi provider 由此出现）。
     pub targets: Vec<QuotaTarget>,
@@ -131,7 +116,7 @@ pub struct QuotaRefreshResult {
 }
 
 /// 设置页的一行。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QuotaProviderSetting {
     pub target: QuotaTarget,
     pub enabled: bool,
@@ -140,7 +125,7 @@ pub struct QuotaProviderSetting {
 }
 
 /// 全部账户的额度开关，含关掉的。
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct QuotaSettings {
     pub providers: Vec<QuotaProviderSetting>,
 }
@@ -156,7 +141,7 @@ impl QuotaSettings {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QuotaSetEnabledParams {
     pub target: QuotaTarget,
     pub enabled: bool,

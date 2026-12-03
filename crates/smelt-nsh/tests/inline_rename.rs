@@ -94,7 +94,15 @@ impl Host for RenameHost {
                     "fs.list" => json!({ "entries": [] }),
                     "new_session.catalog" => json!({
                         "sections": {
-                            "common": [],
+                            "common": [
+                                {
+                                    "key": "shell",
+                                    "label": "Shell",
+                                    "kind": "terminal",
+                                    "pinned": true,
+                                    "target": "blankTerminal"
+                                }
+                            ],
                             "terminal": [
                                 {
                                     "key": "blank",
@@ -308,6 +316,14 @@ fn rename_input_node(cx: &mut VisualTestContext) -> Option<Value> {
     text_input_by_label(cx, "Rename")
 }
 
+fn rename_input_value(cx: &mut VisualTestContext) -> Option<String> {
+    rename_input_node(cx).and_then(|n| {
+        n.pointer("/aria/value")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    })
+}
+
 fn has_rename_input(cx: &mut VisualTestContext) -> bool {
     rename_input_node(cx).is_some()
 }
@@ -474,6 +490,7 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
                         source: PluginSource::Builtin,
                         watch: false,
                     }],
+                    cache_dir: None,
                     backdrop: hooks,
                     corners: WindowCorners {
                         lights: px(78.),
@@ -526,8 +543,10 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
     assert!(
         wait_until(cx, Duration::from_secs(15), |cx| {
             session_above(cx, "Alpha Chat", "Beta Chat") == Some(true)
+                && has_a11y_label(cx, "New conversation")
         }),
-        "侧栏会话未渲染"
+        "侧栏会话或顶部启动栏未渲染，labels={:?}",
+        a11y_labels_in_order(cx)
     );
 
     let a_rect = session_avatar(0);
@@ -536,6 +555,10 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
     let row_b = point(b_rect.center().x + px(50.), b_rect.center().y);
     let empty_sidebar = point(px(120.), b_rect.bottom() + px(120.));
     let center_native = point(px(700.), px(400.));
+    let app_focus = shell.read_with(cx, |s, cx| {
+        use gpui::Focusable as _;
+        s.app_view().read(cx).focus_handle(cx)
+    });
 
     let press_escape = |cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("escape");
@@ -562,32 +585,49 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
             click_count: 2,
         });
         assert!(
-            wait_until(cx, Duration::from_secs(3), has_rename_input),
-            "双击会话行后应出现值为 Alpha Chat 的重命名输入框"
+            wait_until(cx, Duration::from_secs(3), |cx| {
+                has_rename_input(cx)
+                    && focused_text_input_label(cx).as_deref() == Some("Rename")
+                    && cx.update(|window, _| app_focus.is_focused(window))
+            }),
+            "双击会话行后应出现并聚焦重命名输入框，当前 node={:?} focused={:?} app_focused={}",
+            rename_input_node(cx),
+            focused_text_input_label(cx),
+            cx.update(|window, _| app_focus.is_focused(window))
         );
+        // 聚焦落位后再刷一帧，确保本帧 paint 已把 PlatformInputHandler 挂到窗口上。
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
     };
 
     // 1. 双击进入重命名 -> 点输入框内部不应关闭 -> 改字后按 Esc 应取消且不调用 workspace.rename。
     open_rename_by_double_click(cx);
+    assert_eq!(
+        rename_input_value(cx).as_deref(),
+        Some("Alpha Chat"),
+        "双击首条会话行应打开 Alpha Chat 的重命名输入框，实际 node={:?}",
+        rename_input_node(cx)
+    );
     cx.simulate_click(row_a, Modifiers::default());
     cx.run_until_parked();
     cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
     assert!(
-        has_rename_input(cx),
-        "点击重命名输入框内部不应触发外部点击关闭"
+        has_rename_input(cx) && focused_text_input_label(cx).as_deref() == Some("Rename"),
+        "点击重命名输入框内部不应触发外部点击关闭，当前 node={:?} focused={:?} app_focused={}",
+        rename_input_node(cx),
+        focused_text_input_label(cx),
+        cx.update(|window, _| app_focus.is_focused(window))
     );
     cx.simulate_keystrokes("x");
     assert!(
         wait_until(cx, Duration::from_secs(2), |cx| {
-            rename_input_node(cx)
-                .and_then(|n| {
-                    n.pointer("/aria/value")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .is_some_and(|v| v.contains('x'))
+            rename_input_value(cx).is_some_and(|v| v.contains('x'))
         }),
-        "重命名输入框应能正常接收编辑输入"
+        "重命名输入框应能正常接收编辑输入，当前 node={:?} focused={:?} app_focused={}",
+        rename_input_node(cx),
+        focused_text_input_label(cx),
+        cx.update(|window, _| app_focus.is_focused(window))
     );
     press_escape(cx);
     assert!(
@@ -614,8 +654,10 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(rename_pos, None, Modifiers::default());
     cx.simulate_click(rename_pos, Modifiers::default());
     assert!(
-        wait_until(cx, Duration::from_secs(2), has_rename_input),
-        "点击右键菜单 Rename 后应打开行内重命名输入框"
+        wait_until(cx, Duration::from_secs(2), |cx| {
+            has_rename_input(cx) && focused_text_input_label(cx).as_deref() == Some("Rename")
+        }),
+        "点击右键菜单 Rename 后应打开并聚焦行内重命名输入框"
     );
     press_escape(cx);
     assert!(
@@ -658,28 +700,15 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
     );
 
     // 6. 重命名全选覆盖输入 + 回车应提交新标题并关闭输入框。
-    let app_focus = shell.read_with(cx, |s, cx| {
-        use gpui::Focusable as _;
-        s.app_view().read(cx).focus_handle(cx)
-    });
     open_rename_by_double_click(cx);
     assert!(
-        wait_until(cx, Duration::from_secs(2), |cx| {
-            cx.update(|window, _| app_focus.is_focused(window))
-        }),
+        cx.update(|window, _| app_focus.is_focused(window)),
         "双击进入重命名后主壳 AppView 应拿回 GPUI 窗口焦点"
     );
     cx.simulate_keystrokes("z");
     assert!(
         wait_until(cx, Duration::from_secs(2), |cx| {
-            rename_input_node(cx)
-                .and_then(|n| {
-                    n.pointer("/aria/value")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .as_deref()
-                == Some("z")
+            rename_input_value(cx).as_deref() == Some("z")
         }),
         "进入重命名聚焦后应全选原标题，直接键入应覆盖为 z，实际节点：{:?}",
         rename_input_node(cx)
@@ -758,14 +787,18 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
         *open_view_calls.lock().unwrap()
     );
 
-    // 9. ⌘N 新建会话面板打开后无需先点击，直接按 Enter 即可通过 MenuBody 键盘导航启动。
+    // 9. 新建会话面板：未悬停时常用项行尾直接画数字键（不给隐藏星标留空洞），悬停才原位换成星标；
+    // 打开后无需先点击，直接按 Enter 即可通过 MenuBody 键盘导航启动。
     create_calls.lock().unwrap().clear();
+    cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
     cx.update(|_, cx| {
         api::run("smelt.session-list/new-session", Value::Null, cx).detach();
     });
     assert!(
         wait_until(cx, Duration::from_secs(2), |cx| {
-            has_a11y_label(cx, "New Session") && has_a11y_label(cx, "Terminal")
+            has_a11y_label(cx, "New session")
+                && has_a11y_label(cx, "Shell Terminal 1")
+                && has_a11y_label(cx, "Terminal")
         }),
         "调用 new-session 应打开新建会话面板并加载目录，当前 labels：{:?}",
         a11y_nodes(cx)
@@ -776,12 +809,90 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
                 .map(str::to_owned))
             .collect::<Vec<_>>()
     );
+    assert!(
+        !has_a11y_label(cx, "Remove from favorites"),
+        "未悬停常用行时不应露出星标按钮（即使默认选中第一行）"
+    );
+    // 核对第一行选中底块与数字键帽的实际像素位置：数字键紧贴行右缘，不留星标占位空洞。
+    // 临时关闭离屏缓存层并重绘，避免入场动画结束后静态面板被 layer_cache 合并成纹理层而绕开
+    // `window.painted_quads()` 校验（同 `session_wash.rs`）。
+    cx.update(|window, _| window.set_scroll_layers(false));
+    cx.run_until_parked();
+    let (row_center, right_gap) = cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let quads: Vec<(f32, f32, f32, f32)> = window
+            .painted_quads()
+            .iter()
+            .map(|q| {
+                let b = q.bounds;
+                (
+                    b.origin.x.0 / scale,
+                    b.origin.y.0 / scale,
+                    b.size.width.0 / scale,
+                    b.size.height.0 / scale,
+                )
+            })
+            .collect();
+        let row = quads
+            .iter()
+            .copied()
+            .find(|&(_, _, w, h)| (w - 352.).abs() <= 4. && (h - 28.).abs() <= 2.)
+            .unwrap_or_else(|| panic!("应画有新建会话面板第一行高亮底块（352×28），quads={quads:?}"));
+        let keycap = quads
+            .iter()
+            .copied()
+            .find(|&(x, y, w, h)| {
+                x >= row.0
+                    && x + w <= row.0 + row.2
+                    && y >= row.1
+                    && y + h <= row.1 + row.3
+                    && (16. ..=24.).contains(&w)
+                    && (h - 18.).abs() <= 2.
+            })
+            .unwrap_or_else(|| panic!("第一行内应画有数字键帽（~18×18），row={row:?}"));
+        let row_right = row.0 + row.2;
+        let keycap_right = keycap.0 + keycap.2;
+        (
+            point(px(row.0 + row.2 * 0.5), px(row.1 + row.3 * 0.5)),
+            row_right - keycap_right,
+        )
+    });
+    cx.update(|window, _| window.set_scroll_layers(true));
+    cx.run_until_parked();
+    assert!(
+        (6. ..=14.).contains(&right_gap),
+        "未悬停时数字键右缘应贴近行右缘（~9-10pt），不应留出星标空洞，实际 right_gap={right_gap}"
+    );
+    // 悬停第一行：数字键原位隐藏、星标露出；移开指针后恢复。
+    cx.simulate_mouse_move(row_center, None, Modifiers::default());
+    assert!(
+        wait_until(cx, Duration::from_secs(2), |cx| {
+            has_a11y_label(cx, "Remove from favorites")
+                && has_a11y_label(cx, "Shell Terminal")
+                && !has_a11y_label(cx, "Shell Terminal 1")
+        }),
+        "悬停常用行后应隐藏数字键并原位露出取消常用星标，当前 labels：{:?}",
+        a11y_nodes(cx)
+            .into_iter()
+            .filter_map(|n| n
+                .pointer("/aria/label")
+                .and_then(Value::as_str)
+                .map(str::to_owned))
+            .collect::<Vec<_>>()
+    );
+    cx.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+    assert!(
+        wait_until(cx, Duration::from_secs(2), |cx| {
+            !has_a11y_label(cx, "Remove from favorites") && has_a11y_label(cx, "Shell Terminal 1")
+        }),
+        "鼠标移开常用行后应隐藏星标并恢复数字键"
+    );
     cx.simulate_keystrokes("enter");
     assert!(
-        wait_until(cx, Duration::from_secs(2), |_| {
-            !create_calls.lock().unwrap().is_empty()
+        wait_until(cx, Duration::from_secs(2), |cx| {
+            !create_calls.lock().unwrap().is_empty() && !has_a11y_label(cx, "Shell Terminal 1")
         }),
-        "新建会话面板打开后应立即可用键盘 Enter 启动（MenuBody 自动拿焦）"
+        "新建会话面板打开后应立即可用键盘 Enter 启动并关闭面板（MenuBody 自动拿焦）"
     );
 
     // 10. 右侧文件面板搜索框聚焦键入后按 Esc 应通过 onKeyPress 清空搜索词。
@@ -794,6 +905,17 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
     );
     // 文件搜索框位于右侧辅助栏顶部（34px 标签栏下方）。
     cx.simulate_click(point(px(1060.), px(54.)), Modifiers::default());
+    assert!(
+        wait_until(cx, Duration::from_secs(2), |cx| {
+            focused_text_input_label(cx).as_deref() == Some(files_search_label)
+                && cx.update(|window, _| app_focus.is_focused(window))
+        }),
+        "点击文件搜索框后应拿到焦点，当前 focused={:?} app_focused={}",
+        focused_text_input_label(cx),
+        cx.update(|window, _| app_focus.is_focused(window))
+    );
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
     cx.simulate_keystrokes("f o o");
     assert!(
         wait_until(cx, Duration::from_secs(2), |cx| {

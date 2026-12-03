@@ -15,7 +15,6 @@ import {
   conversationFacts,
   currentTheme,
   daemonStateStatus,
-  DIALOG_SURFACE_CLASS,
   emitEvent,
   initHost,
   machineMeta,
@@ -41,7 +40,7 @@ import {
   sessionStates,
   setActiveContext,
   SmeltButton,
-  SmeltDialog,
+  SmeltConfirmDialog,
   SmeltIcon,
   SmeltNativeWindowDrag,
   SmeltWindowBar,
@@ -1354,8 +1353,6 @@ function SplitLeafPane(props: {
   return (
     <View
       style={{
-        display: "flex",
-        flexDirection: "column",
         flex: 1,
         width: "100%",
         height: "100%",
@@ -1365,8 +1362,8 @@ function SplitLeafPane(props: {
     >
       <If when={props.many()}>
         <View
+          class="border-b border-b-border"
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             height: barHeight(),
@@ -1374,14 +1371,11 @@ function SplitLeafPane(props: {
             paddingLeft: Math.max(8, groupArea().top_left),
             paddingRight: Math.max(6, groupArea().top_right),
             gap: 6,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
           }}
         >
           <Text
+            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
             style={{
-              fontSize: look().type.text_xsmall.size,
-              lineHeight: look().type.text_xsmall.line_height,
               color: isActive() ? look().palette.muted : look().palette.faint,
               numberOfLines: 1,
               flexShrink: 1,
@@ -1396,8 +1390,8 @@ function SplitLeafPane(props: {
             </If>
           </View>
           <SmeltButton
-            dismiss={true}
-            small={true}
+            variant="dismiss"
+            size="xs"
             icon="icons/close.svg"
             tooltip={t("close.pane")}
             onPress={() => {
@@ -1415,8 +1409,6 @@ function SplitLeafPane(props: {
           height: "100%",
           minWidth: 0,
           minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
           overflow: "hidden",
         }}
       >
@@ -1540,7 +1532,7 @@ function SplitTreeView(props: {
       <ResizablePanel
         size={sizes?.[0]}
         minSize={120}
-        style={{ display: "flex", minWidth: 0, minHeight: 0 }}
+        style={{ minWidth: 0, minHeight: 0 }}
       >
         <SplitTreeView
           live={props.live}
@@ -1556,7 +1548,7 @@ function SplitTreeView(props: {
       <ResizablePanel
         size={sizes?.[1]}
         minSize={120}
-        style={{ display: "flex", minWidth: 0, minHeight: 0 }}
+        style={{ minWidth: 0, minHeight: 0 }}
       >
         <SplitTreeView
           live={props.live}
@@ -1649,7 +1641,7 @@ function LiveSessionView(props: { keyStr: string }) {
         </View>
       </If>
 
-      <View style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
         {(() => {
           if (!shapeKey()) return null;
           const tree = live.latestTree;
@@ -1677,27 +1669,17 @@ function LiveSessionView(props: { keyStr: string }) {
             left: 0,
             right: 0,
             height: CHROME_ISLAND_HEIGHT_PX,
-            display: "flex",
             alignItems: "center",
             justifyContent: "center",
             pointerEvents: "box-none",
           }}
         >
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="floating"
+            shape="pill"
             label={title()}
             tooltip={title()}
-            style={{
-              height: CHROME_ISLAND_HEIGHT_PX,
-              maxWidth: TITLE_ISLAND_MAX_WIDTH,
-              paddingLeft: 12,
-              paddingRight: 12,
-              borderRadius: CHROME_ISLAND_HEIGHT_PX / 2,
-              backgroundColor: look().palette.surface,
-              borderWidth: 1,
-              borderColor: look().palette.hair,
-            }}
+            class="max-w-50"
             onPress={() => {
               const firstId = order()[0];
               if (!firstId) return;
@@ -1720,23 +1702,11 @@ function EmptyState() {
   );
 
   return (
-    <View
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        flex: 1,
-        width: "100%",
-        height: "100%",
-        minWidth: 0,
-        minHeight: 0,
-      }}
-    >
+    <View style={{ flex: 1 }}>
       <SmeltWindowBar view={SESSION_VIEW} />
       <View
         style={{
           flex: 1,
-          minHeight: 0,
-          display: "flex",
           alignItems: "center",
           justifyContent: "center",
           padding: 24,
@@ -1744,85 +1714,52 @@ function EmptyState() {
       >
         <View
           style={{
-            display: "flex",
-            flexDirection: "column",
             alignItems: "center",
-            gap: 8,
+            gap: 10,
             maxWidth: 360,
           }}
         >
           <View
-            style={{
-              width: 32,
-              height: 32,
-              marginBottom: 8,
-              borderRadius: look().radius.md,
-              backgroundColor: look().palette.soft,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
+            class="rounded-(--radius-md) bg-soft items-center justify-center"
+            style={{ width: 32, height: 32 }}
           >
             <SmeltIcon path="icons/coffee.svg" size={16} color={look().palette.text} />
           </View>
-          <Text
-            style={{
-              fontSize: look().type.ui_medium.size,
-              lineHeight: look().type.ui_medium.line_height,
-              fontWeight: look().type.ui_medium.weight,
-              color: look().palette.text,
-            }}
-          >
-            {t("empty.title")}
-          </Text>
-          <Text
-            style={{
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-              color: look().palette.muted,
-            }}
-          >
-            {t("empty.no_session")}
-          </Text>
+          <View class="items-center gap-1">
+            <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
+            >
+              {t("empty.title")}
+            </Text>
+            <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground"
+            >
+              {t("empty.no_session")}
+            </Text>
+          </View>
           <If when={offerAdd()}>
-            <View style={{ marginTop: 8 }}>
-              <SmeltButton
-                primary={true}
-                label={t("empty.add_machine")}
-                onPress={() => {
-                  addMachineError.set(null);
-                  run(ADD_MACHINE_CMD, null).catch((err) => {
-                    addMachineError.set(
-                      t("error.failed", {
-                        what: t("action.add_machine"),
-                        error: errorMessage(err),
-                      }),
-                    );
-                  });
-                }}
-              />
-            </View>
+            <SmeltButton
+              variant="primary"
+              label={t("empty.add_machine")}
+              onPress={() => {
+                addMachineError.set(null);
+                run(ADD_MACHINE_CMD, null).catch((err) => {
+                  addMachineError.set(
+                    t("error.failed", {
+                      what: t("action.add_machine"),
+                      error: errorMessage(err),
+                    }),
+                  );
+                });
+              }}
+            />
           </If>
           <If when={addMachineError() != null}>
             <View
-              style={{
-                marginTop: 8,
-                paddingLeft: 10,
-                paddingRight: 10,
-                paddingTop: 6,
-                paddingBottom: 6,
-                borderRadius: look().radius.md,
-                borderWidth: 1,
-                borderColor: look().palette.bad,
-                backgroundColor: look().palette.surface,
-              }}
+              class="rounded-(--radius-md) border border-bad bg-card px-2.5 py-1.5"
             >
               <Text
-                style={{
-                  fontSize: look().type.small.size,
-                  lineHeight: look().type.small.line_height,
-                  color: look().palette.bad,
-                }}
+                class="text-(length:--type-small) leading-(--leading-small) text-bad"
               >
                 {addMachineError() ?? ""}
               </Text>
@@ -1848,8 +1785,6 @@ export function session() {
     <View
       style={{
         position: "relative",
-        display: "flex",
-        flexDirection: "column",
         flex: 1,
         width: "100%",
         height: "100%",
@@ -1867,39 +1802,28 @@ export function session() {
 
       <If when={failureBanner() != null}>
         <View
+          class="bg-card rounded-(--radius-md) border border-bad"
           style={{
             position: "absolute",
             bottom: 12,
             left: 12,
             right: 12,
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
             paddingLeft: 12,
             paddingRight: 8,
-            paddingTop: 8,
-            paddingBottom: 8,
-            borderRadius: look().radius.md,
-            borderWidth: 1,
-            borderColor: look().palette.bad,
-            backgroundColor: look().palette.surface,
+            paddingVertical: 8,
           }}
         >
           <Text
-            style={{
-              flex: 1,
-              minWidth: 0,
-              fontSize: look().type.small.size,
-              lineHeight: look().type.small.line_height,
-              color: look().palette.bad,
-            }}
+            class="min-w-0 flex-1 text-(length:--type-small) leading-(--leading-small) text-bad"
           >
             {failureBanner() ?? ""}
           </Text>
           <SmeltButton
-            dismiss={true}
-            small={true}
+            variant="dismiss"
+            size="xs"
             icon="icons/close.svg"
             tooltip={t("split.dismiss_failure")}
             onPress={() => clearFailure()}
@@ -1912,58 +1836,22 @@ export function session() {
 
 /** 无头根：挂在主壳全局槽位，承载运行中关闭确认对话框并维持后台生命周期。 */
 export function root() {
-  const look = currentTheme;
   return (
     <View style={{ width: 0, height: 0, overflow: "hidden" }}>
-      <SmeltDialog
+      <SmeltConfirmDialog
         open={closeConfirm() != null}
-        role="alertdialog"
-        accessibilityLabel={closeConfirm()?.question ?? ""}
-        onOpenChange={({ open }: { open: boolean }) => {
-          if (!open) closeConfirm.set(null);
+        title={closeConfirm()?.question ?? ""}
+        description={closeConfirm()?.description ?? ""}
+        confirmLabel={closeConfirm()?.actionLabel ?? ""}
+        cancelLabel={t("split.cancel")}
+        danger
+        onConfirm={() => {
+          const action = closeConfirm()?.onConfirm;
+          closeConfirm.set(null);
+          action?.();
         }}
-        class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
-        style={{ width: 420, gap: 12 }}
-      >
-        <If when={closeConfirm() != null}>
-          <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
-          >
-            {closeConfirm()?.question ?? ""}
-          </Text>
-          <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
-          >
-            {closeConfirm()?.description ?? ""}
-          </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <SmeltButton
-              quiet={true}
-              small={true}
-              label={t("split.cancel")}
-              onPress={() => closeConfirm.set(null)}
-            />
-            <SmeltButton
-              danger={true}
-              small={true}
-              label={closeConfirm()?.actionLabel ?? ""}
-              onPress={() => {
-                const action = closeConfirm()?.onConfirm;
-                closeConfirm.set(null);
-                action?.();
-              }}
-            />
-          </View>
-        </If>
-      </SmeltDialog>
+        onCancel={() => closeConfirm.set(null)}
+      />
     </View>
   );
 }

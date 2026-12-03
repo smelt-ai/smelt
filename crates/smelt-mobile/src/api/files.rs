@@ -131,7 +131,7 @@ pub enum FilePreviewKind {
     Image,
     /// 不是 UTF-8 文本，也不是认得的图片，没有内容。
     Binary,
-    /// 超过运行时肯读的大小：`size`、`limit`，没有内容。
+    /// 超过运行时肯读的大小：`size`、`limit`；是文本时 `document` 是开头一段（约 1 MB）。
     TooLarge,
 }
 
@@ -178,8 +178,9 @@ impl FilePreview {
         Self::empty(FilePreviewKind::Binary)
     }
 
-    pub(crate) fn too_large(size: u64, limit: u64) -> Self {
+    pub(crate) fn too_large(size: u64, limit: u64, head: Option<TextDocument>) -> Self {
         Self {
+            document: head,
             size: Some(size),
             limit: Some(limit),
             ..Self::empty(FilePreviewKind::TooLarge)
@@ -209,6 +210,87 @@ pub fn search_project(
 /// 打开一个文件预览。路径不限于项目里：对话里提到的文件可能在别处。
 pub fn open_file(runtime_id: String, path: String) -> Result<FilePreview, SmeltError> {
     crate::fleet::fleet().node(&runtime_id)?.files.open(&path)
+}
+
+/// 手机上缓存远程文件的总量上限：放在系统可随时清理的缓存目录里。
+const FETCH_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// 一次把文件拉进手机缓存走到哪了。原样交回给 [`fetch_file_step`]。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileFetch {
+    pub path: String,
+    pub size: u64,
+    pub modified: Option<i64>,
+    pub fetched: u64,
+    /// 下一段要多少字节（按上一段的速度定），原样交回。
+    pub chunk: u64,
+    pub done: bool,
+    /// 下完后在手机上的路径（保留原文件名，系统预览靠扩展名认类型）。
+    pub local_path: String,
+}
+
+fn fetch_cache(cache_dir: &str) -> smelt_runtime_client::file_fetch::FetchCache {
+    smelt_runtime_client::file_fetch::FetchCache {
+        root: std::path::Path::new(cache_dir).join("remote-files"),
+        budget: FETCH_CACHE_BYTES,
+    }
+}
+
+fn to_fetch(
+    cache: &smelt_runtime_client::file_fetch::FetchCache,
+    runtime_id: &str,
+    state: smelt_runtime_client::file_fetch::FetchState,
+) -> FileFetch {
+    FileFetch {
+        local_path: cache
+            .local_path(runtime_id, &state)
+            .to_string_lossy()
+            .into_owned(),
+        done: state.done(),
+        path: state.path,
+        size: state.size,
+        modified: state.modified,
+        fetched: state.fetched,
+        chunk: state.chunk,
+    }
+}
+
+/// 开始（或接着）把文件拉进手机缓存（`cache_dir` 是系统给 App 的缓存目录）。下完的直接
+/// `done`；没下完的之后反复调 [`fetch_file_step`]，进度和取消由界面掌握。
+pub fn fetch_file_begin(
+    runtime_id: String,
+    path: String,
+    cache_dir: String,
+) -> Result<FileFetch, SmeltError> {
+    let cache = fetch_cache(&cache_dir);
+    let state =
+        crate::fleet::fleet()
+            .node(&runtime_id)?
+            .files
+            .fetch_begin(&cache, &runtime_id, &path)?;
+    Ok(to_fetch(&cache, &runtime_id, state))
+}
+
+/// 再下一段（一段几 MB）。
+pub fn fetch_file_step(
+    runtime_id: String,
+    fetch: FileFetch,
+    cache_dir: String,
+) -> Result<FileFetch, SmeltError> {
+    let cache = fetch_cache(&cache_dir);
+    let state = smelt_runtime_client::file_fetch::FetchState {
+        path: fetch.path,
+        size: fetch.size,
+        modified: fetch.modified,
+        fetched: fetch.fetched,
+        chunk: fetch.chunk,
+    };
+    let state =
+        crate::fleet::fleet()
+            .node(&runtime_id)?
+            .files
+            .fetch_step(&cache, &runtime_id, state)?;
+    Ok(to_fetch(&cache, &runtime_id, state))
 }
 
 /// 对话里 Markdown 链接的目标是不是那台机器上的文件。是的话给出绝对路径和行号，

@@ -1,7 +1,7 @@
 // 技能插件（smelt.skills）：通过目标机器 smeltd 的 `skills.*` 控制 RPC 扫描与管理技能，
 // 桌面与远程机器行为一致，UI 进程不直接碰本地磁盘。
 import { computed, Scroll, signal, Text, View } from "nsh";
-import { Button as BaseButton, Input } from "nsh/base";
+import { Button as BaseButton, RadioGroup } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import {
   activeContext,
@@ -17,9 +17,13 @@ import {
   revealPath,
   run,
   SmeltButton,
+  SmeltCheckbox,
+  SmeltConfirmDialog,
   SmeltDialog,
   SmeltDisclosure,
-  SmeltIcon,
+  SmeltInput,
+  SmeltRadio,
+  SmeltRow,
   stableMemo,
   t,
   text,
@@ -543,24 +547,21 @@ function BadgePill(props: { label: string; tone?: "neutral" | "ok" | "need" | "b
   });
   return (
     <View
+      class="rounded-(--radius-sm)"
       style={{
-        paddingLeft: 6,
-        paddingRight: 6,
+        paddingHorizontal: 6,
         height: 18,
-        borderRadius: look().radius.sm,
         backgroundColor: colors().bg,
         borderWidth: 1,
         borderColor: colors().border,
-        display: "flex",
         alignItems: "center",
         justifyContent: "center",
         flexShrink: 0,
       }}
     >
       <Text
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
         style={{
-          fontSize: look().type.text_xsmall.size,
-          lineHeight: look().type.text_xsmall.line_height,
           color: colors().fg,
           numberOfLines: 1,
         }}
@@ -571,141 +572,48 @@ function BadgePill(props: { label: string; tone?: "neutral" | "ok" | "need" | "b
   );
 }
 
-function RadioItem(props: {
-  label: string;
-  checked: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-}) {
+/** 单选、复选项的标签字。 */
+function OptionLabel(props: { label: string }) {
   const look = currentTheme;
   return (
-    <BaseButton
-      disabled={props.disabled}
-      onPress={() => {
-        if (!props.disabled) props.onSelect();
-      }}
+    <Text
+      class="text-(length:--type-small) leading-(--leading-small) text-foreground"
       style={{
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        opacity: props.disabled ? 0.45 : 1,
+        numberOfLines: 1,
       }}
     >
-      <View
-        style={{
-          width: 14,
-          height: 14,
-          borderRadius: 7,
-          borderWidth: 1.5,
-          borderColor: props.checked ? look().palette.ink : look().palette.hair_strong,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-        }}
-      >
-        <If when={props.checked}>
-          <View
-            style={{
-              width: 6,
-              height: 6,
-              borderRadius: 3,
-              backgroundColor: look().palette.ink,
-            }}
-          />
-        </If>
-      </View>
-      <Text
-        style={{
-          fontSize: look().type.small.size,
-          lineHeight: look().type.small.line_height,
-          color: look().palette.text,
-          numberOfLines: 1,
-        }}
-      >
-        {props.label}
-      </Text>
-    </BaseButton>
-  );
-}
-
-function CheckItem(props: { label: string; checked: boolean; onToggle: () => void }) {
-  const look = currentTheme;
-  return (
-    <BaseButton
-      onPress={() => props.onToggle()}
-      style={{
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-      }}
-    >
-      <View
-        style={{
-          width: 14,
-          height: 14,
-          borderRadius: 3,
-          borderWidth: 1.5,
-          borderColor: props.checked ? look().palette.ink : look().palette.hair_strong,
-          backgroundColor: props.checked ? look().palette.ink : "transparent",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          flexShrink: 0,
-        }}
-      >
-        <If when={props.checked}>
-          <SmeltIcon path="icons/check.svg" size={10} color={look().palette.on_ink} />
-        </If>
-      </View>
-      <Text
-        style={{
-          fontSize: look().type.small.size,
-          lineHeight: look().type.small.line_height,
-          color: look().palette.text,
-          numberOfLines: 1,
-        }}
-      >
-        {props.label}
-      </Text>
-    </BaseButton>
+      {props.label}
+    </Text>
   );
 }
 
 function PlanBlock(props: { plan: PlanState; idleText?: string }) {
   const look = currentTheme;
   return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+    <View style={{ gap: 4 }}>
       <If when={props.plan.status === "loading"}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
           {t("plan.computing")}
         </Text>
       </If>
       <If when={props.plan.status === "error"}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+        <Text class="text-(length:--type-text-xsmall) text-bad">
           {props.plan.error ?? ""}
         </Text>
       </If>
       <If when={props.plan.status === "ok" && props.plan.steps.length === 0 && Boolean(props.idleText)}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
           {props.idleText ?? ""}
         </Text>
       </If>
       <If when={props.plan.status === "ok" && props.plan.steps.length > 0}>
-        <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
           {t("plan.title")}
         </Text>
         <Each of={props.plan.steps} key={(step: string) => step}>
           {(step: () => string) => (
             <Text
-              style={{
-                fontFamily: look().fonts?.mono,
-                fontSize: 11,
-                lineHeight: 16,
-                color: look().palette.text,
-              }}
+              class="font-mono text-(length:--type-small) leading-(--leading-small) text-foreground"
             >
               {step()}
             </Text>
@@ -727,33 +635,43 @@ function ScopeForm(props: { kind: "scope" | "import" }) {
       (c) => c.installed || r.labels.includes(c.label),
     );
   });
+  const projectLabel = () =>
+    data().project
+      ? t("scope.project_at", { path: prettyPath(data().home, data().project!) })
+      : t("scope.project_none");
 
   return (
-    <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ width: 56, flexShrink: 0 }}>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {t("scope.for")}
           </Text>
         </View>
-        <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 12, flex: 1 }}>
-          <RadioItem
-            label={t("scope.universal_all")}
+        <RadioGroup
+          accessibilityLabel={t("scope.for")}
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, flex: 1 }}
+        >
+          <SmeltRadio
             checked={req().universal}
-            onSelect={() => setFormUniversal(props.kind, true)}
-          />
-          <RadioItem
-            label={t("scope.specific")}
+            accessibilityLabel={t("scope.universal_all")}
+            onChange={() => setFormUniversal(props.kind, true)}
+          >
+            <OptionLabel label={t("scope.universal_all")} />
+          </SmeltRadio>
+          <SmeltRadio
             checked={!req().universal}
-            onSelect={() => setFormUniversal(props.kind, false)}
-          />
-        </View>
+            accessibilityLabel={t("scope.specific")}
+            onChange={() => setFormUniversal(props.kind, false)}
+          >
+            <OptionLabel label={t("scope.specific")} />
+          </SmeltRadio>
+        </RadioGroup>
       </View>
 
       <If when={!req().universal}>
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             flexWrap: "wrap",
             gap: 8,
@@ -761,44 +679,51 @@ function ScopeForm(props: { kind: "scope" | "import" }) {
           }}
         >
           <Each of={visibleAgents()} key={(c: any) => c.label}>
-            {(choice: () => { label: string; installed: boolean }) => (
-              <CheckItem
-                label={
-                  choice().installed
-                    ? choice().label
-                    : t("scope.not_installed", { agent: choice().label })
-                }
-                checked={req().labels.includes(choice().label)}
-                onToggle={() => toggleFormLabel(props.kind, choice().label)}
-              />
-            )}
+            {(choice: () => { label: string; installed: boolean }) => {
+              const label = () =>
+                choice().installed
+                  ? choice().label
+                  : t("scope.not_installed", { agent: choice().label });
+              return (
+                <SmeltCheckbox
+                  checked={req().labels.includes(choice().label)}
+                  accessibilityLabel={label()}
+                  onChange={() => toggleFormLabel(props.kind, choice().label)}
+                >
+                  <OptionLabel label={label()} />
+                </SmeltCheckbox>
+              );
+            }}
           </Each>
         </View>
       </If>
 
-      <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ width: 56, flexShrink: 0 }}>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+          <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
             {t("scope.level")}
           </Text>
         </View>
-        <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 12, flex: 1 }}>
-          <RadioItem
-            label={t("scope.user")}
+        <RadioGroup
+          accessibilityLabel={t("scope.level")}
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, flex: 1 }}
+        >
+          <SmeltRadio
             checked={!req().project_scope}
-            onSelect={() => setFormLevel(props.kind, false)}
-          />
-          <RadioItem
-            label={
-              data().project
-                ? t("scope.project_at", { path: prettyPath(data().home, data().project!) })
-                : t("scope.project_none")
-            }
+            accessibilityLabel={t("scope.user")}
+            onChange={() => setFormLevel(props.kind, false)}
+          >
+            <OptionLabel label={t("scope.user")} />
+          </SmeltRadio>
+          <SmeltRadio
             checked={Boolean(data().project) && req().project_scope}
             disabled={!data().project}
-            onSelect={() => setFormLevel(props.kind, true)}
-          />
-        </View>
+            accessibilityLabel={projectLabel()}
+            onChange={() => setFormLevel(props.kind, true)}
+          >
+            <OptionLabel label={projectLabel()} />
+          </SmeltRadio>
+        </RadioGroup>
       </View>
     </View>
   );
@@ -828,22 +753,22 @@ function ImportDialog() {
       style={{ width: 520, gap: 14 }}
     >
       <If when={importing()}>
-        <View style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%" }}>
+        <View style={{ gap: 14, width: "100%" }}>
           {/* 标题栏 */}
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text
+              class="text-foreground"
               style={{
                 flex: 1,
                 fontSize: look().type.ui_medium.size + 1,
                 fontWeight: 600,
-                color: look().palette.text,
               }}
             >
               {t("import.title")}
             </Text>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               icon="icons/close.svg"
               disabled={importSubmitting()}
               accessibilityLabel={t("notice.close")}
@@ -852,15 +777,11 @@ function ImportDialog() {
           </View>
 
           <Scroll style={{ maxHeight: 460, width: "100%" }}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%" }}>
+            <View style={{ gap: 14, width: "100%" }}>
               {/* 来源 */}
-              <View style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <View style={{ gap: 6 }}>
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {t("import.source")}
                 </Text>
@@ -868,23 +789,19 @@ function ImportDialog() {
                   when={Boolean(source() && info())}
                   else={
                     <View
+                      class="rounded-(--radius-md) border border-border"
                       style={{
-                        display: "flex",
-                        flexDirection: "column",
                         gap: 8,
                         alignItems: "flex-start",
                         padding: 10,
-                        borderWidth: 1,
-                        borderColor: look().palette.hair,
-                        borderRadius: look().radius.md,
                       }}
                     >
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                      <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                         {t("import.source_hint")}
                       </Text>
                       <SmeltButton
-                        primary={true}
-                        small={true}
+                        variant="primary"
+                        size="sm"
                         loading={importPicking()}
                         disabled={importSubmitting()}
                         label={t("import.pick")}
@@ -894,41 +811,31 @@ function ImportDialog() {
                   }
                 >
                   <View
+                    class="rounded-(--radius-md) border border-border"
                     style={{
-                      display: "flex",
-                      flexDirection: "column",
                       gap: 4,
                       padding: 10,
-                      borderWidth: 1,
-                      borderColor: look().palette.hair,
-                      borderRadius: look().radius.md,
                     }}
                   >
-                    <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                         <Text
+                          class="text-(length:--type-ui) font-[530] text-foreground"
                           style={{
-                            fontSize: look().type.ui_medium.size,
-                            fontWeight: look().type.ui_medium.weight,
-                            color: look().palette.text,
                             numberOfLines: 1,
                           }}
                         >
                           {info()?.name ?? ""}
                         </Text>
                         <Text
-                          style={{
-                            fontFamily: look().fonts?.mono,
-                            fontSize: 11,
-                            color: look().palette.muted,
-                            numberOfLines: 1,
-                          }}
+                          class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+                          style={{ numberOfLines: 1 }}
                         >
                           {prettyPath(scanData().home, source() ?? "")}
                         </Text>
                       </View>
                       <SmeltButton
-                        small={true}
+                        size="sm"
                         loading={importPicking()}
                         disabled={importSubmitting()}
                         label={t("import.repick")}
@@ -936,7 +843,7 @@ function ImportDialog() {
                       />
                     </View>
                     <If when={Boolean(info()?.description)}>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                      <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                         {info()?.description ?? ""}
                       </Text>
                     </If>
@@ -945,13 +852,9 @@ function ImportDialog() {
               </View>
 
               {/* 装到哪里 */}
-              <View style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <View style={{ gap: 6 }}>
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {t("import.destination")}
                 </Text>
@@ -959,11 +862,11 @@ function ImportDialog() {
               </View>
 
               {/* 计划与提示 */}
-              <View style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <View style={{ gap: 6 }}>
                 <If
                   when={Boolean(source())}
                   else={
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                    <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                       {t("import.plan_pending")}
                     </Text>
                   }
@@ -972,42 +875,36 @@ function ImportDialog() {
                 </If>
                 <If when={plan().status === "ok" && plan().replaces}>
                   <View
+                    class="rounded-(--radius-md) border border-need"
                     style={{
                       padding: 8,
-                      borderRadius: look().radius.md,
-                      borderWidth: 1,
-                      borderColor: look().palette.need,
                     }}
                   >
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.need }}>
+                    <Text class="text-(length:--type-text-xsmall) text-need">
                       {t("import.replaces", { trash: prettyPath(scanData().home, scanData().trash) })}
                     </Text>
                   </View>
                 </If>
                 <If when={shadowsUser()}>
                   <View
+                    class="rounded-(--radius-md) border border-need"
                     style={{
                       padding: 8,
-                      borderRadius: look().radius.md,
-                      borderWidth: 1,
-                      borderColor: look().palette.need,
                     }}
                   >
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.need }}>
+                    <Text class="text-(length:--type-text-xsmall) text-need">
                       {t("import.shadows_user", { name: info()?.name ?? "" })}
                     </Text>
                   </View>
                 </If>
                 <If when={importError() != null}>
                   <View
+                    class="rounded-(--radius-md) border border-bad"
                     style={{
                       padding: 8,
-                      borderRadius: look().radius.md,
-                      borderWidth: 1,
-                      borderColor: look().palette.bad,
                     }}
                   >
-                    <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+                    <Text class="text-(length:--type-text-xsmall) text-bad">
                       {importError() ?? ""}
                     </Text>
                   </View>
@@ -1017,17 +914,17 @@ function ImportDialog() {
           </Scroll>
 
           {/* 底部按钮行 */}
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               disabled={importSubmitting()}
               label={t("cancel")}
               onPress={closeImportDialog}
             />
             <SmeltButton
-              primary={true}
-              small={true}
+              variant="primary"
+              size="sm"
               loading={importSubmitting()}
               disabled={!ready() || importSubmitting()}
               label={t("import.button")}
@@ -1079,25 +976,17 @@ function SkillRow(props: { skill: any }) {
       open={open()}
       content={
         <View
+          class="border-b border-b-border"
           style={{
-            display: "flex",
-            flexDirection: "column",
             gap: 12,
-            paddingLeft: 16,
-            paddingRight: 16,
+            paddingHorizontal: 16,
             paddingTop: 6,
             paddingBottom: 12,
-            borderBottomWidth: 1,
-            borderBottomColor: look().palette.hair,
           }}
         >
           <If when={Boolean(s().description)}>
             <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.text,
-              }}
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
             >
               {s().description}
             </Text>
@@ -1105,35 +994,29 @@ function SkillRow(props: { skill: any }) {
 
           {/* 同名冲突 */}
           <If when={conflicted()}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text
-                  style={{
-                    flex: 1,
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                  }}
+                  class="flex-1 text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {t("conflict.title", { name: s().name })}
                 </Text>
                 <SmeltButton
-                  primary={true}
-                  small={true}
+                  variant="primary"
+                  size="sm"
                   label={t("conflict.keep")}
                   onPress={() => void resolveSkillConflict(s())}
                 />
               </View>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("conflict.hint", {
                   count: copies().length,
                   trash: prettyPath(scanData().home, scanData().trash),
                 })}
               </Text>
-              <View
+              <RadioGroup
+                accessibilityLabel={t("conflict.title", { name: s().name })}
                 style={{
-                  display: "flex",
-                  flexDirection: "column",
                   gap: 8,
                   padding: 10,
                   borderWidth: 1,
@@ -1142,58 +1025,58 @@ function SkillRow(props: { skill: any }) {
                 }}
               >
                 <Each of={copies()} key={(c: any) => c.dir}>
-                  {(copy: () => any) => (
-                    <View style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                      <RadioItem
-                        label={`${placeLabel(copy().placement, t)} · ${formatModified(copy().modified_ms, t)}`}
-                        checked={selectedKeep() === copy().dir}
-                        onSelect={() =>
-                          keepChoices.set({ ...keepChoices(), [s().dir]: copy().dir })
-                        }
-                      />
-                      <Text
-                        style={{
-                          paddingLeft: 20,
-                          fontFamily: look().fonts?.mono,
-                          fontSize: 11,
-                          color: look().palette.muted,
-                          numberOfLines: 1,
-                        }}
-                      >
-                        {prettyPath(scanData().home, copy().dir)}
-                      </Text>
-                    </View>
-                  )}
+                  {(copy: () => any) => {
+                    const label = () =>
+                      `${placeLabel(copy().placement, t)} · ${formatModified(copy().modified_ms, t)}`;
+                    return (
+                      <View style={{ gap: 2 }}>
+                        <SmeltRadio
+                          checked={selectedKeep() === copy().dir}
+                          accessibilityLabel={label()}
+                          onChange={() =>
+                            keepChoices.set({ ...keepChoices(), [s().dir]: copy().dir })
+                          }
+                        >
+                          <OptionLabel label={label()} />
+                        </SmeltRadio>
+                        <Text
+                          style={{
+                            // 和单选的标签字对齐：16 的圈 + 8 的间距。
+                            paddingLeft: 24,
+                            numberOfLines: 1,
+                          }}
+                          class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+                        >
+                          {prettyPath(scanData().home, copy().dir)}
+                        </Text>
+                      </View>
+                    );
+                  }}
                 </Each>
-              </View>
+              </RadioGroup>
             </View>
           </If>
 
           {/* 可用 agent */}
-          <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View style={{ gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text
-                style={{
-                  flex: 1,
-                  fontSize: look().type.text_xsmall_medium.size,
-                  fontWeight: look().type.text_xsmall_medium.weight,
-                  color: look().palette.muted,
-                }}
+                class="flex-1 text-(length:--type-text-xsmall) font-medium text-muted-foreground"
               >
                 {t("coverage.title")}
               </Text>
               <If when={s().placement?.kind === "legacy"}>
                 <SmeltButton
-                  primary={true}
-                  small={true}
+                  variant="primary"
+                  size="sm"
                   label={t("migrate.button")}
                   onPress={() => void migrateLegacySkills()}
                 />
               </If>
               <If when={s().placement?.kind !== "legacy" && missingAgents().length > 0}>
                 <SmeltButton
-                  primary={true}
-                  small={true}
+                  variant="primary"
+                  size="sm"
                   label={
                     missingAgents().length === 1
                       ? t("coverage.repair_one", { agent: missingAgents()[0] })
@@ -1206,7 +1089,7 @@ function SkillRow(props: { skill: any }) {
             <If
               when={s().placement?.kind !== "legacy"}
               else={
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                   {t("coverage.legacy")}
                 </Text>
               }
@@ -1214,12 +1097,12 @@ function SkillRow(props: { skill: any }) {
               <If
                 when={(s().coverage?.length ?? 0) > 0}
                 else={
-                  <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                  <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                     {t("coverage.none")}
                   </Text>
                 }
               >
-                <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
                   <Each of={s().coverage ?? []} key={(row: any) => row.agent}>
                     {(row: () => { agent: string; access: string }) => (
                       <BadgePill
@@ -1239,31 +1122,25 @@ function SkillRow(props: { skill: any }) {
 
           {/* 作用范围 */}
           <If when={!conflicted()}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text
-                  style={{
-                    fontSize: look().type.text_xsmall_medium.size,
-                    fontWeight: look().type.text_xsmall_medium.weight,
-                    color: look().palette.muted,
-                    flexShrink: 0,
-                  }}
+                  class="shrink-0 text-(length:--type-text-xsmall) font-medium text-muted-foreground"
                 >
                   {t("scope.title")}
                 </Text>
                 <Text
+                  class="text-(length:--type-text-xsmall) text-foreground"
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    fontSize: look().type.text_xsmall.size,
-                    color: look().palette.text,
                     numberOfLines: 1,
                   }}
                 >
                   {`${scopeWho()} · ${scopeLevel()}`}
                 </Text>
                 <SmeltButton
-                  small={true}
+                  size="sm"
                   label={editingScope() ? t("scope.hide") : t("scope.change")}
                   onPress={() => toggleScope()}
                 />
@@ -1271,23 +1148,19 @@ function SkillRow(props: { skill: any }) {
 
               <If when={editingScope()}>
                 <View
+                  class="rounded-(--radius-lg) border border-border"
                   style={{
-                    display: "flex",
-                    flexDirection: "column",
                     gap: 10,
                     padding: 12,
-                    borderWidth: 1,
-                    borderColor: look().palette.hair,
-                    borderRadius: look().radius.lg,
                   }}
                 >
                   <ScopeForm kind="scope" />
                   <PlanBlock plan={scopePlan()} idleText={t("scope.unchanged")} />
-                  <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-                    <SmeltButton small={true} label={t("cancel")} onPress={() => toggleScope()} />
+                  <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                    <SmeltButton size="sm" label={t("cancel")} onPress={() => toggleScope()} />
                     <SmeltButton
-                      primary={true}
-                      small={true}
+                      variant="primary"
+                      size="sm"
                       disabled={!scopeReady()}
                       label={t("scope.apply")}
                       onPress={() => void applyScopeChange()}
@@ -1300,14 +1173,12 @@ function SkillRow(props: { skill: any }) {
 
           {/* 底部路径与删除 */}
           <View
+            class="border-t border-t-border"
             style={{
-              display: "flex",
               flexDirection: "row",
               alignItems: "center",
               gap: 8,
               paddingTop: 8,
-              borderTopWidth: 1,
-              borderTopColor: look().palette.hair,
             }}
           >
             <BaseButton
@@ -1318,19 +1189,15 @@ function SkillRow(props: { skill: any }) {
               style={{ flex: 1, minWidth: 0 }}
             >
               <Text
-                style={{
-                  fontFamily: look().fonts?.mono,
-                  fontSize: 11,
-                  color: look().palette.muted,
-                  numberOfLines: 1,
-                }}
+                class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+                style={{ numberOfLines: 1 }}
               >
                 {`${prettyPath(scanData().home, s().dir)} · ${formatModified(s().modified_ms, t)}`}
               </Text>
             </BaseButton>
             <SmeltButton
-              quiet={true}
-              small={true}
+              variant="quiet"
+              size="sm"
               label={t("delete.button")}
               onPress={() => deleteDialog.set({ name: s().name, dir: s().dir })}
             />
@@ -1338,31 +1205,21 @@ function SkillRow(props: { skill: any }) {
         </View>
       }
     >
-      <BaseButton
+      <SmeltRow
+        rounded={false}
+        selected={open()}
         onPress={() => toggleRow(s().dir)}
         style={{
-          display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
           gap: 12,
-          paddingLeft: 16,
-          paddingRight: 16,
-          paddingTop: 8,
-          paddingBottom: 8,
-          backgroundColor: open() ? look().palette.row_selected : "transparent",
-        }}
-        hoverStyle={{
-          backgroundColor: open() ? look().palette.row_selected : look().palette.row_hover,
+          paddingHorizontal: 16,
+          paddingVertical: 8,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-          <View style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text
+              class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
               style={{
-                fontSize: look().type.ui_medium.size,
-                lineHeight: look().type.ui_medium.line_height,
-                fontWeight: look().type.ui_medium.weight,
-                color: look().palette.text,
                 numberOfLines: 1,
                 flexShrink: 1,
               }}
@@ -1373,10 +1230,8 @@ function SkillRow(props: { skill: any }) {
           </View>
           <If when={!open()}>
             <Text
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
               style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: look().palette.muted,
                 numberOfLines: 1,
               }}
             >
@@ -1388,8 +1243,8 @@ function SkillRow(props: { skill: any }) {
           when={summary().badge}
           else={
             <Text
+              class="text-(length:--type-text-xsmall)"
               style={{
-                fontSize: look().type.text_xsmall.size,
                 color:
                   summary().tone === "bad" ? look().palette.bad : look().palette.muted,
                 flexShrink: 0,
@@ -1401,7 +1256,7 @@ function SkillRow(props: { skill: any }) {
         >
           <BadgePill label={summary().label} tone={summary().tone as any} />
         </If>
-      </BaseButton>
+      </SmeltRow>
     </SmeltDisclosure>
   );
 }
@@ -1413,6 +1268,10 @@ export function main() {
   const userSkills = computed(() => shown().filter((s) => !s.project_scope));
   const hasRepairable = computed(() => scanData().skills.some(needsRepair));
   const showBroken = computed(() => !query().trim() && scanData().broken.length > 0);
+  // 关上时框还在淡出：留着上一次的技能名，标题不在淡出途中变空。
+  const deleteShown = computed(
+    (prev: { name: string; dir: string } | null | undefined) => deleteDialog() ?? prev ?? null,
+  );
 
   const openMoreMenu = (e: any) => {
     const isLocal = targetContext().machine === null;
@@ -1443,8 +1302,6 @@ export function main() {
   return (
     <View
       style={{
-        display: "flex",
-        flexDirection: "column",
         flex: 1,
         width: "100%",
         height: "100%",
@@ -1454,38 +1311,33 @@ export function main() {
     >
       {/* 顶栏：搜索、导入、更多 */}
       <View
+        class="border-b border-b-border"
         style={{
-          display: "flex",
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          paddingLeft: 16,
-          paddingRight: 16,
-          paddingTop: 8,
-          paddingBottom: 8,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
+          paddingHorizontal: 16,
+          paddingVertical: 8,
           flexShrink: 0,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Input
-            value={query()}
-            placeholder={t("search.placeholder")}
-            accessibilityLabel={t("search.label")}
-            onChange={({ value }: { value: string }) => query.set(value)}
-            style={{ width: "100%", height: 26, fontSize: look().type.small.size }}
-          />
-        </View>
+        <SmeltInput
+          size="sm"
+          class="flex-1 min-w-0"
+          value={query()}
+          placeholder={t("search.placeholder")}
+          accessibilityLabel={t("search.label")}
+          onChange={({ value }: { value: string }) => query.set(value)}
+        />
         <SmeltButton
-          primary={true}
-          small={true}
+          variant="primary"
+          size="sm"
           label={t("import.button")}
           onPress={openImportDialog}
         />
         <SmeltButton
-          quiet={true}
-          small={true}
+          variant="quiet"
+          size="sm"
           icon="icons/ellipsis.svg"
           accessibilityLabel={t("menu.more")}
           onPress={openMoreMenu}
@@ -1496,46 +1348,39 @@ export function main() {
       <If when={notice() != null}>
         <View
           style={{
-            display: "flex",
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
-            paddingLeft: 16,
-            paddingRight: 16,
+            paddingHorizontal: 16,
             paddingTop: 8,
             flexShrink: 0,
           }}
         >
           <View
-            style={{
-              flex: 1,
-              minWidth: 0,
-              ...(notice()?.error
-                ? {
-                    paddingLeft: 10,
-                    paddingRight: 10,
-                    paddingTop: 6,
-                    paddingBottom: 6,
-                    borderRadius: look().radius.md,
-                    borderWidth: 1,
-                    borderColor: look().palette.bad,
-                  }
-                : {}),
-            }}
+            class={
+              notice()?.error
+                ? "flex-1 min-w-0 rounded-(--radius-md) border border-bad"
+                : "flex-1 min-w-0"
+            }
+            style={
+              notice()?.error
+                ? { paddingHorizontal: 10, paddingVertical: 6 }
+                : undefined
+            }
           >
             <Text
-              style={{
-                fontSize: look().type.text_xsmall.size,
-                lineHeight: look().type.text_xsmall.line_height,
-                color: notice()?.error ? look().palette.bad : look().palette.muted,
-              }}
+              class={
+                notice()?.error
+                  ? "text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
+                  : "text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
+              }
             >
               {notice()?.text ?? ""}
             </Text>
           </View>
           <SmeltButton
-            quiet={true}
-            small={true}
+            variant="quiet"
+            size="sm"
             label={t("notice.close")}
             onPress={() => notice.set(null)}
           />
@@ -1543,44 +1388,36 @@ export function main() {
       </If>
 
       <Scroll style={{ flex: 1, minHeight: 0, width: "100%" }}>
-        <View style={{ display: "flex", flexDirection: "column", paddingBottom: 16 }}>
+        <View style={{ paddingBottom: 16 }}>
           <If when={offline()}>
             <View style={{ padding: 16 }}>
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {t("offline")}
               </Text>
             </View>
           </If>
 
           <If when={!offline() && !loading() && scanData().skills.length === 0}>
-            <View style={{ padding: 16, display: "flex", flexDirection: "column", gap: 4 }}>
+            <View style={{ padding: 16, gap: 4 }}>
               <Text
-                style={{
-                  fontSize: look().type.ui_medium.size,
-                  fontWeight: look().type.ui_medium.weight,
-                  color: look().palette.text,
-                }}
+                class="text-(length:--type-ui) font-[530] text-foreground"
               >
                 {t("empty.none_title")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("empty.none_body")}
               </Text>
             </View>
           </If>
 
           <If when={!offline() && scanData().skills.length > 0 && shown().length === 0}>
-            <View style={{ padding: 16, display: "flex", flexDirection: "column", gap: 4 }}>
+            <View style={{ padding: 16, gap: 4 }}>
               <Text
-                style={{
-                  fontSize: look().type.ui_medium.size,
-                  fontWeight: look().type.ui_medium.weight,
-                  color: look().palette.text,
-                }}
+                class="text-(length:--type-ui) font-[530] text-foreground"
               >
                 {t("empty.no_match_title")}
               </Text>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {t("empty.no_match_body", { query: query().trim() })}
               </Text>
             </View>
@@ -1590,17 +1427,15 @@ export function main() {
           <If when={projectSkills().length > 0}>
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 6,
-                paddingLeft: 16,
-                paddingRight: 16,
+                paddingHorizontal: 16,
                 paddingTop: 12,
                 paddingBottom: 4,
               }}
             >
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {`${t("scope.project")} ${projectSkills().length}${
                   scanData().project ? ` · ${prettyPath(scanData().home, scanData().project!)}` : ""
                 }`}
@@ -1615,17 +1450,15 @@ export function main() {
           <If when={userSkills().length > 0}>
             <View
               style={{
-                display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 6,
-                paddingLeft: 16,
-                paddingRight: 16,
+                paddingHorizontal: 16,
                 paddingTop: 12,
                 paddingBottom: 4,
               }}
             >
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {`${t("scope.user")} ${userSkills().length}`}
               </Text>
             </View>
@@ -1636,54 +1469,42 @@ export function main() {
 
           {/* 失效软链 */}
           <If when={showBroken()}>
-            <View style={{ display: "flex", flexDirection: "column" }}>
-              <View
-                style={{
-                  display: "flex",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                  paddingLeft: 16,
-                  paddingRight: 16,
-                  paddingTop: 12,
-                  paddingBottom: 4,
-                }}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingHorizontal: 16,
+                paddingTop: 12,
+                paddingBottom: 4,
+              }}
+            >
+              <Text
+                class="flex-1 text-(length:--type-small) text-muted-foreground"
               >
+                {`${t("broken.title")} ${scanData().broken.length}`}
+              </Text>
+              <SmeltButton
+                variant="quiet"
+                size="sm"
+                label={t("broken.button")}
+                onPress={() => pruneDialogOpen.set(true)}
+              />
+            </View>
+            <Each of={scanData().broken} key={(b: any) => b.path}>
+              {(b: () => { path: string }) => (
                 <Text
+                  class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-mono text-muted-foreground"
                   style={{
-                    flex: 1,
-                    fontSize: look().type.small.size,
-                    color: look().palette.muted,
+                    paddingHorizontal: 16,
+                    paddingVertical: 2,
+                    numberOfLines: 1,
                   }}
                 >
-                  {`${t("broken.title")} ${scanData().broken.length}`}
+                  {prettyPath(scanData().home, b().path)}
                 </Text>
-                <SmeltButton
-                  quiet={true}
-                  small={true}
-                  label={t("broken.button")}
-                  onPress={() => pruneDialogOpen.set(true)}
-                />
-              </View>
-              <Each of={scanData().broken} key={(b: any) => b.path}>
-                {(b: () => { path: string }) => (
-                  <Text
-                    style={{
-                      paddingLeft: 16,
-                      paddingRight: 16,
-                      paddingTop: 2,
-                      paddingBottom: 2,
-                      fontFamily: look().fonts?.mono,
-                      fontSize: 11,
-                      color: look().palette.muted,
-                      numberOfLines: 1,
-                    }}
-                  >
-                    {prettyPath(scanData().home, b().path)}
-                  </Text>
-                )}
-              </Each>
-            </View>
+              )}
+            </Each>
           </If>
         </View>
       </Scroll>
@@ -1692,111 +1513,38 @@ export function main() {
       <ImportDialog />
 
       {/* 删除确认框 */}
-      <SmeltDialog
+      <SmeltConfirmDialog
         open={deleteDialog() != null}
-        role="alertdialog"
-        accessibilityLabel={t("delete.title", { name: deleteDialog()?.name ?? "" })}
-        onOpenChange={({ open }: { open: boolean }) => {
-          if (!open) deleteDialog.set(null);
+        title={t("delete.title", { name: deleteShown()?.name ?? "" })}
+        description={t("delete.body", { trash: prettyPath(scanData().home, scanData().trash) })}
+        confirmLabel={t("delete.confirm")}
+        cancelLabel={t("cancel")}
+        danger
+        onConfirm={() => {
+          const target = deleteDialog();
+          deleteDialog.set(null);
+          if (target) void trashSkill(target.name, target.dir);
         }}
-        class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
-        style={{ width: 420, gap: 12 }}
-      >
-        <If when={deleteDialog() != null}>
-          <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
-          >
-            {t("delete.title", { name: deleteDialog()?.name ?? "" })}
-          </Text>
-          <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
-          >
-            {t("delete.body", { trash: prettyPath(scanData().home, scanData().trash) })}
-          </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <SmeltButton
-              quiet={true}
-              small={true}
-              label={t("cancel")}
-              onPress={() => deleteDialog.set(null)}
-            />
-            <SmeltButton
-              danger={true}
-              small={true}
-              label={t("delete.confirm")}
-              onPress={() => {
-                const target = deleteDialog();
-                deleteDialog.set(null);
-                if (target) void trashSkill(target.name, target.dir);
-              }}
-            />
-          </View>
-        </If>
-      </SmeltDialog>
+        onCancel={() => deleteDialog.set(null)}
+      />
 
       {/* 清理失效链接确认框 */}
-      <SmeltDialog
+      <SmeltConfirmDialog
         open={pruneDialogOpen()}
-        role="alertdialog"
-        accessibilityLabel={
+        title={
           scanData().broken.length === 1
             ? t("broken.confirm_title.one")
             : t("broken.confirm_title.other", { count: scanData().broken.length })
         }
-        onOpenChange={({ open }: { open: boolean }) => {
-          if (!open) pruneDialogOpen.set(false);
+        description={brokenConfirmBody(scanData().home, scanData().broken, t)}
+        confirmLabel={t("broken.confirm")}
+        cancelLabel={t("cancel")}
+        onConfirm={() => {
+          pruneDialogOpen.set(false);
+          void pruneBrokenLinks();
         }}
-        class={`m-auto ${DIALOG_SURFACE_CLASS} p-4`}
-        style={{ width: 420, gap: 12 }}
-      >
-        <If when={pruneDialogOpen()}>
-          <Text
-            style={{
-              color: look().palette.text,
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-            }}
-          >
-            {scanData().broken.length === 1
-              ? t("broken.confirm_title.one")
-              : t("broken.confirm_title.other", { count: scanData().broken.length })}
-          </Text>
-          <Text
-            style={{
-              color: look().palette.muted,
-              fontSize: look().type.ui.size,
-              lineHeight: look().type.ui.line_height,
-            }}
-          >
-            {brokenConfirmBody(scanData().home, scanData().broken, t)}
-          </Text>
-          <View style={{ display: "flex", flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <SmeltButton
-              quiet={true}
-              small={true}
-              label={t("cancel")}
-              onPress={() => pruneDialogOpen.set(false)}
-            />
-            <SmeltButton
-              primary={true}
-              small={true}
-              label={t("broken.confirm")}
-              onPress={() => {
-                pruneDialogOpen.set(false);
-                void pruneBrokenLinks();
-              }}
-            />
-          </View>
-        </If>
-      </SmeltDialog>
+        onCancel={() => pruneDialogOpen.set(false)}
+      />
     </View>
   );
 }

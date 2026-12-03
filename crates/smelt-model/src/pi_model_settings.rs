@@ -59,17 +59,13 @@ pub fn pi_credential_kind(entry: &serde_json::Value) -> Option<PiCredentialKind>
 }
 
 /// 一个模型：哪个 provider 的哪个模型 ID。
-#[derive(
-    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PiModelRef {
     pub provider: String,
     pub model: String,
 }
 
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PiDefaultModelConfig {
     pub provider: String,
@@ -80,9 +76,7 @@ pub struct PiDefaultModelConfig {
     pub thinking_level: String,
 }
 
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PiCustomModel {
     pub id: String,
@@ -93,9 +87,7 @@ pub struct PiCustomModel {
     pub max_tokens: Option<u64>,
 }
 
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PiCustomProvider {
     pub id: String,
@@ -109,9 +101,7 @@ pub struct PiCustomProvider {
     pub models: Vec<PiCustomModel>,
 }
 
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PiModelSettings {
     /// `settings.json` 里用户选的默认模型。`None` 是没选过：Pi 开会话时自己从已登录的
@@ -150,9 +140,7 @@ pub fn pi_thinking_level_label(level: &str) -> String {
 }
 
 /// 智能体定义页下拉用的一条模型。不依赖正在跑的 Pi 会话。
-#[derive(
-    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PiModelChoice {
     pub provider: String,
     pub provider_name: String,
@@ -179,9 +167,7 @@ impl PiModelChoice {
 }
 
 /// 下拉里按 provider 分组，避免把所有模型摊成一条长名单。
-#[derive(
-    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PiModelChoiceGroup {
     pub provider: String,
     pub provider_name: String,

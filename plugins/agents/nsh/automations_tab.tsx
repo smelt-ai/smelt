@@ -2,7 +2,7 @@
 // 零跨 VM 插槽；点选条目或「新建自动化」经 `smelt.app/open-view` 跳到 `smelt.automations/main`。
 
 import { computed, Scroll, Text, View } from "nsh";
-import { locale, SmeltButton, t } from "smelt/sdk";
+import { locale, SmeltButton, SmeltRow, t } from "smelt/sdk";
 
 import {
   agentDisplayName,
@@ -55,22 +55,17 @@ function SectionHeader(props: { title: string; action?: any }) {
   return (
     <View
       style={{
-        paddingLeft: 4,
-        paddingRight: 4,
-        display: "flex",
+        paddingHorizontal: 4,
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
       }}
     >
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-muted-foreground"
         style={{
           flex: 1,
           minWidth: 0,
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.muted,
           numberOfLines: 1,
         }}
       >
@@ -84,13 +79,10 @@ function SectionHeader(props: { title: string; action?: any }) {
 function RunLines(props: { title: string; detail: string; error?: string | null }) {
   const look = currentTheme;
   return (
-    <View style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
       <Text
+        class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
         style={{
-          fontSize: look().type.ui_medium.size,
-          lineHeight: look().type.ui_medium.line_height,
-          fontWeight: look().type.ui_medium.weight,
-          color: look().palette.text,
           numberOfLines: 1,
         }}
       >
@@ -98,10 +90,8 @@ function RunLines(props: { title: string; detail: string; error?: string | null 
       </Text>
       <If when={props.detail.length > 0}>
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
           style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.muted,
             numberOfLines: 1,
           }}
         >
@@ -110,10 +100,8 @@ function RunLines(props: { title: string; detail: string; error?: string | null 
       </If>
       <If when={Boolean(props.error)}>
         <Text
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
           style={{
-            fontSize: look().type.text_xsmall.size,
-            lineHeight: look().type.text_xsmall.line_height,
-            color: look().palette.bad,
             numberOfLines: 1,
           }}
         >
@@ -199,33 +187,31 @@ export function AgentAutomationsTab() {
           style={{
             width: "100%",
             maxWidth: 720,
-            marginLeft: "auto",
-            marginRight: "auto",
-            paddingLeft: 32,
-            paddingRight: 32,
-            paddingTop: 20,
-            paddingBottom: 20,
-            display: "flex",
-            flexDirection: "column",
+            marginHorizontal: "auto",
+            paddingHorizontal: 32,
+            paddingVertical: 20,
             gap: 24,
           }}
         >
           <If when={automationsTabError() != null}>
-            <View
+            <SmeltRow
+              accessibilityLabel={automationsTabError() ?? ""}
               onPress={clearAutomationsTabError}
-              style={{ cursor: "default" }}
+              class="w-full"
             >
-              <ErrorAlert message={automationsTabError() ?? ""} />
-            </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <ErrorAlert message={automationsTabError() ?? ""} />
+              </View>
+            </SmeltRow>
           </If>
 
-          <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <View style={{ gap: 8 }}>
             <SectionHeader
               title={t("automations.title", { name: data().displayName })}
               action={
                 <SmeltButton
                   testID="agent-tab-new-automation"
-                  small={true}
+                  size="sm"
                   icon="icons/plus.svg"
                   label={t("automations.new")}
                   onPress={() => {
@@ -246,11 +232,7 @@ export function AgentAutomationsTab() {
                 else={
                   <View style={{ padding: 16 }}>
                     <Text
-                      style={{
-                        fontSize: look().type.text_xsmall.size,
-                        lineHeight: look().type.text_xsmall.line_height,
-                        color: look().palette.muted,
-                      }}
+                      class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                     >
                       {t("automations.empty")}
                     </Text>
@@ -261,20 +243,16 @@ export function AgentAutomationsTab() {
                   {(item: () => { id: string; name: string; detail: string; enabled: boolean }) => (
                     <View
                       testID={`agent-tab-automation-${item().id}`}
-                      class="hover:bg-accent/50"
                       style={{
                         width: "100%",
-                        paddingLeft: 16,
                         paddingRight: 16,
-                        paddingTop: 12,
-                        paddingBottom: 12,
-                        display: "flex",
                         flexDirection: "row",
                         alignItems: "center",
-                        gap: 12,
                       }}
                     >
-                      <View
+                      <SmeltRow
+                        rounded={false}
+                        accessibilityLabel={item().name}
                         onPress={() => {
                           const tgt = target();
                           if (!tgt) return;
@@ -283,10 +261,11 @@ export function AgentAutomationsTab() {
                             automation: item().id,
                           });
                         }}
-                        style={{ flex: 1, minWidth: 0, cursor: "default" }}
+                        class="flex-1 min-w-0 self-stretch"
+                        style={{ paddingLeft: 16, paddingRight: 12, paddingVertical: 12 }}
                       >
                         <RunLines title={item().name} detail={item().detail} />
-                      </View>
+                      </SmeltRow>
                       <ToggleSwitch
                         checked={item().enabled}
                         accessibilityLabel={t("automations.enabled")}
@@ -304,7 +283,7 @@ export function AgentAutomationsTab() {
           </View>
 
           <If when={data().runs.length > 0}>
-            <View style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <View style={{ gap: 8 }}>
               <SectionHeader title={t("automations.recent")} />
               <SurfaceCard style={{ overflow: "hidden" }}>
                 <Each of={data().runs} key={(r: any) => r.id}>
@@ -316,9 +295,10 @@ export function AgentAutomationsTab() {
                     error: string | null;
                     status: string;
                   }) => (
-                    <View
+                    <SmeltRow
                       testID={`agent-tab-run-${r().id}`}
-                      class="hover:bg-accent/50"
+                      rounded={false}
+                      accessibilityLabel={r().name}
                       onPress={() => {
                         const tgt = target();
                         if (!tgt) return;
@@ -328,30 +308,20 @@ export function AgentAutomationsTab() {
                           run: r().id,
                         });
                       }}
-                      style={{
-                        width: "100%",
-                        paddingLeft: 16,
-                        paddingRight: 16,
-                        paddingTop: 12,
-                        paddingBottom: 12,
-                        display: "flex",
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 12,
-                        cursor: "default",
-                      }}
+                      class="w-full gap-3"
+                      style={{ paddingHorizontal: 16, paddingVertical: 12 }}
                     >
                       <View
+                        class="rounded-full"
                         style={{
                           width: 7,
                           height: 7,
-                          borderRadius: 4,
                           backgroundColor: runStatusColor(r().status, look().palette),
                           flexShrink: 0,
                         }}
                       />
                       <RunLines title={r().name} detail={r().detail} error={r().error} />
-                    </View>
+                    </SmeltRow>
                   )}
                 </Each>
               </SurfaceCard>

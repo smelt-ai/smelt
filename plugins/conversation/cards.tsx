@@ -1,7 +1,16 @@
 // 输入框上方的交互卡片：权限审批卡、Elicitation 提问表单卡、记忆变更审核卡。
 import { computed, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
-import { call, openUrl, SmeltButton, SmeltDisclosure, SmeltDisclosureChevron, SmeltIcon, theme } from "smelt/sdk";
+import {
+  call,
+  openUrl,
+  SmeltButton,
+  SmeltDisclosure,
+  SmeltDisclosureChevron,
+  SmeltIcon,
+  SmeltInput,
+  SmeltRow,
+  theme,
+} from "smelt/sdk";
 import { ct } from "./i18n.ts";
 
 function isAllowPermissionKind(kind: unknown): boolean {
@@ -55,39 +64,27 @@ export function PermissionTray(props: {
   return (
     <If when={first() != null}>
       <View
+        class="border-b border-b-border"
         style={{
           width: "100%",
           paddingHorizontal: 18,
           paddingTop: 14,
           paddingBottom: 12,
           gap: 10,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: 4,
-              backgroundColor: look().palette.need,
-            }}
-          />
+          <View class="rounded-full bg-need" style={{ width: 7, height: 7 }} />
           <Text
-            style={{
-              fontSize: look().type.ui_medium.size,
-              fontWeight: look().type.ui_medium.weight,
-              color: look().palette.text,
-            }}
+            class="text-(length:--type-ui) font-[530] text-foreground"
           >
             {title()}
           </Text>
-          <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted, flex: 1 }}>
+          <Text class="flex-1 text-(length:--type-text-xsmall) text-muted-foreground">
             {ct("approval.waiting")}
           </Text>
           <If when={remaining() > 0}>
-            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
               {ct("approval.remaining", { count: remaining() })}
             </Text>
           </If>
@@ -98,52 +95,43 @@ export function PermissionTray(props: {
             <If when={details()?.kind === "command"}>
               <View class="px-3 py-2 rounded-lg border border-border bg-sidebar">
                 <Text
-                  class="font-mono text-foreground"
-                  style={{ fontSize: look().type.text_xsmall.size }}
+                  class="font-mono text-foreground text-(length:--type-text-xsmall)"
                 >
                   {details()?.command ?? ""}
                 </Text>
               </View>
               <If when={Boolean(details()?.reason)}>
-                <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                   {details()?.reason ?? ""}
                 </Text>
               </If>
               <If when={Boolean(details()?.cwd)}>
                 <Text
-                  style={{
-                    fontFamily: look().fonts?.mono,
-                    fontSize: look().type.text_xsmall.size,
-                    color: look().palette.faint,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-mono text-faint"
                 >
                   {ct("approval.cwd", { path: details()?.cwd ?? "" })}
                 </Text>
               </If>
             </If>
             <If when={details()?.kind === "file_change"}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {details()?.reason ?? first()?.question ?? ""}
               </Text>
               <If when={Boolean(details()?.grant_root)}>
                 <Text
-                  style={{
-                    fontFamily: look().fonts?.mono,
-                    fontSize: look().type.text_xsmall.size,
-                    color: look().palette.faint,
-                  }}
+                  class="text-(length:--type-text-xsmall) font-mono text-faint"
                 >
                   {ct("approval.root", { path: details()?.grant_root ?? "" })}
                 </Text>
               </If>
             </If>
             <If when={details()?.kind === "permissions"}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {details()?.summary ?? ""}
               </Text>
             </If>
             <If when={!details() || details()?.kind === "generic" || !details()?.kind}>
-              <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                 {first()?.question ?? ""}
               </Text>
             </If>
@@ -154,7 +142,7 @@ export function PermissionTray(props: {
           when={!props.submitting()}
           else={
             <View style={{ paddingLeft: 16, paddingVertical: 4 }}>
-              <Text style={{ fontSize: look().type.small.size, color: look().palette.muted }}>
+              <Text class="text-(length:--type-small) text-muted-foreground">
                 {ct("status.working")}
               </Text>
             </View>
@@ -165,40 +153,31 @@ export function PermissionTray(props: {
               {(opt, idx) => {
                 const isPrimary = computed(() => idx() === primaryIndex());
                 return (
-                  <View
+                  <SmeltRow
+                    selected={isPrimary()}
                     onPress={() => {
                       const p = first();
                       if (p) props.onSelect(p.tool_call_id, opt().option_id);
                     }}
-                    class="hover:bg-accent"
-                    style={{
-                      height: 32,
-                      paddingHorizontal: 10,
-                      borderRadius: 8,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 8,
-                      backgroundColor: isPrimary() ? look().palette.row_selected : "transparent",
-                    }}
+                    style={{ height: 32, paddingHorizontal: 10, gap: 8 }}
                   >
                     <Text
+                      class="text-(length:--type-ui) text-foreground"
                       style={{
                         flex: 1,
                         minWidth: 0,
-                        fontSize: look().type.ui.size,
                         fontWeight: isPrimary() ? 530 : 440,
-                        color: look().palette.text,
                         numberOfLines: 1,
                       }}
                     >
                       {opt().name}
                     </Text>
                     <If when={isPrimary()}>
-                      <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                      <Text class="text-(length:--type-text-xsmall) text-faint">
                         ⌘⏎
                       </Text>
                     </If>
-                  </View>
+                  </SmeltRow>
                 );
               }}
             </Each>
@@ -225,36 +204,23 @@ export function ElicitationCard(props: {
     <Each of={item() ? [String(item()?.id ?? "")] : []}>
       {() => (
       <View
+        class="border-b border-b-border"
         style={{
           width: "100%",
           paddingHorizontal: 14,
           paddingTop: 12,
           paddingBottom: 10,
           gap: 10,
-          borderBottomWidth: 1,
-          borderBottomColor: look().palette.hair,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: 4,
-              backgroundColor: look().palette.need,
-            }}
-          />
+          <View class="rounded-full bg-need" style={{ width: 7, height: 7 }} />
           <Text
-            style={{
-              flex: 1,
-              fontSize: look().type.small_medium.size,
-              fontWeight: look().type.small_medium.weight,
-              color: look().palette.text,
-            }}
+            class="flex-1 text-(length:--type-small) font-[530] text-foreground"
           >
             {item()?.message || ct("elicit.title")}
           </Text>
-          <SmeltButton quiet small label={ct("elicit.skip")} onPress={props.onDismiss} />
+          <SmeltButton variant="quiet" size="sm" label={ct("elicit.skip")} onPress={props.onDismiss} />
         </View>
 
         <Scroll style={{ maxHeight: 260 }}>
@@ -278,14 +244,14 @@ export function ElicitationCard(props: {
                 return (
                   <View style={{ gap: 6 }}>
                     <If when={Boolean(field().title || field().key)}>
-                      <Text style={{ fontSize: look().type.small.size, color: look().palette.text }}>
+                      <Text class="text-(length:--type-small) text-foreground">
                         {field().title || field().key}
                       </Text>
                     </If>
                     <If when={externalUrl() != null}>
                       <SmeltButton
-                        quiet
-                        small
+                        variant="quiet"
+                        size="sm"
                         icon="icons/external-link.svg"
                         label={externalUrl() ?? ""}
                         onPress={() => {
@@ -300,51 +266,40 @@ export function ElicitationCard(props: {
                           {(opt, optIdx) => {
                             const selected = computed(() => chosenList().includes(optIdx()));
                             return (
-                              <View
+                              <SmeltRow
+                                selected={selected()}
                                 onPress={() => props.onChoose(fieldIdx(), optIdx())}
                                 style={{
+                                  flexDirection: "column",
+                                  alignItems: "flex-start",
                                   paddingHorizontal: 10,
                                   paddingVertical: 6,
-                                  borderRadius: look().radius.row,
-                                  borderWidth: 1,
-                                  borderColor: selected() ? look().palette.ink : look().palette.hair,
-                                  backgroundColor: selected() ? look().palette.row_selected : "transparent",
                                   gap: 2,
                                 }}
                               >
-                                <Text style={{ fontSize: look().type.small.size, color: look().palette.text }}>
+                                <Text class="text-(length:--type-small) text-foreground">
                                   {elicitOptionDisplayLabel(opt())}
                                 </Text>
                                 <If when={Boolean(opt().description)}>
-                                  <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+                                  <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
                                     {opt().description}
                                   </Text>
                                 </If>
-                              </View>
+                              </SmeltRow>
                             );
                           }}
                         </Each>
                       </View>
                     </If>
                     <If when={isTextKind() || Boolean(field().allow_custom_input)}>
-                      <Input
+                      <SmeltInput
+                        size="sm"
                         value={text()}
                         placeholder={ct("elicit.custom_placeholder")}
                         masked={Boolean(field()?.kind?.Text?.secret)}
-                        onChange={({ value }: any) => {
+                        onChange={({ value }) => {
                           text.set(value);
                           props.onText(fieldIdx(), value);
-                        }}
-                        style={{
-                          height: 32,
-                          paddingHorizontal: 10,
-                          borderRadius: 6,
-                          borderWidth: 1,
-                          borderColor: look().palette.hair,
-                          backgroundColor: look().palette.bg,
-                          color: look().palette.text,
-                          placeholderColor: look().palette.faint,
-                          fontSize: look().type.small.size,
                         }}
                       />
                     </If>
@@ -356,7 +311,7 @@ export function ElicitationCard(props: {
         </Scroll>
 
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-          <SmeltButton primary small label={ct("elicit.submit")} onPress={props.onSubmit} />
+          <SmeltButton variant="primary" size="sm" label={ct("elicit.submit")} onPress={props.onSubmit} />
         </View>
       </View>
       )}
@@ -408,7 +363,7 @@ export function MemoryChangesCard(props: {
     <If when={visible() != null}>
       <View style={{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingTop: 8 }}>
         <View
-          class="w-full rounded-[14px] border border-border bg-card shadow-md overflow-hidden"
+          class="w-full rounded-2xl border border-border bg-card shadow-md"
           style={{ maxWidth: 768 }}
         >
           <View
@@ -423,13 +378,13 @@ export function MemoryChangesCard(props: {
             }}
           >
             <SmeltIcon path="icons/brain.svg" size={14} color={look().palette.muted} />
-            <Text style={{ flex: 1, fontSize: look().type.text_xsmall.size, color: look().palette.muted }}>
+            <Text class="flex-1 text-(length:--type-text-xsmall) text-muted-foreground">
               {ct("memory.summary", { count: visible()?.entries.length ?? 0 })}
             </Text>
             <If when={Boolean(props.onOpenAgentMemory)}>
               <SmeltButton
-                quiet
-                small
+                variant="quiet"
+                size="sm"
                 label={ct("memory.page")}
                 onPress={() => {
                   const id = visible()?.agent_id;
@@ -438,8 +393,8 @@ export function MemoryChangesCard(props: {
               />
             </If>
             <SmeltButton
-              quiet
-              small
+              variant="quiet"
+              size="sm"
               icon="icons/close.svg"
               onPress={() => {
                 const id = visible()?.id;
@@ -459,25 +414,22 @@ export function MemoryChangesCard(props: {
                   return (
                     <SmeltDisclosure
                       open={expanded() && Boolean(entry().body || entry().content)}
-                      style={{ paddingHorizontal: 8, paddingVertical: 6 }}
                       content={
-                        <Scroll style={{ maxHeight: 140, marginTop: 4, paddingLeft: 18 }}>
-                          <Text
-                            style={{
-                              fontSize: look().type.text_xsmall.size,
-                              color: look().palette.muted,
-                              fontFamily: look().fonts?.mono,
-                            }}
-                          >
-                            {entry().body ?? entry().content ?? ""}
-                          </Text>
-                        </Scroll>
+                        <View style={{ paddingBottom: 6 }}>
+                          <Scroll style={{ maxHeight: 140, paddingLeft: 26, paddingRight: 8 }}>
+                            <Text
+                              class="text-(length:--type-text-xsmall) font-mono text-muted-foreground"
+                            >
+                              {entry().body ?? entry().content ?? ""}
+                            </Text>
+                          </Scroll>
+                        </View>
                       }
                     >
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <View
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingRight: 8 }}>
+                        <SmeltRow
                           onPress={() => expandedKey.set(expanded() ? null : rowKey())}
-                          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}
+                          style={{ flex: 1, gap: 6, minWidth: 0, paddingHorizontal: 8, paddingVertical: 6 }}
                         >
                           <SmeltDisclosureChevron
                             open={expanded()}
@@ -486,15 +438,14 @@ export function MemoryChangesCard(props: {
                           />
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text
+                              class="text-(length:--type-small) text-foreground"
                               style={{
-                                fontSize: look().type.small.size,
-                                color: look().palette.text,
                                 numberOfLines: 1,
                               }}
                             >
                               {entry().description || entry().name}
                             </Text>
-                            <Text style={{ fontSize: look().type.text_xsmall.size, color: look().palette.faint }}>
+                            <Text class="text-(length:--type-text-xsmall) text-faint">
                               {[
                                 entry().description ? entry().name : null,
                                 entry().created ? ct("memory.created") : ct("memory.changed"),
@@ -505,19 +456,18 @@ export function MemoryChangesCard(props: {
                                 .join(" · ")}
                             </Text>
                           </View>
-                        </View>
+                        </SmeltRow>
                         <If when={Boolean(entry().pending_reason)}>
                           <SmeltButton
-                            small
+                            size="sm"
                             disabled={busy()}
                             label={ct("memory.approve")}
                             onPress={() => void runAction("approve", entry())}
                           />
                         </If>
                         <SmeltButton
-                          quiet={!armed()}
-                          danger={armed()}
-                          small
+                          variant={armed() ? "danger" : "quiet"}
+                          size="sm"
                           disabled={busy()}
                           label={armed() ? ct("memory.confirm_delete") : ct("memory.delete")}
                           onPress={() => {
@@ -537,7 +487,7 @@ export function MemoryChangesCard(props: {
           </Scroll>
 
           <If when={Boolean(errorMsg())}>
-            <Text style={{ paddingHorizontal: 12, paddingBottom: 8, fontSize: look().type.text_xsmall.size, color: look().palette.bad }}>
+            <Text class="text-(length:--type-text-xsmall) text-bad" style={{ paddingHorizontal: 12, paddingBottom: 8 }}>
               {errorMsg() ?? ""}
             </Text>
           </If>

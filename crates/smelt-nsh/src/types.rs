@@ -84,7 +84,7 @@ pub fn plugin_type_definitions(sources: &[crate::manifest::SourceDir]) -> Vec<(S
         })
         .collect();
 
-    let tokens = crate::theme::nsh_theme().into_tokens();
+    let tokens = crate::theme::nsh_theme(16.0).into_tokens();
     files.insert(
         "nsh/tokens.d.ts".to_owned(),
         nsh_bundler::tokens_declaration(&tokens),
