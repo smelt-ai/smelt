@@ -13,7 +13,6 @@ import {
   contextMenuItems,
   conversationAcp,
   conversationFacts,
-  dataDir,
   initHost,
   locale,
   localOs,
@@ -426,16 +425,7 @@ bootTask(async () => {
     registerTopics([NEW_SESSION_CATALOG_TOPIC]),
     (async () => {
       try {
-        const style = pathStyle(null);
-        const own = dataDir();
-        let legacy: string | null = null;
-        if (own) {
-          const parent = pathParent(style, pathClean(style, own));
-          if (parent) {
-            legacy = pathJoin(style, pathJoin(style, parent, "smelt.sessions"), "store.sqlite3");
-          }
-        }
-        await listStore.open(legacy);
+        await listStore.open();
         const [ui, avatar] = await Promise.all([
           listStore.read_sidebar(),
           listStore.avatar_choice(),

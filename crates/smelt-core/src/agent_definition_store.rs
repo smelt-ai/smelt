@@ -5,8 +5,6 @@ pub use smelt_model::agent_paths::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-
 use crate::agent_definition::AgentDefinition;
 use crate::agent_host::AgentHostSettings;
 use crate::agent_kind::{
@@ -25,11 +23,9 @@ pub struct AgentExecutionDefinition {
     pub launch: ConversationLaunchSpec,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default)]
 struct AgentUiProjection {
-    #[serde(default, alias = "agent_presets")]
     agents: Vec<AgentDefinition>,
-    #[serde(default)]
     acp_env: BTreeMap<String, BTreeMap<String, String>>,
 }
 
@@ -38,31 +34,28 @@ fn load_agent_ui_projection() -> Result<Option<AgentUiProjection>, String> {
         return Ok(None);
     }
     let store = sqlite_state::default_sqlite_store()?;
-    let Some(snapshot) = store.get_agent_ui_snapshot()? else {
-        return Ok(None);
-    };
-    Ok(Some(projection_from_snapshot(snapshot)))
+    Ok(Some(projection_from_config(store.agent_config()?)))
 }
 
-fn projection_from_snapshot(snapshot: smelt_store::AgentUiSnapshot) -> AgentUiProjection {
+fn projection_from_config(config: smelt_store::AgentConfig) -> AgentUiProjection {
     let mut acp_env = BTreeMap::new();
-    for record in snapshot.env {
+    for record in config.env {
         acp_env
             .entry(record.engine_kind_id)
             .or_insert_with(BTreeMap::new)
             .insert(record.name, record.value);
     }
     AgentUiProjection {
-        agents: snapshot.agents.into_iter().map(agent_from_record).collect(),
+        agents: config.agents.into_iter().map(agent_from_record).collect(),
         acp_env,
     }
 }
 
-/// 从已读取的 UI 快照还原全部智能体定义（供同一次快照复用，避免重复加锁读库）。
-pub(crate) fn agent_definitions_from_snapshot(
-    snapshot: &smelt_store::AgentUiSnapshot,
+/// 从已读出的智能体配置还原全部智能体定义（同一次读复用，避免重复加锁读库）。
+pub(crate) fn agent_definitions_from_config(
+    config: &smelt_store::AgentConfig,
 ) -> Vec<AgentDefinition> {
-    snapshot
+    config
         .agents
         .iter()
         .cloned()
@@ -565,11 +558,12 @@ impl From<smelt_store::StoreError> for AgentDefinitionError {
 pub fn list_agent_definitions_on(
     store: &smelt_store::Store,
 ) -> Result<Vec<AgentDefinition>, AgentDefinitionError> {
-    match store.get_agent_ui_snapshot() {
-        Ok(Some(snapshot)) => Ok(snapshot.agents.into_iter().map(agent_from_record).collect()),
-        Ok(None) => Ok(Vec::new()),
-        Err(error) => Err(AgentDefinitionError::Store(error.to_string())),
-    }
+    Ok(store
+        .agent_config()?
+        .agents
+        .into_iter()
+        .map(agent_from_record)
+        .collect())
 }
 
 pub fn get_agent_definition_on(
@@ -763,7 +757,7 @@ pub fn delete_agent_definition_on(
     Ok(())
 }
 
-/// 把 GUI 内存里的定义清单对齐到 SQLite 单行写入，避免 `put_agent_ui_snapshot` 整表覆盖。
+/// 把客户端这次对定义清单的修改按行写进库：新增插一行，改了的按字段合并，删了的删行。
 ///
 /// `before` 是 GUI 编辑前的副本，可能已落后于库（CLI / Control API 在此期间改过）。
 /// 改动按字段三方合并，不拿旧副本整行回写；被别人删掉的定义报 NotFound，不会复活。
@@ -940,14 +934,11 @@ fn automations_using_agent(
     store: &smelt_store::Store,
     agent_id: &str,
 ) -> Result<usize, AgentDefinitionError> {
-    let Some(snapshot) = store
-        .get_automation_snapshot()
-        .map_err(|error| AgentDefinitionError::Store(error.to_string()))?
-    else {
-        return Ok(0);
-    };
+    let automations = store
+        .automations()
+        .map_err(|error| AgentDefinitionError::Store(error.to_string()))?;
     let mut count = 0;
-    for automation in snapshot.automations {
+    for automation in automations {
         let action: AutomationAction = serde_json::from_slice(&automation.action_json)
             .map_err(|error| AgentDefinitionError::Store(error.to_string()))?;
         if action.agent_definition_id() == Some(agent_id) {
@@ -1283,32 +1274,8 @@ mod tests {
     }
 
     #[test]
-    fn legacy_agent_presets_resolve_without_reviving_profile_context() {
-        let config: AgentUiProjection = serde_json::from_value(serde_json::json!({
-            "agent_presets": [{
-                "id": "legacy",
-                "name": "Legacy Pi",
-                "agent_id": "pi",
-                "profile_id": "removed-profile",
-                "working_directory": "/old/project",
-                "prompt": "Keep these instructions"
-            }]
-        }))
-        .unwrap();
-
-        let execution = resolve_agent_execution_definition(config, "legacy").unwrap();
-
-        assert_eq!(execution.kind, ConversationAgentKind::Pi);
-        assert_eq!(execution.definition.id, "legacy");
-        assert_eq!(
-            execution.launch.env.get(SMELT_AGENT_INSTRUCTIONS_ENV),
-            Some(&"Keep these instructions".to_string())
-        );
-    }
-
-    #[test]
-    fn typed_snapshot_supplies_agents_and_env() {
-        let snapshot = smelt_store::AgentUiSnapshot {
+    fn typed_config_supplies_agents_and_env() {
+        let config = smelt_store::AgentConfig {
             agent_hooks_enabled: true,
             env: vec![smelt_store::AgentAcpEnvRecord {
                 engine_kind_id: "pi".into(),
@@ -1334,8 +1301,7 @@ mod tests {
         };
 
         let execution =
-            resolve_agent_execution_definition(projection_from_snapshot(snapshot), "writer")
-                .unwrap();
+            resolve_agent_execution_definition(projection_from_config(config), "writer").unwrap();
 
         assert_eq!(
             execution.launch.command,
@@ -1346,15 +1312,18 @@ mod tests {
 
     #[test]
     fn non_pi_product_agent_is_rejected_for_automation() {
-        let config: AgentUiProjection = serde_json::from_value(serde_json::json!({
-            "agents": [{
-                "id": "codex-agent",
-                "name": "Codex",
-                "agent_id": "codex",
-                "prompt": "Review code"
-            }]
-        }))
-        .unwrap();
+        let config = AgentUiProjection {
+            agents: vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": "codex-agent",
+                    "name": "Codex",
+                    "agent_id": "codex",
+                    "prompt": "Review code"
+                }))
+                .unwrap(),
+            ],
+            ..Default::default()
+        };
 
         let error = resolve_agent_execution_definition(config, "codex-agent").unwrap_err();
 
@@ -1894,12 +1863,8 @@ mod tests {
         create_sample(&store, "writer");
         let action = AutomationAction::agent("writer", Some("跑一次".into()));
         store
-            .put_automation_snapshot(&smelt_store::AutomationSnapshot {
-                schema_version: 1,
-                store_id: "store-1".into(),
-                revision: 1,
-                timezone_fingerprint: "test".into(),
-                automations: vec![smelt_store::AutomationRecord {
+            .apply_automation_change(&smelt_store::AutomationChange {
+                put_automations: vec![smelt_store::AutomationRecord {
                     id: "auto-1".into(),
                     name: "定时写".into(),
                     enabled: true,
@@ -1908,8 +1873,7 @@ mod tests {
                     action_json: serde_json::to_vec(&action).unwrap(),
                     sinks_json: b"[]".to_vec(),
                 }],
-                states: Vec::new(),
-                runs: Vec::new(),
+                ..Default::default()
             })
             .unwrap();
 

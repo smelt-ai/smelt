@@ -6,7 +6,6 @@
 //! 开库默认不建库：[`Store::open`] 只打开已有文件。真正的空位才允许
 //! [`Store::create`] / [`Store::open_or_create`]。主文件没了但 WAL/SHM 还在时拒绝建空库。
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 mod error;
@@ -42,16 +41,16 @@ mod snapshots;
 mod workspace;
 
 pub use snapshots::{
-    AcpLiveChange, AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentDefinitionRecord,
-    AgentProfileEnvRecord, AgentProfileRecord, AgentUiSnapshot, HistoryTitleRecord,
-    HistoryTitleSnapshot, LaunchEntryRecord, LaunchSnapshot, MemoryMetaSnapshot,
+    AcpLiveChange, AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentConfig,
+    AgentDefinitionRecord, AgentPrefsChange, AgentProfileEnvRecord, AgentProfileRecord,
+    HistoryTitleRecord, LaunchEntryRecord, LaunchSnapshot, MemoryMetaSnapshot,
     MemoryProvenanceRecord, MemorySettingsRecord, MemoryTrust, MemoryTrustedRecord,
-    MemoryUsageRecord, PairedDevice, PeerNodeRecord, PublishedSessionRecord,
-    PublishedSessionSnapshot, PushRegistration, QuotaCacheQuota, QuotaCacheStatusRecord,
-    QuotaCacheWindowRecord, QuotaProviderPref, RemoteConfigSnapshot, TerminalThemeSnapshot,
-    WorkspaceAcpRecord, WorkspaceCatalogVersion, WorkspaceDirectoryCommit,
-    WorkspaceProjectRepositoryRecord, WorkspaceSessionRecord, WorkspaceSnapshot,
-    WorkspaceTerminalRecord, WorkspaceWorksetRecord, WorkspaceWorksetRepositoryRecord,
+    MemoryUsageRecord, PairedDevice, PeerNodeRecord, PublishedSessionRecord, PushRegistration,
+    QuotaCacheQuota, QuotaCacheStatusRecord, QuotaCacheWindowRecord, QuotaProviderPref,
+    RemoteConfigSnapshot, TerminalThemeSnapshot, WorkspaceAcpRecord, WorkspaceCatalogVersion,
+    WorkspaceDirectoryCommit, WorkspaceProjectRepositoryRecord, WorkspaceSessionRecord,
+    WorkspaceSnapshot, WorkspaceTerminalRecord, WorkspaceWorksetRecord,
+    WorkspaceWorksetRepositoryRecord,
 };
 
 pub const DATABASE_FILE_NAME: &str = "smelt.sqlite3";
@@ -63,7 +62,7 @@ pub fn memory_scope_for_agent(agent_definition_id: &str) -> String {
 
 /// 智能体记忆元数据的 scope：跨智能体的用户全局层。
 pub const USER_MEMORY_SCOPE: &str = "user";
-pub const STORE_SCHEMA_VERSION: u32 = 42;
+pub const STORE_SCHEMA_VERSION: u32 = 43;
 
 /// 主库文件与 WAL sidecar 的存在情况。
 ///
@@ -112,16 +111,30 @@ fn orphan_sidecar_error(path: &Path) -> StoreError {
     StoreError::orphan_sidecars(path)
 }
 
-/// 自动化域的持久化快照。嵌套配置仍以 JSON 字节放在对应列里。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AutomationSnapshot {
-    pub schema_version: u32,
+/// 自动化域在库里的全部行，运行时启动时读一次。嵌套配置仍以 JSON 字节放在对应列里。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutomationRows {
+    /// 库的身份；还没写过时为空，由运行时生成后随第一次改动写入。
     pub store_id: String,
     pub revision: u64,
     pub timezone_fingerprint: String,
     pub automations: Vec<AutomationRecord>,
     pub states: Vec<AutomationStateRecord>,
     pub runs: Vec<AutomationRunRecord>,
+}
+
+/// 一次改动动到的行，一个事务写下去。元数据为 `None` 的不写。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutomationChange {
+    pub store_id: Option<String>,
+    pub revision: Option<u64>,
+    pub timezone_fingerprint: Option<String>,
+    pub put_automations: Vec<AutomationRecord>,
+    pub delete_automations: Vec<String>,
+    pub put_states: Vec<AutomationStateRecord>,
+    pub delete_states: Vec<String>,
+    pub put_runs: Vec<AutomationRunRecord>,
+    pub delete_runs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -490,23 +503,24 @@ impl Store {
         imp::get_automation_run_transcript(&self.backend, run_id)
     }
 
-    pub fn retain_automation_run_transcripts(
-        &self,
-        keep: &HashSet<String>,
-    ) -> Result<(), StoreError> {
-        for run_id in keep {
-            validate_name("run_id", run_id)?;
-        }
-        imp::retain_automation_run_transcripts(&self.backend, keep)
+    /// 自动化域的全部行，给运行时启动时载入。
+    pub fn automation_rows(&self) -> Result<AutomationRows, StoreError> {
+        imp::automation_rows(&self.backend)
     }
 
-    pub fn get_automation_snapshot(&self) -> Result<Option<AutomationSnapshot>, StoreError> {
-        imp::get_automation_snapshot(&self.backend)
+    /// 只要自动化定义（按位置排），不带状态和 Run。
+    pub fn automations(&self) -> Result<Vec<AutomationRecord>, StoreError> {
+        imp::automations(&self.backend)
     }
 
-    pub fn put_automation_snapshot(&self, snapshot: &AutomationSnapshot) -> Result<(), StoreError> {
-        validate_automation_snapshot(snapshot)?;
-        imp::put_automation_snapshot(&self.backend, snapshot)
+    pub fn automation_run(&self, run_id: &str) -> Result<Option<AutomationRunRecord>, StoreError> {
+        validate_name("run_id", run_id)?;
+        imp::automation_run(&self.backend, run_id)
+    }
+
+    pub fn apply_automation_change(&self, change: &AutomationChange) -> Result<(), StoreError> {
+        validate_automation_change(change)?;
+        imp::apply_automation_change(&self.backend, change)
     }
 
     pub fn get_launch_snapshot(&self) -> Result<Option<LaunchSnapshot>, StoreError> {
@@ -517,15 +531,28 @@ impl Store {
         imp::put_launch_snapshot(&self.backend, snapshot)
     }
 
-    pub fn get_history_title_snapshot(&self) -> Result<Option<HistoryTitleSnapshot>, StoreError> {
-        imp::get_history_title_snapshot(&self.backend)
+    /// 一段 provider 对话的名字。`profile_id` 为空表示没有 profile。
+    pub fn history_title(
+        &self,
+        agent: &str,
+        profile_id: &str,
+        resume_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        imp::history_title(&self.backend, agent, profile_id, resume_id)
     }
 
-    pub fn put_history_title_snapshot(
+    /// 某引擎、某 profile 下全部对话的名字：`resume_id` → 名字。
+    pub fn history_titles(
         &self,
-        snapshot: &HistoryTitleSnapshot,
-    ) -> Result<(), StoreError> {
-        imp::put_history_title_snapshot(&self.backend, snapshot)
+        agent: &str,
+        profile_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        imp::history_titles(&self.backend, agent, profile_id)
+    }
+
+    /// 所有引擎、所有 profile 的对话名字。
+    pub fn all_history_titles(&self) -> Result<Vec<HistoryTitleRecord>, StoreError> {
+        imp::all_history_titles(&self.backend)
     }
 
     /// 会话 id → 智能体定义 id。
@@ -567,17 +594,13 @@ impl Store {
         imp::clear_history_session_id(&self.backend, session_id)
     }
 
-    pub fn get_agent_ui_snapshot(&self) -> Result<Option<AgentUiSnapshot>, StoreError> {
-        imp::get_agent_ui_snapshot(&self.backend)
+    pub fn agent_config(&self) -> Result<AgentConfig, StoreError> {
+        imp::agent_config(&self.backend)
     }
 
-    pub fn put_agent_ui_snapshot(&self, snapshot: &AgentUiSnapshot) -> Result<(), StoreError> {
-        imp::put_agent_ui_snapshot(&self.backend, snapshot)
-    }
-
-    /// 写界面偏好和启动命令，不碰 `agent_definition`。
-    pub fn put_agent_ui_prefs(&self, snapshot: &AgentUiSnapshot) -> Result<(), StoreError> {
-        imp::put_agent_ui_prefs(&self.backend, snapshot)
+    /// 在一个事务里写这次改了的偏好行，不碰 `agent_definition`。
+    pub fn apply_agent_prefs_change(&self, change: &AgentPrefsChange) -> Result<(), StoreError> {
+        imp::apply_agent_prefs_change(&self.backend, change)
     }
 
     pub fn insert_agent_definition(
@@ -750,17 +773,17 @@ impl Store {
         imp::list_push_registrations(&self.backend)
     }
 
-    pub fn get_published_session_snapshot(
-        &self,
-    ) -> Result<Option<PublishedSessionSnapshot>, StoreError> {
-        imp::get_published_session_snapshot(&self.backend)
+    pub fn published_sessions(&self) -> Result<Vec<PublishedSessionRecord>, StoreError> {
+        imp::published_sessions(&self.backend)
     }
 
-    pub fn put_published_session_snapshot(
+    /// 在一个事务里写改了的会话、删掉没了的，别的行不动。
+    pub fn write_published_sessions(
         &self,
-        snapshot: &PublishedSessionSnapshot,
+        upserts: &[PublishedSessionRecord],
+        deletes: &[String],
     ) -> Result<(), StoreError> {
-        imp::put_published_session_snapshot(&self.backend, snapshot)
+        imp::write_published_sessions(&self.backend, upserts, deletes)
     }
 
     pub fn get_remote_config_snapshot(&self) -> Result<Option<RemoteConfigSnapshot>, StoreError> {
@@ -835,28 +858,15 @@ fn validate_name(label: &str, value: &str) -> Result<(), StoreError> {
     }
 }
 
-fn validate_automation_snapshot(snapshot: &AutomationSnapshot) -> Result<(), StoreError> {
-    let mut automation_ids = HashSet::new();
-    for automation in &snapshot.automations {
+fn validate_automation_change(change: &AutomationChange) -> Result<(), StoreError> {
+    for automation in &change.put_automations {
         validate_name("automation.id", &automation.id)?;
-        if !automation_ids.insert(automation.id.as_str()) {
-            return Err(StoreError::DuplicateAutomationId {
-                id: automation.id.clone(),
-            });
-        }
     }
-    let mut run_ids = HashSet::new();
-    for run in &snapshot.runs {
+    for run in &change.put_runs {
         validate_name("automation_run.id", &run.id)?;
         validate_name("automation_run.automation_id", &run.automation_id)?;
-        if !run_ids.insert(run.id.as_str()) {
-            return Err(StoreError::DuplicateRunId { id: run.id.clone() });
-        }
-        if run.delivery_attempts < 0 {
-            return Err(StoreError::NegativeDeliveryAttempts);
-        }
     }
-    for state in &snapshot.states {
+    for state in &change.put_states {
         validate_name("automation_state.automation_id", &state.automation_id)?;
     }
     Ok(())
@@ -864,7 +874,7 @@ fn validate_automation_snapshot(snapshot: &AutomationSnapshot) -> Result<(), Sto
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod imp {
-    use super::{HashSet, OpenSource, STORE_SCHEMA_VERSION, StoreError};
+    use super::{OpenSource, STORE_SCHEMA_VERSION, StoreError};
     use rusqlite::{
         Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params,
     };
@@ -1362,20 +1372,33 @@ mod imp {
             .map_err(StoreError::from)
     }
 
-    pub(super) fn get_automation_snapshot(
-        backend: &Backend,
-    ) -> Result<Option<super::AutomationSnapshot>, StoreError> {
+    pub(super) fn automation_rows(backend: &Backend) -> Result<super::AutomationRows, StoreError> {
         let connection = lock_connection(backend)?;
-        crate::automation::read_automation_snapshot(&connection)
+        crate::automation::read_automation_rows(&connection)
     }
 
-    pub(super) fn put_automation_snapshot(
+    pub(super) fn automations(
         backend: &Backend,
-        snapshot: &super::AutomationSnapshot,
+    ) -> Result<Vec<super::AutomationRecord>, StoreError> {
+        let connection = lock_connection(backend)?;
+        crate::automation::read_automations(&connection)
+    }
+
+    pub(super) fn automation_run(
+        backend: &Backend,
+        run_id: &str,
+    ) -> Result<Option<super::AutomationRunRecord>, StoreError> {
+        let connection = lock_connection(backend)?;
+        crate::automation::read_automation_run(&connection, run_id)
+    }
+
+    pub(super) fn apply_automation_change(
+        backend: &Backend,
+        change: &super::AutomationChange,
     ) -> Result<(), StoreError> {
         let mut connection = lock_connection(backend)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::automation::write_automation_snapshot(&transaction, snapshot)?;
+        crate::automation::apply_automation_change(&transaction, change)?;
         transaction.commit()?;
         secure_sidecar_permissions(&backend.path);
         Ok(())
@@ -1400,23 +1423,31 @@ mod imp {
         Ok(())
     }
 
-    pub(super) fn get_history_title_snapshot(
+    pub(super) fn history_title(
         backend: &Backend,
-    ) -> Result<Option<super::HistoryTitleSnapshot>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::history::read_history_title_snapshot(&connection)
+        agent: &str,
+        profile_id: &str,
+        resume_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        read(backend, |connection| {
+            crate::history::read_history_title(connection, agent, profile_id, resume_id)
+        })
     }
 
-    pub(super) fn put_history_title_snapshot(
+    pub(super) fn history_titles(
         backend: &Backend,
-        snapshot: &super::HistoryTitleSnapshot,
-    ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::history::write_history_title_snapshot(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
+        agent: &str,
+        profile_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        read(backend, |connection| {
+            crate::history::read_history_titles(connection, agent, profile_id)
+        })
+    }
+
+    pub(super) fn all_history_titles(
+        backend: &Backend,
+    ) -> Result<Vec<super::HistoryTitleRecord>, StoreError> {
+        read(backend, crate::history::read_all_history_titles)
     }
 
     pub(super) fn session_agent_definition_ids(
@@ -1468,35 +1499,17 @@ mod imp {
         .map(|(commit, ())| commit)
     }
 
-    pub(super) fn get_agent_ui_snapshot(
-        backend: &Backend,
-    ) -> Result<Option<super::AgentUiSnapshot>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::catalog::read_agent_ui_snapshot(&connection)
+    pub(super) fn agent_config(backend: &Backend) -> Result<super::AgentConfig, StoreError> {
+        read(backend, crate::catalog::read_agent_config)
     }
 
-    pub(super) fn put_agent_ui_snapshot(
+    pub(super) fn apply_agent_prefs_change(
         backend: &Backend,
-        snapshot: &super::AgentUiSnapshot,
+        change: &super::AgentPrefsChange,
     ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::catalog::write_agent_ui_snapshot(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
-    }
-
-    pub(super) fn put_agent_ui_prefs(
-        backend: &Backend,
-        snapshot: &super::AgentUiSnapshot,
-    ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::catalog::write_agent_ui_prefs(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
+        write(backend, |transaction| {
+            crate::catalog::apply_agent_prefs_change(transaction, change)
+        })
     }
 
     pub(super) fn insert_agent_definition(
@@ -1754,23 +1767,20 @@ mod imp {
         crate::push::list(&connection)
     }
 
-    pub(super) fn get_published_session_snapshot(
+    pub(super) fn published_sessions(
         backend: &Backend,
-    ) -> Result<Option<super::PublishedSessionSnapshot>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::catalog::read_published_session_snapshot(&connection)
+    ) -> Result<Vec<super::PublishedSessionRecord>, StoreError> {
+        read(backend, crate::catalog::read_published_sessions)
     }
 
-    pub(super) fn put_published_session_snapshot(
+    pub(super) fn write_published_sessions(
         backend: &Backend,
-        snapshot: &super::PublishedSessionSnapshot,
+        upserts: &[super::PublishedSessionRecord],
+        deletes: &[String],
     ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::catalog::write_published_session_snapshot(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
+        write(backend, |transaction| {
+            crate::catalog::write_published_sessions(transaction, upserts, deletes)
+        })
     }
 
     fn get_config<T>(
@@ -1875,32 +1885,6 @@ mod imp {
             &(provider_id, denied),
             crate::config::write_quota_keychain_denied,
         )
-    }
-
-    pub(super) fn retain_automation_run_transcripts(
-        backend: &Backend,
-        keep: &HashSet<String>,
-    ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing = {
-            let mut statement =
-                transaction.prepare("SELECT run_id FROM automation_run_transcript")?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            rows.collect::<Result<Vec<String>, _>>()?
-        };
-        for run_id in existing {
-            if keep.contains(&run_id) {
-                continue;
-            }
-            transaction.execute(
-                "DELETE FROM automation_run_transcript WHERE run_id = ?1",
-                params![run_id],
-            )?;
-        }
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
     }
 
     fn now_ms() -> i64 {
@@ -2181,6 +2165,15 @@ mod imp {
                 }
             }
             transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
+            transaction.commit()?;
+            return Ok(());
+        }
+        if current == 42 {
+            apply_v43(&transaction)?;
+            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
+            if !schema_matches_current(&transaction)? {
+                return Err(unrecognized_schema_error(current));
+            }
             transaction.commit()?;
             return Ok(());
         }
@@ -2992,7 +2985,13 @@ mod imp {
         {
             transaction.execute_batch(crate::schema::MIGRATE_V41_TO_V42)?;
         }
-        Ok(())
+        apply_v43(transaction)
+    }
+
+    /// v43 自动化改按行写（`schema::MIGRATE_V42_TO_V43`），顺带把早已删掉的通知目标从定义里去掉。
+    fn apply_v43(transaction: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
+        transaction.execute_batch(crate::schema::MIGRATE_V42_TO_V43)?;
+        crate::automation::drop_retired_sinks(transaction)
     }
 
     /// v34 时一家 agent 在迁移里要用到的东西。这是冻结的历史，以后改出厂命令、改数据目录变量
@@ -4148,7 +4147,7 @@ mod imp {
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 mod imp {
-    use super::{HashSet, StoreError};
+    use super::StoreError;
     use std::path::Path;
 
     #[derive(Clone)]
@@ -4342,14 +4341,23 @@ mod imp {
     ) -> Result<Option<Vec<u8>>, StoreError> {
         unsupported()
     }
-    pub(super) fn get_automation_snapshot(
-        _backend: &Backend,
-    ) -> Result<Option<super::AutomationSnapshot>, StoreError> {
+    pub(super) fn automation_rows(_backend: &Backend) -> Result<super::AutomationRows, StoreError> {
         unsupported()
     }
-    pub(super) fn put_automation_snapshot(
+    pub(super) fn automations(
         _backend: &Backend,
-        _snapshot: &super::AutomationSnapshot,
+    ) -> Result<Vec<super::AutomationRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn automation_run(
+        _backend: &Backend,
+        _run_id: &str,
+    ) -> Result<Option<super::AutomationRunRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn apply_automation_change(
+        _backend: &Backend,
+        _change: &super::AutomationChange,
     ) -> Result<(), StoreError> {
         unsupported()
     }
@@ -4364,15 +4372,24 @@ mod imp {
     ) -> Result<(), StoreError> {
         unsupported()
     }
-    pub(super) fn get_history_title_snapshot(
+    pub(super) fn history_title(
         _backend: &Backend,
-    ) -> Result<Option<super::HistoryTitleSnapshot>, StoreError> {
+        _agent: &str,
+        _profile_id: &str,
+        _resume_id: &str,
+    ) -> Result<Option<String>, StoreError> {
         unsupported()
     }
-    pub(super) fn put_history_title_snapshot(
+    pub(super) fn history_titles(
         _backend: &Backend,
-        _snapshot: &super::HistoryTitleSnapshot,
-    ) -> Result<(), StoreError> {
+        _agent: &str,
+        _profile_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn all_history_titles(
+        _backend: &Backend,
+    ) -> Result<Vec<super::HistoryTitleRecord>, StoreError> {
         unsupported()
     }
     pub(super) fn session_agent_definition_ids(
@@ -4405,20 +4422,12 @@ mod imp {
     ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
         unsupported()
     }
-    pub(super) fn get_agent_ui_snapshot(
-        _backend: &Backend,
-    ) -> Result<Option<super::AgentUiSnapshot>, StoreError> {
+    pub(super) fn agent_config(_backend: &Backend) -> Result<super::AgentConfig, StoreError> {
         unsupported()
     }
-    pub(super) fn put_agent_ui_snapshot(
+    pub(super) fn apply_agent_prefs_change(
         _backend: &Backend,
-        _snapshot: &super::AgentUiSnapshot,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_agent_ui_prefs(
-        _backend: &Backend,
-        _snapshot: &super::AgentUiSnapshot,
+        _change: &super::AgentPrefsChange,
     ) -> Result<(), StoreError> {
         unsupported()
     }
@@ -4567,14 +4576,15 @@ mod imp {
     ) -> Result<(), StoreError> {
         unsupported()
     }
-    pub(super) fn get_published_session_snapshot(
+    pub(super) fn published_sessions(
         _backend: &Backend,
-    ) -> Result<Option<super::PublishedSessionSnapshot>, StoreError> {
+    ) -> Result<Vec<super::PublishedSessionRecord>, StoreError> {
         unsupported()
     }
-    pub(super) fn put_published_session_snapshot(
+    pub(super) fn write_published_sessions(
         _backend: &Backend,
-        _snapshot: &super::PublishedSessionSnapshot,
+        _upserts: &[super::PublishedSessionRecord],
+        _deletes: &[String],
     ) -> Result<(), StoreError> {
         unsupported()
     }
@@ -4627,12 +4637,6 @@ mod imp {
         _backend: &Backend,
         _provider_id: &str,
         _denied: bool,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn retain_automation_run_transcripts(
-        _backend: &Backend,
-        _keep: &HashSet<String>,
     ) -> Result<(), StoreError> {
         unsupported()
     }
@@ -4920,7 +4924,7 @@ mod tests {
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert_eq!(agents[0].prompt, "先列提纲");
         assert_eq!(agents[0].model_id, "m");
         assert!(agents[0].memory_enabled, "已有智能体默认开着记忆");
@@ -4932,7 +4936,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert!(!agents[0].memory_enabled);
         drop(store);
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
@@ -4970,7 +4974,7 @@ mod tests {
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert_eq!(agents[0].prompt, "先列提纲");
         assert!(!agents[0].memory_enabled, "迁移保留原有的记忆开关");
         assert_eq!(
@@ -4986,7 +4990,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert_eq!(agents[0].mcp_servers_json, br#"["github"]"#.to_vec());
         drop(store);
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
@@ -5010,7 +5014,7 @@ mod tests {
 
         let store = Store::open_or_create(&path).unwrap();
         assert!(store.list_paired_devices().unwrap().is_empty());
-        let prefs = store.get_agent_ui_snapshot().unwrap().unwrap();
+        let prefs = store.agent_config().unwrap();
         assert!(!prefs.agent_hooks_enabled);
         drop(store);
 
@@ -5455,7 +5459,7 @@ mod tests {
             // 旧额度缓存早过期了，不搬。
             assert_eq!(store.quota_cache().unwrap(), []);
             assert_eq!(store.get_launch_snapshot().unwrap().unwrap().version, 14);
-            let prefs = store.get_agent_ui_snapshot().unwrap().unwrap();
+            let prefs = store.agent_config().unwrap();
             assert!(prefs.agent_hooks_enabled);
 
             let (_, workspace) = store.workspace_directory().unwrap();
@@ -5583,7 +5587,7 @@ mod tests {
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert_eq!(agents[0].prompt, "先列提纲");
         assert!(!agents[0].memory_enabled);
         assert_eq!(agents[0].mcp_servers_json, br#"["figma"]"#.to_vec());
@@ -5800,7 +5804,7 @@ mod tests {
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let prefs = store.get_agent_ui_snapshot().unwrap().unwrap();
+        let prefs = store.agent_config().unwrap();
         assert!(!prefs.agent_hooks_enabled, "别的偏好原样保留");
         drop(store);
 
@@ -6134,11 +6138,7 @@ CREATE TABLE published_session (
 
         let store = Store::open_or_create(&path).unwrap();
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
-        let sessions = store
-            .get_published_session_snapshot()
-            .unwrap()
-            .expect("迁移不能丢掉已发布会话")
-            .sessions;
+        let sessions = store.published_sessions().unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].conversation_id.as_deref(), Some("conv-1"));
         assert!(!sessions[0].cli_exited, "旧库里的会话按 CLI 未退出迁移");
@@ -6254,11 +6254,11 @@ CREATE TABLE published_session (
 
     fn kept_history_title(store: &Store) -> String {
         store
-            .get_history_title_snapshot()
+            .all_history_titles()
             .unwrap()
+            .into_iter()
+            .next()
             .expect("迁移不能丢掉历史标题")
-            .sessions
-            .remove(0)
             .custom_title
     }
 
@@ -6455,73 +6455,44 @@ CREATE TABLE published_session (
         }
     }
 
-    #[test]
-    fn automation_run_transcripts_round_trip_and_retain() {
-        let dir = temp_dir("automation-transcript");
-        let store = Store::open_or_create(dir.join(DATABASE_FILE_NAME)).unwrap();
+    fn automation(id: &str, name: &str) -> AutomationRecord {
+        AutomationRecord {
+            id: id.into(),
+            name: name.into(),
+            enabled: true,
+            workspace_dir: None,
+            trigger_json: json_bytes(json!({"schedules": []})),
+            action_json: shell_action_json(),
+            sinks_json: b"[]".to_vec(),
+        }
+    }
+
+    fn seeded_automation_store(name: &str) -> Store {
+        let store = Store::open_or_create(temp_dir(name).join(DATABASE_FILE_NAME)).unwrap();
         store
-            .put_automation_snapshot(&AutomationSnapshot {
-                schema_version: 1,
-                store_id: "s".into(),
-                revision: 1,
-                timezone_fingerprint: "UTC".into(),
-                automations: vec![AutomationRecord {
-                    id: "auto-1".into(),
-                    name: "A".into(),
-                    enabled: true,
-                    workspace_dir: None,
-                    trigger_json: b"{}".to_vec(),
-                    action_json: shell_action_json(),
-                    sinks_json: b"[]".to_vec(),
-                }],
-                states: Vec::new(),
-                runs: vec![
-                    run_record("keep", "manual", "completed", 1, 0, "A"),
-                    run_record("drop", "manual", "failed", 2, 0, "A"),
+            .apply_automation_change(&AutomationChange {
+                store_id: Some("store-1".into()),
+                revision: Some(4),
+                timezone_fingerprint: Some("UTC:0".into()),
+                put_automations: vec![automation("auto-1", "Morning")],
+                put_runs: vec![
+                    run_record("run-keep", "manual", "completed", 1, 1, "Morning"),
+                    run_record("run-drop", "scheduled", "failed", 2, 0, "Morning"),
                 ],
+                put_states: vec![AutomationStateRecord {
+                    automation_id: "auto-1".into(),
+                    next_run_at: Some(10),
+                    last_run_id: Some("run-keep".into()),
+                }],
+                ..Default::default()
             })
             .unwrap();
-        store.put_automation_run_transcript("keep", b"[1]").unwrap();
-        store.put_automation_run_transcript("drop", b"[2]").unwrap();
         store
-            .retain_automation_run_transcripts(&HashSet::from(["keep".to_string()]))
-            .unwrap();
-        assert_eq!(
-            store.get_automation_run_transcript("keep").unwrap(),
-            Some(b"[1]".to_vec())
-        );
-        assert_eq!(store.get_automation_run_transcript("drop").unwrap(), None);
     }
 
     #[test]
-    fn automations_snapshot_round_trips_through_relational_tables_and_cascades_transcripts() {
-        let dir = temp_dir("automations-domain");
-        let store = Store::open_or_create(dir.join(DATABASE_FILE_NAME)).unwrap();
-        let mut snapshot = AutomationSnapshot {
-            schema_version: 1,
-            store_id: "store-1".into(),
-            revision: 4,
-            timezone_fingerprint: "UTC:0".into(),
-            automations: vec![AutomationRecord {
-                id: "auto-1".into(),
-                name: "Morning".into(),
-                enabled: true,
-                workspace_dir: Some("/tmp/auto".into()),
-                trigger_json: json_bytes(json!({"schedules": []})),
-                action_json: shell_action_json(),
-                sinks_json: b"[]".to_vec(),
-            }],
-            states: vec![AutomationStateRecord {
-                automation_id: "auto-1".into(),
-                next_run_at: Some(10),
-                last_run_id: Some("run-keep".into()),
-            }],
-            runs: vec![
-                run_record("run-keep", "manual", "completed", 1, 1, "Morning"),
-                run_record("run-drop", "scheduled", "failed", 2, 0, "Morning"),
-            ],
-        };
-        store.put_automation_snapshot(&snapshot).unwrap();
+    fn automation_changes_touch_only_the_rows_they_name() {
+        let store = seeded_automation_store("automation-rows");
         store
             .put_automation_run_transcript("run-keep", b"[1]")
             .unwrap();
@@ -6529,13 +6500,40 @@ CREATE TABLE published_session (
             .put_automation_run_transcript("run-drop", b"[2]")
             .unwrap();
 
-        snapshot.runs.pop();
-        snapshot.revision = 5;
-        store.put_automation_snapshot(&snapshot).unwrap();
+        let mut renamed = automation("auto-1", "Evening");
+        renamed.enabled = false;
+        store
+            .apply_automation_change(&AutomationChange {
+                revision: Some(5),
+                put_automations: vec![automation("auto-2", "Second"), renamed],
+                delete_runs: vec!["run-drop".into()],
+                ..Default::default()
+            })
+            .unwrap();
 
-        let loaded = store.get_automation_snapshot().unwrap().unwrap();
+        let loaded = store.automation_rows().unwrap();
         assert_eq!(loaded.revision, 5);
-        assert_eq!(loaded.automations[0].name, "Morning");
+        assert_eq!(loaded.store_id, "store-1", "没点名的元数据不动");
+        assert_eq!(loaded.timezone_fingerprint, "UTC:0");
+        assert_eq!(
+            loaded
+                .automations
+                .iter()
+                .map(|automation| (automation.id.as_str(), automation.name.as_str()))
+                .collect::<Vec<_>>(),
+            [("auto-1", "Evening"), ("auto-2", "Second")],
+            "改过的留在原位，新的排在最后"
+        );
+        assert!(!loaded.automations[0].enabled);
+        assert_eq!(
+            loaded.states,
+            [AutomationStateRecord {
+                automation_id: "auto-1".into(),
+                next_run_at: Some(10),
+                last_run_id: Some("run-keep".into()),
+            }],
+            "改定义不碰状态行"
+        );
         assert_eq!(loaded.runs.len(), 1);
         assert_eq!(loaded.runs[0].id, "run-keep");
         assert_eq!(
@@ -6544,7 +6542,188 @@ CREATE TABLE published_session (
         );
         assert_eq!(
             store.get_automation_run_transcript("run-drop").unwrap(),
-            None
+            None,
+            "删 Run 连带删对话存档"
+        );
+        assert_eq!(
+            store.automation_run("run-keep").unwrap().unwrap().status,
+            "completed"
+        );
+        assert_eq!(store.automation_run("run-drop").unwrap(), None);
+        assert_eq!(
+            store
+                .automations()
+                .unwrap()
+                .iter()
+                .map(|automation| automation.id.as_str())
+                .collect::<Vec<_>>(),
+            ["auto-1", "auto-2"]
+        );
+
+        store
+            .apply_automation_change(&AutomationChange {
+                delete_automations: vec!["auto-1".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        let loaded = store.automation_rows().unwrap();
+        assert_eq!(loaded.automations.len(), 1);
+        assert!(
+            loaded.states.is_empty() && loaded.runs.is_empty(),
+            "删自动化级联"
+        );
+    }
+
+    #[test]
+    fn deleting_the_last_run_clears_the_state_pointer() {
+        let store = seeded_automation_store("automation-last-run");
+        store
+            .apply_automation_change(&AutomationChange {
+                delete_runs: vec!["run-keep".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(store.automation_rows().unwrap().states[0].last_run_id, None);
+
+        let dangling = store.apply_automation_change(&AutomationChange {
+            put_states: vec![AutomationStateRecord {
+                automation_id: "auto-1".into(),
+                next_run_at: None,
+                last_run_id: Some("missing".into()),
+            }],
+            ..Default::default()
+        });
+        assert!(dangling.is_err(), "指向不存在的 Run 由外键拒绝");
+    }
+
+    #[test]
+    fn unreleased_runs_cannot_share_a_session() {
+        let store = seeded_automation_store("automation-live-session");
+        let mut first = run_record("run-a", "manual", "running", 3, 0, "Morning");
+        first.session_id = Some("session-1".into());
+        let mut second = run_record("run-b", "manual", "running", 4, 0, "Morning");
+        second.session_id = Some("session-1".into());
+        store
+            .apply_automation_change(&AutomationChange {
+                put_runs: vec![first.clone()],
+                ..Default::default()
+            })
+            .unwrap();
+        let shared = store.apply_automation_change(&AutomationChange {
+            put_runs: vec![second.clone()],
+            ..Default::default()
+        });
+        assert!(shared.is_err());
+        assert!(
+            store.automation_run("run-b").unwrap().is_none(),
+            "整个事务回滚"
+        );
+
+        first.runtime_released_at = Some(5);
+        store
+            .apply_automation_change(&AutomationChange {
+                put_runs: vec![first, second],
+                ..Default::default()
+            })
+            .unwrap();
+    }
+
+    /// v42 的库：状态表的 `last_run_id` 没有外键、没有会话唯一索引，自动化库还记着
+    /// `schema_version`，定义里可能留着已删的通知目标，模型选择里留着早已不读的几行。
+    #[test]
+    fn migrates_v42_automation_rows_and_stale_config_memory() {
+        use rusqlite::OptionalExtension;
+
+        let dir = temp_dir("migrate-v42-automation");
+        let path = dir.join(DATABASE_FILE_NAME);
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .execute_batch(&format!(
+                "{}
+                 {}
+                 DROP INDEX automation_run_live_session_idx;
+                 DROP TABLE automation_state;
+                 CREATE TABLE automation_state (
+                   automation_id TEXT PRIMARY KEY REFERENCES automation(id) ON DELETE CASCADE,
+                   next_run_at INTEGER,
+                   last_run_id TEXT
+                 );
+                 INSERT INTO automation(
+                   id, name, enabled, workspace_dir, position, trigger_json, action_json,
+                   sinks_json
+                 ) VALUES
+                   ('auto-1', 'A', 1, NULL, 0, X'7B7D', X'7B7D',
+                    CAST('[{{\"type\":\"feishu\"}},{{\"type\":\"app\"}}]' AS BLOB)),
+                   ('auto-2', 'B', 1, NULL, 1, X'7B7D', X'7B7D', X'5B5D');
+                 INSERT INTO automation_state(automation_id, next_run_at, last_run_id)
+                 VALUES ('auto-1', 7, 'gone'), ('auto-2', NULL, NULL);
+                 INSERT INTO automation_meta(key, value)
+                 VALUES ('schema_version', '1'), ('store_id', 's'), ('revision', '9');
+                 INSERT INTO agent_acp_config_memory(engine_kind_id, config_id, value_id, position)
+                 VALUES ('pi', 'model', 'm', 0), ('pi', 'thought_level', 'max', 1),
+                        ('pi', 'mode', 'bypassPermissions', 2), ('custom', 'model', 'x', 0),
+                        ('codex', 'model', 'gpt', 0);
+                 PRAGMA user_version = 42;",
+                crate::schema::CREATE_SCHEMA,
+                crate::schema::ENSURE_WORKSPACE_EPOCH
+            ))
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&path).unwrap();
+        let rows = store.automation_rows().unwrap();
+        assert_eq!(rows.store_id, "s");
+        assert_eq!(rows.revision, 9);
+        assert_eq!(
+            rows.automations[0].sinks_json,
+            br#"[{"type":"app"}]"#.to_vec()
+        );
+        assert_eq!(rows.automations[1].sinks_json, b"[]".to_vec());
+        assert_eq!(
+            rows.states
+                .iter()
+                .map(|state| (state.automation_id.as_str(), state.next_run_at))
+                .collect::<Vec<_>>(),
+            [("auto-1", Some(7)), ("auto-2", None)]
+        );
+        assert!(
+            rows.states.iter().all(|state| state.last_run_id.is_none()),
+            "指向不存在的 Run 的置空"
+        );
+        assert_eq!(
+            store
+                .agent_config()
+                .unwrap()
+                .config_memory
+                .iter()
+                .map(|record| (record.engine_kind_id.as_str(), record.config_id.as_str()))
+                .collect::<Vec<_>>(),
+            [("codex", "model"), ("pi", "mode")]
+        );
+        drop(store);
+
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let schema_version: Option<String> = connection
+            .query_row(
+                "SELECT value FROM automation_meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(schema_version, None);
+        drop(connection);
+
+        let fresh = dir.join("fresh.sqlite3");
+        drop(Store::open_or_create(&fresh).unwrap());
+        assert_eq!(
+            normalized_schema(&path),
+            normalized_schema(&fresh),
+            "从 v42 升上来的库要和新建的库一个形状"
+        );
+        assert!(
+            path.with_file_name(format!("{DATABASE_FILE_NAME}.bak-v42"))
+                .exists()
         );
     }
 
@@ -7483,13 +7662,7 @@ CREATE TABLE published_session (
                 .custom_title
                 .clone()
         };
-        let history_titles = |store: &Store| {
-            store
-                .get_history_title_snapshot()
-                .unwrap()
-                .map(|snapshot| snapshot.sessions.len())
-                .unwrap_or_default()
-        };
+        let history_titles = |store: &Store| store.all_history_titles().unwrap().len();
 
         let before = revision(&store);
         assert!(
@@ -7567,76 +7740,16 @@ CREATE TABLE published_session (
     }
 
     #[test]
-    fn catalog_snapshots_round_trip_through_relational_tables() {
+    fn catalog_rows_round_trip_through_relational_tables() {
         let dir = temp_dir("catalog-snapshots");
         let path = dir.join(DATABASE_FILE_NAME);
         let store = Store::open_or_create(&path).unwrap();
-        let agent_ui = AgentUiSnapshot {
-            agent_hooks_enabled: true,
-            env: vec![AgentAcpEnvRecord {
-                engine_kind_id: "claude".into(),
-                name: "ANTHROPIC_API_KEY".into(),
-                value: "sk-test".into(),
-            }],
-            config_memory: vec![AgentAcpConfigMemoryRecord {
-                engine_kind_id: "claude".into(),
-                config_id: "model".into(),
-                value_id: "sonnet".into(),
-            }],
-            agents: vec![AgentDefinitionRecord {
-                id: "agent-1".into(),
-                name: "交易助手".into(),
-                description: "盯盘".into(),
-                engine_kind_id: "pi".into(),
-                prompt: "先核对成交".into(),
-                plugins_json: b"[]".to_vec(),
-                mcp_servers_json: b"[]".to_vec(),
-                context_folders_json: b"[]".to_vec(),
-                context_links_json: b"[]".to_vec(),
-                model_provider: String::new(),
-                model_id: String::new(),
-                memory_enabled: true,
-            }],
-            profiles: vec![
-                AgentProfileRecord {
-                    id: "profile-1".into(),
-                    kind_id: "claude".into(),
-                    label: "量化".into(),
-                    command: String::new(),
-                    workspace_dir: "/tmp/quant".into(),
-                    env: vec![
-                        AgentProfileEnvRecord {
-                            name: "A".into(),
-                            value: "1".into(),
-                        },
-                        AgentProfileEnvRecord {
-                            name: "CLAUDE_CODE_EXECUTABLE".into(),
-                            value: "~/.til/bin/til".into(),
-                        },
-                    ],
-                },
-                AgentProfileRecord {
-                    id: "profile-2".into(),
-                    kind_id: "custom".into(),
-                    label: "任意 ACP".into(),
-                    command: "my-agent --acp".into(),
-                    workspace_dir: String::new(),
-                    env: Vec::new(),
-                },
-            ],
-        };
-        store.put_agent_ui_snapshot(&agent_ui).unwrap();
-        assert_eq!(
-            store.get_agent_ui_snapshot().unwrap().as_ref(),
-            Some(&agent_ui)
-        );
-
-        let extra = AgentDefinitionRecord {
-            id: "agent-2".into(),
-            name: "写作".into(),
+        let definition = |id: &str, name: &str| AgentDefinitionRecord {
+            id: id.into(),
+            name: name.into(),
             description: String::new(),
             engine_kind_id: "pi".into(),
-            prompt: "先列提纲".into(),
+            prompt: "先核对成交".into(),
             plugins_json: b"[]".to_vec(),
             mcp_servers_json: b"[]".to_vec(),
             context_folders_json: b"[]".to_vec(),
@@ -7645,12 +7758,103 @@ CREATE TABLE published_session (
             model_id: String::new(),
             memory_enabled: true,
         };
-        store.insert_agent_definition(&extra).unwrap();
-        store.put_agent_ui_prefs(&agent_ui).unwrap();
-        let after_prefs = store.get_agent_ui_snapshot().unwrap().unwrap();
-        assert_eq!(after_prefs.agents.len(), 2);
-        assert_eq!(after_prefs.agents[1].id, "agent-2");
+        let env = |engine: &str, name: &str, value: &str| AgentAcpEnvRecord {
+            engine_kind_id: engine.into(),
+            name: name.into(),
+            value: value.into(),
+        };
+        let memory = |engine: &str, config: &str, value: &str| AgentAcpConfigMemoryRecord {
+            engine_kind_id: engine.into(),
+            config_id: config.into(),
+            value_id: value.into(),
+        };
+        let profile = |id: &str, label: &str, env: &[(&str, &str)]| AgentProfileRecord {
+            id: id.into(),
+            kind_id: "claude".into(),
+            label: label.into(),
+            command: String::new(),
+            workspace_dir: format!("/tmp/{id}"),
+            env: env
+                .iter()
+                .map(|(name, value)| AgentProfileEnvRecord {
+                    name: (*name).into(),
+                    value: (*value).into(),
+                })
+                .collect(),
+        };
 
+        let fresh = store.agent_config().unwrap();
+        assert!(fresh.agent_hooks_enabled, "没有行就是默认开");
+        assert!(fresh.env.is_empty() && fresh.profiles.is_empty());
+
+        store
+            .apply_agent_prefs_change(&AgentPrefsChange {
+                put_env: vec![
+                    env("claude", "ANTHROPIC_API_KEY", "sk-test"),
+                    env("codex", "T", "1"),
+                ],
+                put_config_memory: vec![
+                    memory("claude", "model", "sonnet"),
+                    memory("claude", "effort", "high"),
+                ],
+                put_profiles: vec![
+                    profile("p1", "量化", &[("A", "1"), ("B", "2")]),
+                    profile("p2", "写作", &[]),
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        store
+            .insert_agent_definition(&definition("agent-1", "交易助手"))
+            .unwrap();
+
+        // 只列改了的行：别的行原样，改值的留在原位，新加的排到后面。
+        store
+            .apply_agent_prefs_change(&AgentPrefsChange {
+                hooks_enabled: Some(false),
+                put_env: vec![env("claude", "ANTHROPIC_API_KEY", "sk-new")],
+                delete_env: vec![("codex".into(), "T".into())],
+                put_config_memory: vec![
+                    memory("claude", "model", "opus"),
+                    memory("claude", "mode", "plan"),
+                ],
+                delete_config_memory: vec![("claude".into(), "effort".into())],
+                put_profiles: vec![
+                    profile("p1", "量化改名", &[("A", "9")]),
+                    profile("p3", "新加", &[]),
+                ],
+                delete_profiles: vec!["p2".into()],
+            })
+            .unwrap();
+        let config = store.agent_config().unwrap();
+        assert!(!config.agent_hooks_enabled);
+        assert_eq!(
+            config.env,
+            vec![env("claude", "ANTHROPIC_API_KEY", "sk-new")]
+        );
+        assert_eq!(
+            config.config_memory,
+            vec![
+                memory("claude", "model", "opus"),
+                memory("claude", "mode", "plan")
+            ]
+        );
+        assert_eq!(
+            config.profiles,
+            vec![
+                profile("p1", "量化改名", &[("A", "9")]),
+                profile("p3", "新加", &[])
+            ]
+        );
+        assert_eq!(
+            config.agents,
+            vec![definition("agent-1", "交易助手")],
+            "偏好不碰定义"
+        );
+
+        store
+            .insert_agent_definition(&definition("agent-2", "写作"))
+            .unwrap();
         let renamed = store
             .modify_agent_definition::<StoreError>("agent-2", |record| {
                 record.name = "改名".into();
@@ -7667,45 +7871,48 @@ CREATE TABLE published_session (
         );
         assert!(store.delete_agent_definition("agent-2").unwrap());
         assert!(!store.delete_agent_definition("agent-2").unwrap());
-        let after_delete = store.get_agent_ui_snapshot().unwrap().unwrap();
+        let after_delete = store.agent_config().unwrap();
         assert_eq!(after_delete.agents.len(), 1);
         assert_eq!(after_delete.agents[0].id, "agent-1");
 
-        let published = PublishedSessionSnapshot {
-            version: 1,
-            sessions: vec![PublishedSessionRecord {
-                id: "s1".into(),
-                cwd: Some("/work".into()),
-                launch: Some("claude".into()),
-                provider: Some("claude".into()),
-                conversation_id: Some("conv-1".into()),
-                title: Some("崩溃前".into()),
-                phase: "awaiting_approval".into(),
-                phase_since: 100,
-                updated_at: 200,
-                structured_events: true,
-                turn_events: true,
-                agent_event_version: Some(1),
-                tokens_used: Some(42),
-                branch: Some("feat/store".into()),
-                dirty_files_json: b"[\"a.rs\"]".to_vec(),
-                cli_exited: false,
-            }],
+        let session = |id: &str, title: &str| PublishedSessionRecord {
+            id: id.into(),
+            cwd: Some("/work".into()),
+            launch: Some("claude".into()),
+            provider: Some("claude".into()),
+            conversation_id: Some("conv-1".into()),
+            title: Some(title.into()),
+            phase: "awaiting_approval".into(),
+            phase_since: 100,
+            updated_at: 200,
+            structured_events: true,
+            turn_events: true,
+            agent_event_version: Some(1),
+            tokens_used: Some(42),
+            branch: Some("feat/store".into()),
+            dirty_files_json: b"[\"a.rs\"]".to_vec(),
+            cli_exited: false,
         };
-        store.put_published_session_snapshot(&published).unwrap();
+        store
+            .write_published_sessions(&[session("s1", "崩溃前"), session("s2", "另一个")], &[])
+            .unwrap();
+        // 只写改了的、删没了的，别的行不动。
+        store
+            .write_published_sessions(&[session("s1", "改了")], &["s2".to_string()])
+            .unwrap();
         assert_eq!(
-            store.get_published_session_snapshot().unwrap().as_ref(),
-            Some(&published)
+            store.published_sessions().unwrap(),
+            vec![session("s1", "改了")]
         );
 
         let connection = rusqlite::Connection::open(&path).unwrap();
         for (table, expected) in [
             ("agent_host_pref", 1i64),
             ("agent_acp_env", 1),
-            ("agent_acp_config_memory", 1),
+            ("agent_acp_config_memory", 2),
             ("agent_definition", 1),
             ("agent_profile", 2),
-            ("agent_profile_env", 2),
+            ("agent_profile_env", 1),
             ("published_session", 1),
         ] {
             let count: i64 = connection
@@ -7739,11 +7946,12 @@ CREATE TABLE published_session (
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let automations = store.get_automation_snapshot().unwrap().unwrap();
+        let automations = store.automation_rows().unwrap();
         assert_eq!(automations.revision, 3);
         assert_eq!(automations.automations[0].name, "Morning");
         assert_eq!(kept_history_title(&store), "keep");
-        assert!(store.get_agent_ui_snapshot().unwrap().is_none());
+        let agent_config = store.agent_config().unwrap();
+        assert!(agent_config.agents.is_empty() && agent_config.profiles.is_empty());
         drop(store);
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
     }
@@ -7763,7 +7971,7 @@ CREATE TABLE published_session (
         connection
             .execute(
                 "INSERT INTO agent_acp_config_memory(agent_id, config_id, value_id, position)
-                 VALUES ('pi', 'model', 'default', 0)",
+                 VALUES ('pi', 'mode', 'default', 0)",
                 [],
             )
             .unwrap();
@@ -7798,12 +8006,12 @@ CREATE TABLE published_session (
         let store = Store::open_or_create(&path).unwrap();
         let (_, workspace) = store.workspace_directory().unwrap();
         assert_eq!(workspace.projects, ["/repo"], "v10→v11 不得丢掉已有项目");
-        let snapshot = store.get_agent_ui_snapshot().unwrap().unwrap();
-        assert_eq!(snapshot.env[0].engine_kind_id, "pi");
-        assert_eq!(snapshot.config_memory[0].engine_kind_id, "pi");
-        assert_eq!(snapshot.agents[0].engine_kind_id, "pi");
-        assert_eq!(snapshot.agents[0].model_provider, "");
-        assert_eq!(snapshot.agents[0].model_id, "");
+        let agent_config = store.agent_config().unwrap();
+        assert_eq!(agent_config.env[0].engine_kind_id, "pi");
+        assert_eq!(agent_config.config_memory[0].engine_kind_id, "pi");
+        assert_eq!(agent_config.agents[0].engine_kind_id, "pi");
+        assert_eq!(agent_config.agents[0].model_provider, "");
+        assert_eq!(agent_config.agents[0].model_id, "");
         drop(store);
 
         let connection = rusqlite::Connection::open(&path).unwrap();
@@ -8875,7 +9083,7 @@ CREATE TABLE worktree_inherit_skip_pattern (
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
         assert_eq!(store.list_paired_devices().unwrap().len(), 1);
         assert!(store.list_push_registrations().unwrap().is_empty());
-        let profiles = store.get_agent_ui_snapshot().unwrap().unwrap().profiles;
+        let profiles = store.agent_config().unwrap().profiles;
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].id, "old");
         assert_eq!(profiles[0].workspace_dir, "/tmp/quant");
@@ -8908,11 +9116,7 @@ CREATE TABLE worktree_inherit_skip_pattern (
 
         let store = Store::open_or_create(&path).unwrap();
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
-        let profiles = store
-            .get_agent_ui_snapshot()
-            .unwrap()
-            .map(|snapshot| snapshot.profiles)
-            .unwrap_or_default();
+        let profiles = store.agent_config().unwrap().profiles;
         assert_eq!(
             profiles,
             vec![

@@ -17,21 +17,20 @@ use smelt_runtime_client::protocol::daemon::DaemonOperation;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-fn load_agent_ui_snapshot() -> Option<smelt_store::AgentUiSnapshot> {
+fn load_agent_config() -> Option<smelt_store::AgentConfig> {
     crate::sqlite_state::default_sqlite_store()
         .ok()?
-        .get_agent_ui_snapshot()
+        .agent_config()
         .ok()
-        .flatten()
 }
 
 fn configured_env(
-    snapshot: Option<&smelt_store::AgentUiSnapshot>,
+    config: Option<&smelt_store::AgentConfig>,
     kind: ConversationAgentKind,
 ) -> BTreeMap<String, String> {
-    snapshot
-        .map(|snapshot| {
-            snapshot
+    config
+        .map(|config| {
+            config
                 .env
                 .iter()
                 .filter(|record| record.engine_kind_id == kind.id())
@@ -42,22 +41,20 @@ fn configured_env(
 }
 
 fn configured_launch(
-    snapshot: Option<&smelt_store::AgentUiSnapshot>,
+    config: Option<&smelt_store::AgentConfig>,
     kind: ConversationAgentKind,
 ) -> ConversationLaunchSpec {
     let mut launch = kind.default_launch();
-    launch.env.extend(configured_env(snapshot, kind));
+    launch.env.extend(configured_env(config, kind));
     launch
 }
 
 pub fn agent_options() -> Vec<AcpAgentOption> {
-    let snapshot = load_agent_ui_snapshot();
-    agent_options_with(snapshot.as_ref())
+    let config = load_agent_config();
+    agent_options_with(config.as_ref())
 }
 
-pub(crate) fn agent_options_with(
-    snapshot: Option<&smelt_store::AgentUiSnapshot>,
-) -> Vec<AcpAgentOption> {
+pub(crate) fn agent_options_with(config: Option<&smelt_store::AgentConfig>) -> Vec<AcpAgentOption> {
     let mut options = ConversationAgentKind::ALL
         .into_iter()
         .map(|kind| AcpAgentOption {
@@ -66,13 +63,13 @@ pub(crate) fn agent_options_with(
             label: kind.label().to_string(),
             profile: false,
             agent_definition_id: None,
-            launch: configured_launch(snapshot, kind),
+            launch: configured_launch(config, kind),
             history_dir: None,
         })
         .collect::<Vec<_>>();
-    let profiles = snapshot
-        .map(|snapshot| {
-            snapshot
+    let profiles = config
+        .map(|config| {
+            config
                 .profiles
                 .iter()
                 .cloned()
@@ -85,7 +82,7 @@ pub(crate) fn agent_options_with(
         let Ok(kind) = profile.validate() else {
             continue;
         };
-        let Ok(launch) = profile.launch_spec(configured_launch(snapshot, kind)) else {
+        let Ok(launch) = profile.launch_spec(configured_launch(config, kind)) else {
             continue;
         };
         let history_dir = profile.history_dir();
@@ -106,23 +103,23 @@ pub(crate) fn agent_options_with(
 /// 这一类是「用哪个智能体」，混进 `agent_options()` 会让按 kind 找 profile 的
 /// 调用方误命中。launch 在这里就把工作方式与插件注入好，桌面与移动端同一份。
 pub fn agent_definition_options() -> Vec<AcpAgentOption> {
-    let snapshot = load_agent_ui_snapshot();
-    agent_definition_options_with(snapshot.as_ref())
+    let config = load_agent_config();
+    agent_definition_options_with(config.as_ref())
 }
 
 pub(crate) fn agent_definition_options_with(
-    snapshot: Option<&smelt_store::AgentUiSnapshot>,
+    config: Option<&smelt_store::AgentConfig>,
 ) -> Vec<AcpAgentOption> {
-    let Some(snapshot) = snapshot else {
+    let Some(config) = config else {
         return Vec::new();
     };
-    crate::agent_definition_store::agent_definitions_from_snapshot(snapshot)
+    crate::agent_definition_store::agent_definitions_from_config(config)
         .into_iter()
         .filter(|definition| definition.is_conversation_ready())
         .filter_map(|definition| {
             let kind = definition.engine_kind()?;
             let launch = crate::agent_definition_store::prepare_agent_definition_launch(
-                configured_launch(Some(snapshot), kind),
+                configured_launch(Some(config), kind),
                 Some(&definition),
             );
             Some(AcpAgentOption {
@@ -442,7 +439,7 @@ mod tests {
             Some(r#"{"permission":"allow"}"#)
         );
 
-        let snapshot = smelt_store::AgentUiSnapshot {
+        let config = smelt_store::AgentConfig {
             agent_hooks_enabled: true,
             env: vec![smelt_store::AgentAcpEnvRecord {
                 engine_kind_id: "opencode".into(),
@@ -453,7 +450,7 @@ mod tests {
             agents: Vec::new(),
             profiles: Vec::new(),
         };
-        let configured = configured_launch(Some(&snapshot), ConversationAgentKind::OpenCode);
+        let configured = configured_launch(Some(&config), ConversationAgentKind::OpenCode);
         assert_eq!(
             configured
                 .env

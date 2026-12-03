@@ -10,7 +10,7 @@ use crate::runtime_path::PathStyle;
 
 pub use smelt_runtime_client::protocol::reason::{AutomationProblem, AutomationRunFailure};
 
-/// v2：删掉从未投递过的飞书 / Webhook 通知 sink，旧数据在载入时迁移。
+/// 自动化快照的格式版本，随快照发给客户端。v2 删掉了从未投递过的飞书 / Webhook 通知 sink。
 pub const AUTOMATION_FILE_SCHEMA_VERSION: u32 = 2;
 pub const MAX_RUNS_PER_AUTOMATION: usize = 50;
 pub const MAX_RUN_OUTPUT_BYTES: usize = 16 * 1024;
@@ -1216,6 +1216,47 @@ pub struct AutomationRun {
 }
 
 impl AutomationRun {
+    /// 这一条 Run 自己要满足的。Run 之间的约束（id 不重、同一会话只挂一个未释放的 Run、
+    /// 引用的自动化存在）在库表上，不在这里查。
+    pub fn validate(&self) -> Result<(), String> {
+        if self.context.cwd.trim().is_empty() {
+            return Err(format!("AutomationRun 执行上下文不完整: {}", self.id));
+        }
+        match &self.context.action {
+            AutomationAction::Agent {
+                agent_definition_id,
+                ..
+            } if agent_definition_id.trim().is_empty() => {
+                return Err(format!("AutomationRun 缺少智能体标识: {}", self.id));
+            }
+            AutomationAction::Shell { command, .. } if command.trim().is_empty() => {
+                return Err(format!("AutomationRun 缺少 Shell 命令: {}", self.id));
+            }
+            _ => {}
+        }
+        if self
+            .output
+            .as_ref()
+            .is_some_and(|value| value.len() > MAX_RUN_OUTPUT_BYTES)
+            || self
+                .error
+                .as_ref()
+                .is_some_and(|value| value.len() > MAX_RUN_ERROR_BYTES)
+        {
+            return Err(format!("AutomationRun 结果文本超过存储上限: {}", self.id));
+        }
+        let blank = |value: Option<&str>| value.map(str::trim).unwrap_or_default().is_empty();
+        if self.blocks_overlap()
+            && matches!(self.context.action, AutomationAction::Agent { .. })
+            && (blank(self.context.agent_definition_name.as_deref())
+                || blank(self.context.engine_kind_id.as_deref())
+                || self.context.agent_instructions.is_none())
+        {
+            return Err(format!("活跃 AutomationRun 缺少智能体快照: {}", self.id));
+        }
+        Ok(())
+    }
+
     /// 给人看的报错：有种类按当前语言说并接上细节，没有种类原样给 `error`。
     pub fn error_text(&self) -> Option<String> {
         match self.error_code {
@@ -1338,131 +1379,6 @@ impl AutomationFile {
             .collect::<Vec<_>>();
         runs.sort_by_key(|run| std::cmp::Reverse((run.created_at, run.id.as_str())));
         runs
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        if self.store_id.trim().is_empty() {
-            return Err("自动化存储缺少 store_id".to_string());
-        }
-        if self.schema_version > AUTOMATION_FILE_SCHEMA_VERSION {
-            return Err(format!(
-                "自动化存储版本 {} 高于当前支持版本 {}",
-                self.schema_version, AUTOMATION_FILE_SCHEMA_VERSION
-            ));
-        }
-        let mut ids = HashSet::new();
-        for automation in &self.automations {
-            automation
-                .validate()
-                .map_err(|problem| format!("自动化 {} 不合法：{problem}", automation.id))?;
-            if !ids.insert(automation.id.as_str()) {
-                return Err(format!("自动化 id 重复: {}", automation.id));
-            }
-        }
-        let automation_ids = self
-            .automations
-            .iter()
-            .map(|automation| automation.id.as_str())
-            .collect::<HashSet<_>>();
-        let mut state_ids = HashSet::new();
-        for state in &self.states {
-            if !automation_ids.contains(state.automation_id.as_str()) {
-                return Err(format!(
-                    "自动化运行态引用了不存在的定义: {}",
-                    state.automation_id
-                ));
-            }
-            if !state_ids.insert(state.automation_id.as_str()) {
-                return Err(format!("自动化运行态重复: {}", state.automation_id));
-            }
-            if let Some(last_run_id) = state.last_run_id.as_deref()
-                && !self
-                    .runs
-                    .iter()
-                    .any(|run| run.id == last_run_id && run.automation_id == state.automation_id)
-            {
-                return Err(format!("自动化运行态引用了不存在的 Run: {last_run_id}"));
-            }
-        }
-        let mut run_ids = HashSet::new();
-        let mut unreleased_session_ids = HashSet::new();
-        for run in &self.runs {
-            if !run_ids.insert(run.id.as_str()) {
-                return Err(format!("AutomationRun id 重复: {}", run.id));
-            }
-            if !automation_ids.contains(run.automation_id.as_str()) {
-                return Err(format!("AutomationRun 引用了不存在的自动化: {}", run.id));
-            }
-            if let Some(session_id) = run
-                .session_id
-                .as_deref()
-                .filter(|_| run.runtime_released_at.is_none())
-                && !unreleased_session_ids.insert(session_id)
-            {
-                return Err(format!(
-                    "多个未释放 AutomationRun 共用 ACP 会话: {session_id}"
-                ));
-            }
-            if run.context.cwd.trim().is_empty() {
-                return Err(format!("AutomationRun 执行上下文不完整: {}", run.id));
-            }
-            if let AutomationAction::Agent {
-                agent_definition_id,
-                ..
-            } = &run.context.action
-            {
-                if agent_definition_id.trim().is_empty() {
-                    return Err(format!("AutomationRun 缺少智能体标识: {}", run.id));
-                }
-            } else if let AutomationAction::Shell { command, .. } = &run.context.action
-                && command.trim().is_empty()
-            {
-                return Err(format!("AutomationRun 缺少 Shell 命令: {}", run.id));
-            }
-            if run
-                .output
-                .as_ref()
-                .is_some_and(|value| value.len() > MAX_RUN_OUTPUT_BYTES)
-                || run
-                    .error
-                    .as_ref()
-                    .is_some_and(|value| value.len() > MAX_RUN_ERROR_BYTES)
-            {
-                return Err(format!("AutomationRun 结果文本超过存储上限: {}", run.id));
-            }
-            if run.blocks_overlap()
-                && let AutomationAction::Agent { .. } = &run.context.action
-                && (run
-                    .context
-                    .agent_definition_name
-                    .as_deref()
-                    .map(str::trim)
-                    .unwrap_or_default()
-                    .is_empty()
-                    || run
-                        .context
-                        .engine_kind_id
-                        .as_deref()
-                        .map(str::trim)
-                        .unwrap_or_default()
-                        .is_empty()
-                    || run.context.agent_instructions.is_none())
-            {
-                return Err(format!("活跃 AutomationRun 缺少智能体快照: {}", run.id));
-            }
-        }
-        for automation_id in automation_ids {
-            if self
-                .runs
-                .iter()
-                .filter(|run| run.automation_id == automation_id && run.blocks_overlap())
-                .count()
-                > 1
-            {
-                return Err(format!("自动化 {automation_id} 存在多个活跃 Run"));
-            }
-        }
-        Ok(())
     }
 }
 
