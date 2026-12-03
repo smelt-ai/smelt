@@ -16,11 +16,11 @@ use smelt_event_protocol::{
     AggregateRef, AttentionKind, CORE_SNAPSHOT_AGENT_HOST, CORE_SNAPSHOT_ATTENTION,
     CORE_SNAPSHOT_AUTOMATIONS, CORE_SNAPSHOT_NEW_SESSION_CATALOG, CORE_SNAPSHOT_SESSIONS,
     CORE_SNAPSHOT_WORKSPACE, CORE_TOPIC_AGENT_HOST_CHANGED, CORE_TOPIC_AUTOMATIONS_CHANGED,
-    CORE_TOPIC_CONVERSATION_WAKE_REQUESTED, CORE_TOPIC_NEW_SESSION_CATALOG_CHANGED,
-    CORE_TOPIC_SESSION_REMOVED, CORE_TOPIC_SESSION_STATE_CHANGED, CORE_TOPIC_WORKSPACE_CHANGED,
-    Capability, ConversationWakeRequested, CoreProjectionEvent, CoreSessionPhase, CorrelationId,
-    EventEnvelope, EventId, EventSource, PluginId, PublisherIdentity, SessionStateChanged,
-    SessionStateRemoved, SessionStatesSnapshot, SnapshotKind, SubscriptionId, Topic,
+    CORE_TOPIC_NEW_SESSION_CATALOG_CHANGED, CORE_TOPIC_SESSION_REMOVED,
+    CORE_TOPIC_SESSION_STATE_CHANGED, CORE_TOPIC_WORKSPACE_CHANGED, Capability,
+    CoreProjectionEvent, CoreSessionPhase, CorrelationId, EventEnvelope, EventId, EventSource,
+    PluginId, PublisherIdentity, SessionStateChanged, SessionStateRemoved, SessionStatesSnapshot,
+    SnapshotKind, SubscriptionId, Topic,
 };
 
 use super::{
@@ -954,30 +954,6 @@ impl DaemonEventHub {
             None,
         )?;
         Ok(())
-    }
-
-    /// 请桌面端把一段冷恢复的对话拉起来。返回 `false` 表示此刻没有任何一方
-    /// 能兑现这个请求（桌面端没开），调用方应立刻放弃而不是空等。
-    pub(crate) fn request_conversation_wake(
-        &self,
-        session_id: &str,
-    ) -> Result<bool, EventBusError> {
-        let topic = Topic::new(CORE_TOPIC_CONVERSATION_WAKE_REQUESTED)
-            .expect("registered core topic is valid");
-        if !self.hub.has_subscriber(&topic)? {
-            return Ok(false);
-        }
-        let payload = ConversationWakeRequested {
-            session_id: session_id.to_string(),
-        };
-        self.publish_core(
-            CORE_TOPIC_CONVERSATION_WAKE_REQUESTED,
-            serde_json::to_value(payload).map_err(|error| {
-                EventBusError::new(format!("serialize conversation wake request: {error}"))
-            })?,
-            None,
-        )?;
-        Ok(true)
     }
 
     fn publish_core(

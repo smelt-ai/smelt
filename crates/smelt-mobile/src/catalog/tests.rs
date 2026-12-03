@@ -1318,7 +1318,7 @@ fn subscribes_with_the_catalog_shape_and_pushes_the_live_list() {
             CORE_TOPIC_WORKSPACE_CHANGED,
             CORE_TOPIC_AUTOMATIONS_CHANGED,
         ],
-        "不订唤醒请求和外观请求"
+        "不订外观请求"
     );
 
     runtime.send(

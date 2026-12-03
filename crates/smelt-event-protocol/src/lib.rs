@@ -76,8 +76,8 @@ pub const CORE_TOPIC_SESSION_REMOVED: &str = "session.removed";
 /// 运行时的工作区目录（项目、对话）变了，载荷是改完的整份目录。
 pub const CORE_TOPIC_WORKSPACE_CHANGED: &str = "workspace.changed";
 pub const CORE_TOPIC_AUTOMATIONS_CHANGED: &str = "automations.changed";
-/// 有人要看一段 daemon 里还没在跑的对话（典型是 daemon 冷重启后手机点开）。
-/// 对话的启动规格归桌面端所有，daemon 只能把请求转给它。
+/// 运行时已不再发：没在跑的对话由运行时按工作区目录自己拉起。旧桌面仍会订它，
+/// 话题和能力留着，订阅才不会被整条拒掉。
 pub const CORE_TOPIC_CONVERSATION_WAKE_REQUESTED: &str = "conversation.wake_requested";
 /// 项目目录里的文件变了（已滤掉构建产物、依赖目录）。只在客户端用 `project.watch`
 /// 关注过的项目上发；客户端据此重取 git 状态、文件树。
@@ -136,8 +136,7 @@ pub const CORE_TOPIC_NEW_SESSION_CATALOG_CHANGED: &str = "new_session.catalog_ch
 pub const CORE_CAPABILITY_SESSION_READ: &str = "session.read";
 pub const CORE_CAPABILITY_WORKSPACE_READ: &str = "workspace.read";
 pub const CORE_CAPABILITY_AUTOMATION_READ: &str = "automation.read";
-/// 接收对话唤醒请求。只有持有对话启动规格的一方（桌面端）该拿这项能力：
-/// daemon 靠「有没有人订阅」判断请求能不能被兑现。
+/// 见 [`CORE_TOPIC_CONVERSATION_WAKE_REQUESTED`]：只为旧桌面的订阅保留。
 pub const CORE_CAPABILITY_CONVERSATION_WAKE: &str = "conversation.wake";
 /// 接收外观修改请求。只有自己持有外观的桌面端该拿：运行时据此判断有没有人能接。
 pub const CORE_CAPABILITY_APPEARANCE_CONTROL: &str = "appearance.control";
@@ -543,11 +542,6 @@ pub struct SessionStatesSnapshot {
 pub struct CoreProjectionEvent {
     pub revision: u64,
     pub data: serde_json::Value,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConversationWakeRequested {
-    pub session_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -22,7 +22,7 @@
 | `session.removed` | `session.read` | `sessions` | 16 KB |
 | `workspace.changed` | `workspace.read` | `workspace` | 4 MB |
 | `automations.changed` | `automation.read` | `automations` | 1 MB |
-| `conversation.wake_requested` | `conversation.wake` | — | 4 KB |
+| `conversation.wake_requested`（已不发布，只为旧桌面订阅保留） | `conversation.wake` | — | 4 KB |
 | `appearance.change_requested` | `appearance.control` | — | 4 KB |
 | `appearance.apply_requested` | `appearance.control` | — | 4 KB |
 | `app.command_requested` | `app.command` | — | 64 KB |

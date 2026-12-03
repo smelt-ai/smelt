@@ -147,8 +147,7 @@ impl CatalogState {
                 applied.sessions_changed = true;
             }
             // 目录订阅不订这些 topic（见 `SubscriptionShape::CATALOG`）。
-            DaemonStateEvent::ConversationWakeRequested { .. }
-            | DaemonStateEvent::ProjectChanged { .. }
+            DaemonStateEvent::ProjectChanged { .. }
             | DaemonStateEvent::TerminalNotification { .. }
             | DaemonStateEvent::TerminalProgress { .. }
             | DaemonStateEvent::AppearanceChangeRequested { .. }

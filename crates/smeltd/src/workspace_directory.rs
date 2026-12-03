@@ -9,7 +9,8 @@ use smelt_core::automation_store::AutomationStore;
 use smelt_core::session_control::is_background_acp_session_id;
 use smelt_core::workspace_catalog::{self, DirectoryChange, DirectoryError};
 use smelt_core::workspace_directory::{
-    WorkspaceConversation, WorkspaceDirectory, WorkspaceRenameParams, WorkspaceRevision,
+    WorkspaceAcp, WorkspaceConversation, WorkspaceDirectory, WorkspaceRenameParams,
+    WorkspaceRevision,
 };
 use smelt_runtime_client::protocol::control::{ControlError, ControlErrorCode, ControlReason};
 use smelt_store::Store;
@@ -53,14 +54,17 @@ impl WorkspaceDirectoryReader {
         (self.0)()
     }
 
-    /// 目录里有没有以 `sid` 为 ACP 会话的对话。读不到目录按没有算。
-    pub(crate) fn has_acp(&self, sid: &str) -> bool {
-        self.read().is_ok_and(|directory| {
-            directory.conversations.iter().any(|conversation| {
-                conversation.archived_at.is_none()
-                    && conversation.acp.as_ref().is_some_and(|acp| acp.sid == sid)
+    /// 目录里以 `sid` 为 ACP 会话、没归档的那段对话的 ACP 记录。读不到目录按没有算。
+    pub(crate) fn acp(&self, sid: &str) -> Option<WorkspaceAcp> {
+        self.read()
+            .ok()?
+            .conversations
+            .into_iter()
+            .find_map(|conversation| {
+                conversation
+                    .acp
+                    .filter(|acp| conversation.archived_at.is_none() && acp.sid == sid)
             })
-        })
     }
 }
 
