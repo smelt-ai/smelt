@@ -1018,6 +1018,28 @@ pi_calls! {
     PeerSessionSend => PeerSessionSend(serde_json::Value) -> serde_json::Value;
     /// 活跃 ACP 会话经本机 CLI 新建另一个对话并交代任务。只收本机。
     PeerSessionSpawn => PeerSessionSpawn(serde_json::Value) -> serde_json::Value;
+    /// 活跃 ACP 会话经本机 CLI（`smelt peer group-post`）以成员身份在所在的群里发言。只收本机。
+    PeerGroupPost => PeerGroupPost(serde_json::Value) -> serde_json::Value;
+    /// 活跃 ACP 会话经本机 CLI 读所在的群的消息和成员。只收本机。
+    PeerGroupRead => PeerGroupRead(serde_json::Value) -> serde_json::Value;
+    /// 本机全部群组和它们现在的成员。
+    GroupList => GroupList(EmptyParams) -> crate::agent_group::GroupListResult;
+    GroupCreate => GroupCreate(crate::agent_group::GroupCreateParams) -> crate::agent_group::Group;
+    /// 改名、改目标、暂停或恢复。
+    GroupUpdate => GroupUpdate(crate::agent_group::GroupUpdateParams) -> crate::agent_group::Group;
+    /// 删群和它的消息；群建的会话归档，挂进来的不动。
+    GroupDelete => GroupDelete(crate::agent_group::GroupIdParams) -> EmptyParams;
+    /// 加成员：新建一段对话，或挂进来一段已有的。
+    GroupMemberAdd => GroupMemberAdd(crate::agent_group::GroupMemberAddParams)
+        -> crate::agent_group::GroupMember;
+    GroupMemberUpdate => GroupMemberUpdate(crate::agent_group::GroupMemberUpdateParams)
+        -> crate::agent_group::GroupMember;
+    /// 移出成员；群建的会话归档，挂进来的不动。
+    GroupMemberRemove => GroupMemberRemove(crate::agent_group::GroupMemberParams) -> EmptyParams;
+    GroupMessages => GroupMessages(crate::agent_group::GroupMessagesParams)
+        -> crate::agent_group::GroupMessagesResult;
+    /// 用户在群里发言，正文里 `@` 到的成员（没 `@` 时是协调者）会被叫醒。
+    GroupPost => GroupPost(crate::agent_group::GroupPostParams) -> crate::agent_group::GroupMessage;
     /// 本节点的对端。只收本机。
     PeerList => PeerList(EmptyParams) -> crate::peer_node::PeerList;
     /// 用对方的配对串双向配对。只收本机签过名的桌面。

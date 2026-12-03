@@ -1,5 +1,5 @@
-//! 跨对话工具（`session_list` / `session_read` / `session_send` / `session_spawn`）写给模型的
-//! 那一面，只在这里写一份：
+//! 跨对话工具（`session_list` / `session_read` / `session_send` / `session_spawn`）和群组工具
+//! （`group_post` / `group_read`）写给模型的那一面，只在这里写一份：
 //!
 //! - 工具定义（名字、说明、参数）：Pi 扩展起会话时经会话宿主要 [`SESSION_TOOLS_OP`]，照这份
 //!   注册；`smeltd --peer-mcp` 照这份回 `tools/list`。
@@ -17,18 +17,20 @@ const LIST: &str = "session_list";
 const READ: &str = "session_read";
 const SEND: &str = "session_send";
 const SPAWN: &str = "session_spawn";
+pub(crate) const GROUP_POST: &str = "group_post";
+pub(crate) const GROUP_READ: &str = "group_read";
 
 /// 应答函数答的工具，按定义的先后。
 pub(crate) fn is_tool(op: &str) -> bool {
-    matches!(op, LIST | READ | SEND | SPAWN)
+    matches!(op, LIST | READ | SEND | SPAWN | GROUP_POST | GROUP_READ)
 }
 
 /// 只读工具：不修改任何会话状态，也不唤醒对方（与 Pi 侧 `smelt-permission.ts` 的免审批边界一致）。
 pub(crate) fn is_read_only(op: &str) -> bool {
-    matches!(op, LIST | READ)
+    matches!(op, LIST | READ | GROUP_READ)
 }
 
-/// 四个工具的定义：`name`、`label`、`description`、`promptSnippet`、`promptGuidelines`、
+/// 全部工具的定义：`name`、`label`、`description`、`promptSnippet`、`promptGuidelines`、
 /// `parameters`（JSON Schema）。Pi 原样注册；MCP 把 `promptGuidelines` 接在说明后面。
 pub(crate) fn definitions() -> Value {
     json!([
@@ -142,6 +144,43 @@ pub(crate) fn definitions() -> Value {
                 },
                 "required": ["title", "task"]
             }
+        },
+        {
+            "name": GROUP_POST,
+            "label": "群里发言",
+            "description": "在你所在的 Smelt 智能体群组里发一条消息，群里的人和用户都看得到。正文里写 @别名 会叫醒那个成员，写 @all 叫醒全部；没 @ 的不叫醒谁。你在群里的回复不会自动发出去，要大家看到就用它发。",
+            "promptSnippet": "Post a message to a Smelt agent group you belong to",
+            "promptGuidelines": [
+                "Group messages arrive as <peer-message> from group:<id>. Reply in the group with group_post, not session_send.",
+                "Your reply in the conversation is not posted to the group automatically; post results and questions yourself.",
+                "Mention @alias only when that member needs to act; each mention wakes it."
+            ],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "group_id": { "type": "string", "description": "群组 id（grp-…），来信里写着" },
+                    "text": { "type": "string", "description": "消息正文，可以写 @别名" }
+                },
+                "required": ["group_id", "text"]
+            }
+        },
+        {
+            "name": GROUP_READ,
+            "label": "读群消息",
+            "description": "读你所在的 Smelt 智能体群组的成员和消息（只读，不叫醒谁）。默认最近 20 条，传 before_seq 往前翻。",
+            "promptSnippet": "Read members and messages of a Smelt agent group you belong to",
+            "promptGuidelines": [
+                "Use group_read to see earlier group messages or check member aliases before mentioning them."
+            ],
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "group_id": { "type": "string", "description": "群组 id（grp-…）" },
+                    "before_seq": { "type": "integer", "minimum": 1, "description": "可选：只看这个序号之前的" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "最多几条，默认 20" }
+                },
+                "required": ["group_id"]
+            }
         }
     ])
 }
@@ -190,7 +229,7 @@ fn answered(op: &str, body: &Value, reply: &Value) -> (String, Value) {
                 "status": field("status"),
             }),
         ),
-        _ => (
+        SPAWN => (
             spawn_text(reply),
             json!({
                 "to": field("to"),
@@ -200,7 +239,96 @@ fn answered(op: &str, body: &Value, reply: &Value) -> (String, Value) {
                 "spawned": true,
             }),
         ),
+        GROUP_POST => (
+            group_post_text(reply),
+            json!({
+                "groupId": field("groupId"),
+                "seq": field("seq"),
+                "mentions": field("mentions"),
+            }),
+        ),
+        _ => (
+            group_read_text(reply),
+            json!({
+                "groupId": field("groupId"),
+                "messages": array(reply, "messages").len(),
+            }),
+        ),
     }
+}
+
+/// `group_post`：发到第几条，每个 `@` 的去向。
+fn group_post_text(reply: &Value) -> String {
+    let seq = reply.get("seq").and_then(Value::as_i64).unwrap_or(0);
+    let mut lines = vec![format!("已发到群里（#{seq}）。")];
+    let mentions = array(reply, "mentions");
+    if mentions.is_empty() {
+        lines.push("没有 @ 任何成员，不会叫醒谁。".to_string());
+    }
+    for mention in mentions {
+        let alias = str_of(mention, "alias").unwrap_or("?");
+        let what = match str_of(mention, "status").unwrap_or("") {
+            "queued" => "会叫醒它，它手上的事做完就看到".to_string(),
+            "pending_approval" => "它的权限比你高，要等用户批准才会叫醒".to_string(),
+            "skipped" => format!(
+                "没叫醒：用户上次说话之后，智能体之间互相唤醒已经到了 {} 次上限，等用户发话再继续",
+                smelt_core::agent_group::GROUP_HOP_LIMIT
+            ),
+            other => other.to_string(),
+        };
+        lines.push(format!("- @{alias}：{what}"));
+    }
+    lines.join("\n")
+}
+
+/// `group_read`：成员表，再是消息。
+fn group_read_text(reply: &Value) -> String {
+    let mut lines = vec![format!(
+        "群组「{}」（{}）",
+        str_of(reply, "title").unwrap_or(""),
+        str_of(reply, "groupId").unwrap_or("")
+    )];
+    if let Some(description) = str_of(reply, "description") {
+        lines.push(format!("目标：{description}"));
+    }
+    lines.push("成员：".to_string());
+    for member in array(reply, "members") {
+        let mut line = format!("- @{}", str_of(member, "alias").unwrap_or("?"));
+        if let Some(label) = str_of(member, "agentLabel") {
+            line.push_str(&format!("（{label}）"));
+        }
+        if member.get("coordinator").and_then(Value::as_bool) == Some(true) {
+            line.push_str(" 协调者");
+        }
+        if let Some(role) = str_of(member, "role") {
+            line.push_str(&format!("：{role}"));
+        }
+        if member.get("self").and_then(Value::as_bool) == Some(true) {
+            line.push_str(" ← 你");
+        }
+        lines.push(line);
+    }
+    let messages = array(reply, "messages");
+    if messages.is_empty() {
+        lines.push("还没有消息。".to_string());
+    }
+    if reply.get("hasMore").and_then(Value::as_bool) == Some(true)
+        && let Some(first) = messages
+            .first()
+            .and_then(|m| m.get("seq"))
+            .and_then(Value::as_i64)
+    {
+        lines.push(format!("（更早还有，传 before_seq: {first} 往前翻。）"));
+    }
+    for message in messages {
+        lines.push(format!(
+            "#{} {}：\n{}",
+            message.get("seq").and_then(Value::as_i64).unwrap_or(0),
+            str_of(message, "from").unwrap_or("user"),
+            str_of(message, "content").unwrap_or("")
+        ));
+    }
+    lines.join("\n")
 }
 
 /// 没办成：原因回给模型。发消息、起对话照样带上发给谁，界面画成没送到的那一行。
@@ -399,15 +527,70 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, [LIST, READ, SEND, SPAWN]);
+        assert_eq!(names, [LIST, READ, SEND, SPAWN, GROUP_POST, GROUP_READ]);
         for tool in definitions.as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             assert!(is_tool(name));
-            assert_eq!(is_read_only(name), matches!(name, LIST | READ));
+            assert_eq!(is_read_only(name), matches!(name, LIST | READ | GROUP_READ));
             assert_eq!(tool["parameters"]["type"], "object", "{tool}");
             assert!(!tool["description"].as_str().unwrap().is_empty());
             assert!(!tool["promptGuidelines"].as_array().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn group_post_says_where_each_mention_went() {
+        let posted = text(
+            GROUP_POST,
+            json!({"group_id": "grp-1", "text": "@a @b @c"}),
+            json!({"ok": true, "groupId": "grp-1", "seq": 7, "mentions": [
+                {"alias": "a", "status": "queued"},
+                {"alias": "b", "status": "pending_approval"},
+                {"alias": "c", "status": "skipped"},
+            ]}),
+        );
+        assert!(posted.starts_with("已发到群里（#7）。"), "{posted}");
+        assert!(posted.contains("- @a：会叫醒它"), "{posted}");
+        assert!(
+            posted.contains("- @b：它的权限比你高，要等用户批准"),
+            "{posted}"
+        );
+        assert!(posted.contains("- @c：没叫醒"), "{posted}");
+        let quiet = text(
+            GROUP_POST,
+            json!({}),
+            json!({"ok": true, "seq": 8, "mentions": []}),
+        );
+        assert!(quiet.contains("不会叫醒谁"), "{quiet}");
+    }
+
+    #[test]
+    fn group_read_lists_members_then_messages() {
+        let read = text(
+            GROUP_READ,
+            json!({"group_id": "grp-1"}),
+            json!({"ok": true, "groupId": "grp-1", "title": "API", "description": "定接口",
+            "hasMore": true,
+            "members": [
+                {"alias": "lead", "agentLabel": "Claude Code", "role": "拆任务", "coordinator": true},
+                {"alias": "coder", "agentLabel": "Codex", "self": true},
+            ],
+            "messages": [
+                {"seq": 3, "from": "user", "content": "开始"},
+                {"seq": 4, "from": "@lead", "content": "@coder 写 schema"},
+            ]}),
+        );
+        assert!(
+            read.starts_with("群组「API」（grp-1）\n目标：定接口"),
+            "{read}"
+        );
+        assert!(
+            read.contains("- @lead（Claude Code） 协调者：拆任务"),
+            "{read}"
+        );
+        assert!(read.contains("- @coder（Codex） ← 你"), "{read}");
+        assert!(read.contains("传 before_seq: 3 往前翻"), "{read}");
+        assert!(read.ends_with("#4 @lead：\n@coder 写 schema"), "{read}");
     }
 
     #[test]

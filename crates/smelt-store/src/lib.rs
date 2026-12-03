@@ -23,6 +23,8 @@ mod config;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod devices;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod groups;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod history;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod launch;
@@ -42,6 +44,10 @@ mod workspace;
 
 pub use snapshots::{
     AcpLiveChange, AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentConfig,
+    AgentGroupMemberPatch, AgentGroupMemberRecord, AgentGroupMentionRecord,
+    AgentGroupMessageRecord, AgentGroupMessagesSince, AgentGroupPatch, AgentGroupRecord,
+    AgentGroupStats, AgentGroupWakePlan, AgentGroupsOverview, NewAgentGroupMention,
+    NewAgentGroupMessage,
     AgentDefinitionRecord, AgentPrefsChange, AgentProfileEnvRecord, AgentProfileRecord,
     HistoryTitleRecord, LaunchEntryRecord, LaunchSnapshot, MemoryMetaSnapshot,
     MemoryProvenanceRecord, MemorySettingsRecord, MemoryTrust, MemoryTrustedRecord,
@@ -62,7 +68,7 @@ pub fn memory_scope_for_agent(agent_definition_id: &str) -> String {
 
 /// 智能体记忆元数据的 scope：跨智能体的用户全局层。
 pub const USER_MEMORY_SCOPE: &str = "user";
-pub const STORE_SCHEMA_VERSION: u32 = 43;
+pub const STORE_SCHEMA_VERSION: u32 = 44;
 
 /// 主库文件与 WAL sidecar 的存在情况。
 ///
@@ -845,6 +851,157 @@ impl Store {
 
     pub fn put_auto_model_providers(&self, providers: &[String]) -> Result<(), StoreError> {
         imp::put_auto_model_providers(&self.backend, providers)
+    }
+
+    /// 全部群组、各群现在的成员和消息概况。
+    pub fn agent_groups_overview(&self) -> Result<AgentGroupsOverview, StoreError> {
+        imp::agent_groups_overview(&self.backend)
+    }
+
+    pub fn agent_group(&self, id: &str) -> Result<Option<AgentGroupRecord>, StoreError> {
+        imp::agent_group(&self.backend, id)
+    }
+
+    pub fn insert_agent_group(&self, group: &AgentGroupRecord) -> Result<(), StoreError> {
+        imp::insert_agent_group(&self.backend, group)
+    }
+
+    pub fn update_agent_group(
+        &self,
+        id: &str,
+        patch: &AgentGroupPatch,
+        now_ms: i64,
+    ) -> Result<AgentGroupRecord, StoreError> {
+        imp::update_agent_group(&self.backend, id, patch, now_ms)
+    }
+
+    /// 删群和它的消息，回删之前还在群里的成员。
+    pub fn delete_agent_group(&self, id: &str) -> Result<Vec<AgentGroupMemberRecord>, StoreError> {
+        imp::delete_agent_group(&self.backend, id)
+    }
+
+    pub fn agent_group_members(
+        &self,
+        group_id: &str,
+        include_removed: bool,
+    ) -> Result<Vec<AgentGroupMemberRecord>, StoreError> {
+        imp::agent_group_members(&self.backend, group_id, include_removed)
+    }
+
+    pub fn agent_group_member(
+        &self,
+        id: &str,
+    ) -> Result<Option<AgentGroupMemberRecord>, StoreError> {
+        imp::agent_group_member(&self.backend, id)
+    }
+
+    pub fn agent_group_member_by_session(
+        &self,
+        group_id: &str,
+        session_id: &str,
+    ) -> Result<Option<AgentGroupMemberRecord>, StoreError> {
+        imp::agent_group_member_by_session(&self.backend, group_id, session_id)
+    }
+
+    /// 加成员，回库里落下的那一行（投递游标从现在最新一条开始）。
+    pub fn insert_agent_group_member(
+        &self,
+        member: &AgentGroupMemberRecord,
+    ) -> Result<AgentGroupMemberRecord, StoreError> {
+        imp::insert_agent_group_member(&self.backend, member)
+    }
+
+    pub fn update_agent_group_member(
+        &self,
+        id: &str,
+        patch: &AgentGroupMemberPatch,
+        now_ms: i64,
+    ) -> Result<AgentGroupMemberRecord, StoreError> {
+        imp::update_agent_group_member(&self.backend, id, patch, now_ms)
+    }
+
+    /// 移出成员：卸掉协调者，还没投出去的 `@` 记为跳过。
+    pub fn remove_agent_group_member(
+        &self,
+        id: &str,
+        now_ms: i64,
+    ) -> Result<AgentGroupMemberRecord, StoreError> {
+        imp::remove_agent_group_member(&self.backend, id, now_ms)
+    }
+
+    /// 追加消息和它的 `@`，序号接着排。同 id 已在时原样交回，第三项为 `false`。
+    pub fn append_agent_group_message(
+        &self,
+        message: &NewAgentGroupMessage,
+        mentions: &[NewAgentGroupMention],
+    ) -> Result<(AgentGroupMessageRecord, Vec<AgentGroupMentionRecord>, bool), StoreError> {
+        imp::append_agent_group_message(&self.backend, message, mentions)
+    }
+
+    pub fn agent_group_message(
+        &self,
+        id: &str,
+    ) -> Result<Option<AgentGroupMessageRecord>, StoreError> {
+        imp::agent_group_message(&self.backend, id)
+    }
+
+    /// 最近 `limit` 条，或 `before_seq` 之前的 `limit` 条，按序号从小到大。
+    pub fn agent_group_messages(
+        &self,
+        group_id: &str,
+        before_seq: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<AgentGroupMessageRecord>, StoreError> {
+        imp::agent_group_messages(&self.backend, group_id, before_seq, limit)
+    }
+
+    /// `after_seq` 之后最近的 `limit` 条和更早没列出的条数。
+    pub fn agent_group_messages_since(
+        &self,
+        group_id: &str,
+        after_seq: i64,
+        limit: usize,
+    ) -> Result<AgentGroupMessagesSince, StoreError> {
+        imp::agent_group_messages_since(&self.backend, group_id, after_seq, limit)
+    }
+
+    pub fn agent_group_mentions(
+        &self,
+        message_ids: &[String],
+    ) -> Result<Vec<AgentGroupMentionRecord>, StoreError> {
+        imp::agent_group_mentions(&self.backend, message_ids)
+    }
+
+    /// 给成员的下一封唤醒该列哪些消息；没有排队的 `@` 时回 `None`。
+    pub fn agent_group_wake_plan(
+        &self,
+        member_id: &str,
+    ) -> Result<Option<AgentGroupWakePlan>, StoreError> {
+        imp::agent_group_wake_plan(&self.backend, member_id)
+    }
+
+    /// 用户上次发言之后，智能体发言里算数的 `@` 有几个。
+    pub fn agent_group_hops_since_user(&self, group_id: &str) -> Result<u32, StoreError> {
+        imp::agent_group_hops_since_user(&self.backend, group_id)
+    }
+
+
+    /// 一封唤醒结算：覆盖到的排队 `@` 记为送达（游标前进）或失败，回变了的消息 id。
+    pub fn settle_agent_group_wake(
+        &self,
+        member_id: &str,
+        up_to_seq: i64,
+        failure: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Vec<String>, StoreError> {
+        imp::settle_agent_group_wake(&self.backend, member_id, up_to_seq, failure, now_ms)
+    }
+
+    /// 有排队的 `@`、所在群没暂停的成员。
+    pub fn agent_group_members_awaiting_wake(
+        &self,
+    ) -> Result<Vec<AgentGroupMemberRecord>, StoreError> {
+        imp::agent_group_members_awaiting_wake(&self.backend)
     }
 }
 
@@ -1693,6 +1850,203 @@ mod imp {
         })
     }
 
+    pub(super) fn agent_groups_overview(
+        backend: &Backend,
+    ) -> Result<super::AgentGroupsOverview, StoreError> {
+        read(backend, |connection| crate::groups::overview(connection))
+    }
+
+    pub(super) fn agent_group(
+        backend: &Backend,
+        id: &str,
+    ) -> Result<Option<super::AgentGroupRecord>, StoreError> {
+        read(backend, |connection| crate::groups::get(connection, id))
+    }
+
+    pub(super) fn insert_agent_group(
+        backend: &Backend,
+        group: &super::AgentGroupRecord,
+    ) -> Result<(), StoreError> {
+        write(backend, |transaction| {
+            crate::groups::insert(transaction, group)
+        })
+    }
+
+    pub(super) fn update_agent_group(
+        backend: &Backend,
+        id: &str,
+        patch: &super::AgentGroupPatch,
+        now_ms: i64,
+    ) -> Result<super::AgentGroupRecord, StoreError> {
+        write(backend, |transaction| {
+            crate::groups::update(transaction, id, patch, now_ms)
+        })
+    }
+
+    pub(super) fn delete_agent_group(
+        backend: &Backend,
+        id: &str,
+    ) -> Result<Vec<super::AgentGroupMemberRecord>, StoreError> {
+        write(backend, |transaction| {
+            crate::groups::delete(transaction, id)
+        })
+    }
+
+    pub(super) fn agent_group_members(
+        backend: &Backend,
+        group_id: &str,
+        include_removed: bool,
+    ) -> Result<Vec<super::AgentGroupMemberRecord>, StoreError> {
+        read(backend, |connection| {
+            crate::groups::members_of(connection, group_id, include_removed)
+        })
+    }
+
+    pub(super) fn agent_group_member(
+        backend: &Backend,
+        id: &str,
+    ) -> Result<Option<super::AgentGroupMemberRecord>, StoreError> {
+        read(backend, |connection| {
+            crate::groups::member_by_id(connection, id)
+        })
+    }
+
+    pub(super) fn agent_group_member_by_session(
+        backend: &Backend,
+        group_id: &str,
+        session_id: &str,
+    ) -> Result<Option<super::AgentGroupMemberRecord>, StoreError> {
+        read(backend, |connection| {
+            crate::groups::member_by_session(connection, group_id, session_id)
+        })
+    }
+
+    pub(super) fn insert_agent_group_member(
+        backend: &Backend,
+        member: &super::AgentGroupMemberRecord,
+    ) -> Result<super::AgentGroupMemberRecord, StoreError> {
+        write(backend, |transaction| {
+            crate::groups::insert_member(transaction, member)
+        })
+    }
+
+    pub(super) fn update_agent_group_member(
+        backend: &Backend,
+        id: &str,
+        patch: &super::AgentGroupMemberPatch,
+        now_ms: i64,
+    ) -> Result<super::AgentGroupMemberRecord, StoreError> {
+        write(backend, |transaction| {
+            crate::groups::update_member(transaction, id, patch, now_ms)
+        })
+    }
+
+    pub(super) fn remove_agent_group_member(
+        backend: &Backend,
+        id: &str,
+        now_ms: i64,
+    ) -> Result<super::AgentGroupMemberRecord, StoreError> {
+        write(backend, |transaction| {
+            crate::groups::remove_member(transaction, id, now_ms)
+        })
+    }
+
+    pub(super) fn append_agent_group_message(
+        backend: &Backend,
+        message: &super::NewAgentGroupMessage,
+        mentions: &[super::NewAgentGroupMention],
+    ) -> Result<
+        (
+            super::AgentGroupMessageRecord,
+            Vec<super::AgentGroupMentionRecord>,
+            bool,
+        ),
+        StoreError,
+    > {
+        write(backend, |transaction| {
+            crate::groups::append_message(transaction, message, mentions)
+        })
+    }
+
+    pub(super) fn agent_group_message(
+        backend: &Backend,
+        id: &str,
+    ) -> Result<Option<super::AgentGroupMessageRecord>, StoreError> {
+        read(backend, |connection| {
+            crate::groups::message_by_id(connection, id)
+        })
+    }
+
+    pub(super) fn agent_group_messages(
+        backend: &Backend,
+        group_id: &str,
+        before_seq: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<super::AgentGroupMessageRecord>, StoreError> {
+        read(backend, |connection| {
+            crate::groups::messages(connection, group_id, before_seq, limit)
+        })
+    }
+
+    pub(super) fn agent_group_messages_since(
+        backend: &Backend,
+        group_id: &str,
+        after_seq: i64,
+        limit: usize,
+    ) -> Result<super::AgentGroupMessagesSince, StoreError> {
+        read(backend, |connection| {
+            crate::groups::messages_since(connection, group_id, after_seq, limit)
+        })
+    }
+
+    pub(super) fn agent_group_mentions(
+        backend: &Backend,
+        message_ids: &[String],
+    ) -> Result<Vec<super::AgentGroupMentionRecord>, StoreError> {
+        read(backend, |connection| {
+            crate::groups::mentions_of(connection, message_ids)
+        })
+    }
+
+    pub(super) fn agent_group_wake_plan(
+        backend: &Backend,
+        member_id: &str,
+    ) -> Result<Option<super::AgentGroupWakePlan>, StoreError> {
+        read(backend, |connection| {
+            crate::groups::wake_plan(connection, member_id)
+        })
+    }
+
+    pub(super) fn agent_group_hops_since_user(
+        backend: &Backend,
+        group_id: &str,
+    ) -> Result<u32, StoreError> {
+        read(backend, |connection| {
+            crate::groups::hops_since_user(connection, group_id)
+        })
+    }
+
+
+    pub(super) fn settle_agent_group_wake(
+        backend: &Backend,
+        member_id: &str,
+        up_to_seq: i64,
+        failure: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Vec<String>, StoreError> {
+        write(backend, |transaction| {
+            crate::groups::settle_wake(transaction, member_id, up_to_seq, failure, now_ms)
+        })
+    }
+
+    pub(super) fn agent_group_members_awaiting_wake(
+        backend: &Backend,
+    ) -> Result<Vec<super::AgentGroupMemberRecord>, StoreError> {
+        read(backend, |connection| {
+            crate::groups::members_awaiting_wake(connection)
+        })
+    }
+
     pub(super) fn list_peer_nodes(
         backend: &Backend,
     ) -> Result<Vec<super::PeerNodeRecord>, StoreError> {
@@ -2165,6 +2519,15 @@ mod imp {
                 }
             }
             transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
+            transaction.commit()?;
+            return Ok(());
+        }
+        if current == 43 {
+            apply_v44(&transaction)?;
+            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
+            if !schema_matches_current(&transaction)? {
+                return Err(unrecognized_schema_error(current));
+            }
             transaction.commit()?;
             return Ok(());
         }
@@ -2991,7 +3354,20 @@ mod imp {
     /// v43 自动化改按行写（`schema::MIGRATE_V42_TO_V43`），顺带把早已删掉的通知目标从定义里去掉。
     fn apply_v43(transaction: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
         transaction.execute_batch(crate::schema::MIGRATE_V42_TO_V43)?;
-        crate::automation::drop_retired_sinks(transaction)
+        crate::automation::drop_retired_sinks(transaction)?;
+        apply_v44(transaction)
+    }
+
+    /// v44：本地智能体群组四张表（`schema::MIGRATE_V43_TO_V44`）。已有就不建（按现结构造的旧版本
+    /// 夹具里已经带着），形状不对由之后的结构校验拒绝。
+    fn apply_v44(transaction: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
+        if !table_names(transaction)?
+            .iter()
+            .any(|table| table == "agent_group")
+        {
+            transaction.execute_batch(crate::schema::MIGRATE_V43_TO_V44)?;
+        }
+        Ok(())
     }
 
     /// v34 时一家 agent 在迁移里要用到的东西。这是冻结的历史，以后改出厂命令、改数据目录变量
@@ -4538,6 +4914,146 @@ mod imp {
         _backend: &Backend,
         _endpoint_id: &str,
     ) -> Result<bool, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_groups_overview(
+        _backend: &Backend,
+    ) -> Result<super::AgentGroupsOverview, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group(
+        _backend: &Backend,
+        _id: &str,
+    ) -> Result<Option<super::AgentGroupRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn insert_agent_group(
+        _backend: &Backend,
+        _group: &super::AgentGroupRecord,
+    ) -> Result<(), StoreError> {
+        unsupported()
+    }
+    pub(super) fn update_agent_group(
+        _backend: &Backend,
+        _id: &str,
+        _patch: &super::AgentGroupPatch,
+        _now_ms: i64,
+    ) -> Result<super::AgentGroupRecord, StoreError> {
+        unsupported()
+    }
+    pub(super) fn delete_agent_group(
+        _backend: &Backend,
+        _id: &str,
+    ) -> Result<Vec<super::AgentGroupMemberRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_members(
+        _backend: &Backend,
+        _group_id: &str,
+        _include_removed: bool,
+    ) -> Result<Vec<super::AgentGroupMemberRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_member(
+        _backend: &Backend,
+        _id: &str,
+    ) -> Result<Option<super::AgentGroupMemberRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_member_by_session(
+        _backend: &Backend,
+        _group_id: &str,
+        _session_id: &str,
+    ) -> Result<Option<super::AgentGroupMemberRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn insert_agent_group_member(
+        _backend: &Backend,
+        _member: &super::AgentGroupMemberRecord,
+    ) -> Result<super::AgentGroupMemberRecord, StoreError> {
+        unsupported()
+    }
+    pub(super) fn update_agent_group_member(
+        _backend: &Backend,
+        _id: &str,
+        _patch: &super::AgentGroupMemberPatch,
+        _now_ms: i64,
+    ) -> Result<super::AgentGroupMemberRecord, StoreError> {
+        unsupported()
+    }
+    pub(super) fn remove_agent_group_member(
+        _backend: &Backend,
+        _id: &str,
+        _now_ms: i64,
+    ) -> Result<super::AgentGroupMemberRecord, StoreError> {
+        unsupported()
+    }
+    pub(super) fn append_agent_group_message(
+        _backend: &Backend,
+        _message: &super::NewAgentGroupMessage,
+        _mentions: &[super::NewAgentGroupMention],
+    ) -> Result<
+        (
+            super::AgentGroupMessageRecord,
+            Vec<super::AgentGroupMentionRecord>,
+            bool,
+        ),
+        StoreError,
+    > {
+        unsupported()
+    }
+    pub(super) fn agent_group_message(
+        _backend: &Backend,
+        _id: &str,
+    ) -> Result<Option<super::AgentGroupMessageRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_messages(
+        _backend: &Backend,
+        _group_id: &str,
+        _before_seq: Option<i64>,
+        _limit: usize,
+    ) -> Result<Vec<super::AgentGroupMessageRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_messages_since(
+        _backend: &Backend,
+        _group_id: &str,
+        _after_seq: i64,
+        _limit: usize,
+    ) -> Result<super::AgentGroupMessagesSince, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_mentions(
+        _backend: &Backend,
+        _message_ids: &[String],
+    ) -> Result<Vec<super::AgentGroupMentionRecord>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_wake_plan(
+        _backend: &Backend,
+        _member_id: &str,
+    ) -> Result<Option<super::AgentGroupWakePlan>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_hops_since_user(
+        _backend: &Backend,
+        _group_id: &str,
+    ) -> Result<u32, StoreError> {
+        unsupported()
+    }
+    pub(super) fn settle_agent_group_wake(
+        _backend: &Backend,
+        _member_id: &str,
+        _up_to_seq: i64,
+        _failure: Option<&str>,
+        _now_ms: i64,
+    ) -> Result<Vec<String>, StoreError> {
+        unsupported()
+    }
+    pub(super) fn agent_group_members_awaiting_wake(
+        _backend: &Backend,
+    ) -> Result<Vec<super::AgentGroupMemberRecord>, StoreError> {
         unsupported()
     }
     pub(super) fn list_peer_nodes(
@@ -6719,7 +7235,7 @@ CREATE TABLE published_session (
         assert_eq!(
             normalized_schema(&path),
             normalized_schema(&fresh),
-            "从 v42 升上来的库要和新建的库一个形状"
+            "从 v43 升上来的库要和新建的库一个形状"
         );
         assert!(
             path.with_file_name(format!("{DATABASE_FILE_NAME}.bak-v42"))
@@ -8785,6 +9301,340 @@ CREATE TABLE published_session (
             normalized_schema(&path),
             normalized_schema(&fresh),
             "从 v41 升上来的库要和新建的库一个形状"
+        );
+    }
+
+    /// v43 的库：没有群组表，v44 建上。
+    #[test]
+    fn migrates_v43_adding_agent_groups() {
+        let dir = temp_dir("migrate-v43-agent-groups");
+        let path = dir.join(DATABASE_FILE_NAME);
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .execute_batch(&format!(
+                "{}
+                 {}
+                 DROP TABLE agent_group_mention;
+                 DROP TABLE agent_group_message;
+                 DROP TABLE agent_group_member;
+                 DROP TABLE agent_group;
+                 PRAGMA user_version = 43;",
+                crate::schema::CREATE_SCHEMA,
+                crate::schema::ENSURE_WORKSPACE_EPOCH
+            ))
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&path).unwrap();
+        assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
+        assert!(store.agent_groups_overview().unwrap().groups.is_empty());
+        drop(store);
+
+        let fresh = dir.join("fresh.sqlite3");
+        drop(Store::open_or_create(&fresh).unwrap());
+        assert_eq!(
+            normalized_schema(&path),
+            normalized_schema(&fresh),
+            "从 v43 升上来的库要和新建的库一个形状"
+        );
+    }
+
+    fn group_member(
+        id: &str,
+        alias: &str,
+        session: &str,
+        coordinator: bool,
+    ) -> AgentGroupMemberRecord {
+        AgentGroupMemberRecord {
+            id: id.into(),
+            group_id: "grp".into(),
+            alias: alias.into(),
+            session_id: session.into(),
+            owned: true,
+            coordinator,
+            role: String::new(),
+            delivered_seq: 99,
+            removed_at_ms: Some(1),
+            created_at_ms: 10,
+        }
+    }
+
+    fn post(
+        store: &Store,
+        id: &str,
+        sender: Option<&str>,
+        mentions: &[(&str, &str)],
+    ) -> (AgentGroupMessageRecord, bool) {
+        let (message, _, inserted) = store
+            .append_agent_group_message(
+                &NewAgentGroupMessage {
+                    id: id.into(),
+                    group_id: "grp".into(),
+                    sender_member_id: sender.map(str::to_string),
+                    content: format!("message {id}"),
+                    created_at_ms: 20,
+                },
+                &mentions
+                    .iter()
+                    .map(|(member, status)| NewAgentGroupMention {
+                        member_id: (*member).into(),
+                        status: (*status).into(),
+                        reason: None,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        (message, inserted)
+    }
+
+    fn mention_status(store: &Store, message_id: &str, member_id: &str) -> String {
+        store
+            .agent_group_mentions(&[message_id.to_string()])
+            .unwrap()
+            .into_iter()
+            .find(|mention| mention.member_id == member_id)
+            .unwrap()
+            .status
+    }
+
+    #[test]
+    fn agent_group_members_keep_aliases_sessions_and_one_coordinator() {
+        let dir = temp_dir("agent-group-members");
+        let store = Store::open_or_create(&dir.join(DATABASE_FILE_NAME)).unwrap();
+        store
+            .insert_agent_group(&AgentGroupRecord {
+                id: "grp".into(),
+                title: "群".into(),
+                description: String::new(),
+                project_root: None,
+                paused: false,
+                created_at_ms: 1,
+                updated_at_ms: 1,
+            })
+            .unwrap();
+        post(&store, "m0", None, &[]);
+
+        let lead = store
+            .insert_agent_group_member(&group_member("a", "lead", "acp-a", true))
+            .unwrap();
+        // 游标从进群时最新的一条开始，移出时间以库为准。
+        assert_eq!(lead.delivered_seq, 1);
+        assert_eq!(lead.removed_at_ms, None);
+        assert!(matches!(
+            store.insert_agent_group_member(&group_member("b", "lead", "acp-b", false)),
+            Err(StoreError::AgentGroupAliasTaken { .. })
+        ));
+        assert!(matches!(
+            store.insert_agent_group_member(&group_member("b", "coder", "acp-a", false)),
+            Err(StoreError::AgentGroupSessionTaken { .. })
+        ));
+        store
+            .insert_agent_group_member(&group_member("b", "coder", "acp-b", true))
+            .unwrap();
+        let members = store.agent_group_members("grp", false).unwrap();
+        assert_eq!(
+            members
+                .iter()
+                .filter(|m| m.coordinator)
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["b"],
+            "新协调者上任，旧的卸任"
+        );
+        let lead = store
+            .update_agent_group_member(
+                "a",
+                &AgentGroupMemberPatch {
+                    coordinator: Some(true),
+                    role: Some("拆任务".into()),
+                    ..Default::default()
+                },
+                30,
+            )
+            .unwrap();
+        assert!(lead.coordinator);
+        assert_eq!(lead.role, "拆任务");
+        assert!(!store.agent_group_member("b").unwrap().unwrap().coordinator);
+        assert!(matches!(
+            store.update_agent_group_member(
+                "b",
+                &AgentGroupMemberPatch {
+                    alias: Some("lead".into()),
+                    ..Default::default()
+                },
+                30,
+            ),
+            Err(StoreError::AgentGroupAliasTaken { .. })
+        ));
+
+        // 移出：卸掉协调者，排队的 `@` 跳过；别名、会话可以给新成员用。
+        post(&store, "m1", None, &[("a", "queued")]);
+        post(&store, "m2", Some("b"), &[("a", "queued")]);
+        let removed = store.remove_agent_group_member("a", 40).unwrap();
+        assert_eq!(removed.removed_at_ms, Some(40));
+        assert!(!removed.coordinator);
+        assert_eq!(mention_status(&store, "m1", "a"), "skipped");
+        assert_eq!(mention_status(&store, "m2", "a"), "skipped");
+        store
+            .insert_agent_group_member(&group_member("c", "lead", "acp-a", false))
+            .unwrap();
+        assert_eq!(store.agent_group_members("grp", true).unwrap().len(), 3);
+        assert_eq!(store.agent_group_members("grp", false).unwrap().len(), 2);
+
+        // 删群：消息、`@`、成员都跟着删，回删之前还在群里的成员。
+        let gone = store.delete_agent_group("grp").unwrap();
+        assert_eq!(
+            gone.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["b", "c"]
+        );
+        assert!(store.agent_group("grp").unwrap().is_none());
+        assert!(store.agent_group_message("m1").unwrap().is_none());
+        assert!(store.agent_group_member("a").unwrap().is_none());
+        assert!(matches!(
+            store.delete_agent_group("grp"),
+            Err(StoreError::AgentGroupNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn agent_group_messages_settle_wakes_and_count_hops() {
+        let dir = temp_dir("agent-group-messages");
+        let store = Store::open_or_create(&dir.join(DATABASE_FILE_NAME)).unwrap();
+        store
+            .insert_agent_group(&AgentGroupRecord {
+                id: "grp".into(),
+                title: "群".into(),
+                description: String::new(),
+                project_root: None,
+                paused: false,
+                created_at_ms: 1,
+                updated_at_ms: 1,
+            })
+            .unwrap();
+        store
+            .insert_agent_group_member(&group_member("a", "lead", "acp-a", true))
+            .unwrap();
+        store
+            .insert_agent_group_member(&group_member("b", "coder", "acp-b", false))
+            .unwrap();
+
+        let (first, inserted) = post(&store, "m1", None, &[("a", "queued")]);
+        assert!(inserted);
+        assert_eq!(first.seq, 1);
+        // 同一个 id 再追加（智能体重试）原样交回，不另排序号。
+        let (again, inserted) = post(&store, "m1", None, &[("b", "queued")]);
+        assert!(!inserted);
+        assert_eq!(again.seq, 1);
+        assert_eq!(store.agent_group_mentions(&["m1".into()]).unwrap().len(), 1);
+
+        post(&store, "m2", Some("a"), &[("b", "queued")]);
+        post(&store, "m3", Some("b"), &[("a", "queued")]);
+        post(&store, "m4", Some("a"), &[("b", "skipped")]);
+        post(&store, "m5", Some("a"), &[("b", "queued")]);
+        // 用户消息之后：m2、m3、m5 的 `@` 算数，跳过的不算。
+        assert_eq!(store.agent_group_hops_since_user("grp").unwrap(), 3);
+        post(&store, "m6", None, &[]);
+        assert_eq!(store.agent_group_hops_since_user("grp").unwrap(), 0);
+
+        let awaiting = |store: &Store| {
+            store
+                .agent_group_members_awaiting_wake()
+                .unwrap()
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(awaiting(&store), vec!["a", "b"]);
+        assert_eq!(
+            store.agent_group_wake_plan("b").unwrap(),
+            Some(AgentGroupWakePlan {
+                after_seq: 0,
+                up_to_seq: 6,
+                delivered_mentions: 0,
+            })
+        );
+
+        // b 收到截至 #2 的唤醒：只结算 #2，#5 还排着，游标到 2。
+        assert_eq!(
+            store.settle_agent_group_wake("b", 2, None, 50).unwrap(),
+            vec!["m2".to_string()]
+        );
+        assert_eq!(mention_status(&store, "m5", "b"), "queued");
+        assert_eq!(
+            store
+                .agent_group_member("b")
+                .unwrap()
+                .unwrap()
+                .delivered_seq,
+            2
+        );
+        assert_eq!(
+            store.agent_group_wake_plan("b").unwrap(),
+            Some(AgentGroupWakePlan {
+                after_seq: 2,
+                up_to_seq: 6,
+                delivered_mentions: 1,
+            })
+        );
+        // 投不进去：记失败，游标不动。
+        assert_eq!(
+            store
+                .settle_agent_group_wake("b", 6, Some("stopped"), 60)
+                .unwrap(),
+            vec!["m5".to_string()]
+        );
+        assert_eq!(mention_status(&store, "m5", "b"), "failed");
+        assert_eq!(
+            store
+                .agent_group_member("b")
+                .unwrap()
+                .unwrap()
+                .delivered_seq,
+            2
+        );
+
+        // a 收到截至 #6 的唤醒：m1、m3 一起结算，不再等唤醒。
+        assert_eq!(
+            store.settle_agent_group_wake("a", 6, None, 65).unwrap(),
+            vec!["m1".to_string(), "m3".to_string()]
+        );
+        assert_eq!(store.agent_group_wake_plan("a").unwrap(), None);
+        assert_eq!(awaiting(&store), Vec::<String>::new());
+        post(&store, "m7", None, &[("a", "queued")]);
+
+        // 暂停的群不等唤醒。
+        store
+            .update_agent_group(
+                "grp",
+                &AgentGroupPatch {
+                    paused: Some(true),
+                    ..Default::default()
+                },
+                80,
+            )
+            .unwrap();
+        assert!(awaiting(&store).is_empty());
+
+        let since = store.agent_group_messages_since("grp", 2, 2).unwrap();
+        assert_eq!(
+            since.messages.iter().map(|m| m.seq).collect::<Vec<_>>(),
+            vec![6, 7]
+        );
+        assert_eq!(since.omitted, 3);
+        let page = store.agent_group_messages("grp", Some(4), 2).unwrap();
+        assert_eq!(page.iter().map(|m| m.seq).collect::<Vec<_>>(), vec![2, 3]);
+
+        let overview = store.agent_groups_overview().unwrap();
+        assert_eq!(overview.groups.len(), 1);
+        assert!(overview.groups[0].paused);
+        assert_eq!(overview.members.len(), 2);
+        assert_eq!(
+            overview.stats,
+            vec![AgentGroupStats {
+                group_id: "grp".into(),
+                last_seq: 7,
+                last_message_at_ms: Some(20),
+            }]
         );
     }
 

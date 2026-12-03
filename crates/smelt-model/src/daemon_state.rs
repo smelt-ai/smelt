@@ -137,6 +137,9 @@ pub struct DaemonSessionState {
     /// 崩溃恢复的幽灵会话 `runtime=false`，旧守护缺字段时默认 true，避免被误判成幽灵。
     #[serde(default = "default_runtime")]
     pub runtime: bool,
+    /// ACP 对话现在是不是免审批（见 `SessionStateChanged::full_access`）。不知道是 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_access: Option<bool>,
 }
 
 fn default_connected() -> bool {
@@ -176,6 +179,7 @@ impl Default for DaemonSessionState {
             interactive_connections: 0,
             watcher_connections: 0,
             runtime: true,
+            full_access: None,
         }
     }
 }

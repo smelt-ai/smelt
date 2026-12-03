@@ -1,0 +1,243 @@
+_version: 2
+view:
+  title:
+    en: "Groups"
+    zh-CN: "群组"
+menu:
+  create_for_project:
+    en: "New agent group"
+    zh-CN: "新建智能体群组"
+  add_conversation:
+    en: "Add to agent group"
+    zh-CN: "加入智能体群组"
+list:
+  title:
+    en: "Groups"
+    zh-CN: "群组"
+  new:
+    en: "New group"
+    zh-CN: "新建群组"
+  empty:
+    en: "No groups yet"
+    zh-CN: "还没有群组"
+  empty_hint:
+    en: "Put several agents in one group and let them work it out with @mentions."
+    zh-CN: "把几个智能体拉进一个群，用 @ 分派和接力。"
+  members_count:
+    en: "%{count} members"
+    zh-CN: "%{count} 位成员"
+  paused:
+    en: "Paused"
+    zh-CN: "已暂停"
+header:
+  add_member:
+    en: "Add member"
+    zh-CN: "添加成员"
+  pause:
+    en: "Pause"
+    zh-CN: "暂停"
+  resume:
+    en: "Resume"
+    zh-CN: "继续"
+  edit:
+    en: "Edit group"
+    zh-CN: "编辑群组"
+  delete:
+    en: "Delete group"
+    zh-CN: "删除群组"
+members:
+  empty:
+    en: "No members yet"
+    zh-CN: "还没有成员"
+  coordinator:
+    en: "Coordinator"
+    zh-CN: "协调者"
+hop_limit:
+  title:
+    en: "Agents hit the wake limit, so %{aliases} wasn't woken."
+    zh-CN: "智能体之间互相唤醒到了上限，%{aliases} 没被叫醒。"
+  continue:
+    en: "Continue"
+    zh-CN: "继续"
+  message:
+    en: "continue"
+    zh-CN: "继续"
+access:
+  full:
+    en: "Full access"
+    zh-CN: "全权限"
+  ask:
+    en: "Asks before tools"
+    zh-CN: "需审批"
+mention_status:
+  queued:
+    en: "waiting"
+    zh-CN: "排队中"
+  delivered:
+    en: "delivered"
+    zh-CN: "已送达"
+  skipped:
+    en: "not woken"
+    zh-CN: "未叫醒"
+  failed:
+    en: "not delivered"
+    zh-CN: "没送到"
+skip_reason:
+  hop_limit:
+    en: "not woken: agents hit the wake limit, reply to continue"
+    zh-CN: "未叫醒：智能体互相唤醒到了上限，你发话后继续"
+  member_removed:
+    en: "not woken: removed from the group"
+    zh-CN: "未叫醒：已移出群"
+timeline:
+  you:
+    en: "You"
+    zh-CN: "你"
+  load_earlier:
+    en: "Load earlier"
+    zh-CN: "加载更早的"
+  empty:
+    en: "No messages yet."
+    zh-CN: "还没有消息。"
+composer:
+  placeholder:
+    en: "Message the group…"
+    zh-CN: "在群里说点什么…"
+  send:
+    en: "Send"
+    zh-CN: "发送"
+  hint_no_members:
+    en: "Add members first."
+    zh-CN: "先添加成员。"
+  hint_coordinator:
+    en: "@ a member to wake it; otherwise @%{alias} gets the message."
+    zh-CN: "@ 成员会叫醒它；没 @ 谁时交给 @%{alias}。"
+  hint_mention:
+    en: "@ a member to wake it."
+    zh-CN: "@ 成员会叫醒它。"
+drawer:
+  owned:
+    en: "Created by this group"
+    zh-CN: "群里新建的对话"
+  linked:
+    en: "Existing conversation"
+    zh-CN: "已有的对话"
+  set_coordinator:
+    en: "Make coordinator"
+    zh-CN: "设为协调者"
+  unset_coordinator:
+    en: "Not coordinator"
+    zh-CN: "取消协调者"
+  remove:
+    en: "Remove"
+    zh-CN: "移出"
+  close:
+    en: "Close"
+    zh-CN: "关闭"
+dialog:
+  cancel:
+    en: "Cancel"
+    zh-CN: "取消"
+  save:
+    en: "Save"
+    zh-CN: "保存"
+  create_title:
+    en: "New group"
+    zh-CN: "新建群组"
+  edit_title:
+    en: "Edit group"
+    zh-CN: "编辑群组"
+  group_title_label:
+    en: "Name"
+    zh-CN: "名称"
+  group_title_placeholder:
+    en: "e.g. API redesign"
+    zh-CN: "比如：接口改版"
+  group_desc_label:
+    en: "Goal"
+    zh-CN: "目标"
+  group_desc_placeholder:
+    en: "Members see this every time they're woken."
+    zh-CN: "成员每次被叫醒时都会看到。"
+  project_label:
+    en: "Project for new conversations"
+    zh-CN: "新建对话开在"
+  create_confirm:
+    en: "Create"
+    zh-CN: "新建"
+  add_member_title:
+    en: "Add member"
+    zh-CN: "添加成员"
+  source_new:
+    en: "New conversation"
+    zh-CN: "新建对话"
+  source_existing:
+    en: "Existing conversation"
+    zh-CN: "已有对话"
+  agent_label:
+    en: "Agent"
+    zh-CN: "智能体"
+  session_label:
+    en: "Conversation"
+    zh-CN: "对话"
+  no_linkable_sessions:
+    en: "No other conversations on this computer."
+    zh-CN: "这台电脑上没有别的对话。"
+  alias_label:
+    en: "Alias"
+    zh-CN: "别名"
+  alias_placeholder:
+    en: "Used for @mentions, e.g. coder"
+    zh-CN: "@ 时用，比如 coder"
+  role_label:
+    en: "Role"
+    zh-CN: "分工"
+  role_placeholder:
+    en: "What this member does; everyone in the group sees it"
+    zh-CN: "它负责什么，群里所有人都看得到"
+  coordinator_label:
+    en: "Coordinator"
+    zh-CN: "协调者"
+  coordinator_hint:
+    en: "Gets your messages that @ nobody."
+    zh-CN: "你没 @ 谁的消息交给它。"
+  add_member_confirm:
+    en: "Add"
+    zh-CN: "添加"
+  delete_title:
+    en: "Delete “%{title}”?"
+    zh-CN: "删除「%{title}」？"
+  delete_body:
+    en: "Messages are deleted. Conversations the group created are archived; existing ones you added stay as they are."
+    zh-CN: "群消息会删掉。群里新建的对话会归档，加进来的已有对话不受影响。"
+  delete_confirm:
+    en: "Delete"
+    zh-CN: "删除"
+error:
+  action_failed:
+    en: "Couldn't do that: %{error}"
+    zh-CN: "没能完成：%{error}"
+  load_failed:
+    en: "Couldn't load groups: %{error}"
+    zh-CN: "群组加载失败：%{error}"
+  title_required:
+    en: "Enter a name."
+    zh-CN: "填一下名称。"
+  alias_length:
+    en: "Aliases are 1–32 characters."
+    zh-CN: "别名 1 到 32 个字符。"
+  alias_format:
+    en: "Use lowercase letters, digits, - and _, starting with a letter or digit."
+    zh-CN: "只能用小写字母、数字、- 和 _，以字母或数字开头。"
+  alias_reserved:
+    en: "@%{alias} is reserved."
+    zh-CN: "@%{alias} 是保留名。"
+  session_required:
+    en: "Pick a conversation."
+    zh-CN: "选一个对话。"
+  agent_required:
+    en: "Pick an agent."
+    zh-CN: "选一个智能体。"
+  no_groups_to_add:
+    en: "Create a group first."
+    zh-CN: "先新建一个群组。"

@@ -249,6 +249,17 @@ define_control_methods! {
     SkillsPlan => (SKILLS_PLAN_METHOD, "skills.plan"),
     SkillsApply => (SKILLS_APPLY_METHOD, "skills.apply"),
     TerminalStageImage => (TERMINAL_STAGE_IMAGE_METHOD, "terminal.stage_image"),
+    GroupList => (GROUP_LIST_METHOD, "group.list"),
+    GroupCreate => (GROUP_CREATE_METHOD, "group.create"),
+    GroupUpdate => (GROUP_UPDATE_METHOD, "group.update"),
+    GroupDelete => (GROUP_DELETE_METHOD, "group.delete"),
+    GroupMemberAdd => (GROUP_MEMBER_ADD_METHOD, "group.member.add"),
+    GroupMemberUpdate => (GROUP_MEMBER_UPDATE_METHOD, "group.member.update"),
+    GroupMemberRemove => (GROUP_MEMBER_REMOVE_METHOD, "group.member.remove"),
+    GroupMessages => (GROUP_MESSAGES_METHOD, "group.messages"),
+    GroupPost => (GROUP_POST_METHOD, "group.post"),
+    PeerGroupPost => (PEER_GROUP_POST_METHOD, "peer.group_post"),
+    PeerGroupRead => (PEER_GROUP_READ_METHOD, "peer.group_read"),
 }
 
 pub const SUPPORTED_CONTROL_METHODS: &[ControlMethod] = ControlMethod::ALL;

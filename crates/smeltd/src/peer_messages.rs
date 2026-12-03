@@ -234,8 +234,13 @@ impl Outbox {
         }
     }
 
-    /// 见 [`observe_inbox`]。有信退回排队就返回 true。
-    fn reconcile(&mut self, target: &str, generation: u64, inbox: &[PeerMessageView]) -> bool {
+    /// 见 [`observe_inbox`]。返回（有没有信退回排队，这次送达的群唤醒 id）。
+    fn reconcile(
+        &mut self,
+        target: &str,
+        generation: u64,
+        inbox: &[PeerMessageView],
+    ) -> (bool, Vec<String>) {
         let mut delivered = Vec::new();
         let mut requeued = false;
         for letter in &mut self.letters {
@@ -258,18 +263,26 @@ impl Outbox {
                 requeued = true;
             }
         }
+        let group_wakes = delivered
+            .iter()
+            .filter(|id| smelt_core::agent_group::is_group_delivery_id(id))
+            .cloned()
+            .collect();
         for id in delivered {
             self.settle(&id, LetterState::Delivered);
         }
-        requeued
+        (requeued, group_wakes)
     }
 }
 
-/// 失败的信退给发送方。退信自己失败了不再退。
+/// 失败的信退给发送方。退信自己失败了不再退；群唤醒没有发送方会话，结果交给群组运行时。
 fn bounce_of(letter: &Letter) -> Option<Letter> {
     let LetterState::Failed(reason) = &letter.state else {
         return None;
     };
+    if smelt_core::agent_group::is_group_delivery_id(&letter.delivery.id) {
+        return None;
+    }
     if letter.delivery.kind == PeerMessageKind::Bounce {
         eprintln!(
             "[peer] 退信 {} 也没送到 {}：{reason}",
@@ -360,7 +373,15 @@ impl Courier {
                         source_posture,
                         source_agent_label.as_deref(),
                     ) {
-                        let bounce = lock_outbox().settle(&id, LetterState::Failed(reason));
+                        let bounce = lock_outbox().settle(&id, LetterState::Failed(reason.clone()));
+                        if smelt_core::agent_group::is_group_delivery_id(&id) {
+                            crate::group_runtime::on_wake_settled(
+                                &id,
+                                Err(reason),
+                                &courier.acp_sessions,
+                                &courier.subscribers,
+                            );
+                        }
                         courier.post_bounce(bounce);
                     }
                 }
@@ -653,15 +674,71 @@ pub(crate) fn observe_inbox(
     acp_sessions: &AcpSessions,
     subscribers: &EventHubHandle,
 ) {
-    let mut outbox = lock_outbox();
-    if outbox.reconcile(target, generation, inbox) && outbox.claim_drain(target) {
-        drop(outbox);
+    let (drain, group_wakes) = {
+        let mut outbox = lock_outbox();
+        let (requeued, group_wakes) = outbox.reconcile(target, generation, inbox);
+        (requeued && outbox.claim_drain(target), group_wakes)
+    };
+    // 群组运行时会接着投下一封唤醒，要在发件队列的锁外面叫它。
+    for id in group_wakes {
+        crate::group_runtime::on_wake_settled(&id, Ok(()), acp_sessions, subscribers);
+    }
+    if drain {
         Courier {
             acp_sessions: Arc::clone(acp_sessions),
             subscribers: subscribers.clone(),
         }
         .drain(target.to_string());
     }
+}
+
+/// 群组运行时投一封唤醒。发件人是群（`group:<群 id>`），没有发送方会话可退信，结果经
+/// [`crate::group_runtime::on_wake_settled`] 交回。该不该唤醒（权限、跳数）群组运行时
+/// 在发言时已经定了，这里按放行投。同 id 之前投失败的那封先清掉，好让它重投。
+pub(crate) fn deliver_group_wake(
+    target: &str,
+    target_title: &str,
+    delivery: PeerDelivery,
+    acp_sessions: &AcpSessions,
+    subscribers: &EventHubHandle,
+) {
+    let courier = Courier {
+        acp_sessions: Arc::clone(acp_sessions),
+        subscribers: subscribers.clone(),
+    };
+    lock_outbox().letters.retain(|letter| {
+        !(letter.delivery.id == delivery.id && matches!(letter.state, LetterState::Failed(_)))
+    });
+    let letter = Letter {
+        delivery,
+        to: target.to_string(),
+        to_title: target_title.to_string(),
+        state: LetterState::Queued,
+        source_posture: ApprovalPosture::FullAccess,
+        source_agent_label: None,
+        spawned: false,
+    };
+    courier.post(letter, None);
+}
+
+/// 一段对话是哪家智能体（给人看的名字），群唤醒的成员表里写。
+pub(crate) fn agent_label(
+    session_id: &str,
+    acp_sessions: &AcpSessions,
+    directory: Option<&smelt_core::workspace_directory::WorkspaceDirectory>,
+    options: &[smelt_core::session_control::AcpAgentOption],
+) -> String {
+    if let Some(slot) = acp_sessions.get(session_id) {
+        return agent_info_with(session_id, &slot.value, directory, options).1;
+    }
+    directory
+        .and_then(|dir| {
+            dir.conversations
+                .iter()
+                .find_map(|conv| conv.acp.as_ref().filter(|acp| acp.sid == session_id))
+        })
+        .map(|acp| agent_info_from_directory(acp, options).1)
+        .unwrap_or_default()
 }
 
 /// 有交给这个对话、还没结算的信。归约时先问一句，没有就不必拷 `peer_inbox`。
@@ -713,7 +790,7 @@ pub(crate) fn dispatch_local_peer_op(
     Ok(answer_tool(op, &slot, session_id, &courier, body))
 }
 
-/// 四个跨对话工具的回答，补上回给模型的文字和界面要的 `details`。扩展、MCP、CLI 都走这里。
+/// 跨对话和群组工具的回答，补上回给模型的文字和界面要的 `details`。扩展、MCP、CLI 都走这里。
 fn answer_tool(
     op: &str,
     slot: &Arc<AcpSlot<AcpSession>>,
@@ -726,7 +803,14 @@ fn answer_tool(
         "session_list" => list(session_id, acp_sessions, body),
         "session_read" => read(session_id, acp_sessions, body).unwrap_or_else(|error| error),
         "session_send" => send(slot, session_id, courier, body).unwrap_or_else(|error| error),
-        _ => spawn(slot, session_id, courier, body).unwrap_or_else(|error| error),
+        "session_spawn" => spawn(slot, session_id, courier, body).unwrap_or_else(|error| error),
+        _ => crate::group_runtime::answer_tool(
+            op,
+            session_id,
+            body,
+            acp_sessions,
+            &courier.subscribers,
+        ),
     };
     crate::peer_tools::present(op, body, reply)
 }
@@ -1998,7 +2082,7 @@ fn lower_chain(session_id: &str, hops: u32) {
 }
 
 /// SHA-256（各段以 0 分隔）的十六进制。
-fn derived_hex(parts: &[&str]) -> String {
+pub(crate) fn derived_hex(parts: &[&str]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     for part in parts {
@@ -2221,6 +2305,33 @@ mod tests {
         }
     }
 
+    /// 群唤醒送到了要交回群组运行时；投失败不退信（没有发送方会话）。
+    #[test]
+    fn group_wakes_report_delivery_and_never_bounce() {
+        let mut outbox = Outbox::default();
+        let wake = smelt_core::agent_group::group_wake_id("gm-1", 0);
+        for id in ["pm-plain", wake.as_str()] {
+            outbox.accept(letter(id, "group:grp", "acp-b"), None);
+            outbox.mark_handed_off(id, 1);
+        }
+        let inbox = [
+            inbox_view("pm-plain", PeerMessageStatus::Delivered),
+            inbox_view(&wake, PeerMessageStatus::Delivered),
+        ];
+        assert_eq!(
+            outbox.reconcile("acp-b", 1, &inbox),
+            (false, vec![wake.clone()])
+        );
+
+        let failed = smelt_core::agent_group::group_wake_id("gm-1", 1);
+        outbox.accept(letter(&failed, "group:grp", "acp-b"), None);
+        assert!(
+            outbox
+                .settle(&failed, LetterState::Failed("stopped".into()))
+                .is_none()
+        );
+    }
+
     /// 对方快照里标成送到的结束；还在宿主里的不动；接手它的那一代宿主不在了、还没送到的退回排队重投。
     #[test]
     fn the_inbox_settles_delivered_letters_and_requeues_ones_lost_with_their_host() {
@@ -2234,7 +2345,7 @@ mod tests {
             inbox_view("pm-waiting", PeerMessageStatus::Pending),
         ];
         assert!(
-            !outbox.reconcile("acp-b", 2, &inbox),
+            !outbox.reconcile("acp-b", 2, &inbox).0,
             "同一代宿主还在，不重投"
         );
         assert_eq!(
@@ -2248,7 +2359,7 @@ mod tests {
         );
 
         // 宿主换了一代（重启、挂起后唤醒）：没送到的都要重投，包括旧镜像里还写着待送的。
-        assert!(outbox.reconcile("acp-b", 3, &inbox));
+        assert!(outbox.reconcile("acp-b", 3, &inbox).0);
         assert_eq!(
             outbox.find("pm-waiting").unwrap().state,
             LetterState::Queued

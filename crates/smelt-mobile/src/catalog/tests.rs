@@ -1177,6 +1177,7 @@ fn dto(id: &str, revision: u64, phase: CoreSessionPhase) -> SessionStateChanged 
         turn_events: true,
         agent_event_version: Some(1),
         runtime: true,
+        full_access: None,
     }
 }
 

@@ -282,7 +282,9 @@ mod tests {
                 "session_list",
                 "session_read",
                 "session_send",
-                "session_spawn"
+                "session_spawn",
+                "group_post",
+                "group_read",
             ]
         );
 

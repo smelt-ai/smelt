@@ -80,6 +80,18 @@ pub enum StoreError {
     #[error("The conversation is archived; restore it first: {id}")]
     ConversationArchived { id: String },
 
+    #[error("Group not found: {id}")]
+    AgentGroupNotFound { id: String },
+
+    #[error("Group member not found: {id}")]
+    AgentGroupMemberNotFound { id: String },
+
+    #[error("@{alias} is already used in this group")]
+    AgentGroupAliasTaken { alias: String },
+
+    #[error("This conversation is already in the group: {session_id}")]
+    AgentGroupSessionTaken { session_id: String },
+
     #[error("ACP conversation {id} has no session id")]
     AcpConversationMissingSid { id: String },
 

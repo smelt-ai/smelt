@@ -40,6 +40,7 @@ Each design states its status at the top.
 - [`subagents.md`](subagents.md) — Pi subagents as independent entities with persisted child sessions. Implemented; mobile UI pending.
 - [`pi-session-messaging-design.html`](pi-session-messaging-design.html) — Pi↔Pi session messaging (transcript as inbox). P0 is implemented (#55); P1 and P2 are open.
 - [`cross-agent-messaging.md`](cross-agent-messaging.md) — Bidirectional peer messaging across all ACP agents (Pi, Codex, Claude Code, Antigravity, custom profiles) via smeltd bus + ACP `mcpServers` + CLI fallback. Implemented.
+- [`agent-groups.md`](agent-groups.md) — Local multi-agent groups: @-mention routing over the peer-message bus, one wake in flight per member, explicit `group_post`, and the `plugins/groups/` view. Implemented (local only).
 - [`collaboration.md`](collaboration.md) — Multiplayer around a live session. Not started.
 - [`conversation-history-loading.md`](conversation-history-loading.md) — Conversation data model as turns → items: timeline carries item summaries, full content fetched per item, history paged by turn. Proposal, not started.
 

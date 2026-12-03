@@ -39,6 +39,33 @@ fn error_value(
     .expect("control error response must serialize")
 }
 
+fn group_session_host<'a>(
+    sessions: &'a Sessions,
+    acp_sessions: &'a AcpSessions,
+    workspace_directory: &'a WorkspaceDirectoryReader,
+    automations: &'a AutomationStore,
+    event_hub: &'a EventHubHandle,
+) -> crate::group_runtime::SessionHost<'a> {
+    crate::group_runtime::SessionHost {
+        sessions,
+        acp_sessions,
+        workspace_directory,
+        automations,
+        subscribers: event_hub,
+    }
+}
+
+fn respond<T: Serialize>(
+    control_version: u16,
+    request_id: String,
+    result: Result<T, ControlError>,
+) -> serde_json::Value {
+    match result {
+        Ok(result) => success_value(control_version, &request_id, result),
+        Err(error) => error_value(control_version, request_id, error),
+    }
+}
+
 fn success_value<T: Serialize>(
     control_version: u16,
     request_id: &str,
@@ -419,11 +446,13 @@ fn dispatch_control(
         local_peer @ (ControlMethod::PeerSessionList
         | ControlMethod::PeerSessionRead
         | ControlMethod::PeerSessionSend
-        | ControlMethod::PeerSessionSpawn) => {
+        | ControlMethod::PeerSessionSpawn
+        | ControlMethod::PeerGroupPost
+        | ControlMethod::PeerGroupRead) => {
             let reply = if !matches!(principal, crate::Principal::Local) {
                 Err(ControlError::new(
                     ControlErrorCode::PermissionDenied,
-                    "peer.session_* is only available to local agent session processes",
+                    "peer.* is only available to local agent session processes",
                 ))
             } else if let Some(session_id) = peer_pid
                 .and_then(|pid| crate::memory_peer_auth::caller_session_id(acp_sessions, pid))
@@ -433,6 +462,8 @@ fn dispatch_control(
                     ControlMethod::PeerSessionRead => "session_read",
                     ControlMethod::PeerSessionSend => "session_send",
                     ControlMethod::PeerSessionSpawn => "session_spawn",
+                    ControlMethod::PeerGroupPost => crate::peer_tools::GROUP_POST,
+                    ControlMethod::PeerGroupRead => crate::peer_tools::GROUP_READ,
                     _ => unreachable!(),
                 };
                 crate::peer_messages::dispatch_local_peer_op(
@@ -933,6 +964,121 @@ fn dispatch_control(
                 control_version,
                 &request_id,
                 smelt_core::agent_memory::list_for_agent(&params.id),
+            )
+        }
+        ControlMethod::GroupList => respond(
+            control_version,
+            request_id,
+            crate::group_runtime::group_list(),
+        ),
+        ControlMethod::GroupCreate => {
+            let params = match params_or_error(control_version, &request_id, params) {
+                Ok(params) => params,
+                Err(response) => return response,
+            };
+            respond(
+                control_version,
+                request_id,
+                crate::group_runtime::group_create(params, event_hub),
+            )
+        }
+        ControlMethod::GroupUpdate => {
+            let params = match params_or_error(control_version, &request_id, params) {
+                Ok(params) => params,
+                Err(response) => return response,
+            };
+            respond(
+                control_version,
+                request_id,
+                crate::group_runtime::group_update(params, acp_sessions, event_hub),
+            )
+        }
+        ControlMethod::GroupDelete => {
+            let params = match params_or_error(control_version, &request_id, params) {
+                Ok(params) => params,
+                Err(response) => return response,
+            };
+            let host = group_session_host(
+                sessions,
+                acp_sessions,
+                workspace_directory,
+                automations,
+                event_hub,
+            );
+            respond(
+                control_version,
+                request_id,
+                crate::group_runtime::group_delete(params, &host).map(|()| EmptyParams::default()),
+            )
+        }
+        ControlMethod::GroupMemberAdd => {
+            let params = match params_or_error(control_version, &request_id, params) {
+                Ok(params) => params,
+                Err(response) => return response,
+            };
+            let host = group_session_host(
+                sessions,
+                acp_sessions,
+                workspace_directory,
+                automations,
+                event_hub,
+            );
+            respond(
+                control_version,
+                request_id,
+                crate::group_runtime::group_member_add(params, &host),
+            )
+        }
+        ControlMethod::GroupMemberRemove => {
+            let params = match params_or_error(control_version, &request_id, params) {
+                Ok(params) => params,
+                Err(response) => return response,
+            };
+            let host = group_session_host(
+                sessions,
+                acp_sessions,
+                workspace_directory,
+                automations,
+                event_hub,
+            );
+            respond(
+                control_version,
+                request_id,
+                crate::group_runtime::group_member_remove(params, &host)
+                    .map(|()| EmptyParams::default()),
+            )
+        }
+        ControlMethod::GroupMemberUpdate => {
+            let params = match params_or_error(control_version, &request_id, params) {
+                Ok(params) => params,
+                Err(response) => return response,
+            };
+            respond(
+                control_version,
+                request_id,
+                crate::group_runtime::group_member_update(params, event_hub),
+            )
+        }
+        ControlMethod::GroupMessages => {
+            let params = match params_or_error(control_version, &request_id, params) {
+                Ok(params) => params,
+                Err(response) => return response,
+            };
+            respond(
+                control_version,
+                request_id,
+                crate::group_runtime::group_messages(params),
+            )
+        }
+        ControlMethod::GroupPost => {
+            let params = match params_or_error(control_version, &request_id, params) {
+                Ok(params) => params,
+                Err(response) => return response,
+            };
+            respond(
+                control_version,
+                request_id,
+                crate::group_runtime::group_post(params, acp_sessions, event_hub),
             )
         }
         ControlMethod::AgentMemoryDelete | ControlMethod::AgentMemoryApprove => {

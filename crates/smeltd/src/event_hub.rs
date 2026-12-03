@@ -14,8 +14,9 @@ use smelt_event_bus::{
 };
 use smelt_event_protocol::{
     AggregateRef, AttentionKind, CORE_SNAPSHOT_AGENT_HOST, CORE_SNAPSHOT_ATTENTION,
-    CORE_SNAPSHOT_AUTOMATIONS, CORE_SNAPSHOT_NEW_SESSION_CATALOG, CORE_SNAPSHOT_SESSIONS,
-    CORE_SNAPSHOT_WORKSPACE, CORE_TOPIC_AGENT_HOST_CHANGED, CORE_TOPIC_AUTOMATIONS_CHANGED,
+    CORE_SNAPSHOT_AUTOMATIONS, CORE_SNAPSHOT_GROUPS, CORE_SNAPSHOT_NEW_SESSION_CATALOG,
+    CORE_SNAPSHOT_SESSIONS, CORE_SNAPSHOT_WORKSPACE, CORE_TOPIC_AGENT_HOST_CHANGED,
+    CORE_TOPIC_AUTOMATIONS_CHANGED, CORE_TOPIC_GROUP_MESSAGE_CHANGED, CORE_TOPIC_GROUPS_CHANGED,
     CORE_TOPIC_NEW_SESSION_CATALOG_CHANGED, CORE_TOPIC_SESSION_REMOVED,
     CORE_TOPIC_SESSION_STATE_CHANGED, CORE_TOPIC_WORKSPACE_CHANGED, Capability,
     CoreProjectionEvent, CoreSessionPhase, CorrelationId, EventEnvelope, EventId, EventSource,
@@ -148,6 +149,22 @@ impl SnapshotProvider for AgentHostSnapshotProvider {
             watermark,
             revision: 0,
             payload: serde_json::to_value(settings)
+                .map_err(|error| EventBusError::new(error.to_string()))?,
+        })
+    }
+}
+
+/// 群组快照现读运行时库，不另存一份。
+struct GroupsSnapshotProvider;
+
+impl SnapshotProvider for GroupsSnapshotProvider {
+    fn snapshot(&self, kind: &SnapshotKind, watermark: u64) -> Result<Snapshot, EventBusError> {
+        let snapshot = crate::group_runtime::snapshot();
+        Ok(Snapshot {
+            kind: kind.clone(),
+            watermark,
+            revision: snapshot.revision,
+            payload: serde_json::to_value(snapshot)
                 .map_err(|error| EventBusError::new(error.to_string()))?,
         })
     }
@@ -956,6 +973,33 @@ impl DaemonEventHub {
         Ok(())
     }
 
+    /// 没人订阅就不读库、不发。
+    pub(crate) fn publish_groups_changed(&self) -> Result<(), EventBusError> {
+        let topic = Topic::new(CORE_TOPIC_GROUPS_CHANGED).expect("registered core topic is valid");
+        if !self.hub.has_subscriber(&topic)? {
+            return Ok(());
+        }
+        let payload = serde_json::to_value(crate::group_runtime::snapshot())
+            .map_err(|error| EventBusError::new(format!("serialize groups: {error}")))?;
+        self.publish_core(CORE_TOPIC_GROUPS_CHANGED, payload, None)?;
+        Ok(())
+    }
+
+    pub(crate) fn publish_group_message_changed(
+        &self,
+        message: &smelt_core::agent_group::GroupMessage,
+    ) -> Result<(), EventBusError> {
+        let topic =
+            Topic::new(CORE_TOPIC_GROUP_MESSAGE_CHANGED).expect("registered core topic is valid");
+        if !self.hub.has_subscriber(&topic)? {
+            return Ok(());
+        }
+        let payload = serde_json::to_value(message)
+            .map_err(|error| EventBusError::new(format!("serialize group message: {error}")))?;
+        self.publish_core(CORE_TOPIC_GROUP_MESSAGE_CHANGED, payload, None)?;
+        Ok(())
+    }
+
     fn publish_core(
         &self,
         topic: &str,
@@ -1068,6 +1112,10 @@ fn register_snapshot_providers(
     hub.register_snapshot_provider(
         SnapshotKind(CORE_SNAPSHOT_AGENT_HOST.to_string()),
         Arc::new(AgentHostSnapshotProvider),
+    )?;
+    hub.register_snapshot_provider(
+        SnapshotKind(CORE_SNAPSHOT_GROUPS.to_string()),
+        Arc::new(GroupsSnapshotProvider),
     )?;
     hub.register_snapshot_provider(
         SnapshotKind(CORE_SNAPSHOT_NEW_SESSION_CATALOG.to_string()),
@@ -1183,6 +1231,7 @@ fn session_dto(state: &SessionState) -> SessionStateChanged {
         turn_events: state.turn_events,
         agent_event_version: state.agent_event_version,
         runtime: state.runtime,
+        full_access: state.full_access,
     }
 }
 

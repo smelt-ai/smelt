@@ -17,13 +17,17 @@
 //! 成组的记录按行写，行与行之间的约束交给主键、外键和唯一索引。v17 及更早版本的形状以
 //! 冻结的 `V17_SCHEMA` 为准，旧版本的迁移和形状校验都从它推导。
 
-pub const TABLES: [&str; 43] = [
+pub const TABLES: [&str; 47] = [
     "acp_config_value",
     "acp_detail",
     "acp_launch_env",
     "agent_acp_config_memory",
     "agent_acp_env",
     "agent_definition",
+    "agent_group",
+    "agent_group_member",
+    "agent_group_mention",
+    "agent_group_message",
     "agent_host_pref",
     "agent_memory_provenance",
     "agent_memory_usage",
@@ -472,6 +476,53 @@ CREATE TABLE paired_device (
   paired_at_ms INTEGER NOT NULL,
   last_seen_at_ms INTEGER
 ) WITHOUT ROWID;
+CREATE TABLE agent_group (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  project_root TEXT,
+  paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE agent_group_member (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES agent_group(id) ON DELETE CASCADE,
+  alias TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  owned INTEGER NOT NULL CHECK (owned IN (0, 1)),
+  coordinator INTEGER NOT NULL DEFAULT 0 CHECK (coordinator IN (0, 1)),
+  role TEXT NOT NULL DEFAULT '',
+  delivered_seq INTEGER NOT NULL DEFAULT 0 CHECK (delivered_seq >= 0),
+  removed_at_ms INTEGER,
+  created_at_ms INTEGER NOT NULL,
+  CHECK (removed_at_ms IS NULL OR coordinator = 0)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX agent_group_member_alias_idx
+  ON agent_group_member(group_id, alias) WHERE removed_at_ms IS NULL;
+CREATE UNIQUE INDEX agent_group_member_session_idx
+  ON agent_group_member(group_id, session_id) WHERE removed_at_ms IS NULL;
+CREATE UNIQUE INDEX agent_group_member_coordinator_idx
+  ON agent_group_member(group_id) WHERE coordinator = 1;
+CREATE TABLE agent_group_message (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES agent_group(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL CHECK (seq >= 1),
+  sender_member_id TEXT REFERENCES agent_group_member(id),
+  content TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  UNIQUE (group_id, seq)
+) WITHOUT ROWID;
+CREATE TABLE agent_group_mention (
+  message_id TEXT NOT NULL REFERENCES agent_group_message(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES agent_group_member(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'delivered', 'skipped', 'failed')),
+  reason TEXT,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (message_id, member_id)
+) WITHOUT ROWID;
+CREATE INDEX agent_group_mention_member_idx
+  ON agent_group_mention(member_id, status);
 CREATE TABLE peer_node (
   runtime_id TEXT PRIMARY KEY,
   endpoint_id TEXT NOT NULL UNIQUE,
@@ -1974,6 +2025,57 @@ DELETE FROM automation_meta WHERE key = 'schema_version';
 DELETE FROM agent_acp_config_memory
 WHERE engine_kind_id = 'custom'
    OR (engine_kind_id = 'pi' AND config_id IN ('model', 'thought_level'));
+";
+
+/// v44：本地智能体群组（见 `docs/agent-groups.md`）：群、成员、消息、每条消息对每个成员的 `@`。
+pub const MIGRATE_V43_TO_V44: &str = "
+CREATE TABLE agent_group (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  project_root TEXT,
+  paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE agent_group_member (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES agent_group(id) ON DELETE CASCADE,
+  alias TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  owned INTEGER NOT NULL CHECK (owned IN (0, 1)),
+  coordinator INTEGER NOT NULL DEFAULT 0 CHECK (coordinator IN (0, 1)),
+  role TEXT NOT NULL DEFAULT '',
+  delivered_seq INTEGER NOT NULL DEFAULT 0 CHECK (delivered_seq >= 0),
+  removed_at_ms INTEGER,
+  created_at_ms INTEGER NOT NULL,
+  CHECK (removed_at_ms IS NULL OR coordinator = 0)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX agent_group_member_alias_idx
+  ON agent_group_member(group_id, alias) WHERE removed_at_ms IS NULL;
+CREATE UNIQUE INDEX agent_group_member_session_idx
+  ON agent_group_member(group_id, session_id) WHERE removed_at_ms IS NULL;
+CREATE UNIQUE INDEX agent_group_member_coordinator_idx
+  ON agent_group_member(group_id) WHERE coordinator = 1;
+CREATE TABLE agent_group_message (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES agent_group(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL CHECK (seq >= 1),
+  sender_member_id TEXT REFERENCES agent_group_member(id),
+  content TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  UNIQUE (group_id, seq)
+) WITHOUT ROWID;
+CREATE TABLE agent_group_mention (
+  message_id TEXT NOT NULL REFERENCES agent_group_message(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES agent_group_member(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'delivered', 'skipped', 'failed')),
+  reason TEXT,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (message_id, member_id)
+) WITHOUT ROWID;
+CREATE INDEX agent_group_mention_member_idx
+  ON agent_group_mention(member_id, status);
 ";
 
 /// v30：已配对设备的手机推送登记。一台设备至多一行，撤销设备时跟着删。

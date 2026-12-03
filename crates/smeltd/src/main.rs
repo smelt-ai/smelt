@@ -123,6 +123,7 @@ mod file_read;
 mod files_control;
 mod fs_control;
 mod git_control;
+mod group_runtime;
 mod history_control;
 mod memory_peer_auth;
 mod memory_watch;
@@ -2732,6 +2733,8 @@ fn run_serve_loop(
     };
     // 先登记再拉起远程访问：iroh 流一进来就要从这里取服务状态。
     let _ = SERVER.set(server.clone());
+    // 上次停机前群里排着的 `@` 接着投出去。投递要从 `SERVER` 取工作区目录打开对方，放在登记之后。
+    group_runtime::resume_on_startup(&server.acp_sessions, &server.event_hub);
     // 自己起线程，不阻塞 accept 循环。
     autostart_remote_from_config(&remote_state);
 
