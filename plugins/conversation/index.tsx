@@ -1,6 +1,6 @@
 // 通用 `<SmeltConversation>` 能力组件（通过 `import { SmeltConversation } from "smelt/sdk"` 供所有插件直接嵌入）。
 // 零跨 VM 插槽跳转，零 Rust UI 视图；直接对接宿主纯非 UI ACP 订阅中心 `acp.*` 与 `mermaid.render`。
-import { cleanup, computed, effect, Image, LayoutAnimation, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, Image, LayoutAnimation, signal, Text, untracked, View } from "nsh";
 import {
   acpAction,
   acpHistory,
@@ -195,7 +195,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
     entries: [],
     window: EMPTY_ENTRY_WINDOW,
   });
-  const streamingGlobalIndex = signal<number | null>(null);
+  /** 还在流式的那条正文：快路径只写它，不重算行。哪条在流式由 `streamingGlobalIndex` 定。 */
   const streamingText = signal("");
   /** 上次打开时缓存的最后一段：实时条目到手之前先显示它，到手就丢掉。 */
   const cachedView = signal<CachedConversation | null>(null);
@@ -266,6 +266,12 @@ export function SmeltConversation(props: SmeltConversationProps) {
   const phase = computed(() => String(snapshot()?.phase ?? "connecting"));
   const connecting = computed(() => phase() === "connecting");
   const turnActive = computed(() => isTurnActive(phase()));
+  /** 回合进行中、最后一条是助手正文时，它就是还在流式的那条；回合一结束就没有了。 */
+  const streamingGlobalIndex = computed(() => {
+    if (!turnActive()) return null;
+    const { entries, window } = entriesState();
+    return entries[entries.length - 1]?.Assistant ? window.offset + entries.length - 1 : null;
+  });
   const settled = computed(() => !connecting() && !turnActive());
   const dead = computed(() => phase() === "dead");
   const capabilitiesByAgent = computed(() => Boolean(props.directoryAcp?.agent_definition_id));
@@ -370,7 +376,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
         revision: incWin.revision,
       };
       nextEs = { entries: prevEs.entries, window: prevEs.window, dirtyFrom: prevLen - 1 };
-      streamingGlobalIndex.set(tailGlobalIndex);
       streamingText.set(String(incLast.Assistant.text ?? ""));
       if (!(rawSnap?.envelope_omitted && isStreamingMetaUnchanged(prevSnap, merged))) {
         snapshot.set(merged);
@@ -398,10 +403,8 @@ export function SmeltConversation(props: SmeltConversationProps) {
         Boolean(prevLast.Assistant.thought) === Boolean(nextLast.Assistant.thought);
 
       if (sameShapeTailOnly) {
-        const globalIx = nextEs.window.offset + nextEs.entries.length - 1;
         prevEs.entries[prevEs.entries.length - 1] = nextLast;
         prevEs.window = nextEs.window;
-        streamingGlobalIndex.set(globalIx);
         streamingText.set(String(nextLast.Assistant.text ?? ""));
         if (!(rawSnap?.envelope_omitted && isStreamingMetaUnchanged(prevSnap, merged))) {
           snapshot.set(merged);
@@ -415,10 +418,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
         if (nextEs.dirtyFrom !== null || initial) {
           entriesState.set({ entries: nextEs.entries, window: nextEs.window });
           if (active && nextLast?.Assistant) {
-            streamingGlobalIndex.set(nextEs.window.offset + nextEs.entries.length - 1);
             streamingText.set(String(nextLast.Assistant.text ?? ""));
-          } else {
-            streamingGlobalIndex.set(null);
           }
         } else {
           // 条目没变：总数、修订号照样要记，下一帧和翻页按它合并；不触发重画。
@@ -537,7 +537,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
       snapshot.set(null);
       turnTimings.set([]);
       entriesState.set({ entries: [], window: EMPTY_ENTRY_WINDOW });
-      streamingGlobalIndex.set(null);
       streamingText.set("");
       pendingConfigs.set([]);
       expandedTurnFolds.set(new Set());
@@ -576,14 +575,17 @@ export function SmeltConversation(props: SmeltConversationProps) {
     const unsubEvent = onAcpEvent((ev: any) => {
       if (cancelled || !ev || ev.sub_id !== currentSubId) return;
       if (ev.kind === "snapshot" && ev.snapshot) {
-        applyIncomingSnapshot(ev.snapshot, firstFrame);
+        // 一帧一次生效：阶段已新、条目还旧这种半截状态不渲染出去。
+        batch(() => {
+          applyIncomingSnapshot(ev.snapshot, firstFrame);
+          if (latestSnapshot?.phase !== "dead") {
+            usableSince ??= Date.now();
+            reconnecting.set(false);
+          } else if (!isTransportEnd(latestSnapshot)) {
+            reconnecting.set(false);
+          }
+        });
         firstFrame = false;
-        if (latestSnapshot?.phase !== "dead") {
-          usableSince ??= Date.now();
-          reconnecting.set(false);
-        } else if (!isTransportEnd(latestSnapshot)) {
-          reconnecting.set(false);
-        }
       } else if (ev.kind === "closed") {
         streamClosed.set(true);
         const attempt = reconnectAttempt(
@@ -1133,7 +1135,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
               hasOlderHistory={() => entriesState().window.offset > 0}
               loadingOlder={loadingOlder}
               atLatest={atLatest}
-              turnActive={turnActive}
               settled={settled}
               streamingGlobalIndex={streamingGlobalIndex}
               streamingText={streamingText}
