@@ -23,7 +23,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, Weak};
 
 use rust_i18n::t;
-use smelt_model::control_api::{PushRegister, PushUnregister};
+use smelt_model::control_api::{DeviceRevoke, PushRegister, PushUnregister};
+use smelt_model::remote_config::DeviceIdParams;
 use smelt_runtime_client::protocol::control::{ControlClientError, ControlErrorCode, EmptyParams};
 
 use crate::api::catalog::{CatalogEvent, CatalogEventKind, SessionList};
@@ -38,7 +39,7 @@ use crate::connection::{
 };
 use crate::conversation::Conversations;
 use crate::pass::{PassHub, PassListener};
-use crate::push::{Desired, PushState, SyncJob, SyncResult};
+use crate::push::{Desired, PushState, Request, SyncJob, SyncResult};
 use crate::store::Store;
 use crate::terminal::TerminalHub;
 
@@ -571,7 +572,7 @@ impl Fleet {
             .iter()
             .find(|record| record.runtime_id == runtime_id)
             .map(|record| record.endpoint_id.clone());
-        shared.unregister_push_before_forget(runtime_id);
+        shared.revoke_before_forget(env, runtime_id);
         if !env.store.delete_runtime(runtime_id)? {
             return Err(crate::store::unknown_runtime(runtime_id));
         }
@@ -695,8 +696,31 @@ impl Shared {
         lock(&self.view)
             .statuses
             .insert(runtime_id.clone(), (serial, idle_status()));
+        // 先登记再订阅连接：配对时状态机已经连上，订阅当场就会回调「已连上」并起推送同步，
+        // 同步线程要能按 id 找到这个节点。
+        {
+            let mut registry = lock(&self.registry);
+            let pass_weak = Arc::downgrade(self);
+            let pass_id = runtime_id.clone();
+            node.catalog.subscribe(Box::new(move |event| {
+                let Some(shared) = pass_weak.upgrade() else {
+                    return false;
+                };
+                if let Some(list) = &event.sessions {
+                    shared.pass.update(&pass_id, list.clone());
+                }
+                true
+            }));
+            registry
+                .catalog_sinks
+                .retain(|sink| sink.alive.load(Ordering::Acquire));
+            for sink in &registry.catalog_sinks {
+                attach_catalog_sink(&node, sink);
+            }
+            registry.nodes.insert(runtime_id.clone(), Arc::clone(&node));
+        }
         let weak = Arc::downgrade(self);
-        let status_id = runtime_id.clone();
+        let status_id = runtime_id;
         node.hub.subscribe(Box::new(move |_generation, event| {
             let Some(shared) = weak.upgrade() else {
                 return false;
@@ -724,26 +748,6 @@ impl Shared {
                 _ => false,
             }
         }));
-
-        let mut registry = lock(&self.registry);
-        let pass_weak = Arc::downgrade(self);
-        let pass_id = runtime_id.clone();
-        node.catalog.subscribe(Box::new(move |event| {
-            let Some(shared) = pass_weak.upgrade() else {
-                return false;
-            };
-            if let Some(list) = &event.sessions {
-                shared.pass.update(&pass_id, list.clone());
-            }
-            true
-        }));
-        registry
-            .catalog_sinks
-            .retain(|sink| sink.alive.load(Ordering::Acquire));
-        for sink in &registry.catalog_sinks {
-            attach_catalog_sink(&node, sink);
-        }
-        registry.nodes.insert(runtime_id, Arc::clone(&node));
         node
     }
 
@@ -902,16 +906,15 @@ impl Shared {
             return SyncResult::Failed;
         };
         let timeout = self.timings.push.call_timeout;
-        let result = match &job.desired {
-            Desired::On(params) => current
+        let result = match &job.request {
+            Request::Register(params) => current
                 .client
                 .call::<PushRegister>(params, timeout)
                 .map(drop),
-            Desired::Off => current
+            Request::Unregister => current
                 .client
                 .call::<PushUnregister>(&EmptyParams::default(), timeout)
                 .map(drop),
-            Desired::Unknown => return SyncResult::Done,
         };
         match result {
             Ok(()) => SyncResult::Done,
@@ -927,17 +930,15 @@ impl Shared {
         }
     }
 
-    /// 忘记一台机器之前，它还连着就先取消推送登记；连不上的要到那台机器上撤销这台手机。
+    /// 忘记一台机器之前，它还连着就请它撤销这台手机的配对（和桌面移除机器一样）：推送登记挂在
+    /// 配对上跟着删，之后再到的登记运行时也不收，不用在这边和推送同步线程排先后。连不上的要到
+    /// 那台机器上撤销这台手机。撤销时运行时先断开这台手机，回执不一定发得回来，失败只记日志。
     /// 调用方持有 `ops`。
-    fn unregister_push_before_forget(&self, runtime_id: &str) {
-        let connected = {
-            let view = lock(&self.view);
-            matches!(view.push.desired(), Desired::On(_))
-                && view
-                    .statuses
-                    .get(runtime_id)
-                    .is_some_and(|(_, status)| status.state == ConnectionState::Connected)
-        };
+    fn revoke_before_forget(&self, env: &Env, runtime_id: &str) {
+        let connected = lock(&self.view)
+            .statuses
+            .get(runtime_id)
+            .is_some_and(|(_, status)| status.state == ConnectionState::Connected);
         if !connected {
             return;
         }
@@ -948,11 +949,13 @@ impl Shared {
         else {
             return;
         };
-        if let Err(call_error) = current
-            .client
-            .call::<PushUnregister>(&EmptyParams::default(), self.timings.push.call_timeout)
-        {
-            log::info!("忘记 {runtime_id} 前取消推送登记失败：{call_error}");
+        if let Err(call_error) = current.client.call::<DeviceRevoke>(
+            &DeviceIdParams {
+                endpoint_id: env.device_id.clone(),
+            },
+            self.timings.push.call_timeout,
+        ) {
+            log::info!("忘记 {runtime_id} 前撤销这台手机的配对没收到回执：{call_error}");
         }
     }
 }

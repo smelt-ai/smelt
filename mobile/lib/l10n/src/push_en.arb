@@ -18,6 +18,5 @@
   "pushSessionGone": "That session no longer exists.",
   "pushMachineUnsupported": "Smelt on {name} is too old to send push notifications. Update it to get them.",
   "@pushMachineUnsupported": {"placeholders": {"name": {"type": "String"}}},
-  "pushForgetOffline": "{name} isn't connected right now, so it will keep sending this phone notifications. To stop them, remove this phone from its device list.",
-  "@pushForgetOffline": {"placeholders": {"name": {"type": "String"}}}
+  "pushForgetOffline": "Until then, it will keep sending this phone notifications."
 }
