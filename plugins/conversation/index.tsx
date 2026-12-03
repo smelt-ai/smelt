@@ -549,7 +549,6 @@ export function SmeltConversation(props: SmeltConversationProps) {
       pinnedPrompt.set(null);
       readingGlobalIndex.set(null);
       bottomStick.cancel();
-      atLatest.set(true);
       loadingOlder.set(false);
       lastRestoreRev = 0;
       backfilledAt = null;
@@ -561,6 +560,13 @@ export function SmeltConversation(props: SmeltConversationProps) {
     }
     if (activeSessionKey !== sessionKey && untracked(entriesState).entries.length === 0) {
       cachedView.set(takeCachedConversation(conversationCache, sessionKey));
+    }
+    if (activeSessionKey !== sessionKey) {
+      // 开始显示一段会话（刚挂上或换了会话）：从最新处算起，并报给外面。外面按会话记着谁翻上去了，
+      // 翻上去以后组件卸了或换了会话，那条没人纠正，再打开时停在最新处也一直算没看过、标不了已读。
+      atLatest.set(true);
+      lastNotifiedAtLatest = true;
+      untracked(() => props.onAtLatestChange?.(true));
     }
     activeSessionKey = sessionKey;
 
