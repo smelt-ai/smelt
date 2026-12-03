@@ -1,6 +1,6 @@
 // 通用 `<SmeltConversation>` 能力组件（通过 `import { SmeltConversation } from "smelt/sdk"` 供所有插件直接嵌入）。
 // 零跨 VM 插槽跳转，零 Rust UI 视图；直接对接宿主纯非 UI ACP 订阅中心 `acp.*` 与 `mermaid.render`。
-import { cleanup, computed, effect, Image, LayoutAnimation, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, Image, LayoutAnimation, signal, Text, untracked, View } from "nsh";
 import {
   acpAction,
   acpHistory,
@@ -37,6 +37,7 @@ import {
   buildAcpLaunchPayload,
   buildConversationLayout,
   buildDisplayRows,
+  cacheConversationTail,
   confirmedConfigValue,
   consumeComposerRestore,
   createBottomStickController,
@@ -57,6 +58,7 @@ import {
   sessionSkills,
   showsEmptyWelcome,
   spliceEntries,
+  takeCachedConversation,
   turnTimingsEqual,
 } from "./model.js";
 import { diffPartStats, MessageList } from "./message_list.tsx";
@@ -173,6 +175,12 @@ const WELCOME_LAYOUT_TRANSITION = {
   create: { type: "easeOut", property: "opacity", delay: 80, duration: 220 },
 };
 
+/** 缓存里的一段对话：最后几条条目、第一条的全局下标、各轮用时。 */
+type CachedConversation = { entries: any[]; offset: number; turnTimings: any[] };
+
+/** 打开过的对话最后一段（键是 `机器\0会话`）：再打开时连上之前先显示它，不等远端。 */
+const conversationCache = new Map<string, CachedConversation>();
+
 export function SmeltConversation(props: SmeltConversationProps) {
   const look = theme;
   const visible = computed(() => props.active !== false);
@@ -189,6 +197,18 @@ export function SmeltConversation(props: SmeltConversationProps) {
   });
   const streamingGlobalIndex = signal<number | null>(null);
   const streamingText = signal("");
+  /** 上次打开时缓存的最后一段：实时条目到手之前先显示它，到手就丢掉。 */
+  const cachedView = signal<CachedConversation | null>(null);
+  /** 界面显示的条目：实时的，还没有时用缓存。 */
+  const viewEntries = computed(() => {
+    const es = entriesState();
+    const cached = cachedView();
+    if (cached && es.entries.length === 0) return cached;
+    return { entries: es.entries, offset: es.window.offset, turnTimings: turnTimings() };
+  });
+  effect(() => {
+    if (cachedView() && entriesState().entries.length > 0) cachedView.set(null);
+  });
 
   const expandedTurnFolds = signal<Set<string>>(new Set());
   const expandedProcessGroups = signal<Set<string>>(new Set());
@@ -258,21 +278,16 @@ export function SmeltConversation(props: SmeltConversationProps) {
   );
 
   const layout = computed(() => {
-    const es = entriesState();
-    return buildConversationLayout(
-      es.entries,
-      turnActive(),
-      es.window.offset,
-      turnTimings(),
-    );
+    const view = viewEntries();
+    return buildConversationLayout(view.entries, turnActive(), view.offset, view.turnTimings);
   });
 
   const displayRows = computed(() => {
-    const es = entriesState();
+    const view = viewEntries();
     return buildDisplayRows(
-      es.entries,
+      view.entries,
       layout(),
-      es.window.offset,
+      view.offset,
       expandedTurnFolds(),
       expandedProcessGroups(),
       diffPartStats,
@@ -280,7 +295,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
   });
 
   const promptItems = computed<PromptRailItem[]>(() => {
-    const es = entriesState();
+    const es = viewEntries();
     const rows = displayRows();
     const out: PromptRailItem[] = [];
     rows.forEach((row: any, rowIndex: number) => {
@@ -298,7 +313,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
   });
 
   const latestUserGlobalIndex = computed(() => {
-    const es = entriesState();
+    const es = viewEntries();
     let local: number | null = null;
     for (let i = es.entries.length - 1; i >= 0; i--) {
       const entry = es.entries[i];
@@ -307,7 +322,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
         break;
       }
     }
-    return local != null ? es.window.offset + local : null;
+    return local != null ? es.offset + local : null;
   });
 
   const canFork = computed(() =>
@@ -543,6 +558,10 @@ export function SmeltConversation(props: SmeltConversationProps) {
       lastInitialPromptText = null;
       reconnecting.set(false);
       reconnectFailures = 0;
+      cachedView.set(null);
+    }
+    if (activeSessionKey !== sessionKey && untracked(entriesState).entries.length === 0) {
+      cachedView.set(takeCachedConversation(conversationCache, sessionKey));
     }
     activeSessionKey = sessionKey;
 
@@ -661,6 +680,10 @@ export function SmeltConversation(props: SmeltConversationProps) {
 
     cleanup(() => {
       cancelled = true;
+      untracked(() => {
+        const es = entriesState();
+        cacheConversationTail(conversationCache, sessionKey, es.entries, es.window, turnTimings());
+      });
       unsubEvent();
       if (subId() === currentSubId) subId.set(null);
       void acpUnsubscribe(currentSubId, reuseKey).catch(() => {});
@@ -879,7 +902,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
       bringsContent: bringsContent(),
       connectFailed: connectError() != null,
       loadingOlder: loadingOlder(),
-      entryCount: entriesState().entries.length,
+      entryCount: viewEntries().entries.length,
       loadedOffset: entriesState().window.offset,
     }),
   );
@@ -1022,7 +1045,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
         <If when={!showEmptyWelcome()}>
           <If
             when={
-              (entriesState().entries.length > 0 || (snapshot() != null && !reconnecting())) &&
+              (viewEntries().entries.length > 0 || (snapshot() != null && !reconnecting())) &&
               !showEndedEmpty()
             }
             else={

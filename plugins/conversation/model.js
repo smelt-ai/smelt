@@ -1413,3 +1413,72 @@ export function formatFetchProgress(progress, t) {
     total: formatBytes(progress.size),
   });
 }
+
+// ---- 打开过的对话的尾部缓存（只在内存里，App 重启就没了） ----
+
+/** 每个对话留最后几条：和首帧补的一页一样多。 */
+export const CONVERSATION_CACHE_TAIL = 100;
+/** 最多留几个对话，超出丢最久没打开的。 */
+export const CONVERSATION_CACHE_LIMIT = 10;
+/** 所有缓存加起来的字符数上限（约 16MB），超出丢最久没打开的；单个对话超了只留放得下的最后几条。 */
+export const CONVERSATION_CACHE_BUDGET = 16 * 1024 * 1024;
+
+/** 估一条条目多大：把里面的字符串长度加起来（工具输出、内嵌图片都是字符串），比序列化便宜。 */
+export function estimateEntrySize(value) {
+  if (typeof value === "string") return value.length;
+  if (value == null || typeof value !== "object") return 8;
+  let size = 8;
+  if (Array.isArray(value)) {
+    for (const item of value) size += estimateEntrySize(item);
+  } else {
+    for (const key in value) size += key.length + estimateEntrySize(value[key]);
+  }
+  return size;
+}
+
+/**
+ * 记下对话最后几条，下次打开时连上之前先显示。条目只做浅拷贝（数组会被原地改，条目本身不会）。
+ * 没有条目就不记，免得把还有用的旧缓存冲掉。
+ */
+export function cacheConversationTail(
+  cache,
+  key,
+  entries,
+  window,
+  turnTimings,
+  { tail = CONVERSATION_CACHE_TAIL, sessions = CONVERSATION_CACHE_LIMIT, budget = CONVERSATION_CACHE_BUDGET } = {},
+) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  let start = entries.length;
+  let size = 0;
+  while (start > 0 && entries.length - start < tail) {
+    const next = estimateEntrySize(entries[start - 1]);
+    if (size + next > budget) break;
+    size += next;
+    start -= 1;
+  }
+  cache.delete(key);
+  if (start === entries.length) return;
+  cache.set(key, {
+    entries: entries.slice(start),
+    offset: (window?.offset ?? 0) + start,
+    turnTimings: Array.isArray(turnTimings) ? turnTimings : [],
+    size,
+  });
+  let total = 0;
+  for (const hit of cache.values()) total += hit.size;
+  while (cache.size > sessions || total > budget) {
+    const oldest = cache.keys().next().value;
+    total -= cache.get(oldest).size;
+    cache.delete(oldest);
+  }
+}
+
+/** 取缓存并把它挪到最近用过。 */
+export function takeCachedConversation(cache, key) {
+  const hit = cache.get(key);
+  if (!hit) return null;
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit;
+}
