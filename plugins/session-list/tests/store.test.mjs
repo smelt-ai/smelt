@@ -1,15 +1,15 @@
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 
-import { ListStore, read_only_uri } from "../store.js";
+import { ListStore } from "../store.js";
 import { open_db } from "./sqlite.mjs";
 
 async function store() {
   const dir = mkdtempSync(join(tmpdir(), "session-list-"));
   const list = new ListStore(open_db(join(dir, "store.sqlite3")));
-  await list.open(join(dir, "nope", "store.sqlite3"));
+  await list.open();
   expect(list.ready).toBeTruthy();
   return list;
 }
@@ -103,34 +103,6 @@ test("清掉目录里已经没有的", async () => {
   expect(ui.machines.has("box")).toBeFalsy();
 });
 
-test("新建的库从会话插件的旧库抄一次", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "session-list-"));
-  mkdirSync(join(dir, "smelt.sessions"));
-  const old_path = join(dir, "smelt.sessions", "store.sqlite3");
-  const old = open_db(old_path);
-  // 会话插件库的第一版：还没有头像那张表，另有不归列表的。
-  old.raw.exec(`
-    CREATE TABLE pinned_conversation (machine TEXT NOT NULL,
-       conversation_id TEXT NOT NULL, position INTEGER NOT NULL,
-       PRIMARY KEY (machine, conversation_id));
-    CREATE TABLE sidebar (id INTEGER PRIMARY KEY, conversations_collapsed INTEGER NOT NULL);
-    CREATE TABLE selection (id INTEGER PRIMARY KEY, machine TEXT, conversation_id TEXT);
-    INSERT INTO pinned_conversation VALUES ('', 'c', 0);
-    INSERT INTO sidebar VALUES (1, 1);
-    INSERT INTO selection VALUES (1, '', 'c');`);
-  old.raw.close();
-  mkdirSync(join(dir, "smelt.session-list"));
-  const db = open_db(join(dir, "smelt.session-list", "store.sqlite3"));
-  const list = new ListStore(db);
-  await list.open(old_path);
-  const ui = await list.read_sidebar();
-  expect(ui.machines.get("").pinned_conversations).toStrictEqual(["c"]);
-  expect(ui.conversations_collapsed).toBeTruthy();
-  expect(await list.avatar_choice()).toStrictEqual({ kind: "unset" });
-  // 挂上的旧库卸掉了；再开一次不再抄。
-  expect(await db.query("PRAGMA database_list").then((rows) => rows.map((row) => row.name))).toStrictEqual(["main"]);
-});
-
 test("库比插件新：不记，只在内存里用", async () => {
   const dir = mkdtempSync(join(tmpdir(), "session-list-"));
   const db = open_db(join(dir, "store.sqlite3"));
@@ -139,16 +111,11 @@ test("库比插件新：不记，只在内存里用", async () => {
   const error = console.error;
   console.error = () => {};
   try {
-    await list.open(null);
+    await list.open();
   } finally {
     console.error = error;
   }
   expect(list.ready).toBeFalsy();
   list.set_pinned(conversation(null, "a"), true);
   expect((await list.read_sidebar()).machines.size).toBe(0);
-});
-
-test("只读 URI 转义路径里的特殊字符", () => {
-  expect(read_only_uri("/a b/c?#%.db")).toBe("file:/a b/c%3F%23%25.db?mode=ro");
-  expect(read_only_uri("C:\\x\\s.db")).toBe("file:/C:/x/s.db?mode=ro");
 });

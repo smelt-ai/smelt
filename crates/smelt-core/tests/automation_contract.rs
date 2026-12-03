@@ -338,7 +338,7 @@ fn legacy_run_context_without_action_is_reconstructed() {
     }))
     .unwrap();
 
-    file.validate().unwrap();
+    file.runs[0].validate().unwrap();
     assert_eq!(
         file.runs[0].context.action,
         smelt_core::automation::AutomationAction::Agent {
@@ -648,42 +648,6 @@ fn terminal_run_blocks_overlap_until_its_runtime_is_released() {
     assert_eq!(
         history[0].id,
         file.latest_run_for("automation-1").unwrap().id
-    );
-}
-
-#[test]
-fn unreleased_runs_cannot_share_one_runtime_session() {
-    let now = Utc.with_ymd_and_hms(2026, 3, 2, 9, 0, 0).unwrap();
-    let mut file = AutomationFile::default();
-    for id in ["automation-1", "automation-2"] {
-        apply_automation_command(
-            &mut file,
-            AutomationCommand::Upsert {
-                automation: Box::new(automation(id)),
-            },
-            now,
-        )
-        .unwrap();
-        apply_automation_command(
-            &mut file,
-            AutomationCommand::RunOnce {
-                automation_id: id.into(),
-            },
-            now,
-        )
-        .unwrap();
-    }
-    for run in &mut file.runs {
-        run.context.agent_definition_name = Some("Reporter".into());
-        run.context.engine_kind_id = Some("pi".into());
-        run.context.agent_instructions = Some("Report carefully".into());
-        run.session_id = Some("shared-session".into());
-    }
-
-    assert!(
-        file.validate()
-            .unwrap_err()
-            .contains("多个未释放 AutomationRun 共用 ACP 会话")
     );
 }
 

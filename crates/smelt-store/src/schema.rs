@@ -13,8 +13,9 @@
 //! 默认值要和列类型一致：BLOB 列用 `X'…'`，不要写文本字面量。
 //!
 //! 业务数据一律按字段建表：单例设置用 `id = 1` 的单行表，列表放子表并带 `position`。
-//! 不要再引入通用的 key/value 或 JSON 文档表。v17 及更早版本的形状以冻结的
-//! `V17_SCHEMA` 为准，旧版本的迁移和形状校验都从它推导。
+//! 零散的单个值可以用 key/value 表；别把 JSON 文档或成组的业务字段塞进 value。
+//! 成组的记录按行写，行与行之间的约束交给主键、外键和唯一索引。v17 及更早版本的形状以
+//! 冻结的 `V17_SCHEMA` 为准，旧版本的迁移和形状校验都从它推导。
 
 pub const TABLES: [&str; 47] = [
     "acp_config_value",
@@ -354,7 +355,7 @@ CREATE TABLE automation (
 CREATE TABLE automation_state (
   automation_id TEXT PRIMARY KEY REFERENCES automation(id) ON DELETE CASCADE,
   next_run_at INTEGER,
-  last_run_id TEXT
+  last_run_id TEXT REFERENCES automation_run(id) ON DELETE SET NULL
 );
 CREATE TABLE automation_run (
   id TEXT PRIMARY KEY,
@@ -377,6 +378,9 @@ CREATE TABLE automation_run (
 );
 CREATE INDEX automation_run_automation_created_idx
   ON automation_run(automation_id, created_at);
+CREATE UNIQUE INDEX automation_run_live_session_idx
+  ON automation_run(session_id)
+  WHERE session_id IS NOT NULL AND runtime_released_at IS NULL;
 CREATE TABLE automation_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -1990,8 +1994,41 @@ CREATE TABLE peer_node (
 );
 ";
 
-/// v43：本地智能体群组（见 `docs/agent-groups.md`）：群、成员、消息、每条消息对每个成员的 `@`。
+/// v43 自动化改按行写，行间约束交给表：`automation_state.last_run_id` 补上外键（Run 删了
+/// 就置空），未释放的 Run 不能共用一个会话。状态表整表重建，指向已不存在的 Run 的置空；
+/// 自动化库的 `schema_version` 不再记。另清掉改规则前记下、早已不读的模型选择：
+/// 自定义 Agent 的全部，Pi 的模型和推理档位。
 pub const MIGRATE_V42_TO_V43: &str = "
+CREATE TABLE automation_state_v43 (
+  automation_id TEXT PRIMARY KEY,
+  next_run_at INTEGER,
+  last_run_id TEXT
+);
+INSERT INTO automation_state_v43(automation_id, next_run_at, last_run_id)
+SELECT automation_id, next_run_at,
+       CASE WHEN last_run_id IN (SELECT id FROM automation_run) THEN last_run_id END
+FROM automation_state
+WHERE automation_id IN (SELECT id FROM automation);
+DROP TABLE automation_state;
+CREATE TABLE automation_state (
+  automation_id TEXT PRIMARY KEY REFERENCES automation(id) ON DELETE CASCADE,
+  next_run_at INTEGER,
+  last_run_id TEXT REFERENCES automation_run(id) ON DELETE SET NULL
+);
+INSERT INTO automation_state(automation_id, next_run_at, last_run_id)
+SELECT automation_id, next_run_at, last_run_id FROM automation_state_v43;
+DROP TABLE automation_state_v43;
+CREATE UNIQUE INDEX IF NOT EXISTS automation_run_live_session_idx
+  ON automation_run(session_id)
+  WHERE session_id IS NOT NULL AND runtime_released_at IS NULL;
+DELETE FROM automation_meta WHERE key = 'schema_version';
+DELETE FROM agent_acp_config_memory
+WHERE engine_kind_id = 'custom'
+   OR (engine_kind_id = 'pi' AND config_id IN ('model', 'thought_level'));
+";
+
+/// v44：本地智能体群组（见 `docs/agent-groups.md`）：群、成员、消息、每条消息对每个成员的 `@`。
+pub const MIGRATE_V43_TO_V44: &str = "
 CREATE TABLE agent_group (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,

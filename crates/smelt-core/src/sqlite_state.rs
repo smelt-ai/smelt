@@ -38,14 +38,6 @@ fn default_smelt_root() -> Option<PathBuf> {
     smelt_paths::smelt_home()
 }
 
-pub fn store_beside_json(path: &Path) -> Result<smelt_store::Store, String> {
-    let database = path
-        .parent()
-        .ok_or_else(|| format!("{} has no parent directory", path.display()))?
-        .join(smelt_store::DATABASE_FILE_NAME);
-    open_sqlite_store(&database)
-}
-
 #[track_caller]
 pub fn open_sqlite_store(database: &Path) -> Result<smelt_store::Store, String> {
     let default_database =

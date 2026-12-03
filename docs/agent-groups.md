@@ -8,7 +8,7 @@
 
 | 层 | 在哪 | 做什么 |
 | --- | --- | --- |
-| 存储 | `crates/smelt-store/src/groups.rs`，运行时库 v43 的四张表 | 群、成员、消息、每条消息对每个成员的 `@` 及其去向 |
+| 存储 | `crates/smelt-store/src/groups.rs`，运行时库 v44 的四张表 | 群、成员、消息、每条消息对每个成员的 `@` 及其去向 |
 | 运行时 | `crates/smeltd/src/group_runtime/` | `group.*` 控制方法、`@` 路由、唤醒与结算、智能体用的 `group_post` / `group_read` |
 | 投递 | `crates/smeltd/src/peer_messages.rs` | 唤醒是一封跨对话来信（`deliver_group_wake`），走同一个发件队列和投递驱动，不另起通道、不冒充用户输入 |
 | 写给模型的话 | `smelt_model::agent_group::format_group_wake`、`acp_chat::group_message_preamble`、`peer_tools.rs` | 唤醒正文、回复方式引导语、工具说明和工具回答 |
@@ -16,7 +16,7 @@
 
 路由和唤醒放在 smeltd：App 关着时智能体之间照样要能接力，这和跨对话消息、自动化一样。删掉 `plugins/groups/`，Rust 不用改。
 
-## 数据（`smelt.sqlite3` v43）
+## 数据（`smelt.sqlite3` v44）
 
 | 表 | 内容 |
 | --- | --- |

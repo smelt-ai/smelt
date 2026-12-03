@@ -59,15 +59,6 @@ pub enum StoreError {
     #[error("An agent definition's id can't change in an update: {from} -> {to}")]
     AgentDefinitionIdChanged { from: String, to: String },
 
-    #[error("Duplicate automation id: {id}")]
-    DuplicateAutomationId { id: String },
-
-    #[error("Duplicate run id: {id}")]
-    DuplicateRunId { id: String },
-
-    #[error("delivery_attempts can't be negative")]
-    NegativeDeliveryAttempts,
-
     #[error("The root of KV scope {scope} isn't an object")]
     KvRootNotObject { scope: String },
 
