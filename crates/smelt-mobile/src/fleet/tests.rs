@@ -106,6 +106,8 @@ struct FakeRuntime {
     push_methods: AtomicBool,
     /// 收到的 `push.*` 调用：方法名和参数。
     push_calls: Mutex<Vec<(String, Value)>>,
+    /// 库里这台手机的推送登记。和真运行时一样挂在配对上：撤销配对时跟着删，没配对的登记不收。
+    registration: Mutex<Option<Value>>,
 }
 
 impl FakeRuntime {
@@ -122,12 +124,14 @@ impl FakeRuntime {
             watchers: Mutex::new(Vec::new()),
             push_methods: AtomicBool::new(true),
             push_calls: Mutex::new(Vec::new()),
+            registration: Mutex::new(None),
         })
     }
 
-    /// 撤销这台手机：运行时同时断开它的连接（传输层报关闭）。
+    /// 撤销这台手机：推送登记跟着删，运行时同时断开它的连接（传输层报关闭）。
     fn revoke(&self) {
         self.paired.store(false, Ordering::SeqCst);
+        *self.registration.lock().unwrap() = None;
         let watchers = std::mem::take(&mut *self.watchers.lock().unwrap());
         for watcher in watchers {
             watcher(LinkChange::Closed);
@@ -244,7 +248,20 @@ impl FakeRuntime {
                     .lock()
                     .unwrap()
                     .push((method.to_string(), request["params"].clone()));
+                if !self.paired.load(Ordering::SeqCst) {
+                    return denied("这台设备已被撤销");
+                }
+                *self.registration.lock().unwrap() =
+                    (method == "push.register").then(|| request["params"].clone());
                 serde_json::to_value(ControlResponse::ok(id, json!({}))).unwrap()
+            }
+            Some("device.revoke") => {
+                assert_eq!(
+                    request["params"]["endpoint_id"], "device",
+                    "撤销的是这台手机自己"
+                );
+                self.revoke();
+                serde_json::to_value(ControlResponse::ok(id, json!({"revoked": true}))).unwrap()
             }
             Some("session.agent_bindings") => {
                 serde_json::to_value(ControlResponse::ok(id, json!({"bindings": {}}))).unwrap()
@@ -558,6 +575,7 @@ fn re_pairing_a_reinstalled_runtime_drops_the_old_cache() {
         watchers: Mutex::new(Vec::new()),
         push_methods: AtomicBool::new(true),
         push_calls: Mutex::new(Vec::new()),
+        registration: Mutex::new(None),
     });
     {
         let mut runtimes = h.transport.runtimes.lock().unwrap();
@@ -1053,15 +1071,67 @@ fn old_runtimes_report_push_unsupported() {
     });
 }
 
-/// 忘记一台连着的机器前先取消它上面的推送登记。
+/// 忘记一台连着的机器：请它撤销这台手机的配对，推送登记跟着删。
 #[test]
-fn forgetting_a_connected_runtime_unregisters_push() {
+fn forgetting_a_connected_runtime_revokes_this_phone() {
+    let a = FakeRuntime::new("ra", "mac-a");
+    let h = harness(&[(&a, None)], &[]);
+    h.wait_state("ra", ConnectionState::Connected);
+    h.fleet.set_push(push_on());
+    wait_until("ra 登记推送", || {
+        a.registration.lock().unwrap().is_some()
+    });
+
+    h.fleet.forget("ra").unwrap();
+    assert!(!a.paired.load(Ordering::SeqCst), "撤销了这台手机");
+    assert!(a.registration.lock().unwrap().is_none(), "登记跟着配对删");
+}
+
+/// 这次启动还不知道推送设置（Dart 没设）时忘记：之前启动时登记的照样跟着配对删。
+#[test]
+fn forgetting_before_push_settings_are_known_still_clears_the_registration() {
+    let a = FakeRuntime::new("ra", "mac-a");
+    *a.registration.lock().unwrap() = Some(json!({"handle": "上次启动登记的"}));
+    let h = harness(&[(&a, None)], &[]);
+    h.wait_state("ra", ConnectionState::Connected);
+
+    h.fleet.forget("ra").unwrap();
+    assert!(a.registration.lock().unwrap().is_none());
+}
+
+/// 换了地址重新配对时，节点用配对时已连上的状态机建：订阅当场就回调「已连上」并起推送同步，
+/// 这时节点必须已经登记，同步线程才找得到它。
+#[test]
+fn a_re_paired_node_is_registered_before_its_connection_is_reported() {
     let a = FakeRuntime::new("ra", "mac-a");
     let h = harness(&[(&a, None)], &[]);
     h.wait_state("ra", ConnectionState::Connected);
     h.fleet.set_push(push_on());
     wait_until("ra 登记推送", || push_calls(&a) == ["push.register"]);
+    let old = h.fleet.node("ra").unwrap();
 
-    h.fleet.forget("ra").unwrap();
-    assert_eq!(push_calls(&a), ["push.register", "push.unregister"]);
+    let found = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&found);
+    let shared = Arc::downgrade(&h.fleet.shared);
+    h.fleet.subscribe(Box::new(move |view| {
+        let connected = view.runtimes.iter().any(|runtime| {
+            runtime.record.runtime_id == "ra" && runtime.status.state == ConnectionState::Connected
+        });
+        if !connected {
+            return true;
+        }
+        match shared.upgrade().unwrap().node("ra") {
+            Ok(node) if Arc::ptr_eq(&node, &old) => true,
+            found => {
+                seen.lock().unwrap().push(found.is_ok());
+                false
+            }
+        }
+    }));
+
+    h.pair(&a, Some("relay.example")).unwrap();
+    assert_eq!(*found.lock().unwrap(), [true]);
+    wait_until("新节点登记推送", || {
+        push_calls(&a) == ["push.register", "push.register"]
+    });
 }

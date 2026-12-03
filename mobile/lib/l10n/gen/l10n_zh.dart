@@ -1648,7 +1648,12 @@ class L10nZh extends L10n {
 
   @override
   String machinesForgetBody(String name) {
-    return '只从这台手机上删除 $name 的记录、草稿和离线缓存。这台手机能不能连它，由 $name 自己管理：要撤销授权，请在那台机器的设备列表里移除这台手机。以后可以重新配对。';
+    return '删掉这台手机上 $name 的记录、草稿和离线缓存，并撤销这台手机在 $name 上的授权，它不再给这台手机推送。以后可以重新配对。';
+  }
+
+  @override
+  String machinesForgetBodyOffline(String name) {
+    return '$name 现在没连上，只能删掉这台手机上它的记录、草稿和离线缓存，它那边对这台手机的授权还在。要撤销，到它的设备列表里移除这台手机。以后可以重新配对。';
   }
 
   @override
@@ -1951,9 +1956,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String pushForgetOffline(String name) {
-    return '$name 现在没连上，它还会继续给这台手机推送。要停止，到它的设备列表里移除这台手机。';
-  }
+  String get pushForgetOffline => '撤销之前，它还会继续给这台手机推送。';
 
   @override
   String get sessionsTitle => '会话';
