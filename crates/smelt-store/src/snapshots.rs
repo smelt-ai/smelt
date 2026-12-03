@@ -139,13 +139,30 @@ pub struct WorkspaceAcpRecord {
     pub session_title: Option<String>,
 }
 
+/// 智能体配置各表的当前内容。只用来读；写按行走 [`AgentPrefsChange`] 和定义的单行接口。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentUiSnapshot {
+pub struct AgentConfig {
     pub agent_hooks_enabled: bool,
     pub env: Vec<AgentAcpEnvRecord>,
     pub config_memory: Vec<AgentAcpConfigMemoryRecord>,
     pub agents: Vec<AgentDefinitionRecord>,
     pub profiles: Vec<AgentProfileRecord>,
+}
+
+/// 智能体宿主偏好的一次修改，只列改了的行；没列的行原样留着，所以别处同期的修改
+/// 不会被盖掉。新加的配置记忆、profile 排在已有的后面，改值的留在原位。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentPrefsChange {
+    pub hooks_enabled: Option<bool>,
+    pub put_env: Vec<AgentAcpEnvRecord>,
+    /// `(engine_kind_id, name)`
+    pub delete_env: Vec<(String, String)>,
+    pub put_config_memory: Vec<AgentAcpConfigMemoryRecord>,
+    /// `(engine_kind_id, config_id)`
+    pub delete_config_memory: Vec<(String, String)>,
+    /// 整个 profile 连同它的环境变量一起写。
+    pub put_profiles: Vec<AgentProfileRecord>,
+    pub delete_profiles: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

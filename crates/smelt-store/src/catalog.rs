@@ -1,15 +1,14 @@
 //! 智能体配置、远程会话、守护会话目录的关系表读写。
 
 use crate::{
-    AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentDefinitionRecord, AgentProfileEnvRecord,
-    AgentProfileRecord, AgentUiSnapshot, PublishedSessionRecord, PublishedSessionSnapshot,
-    StoreError,
+    AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentConfig, AgentDefinitionRecord,
+    AgentPrefsChange, AgentProfileEnvRecord, AgentProfileRecord, PublishedSessionRecord,
+    PublishedSessionSnapshot, StoreError,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-pub(crate) fn read_agent_ui_snapshot(
-    connection: &Connection,
-) -> Result<Option<AgentUiSnapshot>, StoreError> {
+/// 各表没有行就是默认值：hook 开、没有环境变量 / 配置记忆 / profile / 定义。
+pub(crate) fn read_agent_config(connection: &Connection) -> Result<AgentConfig, StoreError> {
     let hooks_enabled: Option<bool> = connection
         .query_row(
             "SELECT hooks_enabled FROM agent_host_pref WHERE id = 1",
@@ -17,73 +16,77 @@ pub(crate) fn read_agent_ui_snapshot(
             |row| row.get(0),
         )
         .optional()?;
-    if hooks_enabled.is_none() && !agent_definitions_exist(connection)? {
-        return Ok(None);
-    }
-    Ok(Some(AgentUiSnapshot {
+    Ok(AgentConfig {
         agent_hooks_enabled: hooks_enabled.unwrap_or(true),
         env: query_env(connection)?,
         config_memory: query_config_memory(connection)?,
         agents: query_agents(connection)?,
         profiles: query_profiles(connection)?,
-    }))
+    })
 }
 
-pub(crate) fn write_agent_ui_snapshot(
+pub(crate) fn apply_agent_prefs_change(
     transaction: &Transaction<'_>,
-    snapshot: &AgentUiSnapshot,
+    change: &AgentPrefsChange,
 ) -> Result<(), StoreError> {
-    write_agent_ui_prefs(transaction, snapshot)?;
-    replace_agent_definitions(transaction, &snapshot.agents)?;
-    Ok(())
-}
-
-/// 写智能体宿主偏好、环境变量和 profile，不动 `agent_definition`。
-///
-/// 改偏好时不能整表重写定义：否则并发的单行 create 会被内存里的旧清单盖掉。
-pub(crate) fn write_agent_ui_prefs(
-    transaction: &Transaction<'_>,
-    snapshot: &AgentUiSnapshot,
-) -> Result<(), StoreError> {
-    transaction.execute("DELETE FROM agent_acp_env", [])?;
-    transaction.execute("DELETE FROM agent_acp_config_memory", [])?;
-    transaction.execute("DELETE FROM agent_profile_env", [])?;
-    transaction.execute("DELETE FROM agent_profile", [])?;
-    transaction.execute(
-        "INSERT INTO agent_host_pref(id, hooks_enabled) VALUES (1, ?1)
-         ON CONFLICT(id) DO UPDATE SET hooks_enabled = excluded.hooks_enabled",
-        params![snapshot.agent_hooks_enabled],
-    )?;
-    for env in &snapshot.env {
+    if let Some(enabled) = change.hooks_enabled {
         transaction.execute(
-            "INSERT INTO agent_acp_env(engine_kind_id, name, value) VALUES (?1, ?2, ?3)",
+            "INSERT INTO agent_host_pref(id, hooks_enabled) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET hooks_enabled = excluded.hooks_enabled",
+            params![enabled],
+        )?;
+    }
+    for (engine_kind_id, name) in &change.delete_env {
+        transaction.execute(
+            "DELETE FROM agent_acp_env WHERE engine_kind_id = ?1 AND name = ?2",
+            params![engine_kind_id, name],
+        )?;
+    }
+    for env in &change.put_env {
+        transaction.execute(
+            "INSERT INTO agent_acp_env(engine_kind_id, name, value) VALUES (?1, ?2, ?3)
+             ON CONFLICT(engine_kind_id, name) DO UPDATE SET value = excluded.value",
             params![env.engine_kind_id, env.name, env.value],
         )?;
     }
-    for (position, memory) in snapshot.config_memory.iter().enumerate() {
+    for (engine_kind_id, config_id) in &change.delete_config_memory {
         transaction.execute(
-            "INSERT INTO agent_acp_config_memory(engine_kind_id, config_id, value_id, position)
-                 VALUES (?1, ?2, ?3, ?4)",
-            params![
-                memory.engine_kind_id,
-                memory.config_id,
-                memory.value_id,
-                position as i64
-            ],
+            "DELETE FROM agent_acp_config_memory WHERE engine_kind_id = ?1 AND config_id = ?2",
+            params![engine_kind_id, config_id],
         )?;
     }
-    for (position, profile) in snapshot.profiles.iter().enumerate() {
+    for memory in &change.put_config_memory {
+        transaction.execute(
+            "INSERT INTO agent_acp_config_memory(engine_kind_id, config_id, value_id, position)
+             VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(position), -1) + 1
+                                    FROM agent_acp_config_memory WHERE engine_kind_id = ?1))
+             ON CONFLICT(engine_kind_id, config_id) DO UPDATE SET value_id = excluded.value_id",
+            params![memory.engine_kind_id, memory.config_id, memory.value_id],
+        )?;
+    }
+    for id in &change.delete_profiles {
+        transaction.execute("DELETE FROM agent_profile WHERE id = ?1", [id])?;
+    }
+    for profile in &change.put_profiles {
         transaction.execute(
             "INSERT INTO agent_profile(id, kind_id, label, command, workspace_dir, position)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+             VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(position), -1) + 1 FROM agent_profile))
+             ON CONFLICT(id) DO UPDATE SET
+               kind_id = excluded.kind_id,
+               label = excluded.label,
+               command = excluded.command,
+               workspace_dir = excluded.workspace_dir",
             params![
                 profile.id,
                 profile.kind_id,
                 profile.label,
                 profile.command,
                 profile.workspace_dir,
-                position as i64,
             ],
+        )?;
+        transaction.execute(
+            "DELETE FROM agent_profile_env WHERE profile_id = ?1",
+            [&profile.id],
         )?;
         for var in &profile.env {
             transaction.execute(
@@ -95,28 +98,17 @@ pub(crate) fn write_agent_ui_prefs(
     Ok(())
 }
 
-pub(crate) fn replace_agent_definitions(
-    transaction: &Transaction<'_>,
-    agents: &[AgentDefinitionRecord],
-) -> Result<(), StoreError> {
-    transaction.execute("DELETE FROM agent_definition", [])?;
-    for (position, agent) in agents.iter().enumerate() {
-        insert_agent_definition_at(transaction, agent, position as i64)?;
-    }
-    Ok(())
-}
-
-fn insert_agent_definition_at(
+pub(crate) fn insert_agent_definition(
     transaction: &Transaction<'_>,
     agent: &AgentDefinitionRecord,
-    position: i64,
 ) -> Result<(), StoreError> {
     transaction.execute(
         "INSERT INTO agent_definition(
                id, name, description, engine_kind_id, prompt, plugins_json,
                mcp_servers_json, context_folders_json, context_links_json,
                model_provider, model_id, memory_enabled, position
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                       (SELECT COALESCE(MAX(position), -1) + 1 FROM agent_definition))",
         params![
             agent.id,
             agent.name,
@@ -130,22 +122,9 @@ fn insert_agent_definition_at(
             agent.model_provider,
             agent.model_id,
             agent.memory_enabled,
-            position,
         ],
     )?;
     Ok(())
-}
-
-pub(crate) fn insert_agent_definition(
-    transaction: &Transaction<'_>,
-    agent: &AgentDefinitionRecord,
-) -> Result<(), StoreError> {
-    let next_position: i64 = transaction.query_row(
-        "SELECT COALESCE(MAX(position), -1) + 1 FROM agent_definition",
-        [],
-        |row| row.get(0),
-    )?;
-    insert_agent_definition_at(transaction, agent, next_position)
 }
 
 pub(crate) fn update_agent_definition(
@@ -264,14 +243,6 @@ pub(crate) fn write_published_session_snapshot(
         )?;
     }
     Ok(())
-}
-
-fn agent_definitions_exist(connection: &Connection) -> Result<bool, StoreError> {
-    connection
-        .query_row("SELECT EXISTS(SELECT 1 FROM agent_definition)", [], |row| {
-            row.get(0)
-        })
-        .map_err(StoreError::from)
 }
 
 fn query_env(connection: &Connection) -> Result<Vec<AgentAcpEnvRecord>, StoreError> {

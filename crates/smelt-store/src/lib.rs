@@ -42,16 +42,16 @@ mod snapshots;
 mod workspace;
 
 pub use snapshots::{
-    AcpLiveChange, AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentDefinitionRecord,
-    AgentProfileEnvRecord, AgentProfileRecord, AgentUiSnapshot, HistoryTitleRecord,
-    LaunchEntryRecord, LaunchSnapshot, MemoryMetaSnapshot, MemoryProvenanceRecord,
-    MemorySettingsRecord, MemoryTrust, MemoryTrustedRecord, MemoryUsageRecord, PairedDevice,
-    PeerNodeRecord, PublishedSessionRecord, PublishedSessionSnapshot, PushRegistration,
-    QuotaCacheQuota, QuotaCacheStatusRecord, QuotaCacheWindowRecord, QuotaProviderPref,
-    RemoteConfigSnapshot, TerminalThemeSnapshot, WorkspaceAcpRecord, WorkspaceCatalogVersion,
-    WorkspaceDirectoryCommit, WorkspaceProjectRepositoryRecord, WorkspaceSessionRecord,
-    WorkspaceSnapshot, WorkspaceTerminalRecord, WorkspaceWorksetRecord,
-    WorkspaceWorksetRepositoryRecord,
+    AcpLiveChange, AgentAcpConfigMemoryRecord, AgentAcpEnvRecord, AgentConfig,
+    AgentDefinitionRecord, AgentPrefsChange, AgentProfileEnvRecord, AgentProfileRecord,
+    HistoryTitleRecord, LaunchEntryRecord, LaunchSnapshot, MemoryMetaSnapshot,
+    MemoryProvenanceRecord, MemorySettingsRecord, MemoryTrust, MemoryTrustedRecord,
+    MemoryUsageRecord, PairedDevice, PeerNodeRecord, PublishedSessionRecord,
+    PublishedSessionSnapshot, PushRegistration, QuotaCacheQuota, QuotaCacheStatusRecord,
+    QuotaCacheWindowRecord, QuotaProviderPref, RemoteConfigSnapshot, TerminalThemeSnapshot,
+    WorkspaceAcpRecord, WorkspaceCatalogVersion, WorkspaceDirectoryCommit,
+    WorkspaceProjectRepositoryRecord, WorkspaceSessionRecord, WorkspaceSnapshot,
+    WorkspaceTerminalRecord, WorkspaceWorksetRecord, WorkspaceWorksetRepositoryRecord,
 };
 
 pub const DATABASE_FILE_NAME: &str = "smelt.sqlite3";
@@ -580,17 +580,13 @@ impl Store {
         imp::clear_history_session_id(&self.backend, session_id)
     }
 
-    pub fn get_agent_ui_snapshot(&self) -> Result<Option<AgentUiSnapshot>, StoreError> {
-        imp::get_agent_ui_snapshot(&self.backend)
+    pub fn agent_config(&self) -> Result<AgentConfig, StoreError> {
+        imp::agent_config(&self.backend)
     }
 
-    pub fn put_agent_ui_snapshot(&self, snapshot: &AgentUiSnapshot) -> Result<(), StoreError> {
-        imp::put_agent_ui_snapshot(&self.backend, snapshot)
-    }
-
-    /// 写界面偏好和启动命令，不碰 `agent_definition`。
-    pub fn put_agent_ui_prefs(&self, snapshot: &AgentUiSnapshot) -> Result<(), StoreError> {
-        imp::put_agent_ui_prefs(&self.backend, snapshot)
+    /// 在一个事务里写这次改了的偏好行，不碰 `agent_definition`。
+    pub fn apply_agent_prefs_change(&self, change: &AgentPrefsChange) -> Result<(), StoreError> {
+        imp::apply_agent_prefs_change(&self.backend, change)
     }
 
     pub fn insert_agent_definition(
@@ -1489,35 +1485,17 @@ mod imp {
         .map(|(commit, ())| commit)
     }
 
-    pub(super) fn get_agent_ui_snapshot(
-        backend: &Backend,
-    ) -> Result<Option<super::AgentUiSnapshot>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::catalog::read_agent_ui_snapshot(&connection)
+    pub(super) fn agent_config(backend: &Backend) -> Result<super::AgentConfig, StoreError> {
+        read(backend, crate::catalog::read_agent_config)
     }
 
-    pub(super) fn put_agent_ui_snapshot(
+    pub(super) fn apply_agent_prefs_change(
         backend: &Backend,
-        snapshot: &super::AgentUiSnapshot,
+        change: &super::AgentPrefsChange,
     ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::catalog::write_agent_ui_snapshot(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
-    }
-
-    pub(super) fn put_agent_ui_prefs(
-        backend: &Backend,
-        snapshot: &super::AgentUiSnapshot,
-    ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::catalog::write_agent_ui_prefs(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
+        write(backend, |transaction| {
+            crate::catalog::apply_agent_prefs_change(transaction, change)
+        })
     }
 
     pub(super) fn insert_agent_definition(
@@ -4435,20 +4413,12 @@ mod imp {
     ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
         unsupported()
     }
-    pub(super) fn get_agent_ui_snapshot(
-        _backend: &Backend,
-    ) -> Result<Option<super::AgentUiSnapshot>, StoreError> {
+    pub(super) fn agent_config(_backend: &Backend) -> Result<super::AgentConfig, StoreError> {
         unsupported()
     }
-    pub(super) fn put_agent_ui_snapshot(
+    pub(super) fn apply_agent_prefs_change(
         _backend: &Backend,
-        _snapshot: &super::AgentUiSnapshot,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_agent_ui_prefs(
-        _backend: &Backend,
-        _snapshot: &super::AgentUiSnapshot,
+        _change: &super::AgentPrefsChange,
     ) -> Result<(), StoreError> {
         unsupported()
     }
@@ -4950,7 +4920,7 @@ mod tests {
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert_eq!(agents[0].prompt, "先列提纲");
         assert_eq!(agents[0].model_id, "m");
         assert!(agents[0].memory_enabled, "已有智能体默认开着记忆");
@@ -4962,7 +4932,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert!(!agents[0].memory_enabled);
         drop(store);
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
@@ -5000,7 +4970,7 @@ mod tests {
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert_eq!(agents[0].prompt, "先列提纲");
         assert!(!agents[0].memory_enabled, "迁移保留原有的记忆开关");
         assert_eq!(
@@ -5016,7 +4986,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert_eq!(agents[0].mcp_servers_json, br#"["github"]"#.to_vec());
         drop(store);
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
@@ -5040,7 +5010,7 @@ mod tests {
 
         let store = Store::open_or_create(&path).unwrap();
         assert!(store.list_paired_devices().unwrap().is_empty());
-        let prefs = store.get_agent_ui_snapshot().unwrap().unwrap();
+        let prefs = store.agent_config().unwrap();
         assert!(!prefs.agent_hooks_enabled);
         drop(store);
 
@@ -5485,7 +5455,7 @@ mod tests {
             // 旧额度缓存早过期了，不搬。
             assert_eq!(store.quota_cache().unwrap(), []);
             assert_eq!(store.get_launch_snapshot().unwrap().unwrap().version, 14);
-            let prefs = store.get_agent_ui_snapshot().unwrap().unwrap();
+            let prefs = store.agent_config().unwrap();
             assert!(prefs.agent_hooks_enabled);
 
             let (_, workspace) = store.workspace_directory().unwrap();
@@ -5613,7 +5583,7 @@ mod tests {
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let agents = store.get_agent_ui_snapshot().unwrap().unwrap().agents;
+        let agents = store.agent_config().unwrap().agents;
         assert_eq!(agents[0].prompt, "先列提纲");
         assert!(!agents[0].memory_enabled);
         assert_eq!(agents[0].mcp_servers_json, br#"["figma"]"#.to_vec());
@@ -5830,7 +5800,7 @@ mod tests {
         drop(connection);
 
         let store = Store::open_or_create(&path).unwrap();
-        let prefs = store.get_agent_ui_snapshot().unwrap().unwrap();
+        let prefs = store.agent_config().unwrap();
         assert!(!prefs.agent_hooks_enabled, "别的偏好原样保留");
         drop(store);
 
@@ -7591,76 +7561,16 @@ CREATE TABLE published_session (
     }
 
     #[test]
-    fn catalog_snapshots_round_trip_through_relational_tables() {
+    fn catalog_rows_round_trip_through_relational_tables() {
         let dir = temp_dir("catalog-snapshots");
         let path = dir.join(DATABASE_FILE_NAME);
         let store = Store::open_or_create(&path).unwrap();
-        let agent_ui = AgentUiSnapshot {
-            agent_hooks_enabled: true,
-            env: vec![AgentAcpEnvRecord {
-                engine_kind_id: "claude".into(),
-                name: "ANTHROPIC_API_KEY".into(),
-                value: "sk-test".into(),
-            }],
-            config_memory: vec![AgentAcpConfigMemoryRecord {
-                engine_kind_id: "claude".into(),
-                config_id: "model".into(),
-                value_id: "sonnet".into(),
-            }],
-            agents: vec![AgentDefinitionRecord {
-                id: "agent-1".into(),
-                name: "交易助手".into(),
-                description: "盯盘".into(),
-                engine_kind_id: "pi".into(),
-                prompt: "先核对成交".into(),
-                plugins_json: b"[]".to_vec(),
-                mcp_servers_json: b"[]".to_vec(),
-                context_folders_json: b"[]".to_vec(),
-                context_links_json: b"[]".to_vec(),
-                model_provider: String::new(),
-                model_id: String::new(),
-                memory_enabled: true,
-            }],
-            profiles: vec![
-                AgentProfileRecord {
-                    id: "profile-1".into(),
-                    kind_id: "claude".into(),
-                    label: "量化".into(),
-                    command: String::new(),
-                    workspace_dir: "/tmp/quant".into(),
-                    env: vec![
-                        AgentProfileEnvRecord {
-                            name: "A".into(),
-                            value: "1".into(),
-                        },
-                        AgentProfileEnvRecord {
-                            name: "CLAUDE_CODE_EXECUTABLE".into(),
-                            value: "~/.til/bin/til".into(),
-                        },
-                    ],
-                },
-                AgentProfileRecord {
-                    id: "profile-2".into(),
-                    kind_id: "custom".into(),
-                    label: "任意 ACP".into(),
-                    command: "my-agent --acp".into(),
-                    workspace_dir: String::new(),
-                    env: Vec::new(),
-                },
-            ],
-        };
-        store.put_agent_ui_snapshot(&agent_ui).unwrap();
-        assert_eq!(
-            store.get_agent_ui_snapshot().unwrap().as_ref(),
-            Some(&agent_ui)
-        );
-
-        let extra = AgentDefinitionRecord {
-            id: "agent-2".into(),
-            name: "写作".into(),
+        let definition = |id: &str, name: &str| AgentDefinitionRecord {
+            id: id.into(),
+            name: name.into(),
             description: String::new(),
             engine_kind_id: "pi".into(),
-            prompt: "先列提纲".into(),
+            prompt: "先核对成交".into(),
             plugins_json: b"[]".to_vec(),
             mcp_servers_json: b"[]".to_vec(),
             context_folders_json: b"[]".to_vec(),
@@ -7669,12 +7579,103 @@ CREATE TABLE published_session (
             model_id: String::new(),
             memory_enabled: true,
         };
-        store.insert_agent_definition(&extra).unwrap();
-        store.put_agent_ui_prefs(&agent_ui).unwrap();
-        let after_prefs = store.get_agent_ui_snapshot().unwrap().unwrap();
-        assert_eq!(after_prefs.agents.len(), 2);
-        assert_eq!(after_prefs.agents[1].id, "agent-2");
+        let env = |engine: &str, name: &str, value: &str| AgentAcpEnvRecord {
+            engine_kind_id: engine.into(),
+            name: name.into(),
+            value: value.into(),
+        };
+        let memory = |engine: &str, config: &str, value: &str| AgentAcpConfigMemoryRecord {
+            engine_kind_id: engine.into(),
+            config_id: config.into(),
+            value_id: value.into(),
+        };
+        let profile = |id: &str, label: &str, env: &[(&str, &str)]| AgentProfileRecord {
+            id: id.into(),
+            kind_id: "claude".into(),
+            label: label.into(),
+            command: String::new(),
+            workspace_dir: format!("/tmp/{id}"),
+            env: env
+                .iter()
+                .map(|(name, value)| AgentProfileEnvRecord {
+                    name: (*name).into(),
+                    value: (*value).into(),
+                })
+                .collect(),
+        };
 
+        let fresh = store.agent_config().unwrap();
+        assert!(fresh.agent_hooks_enabled, "没有行就是默认开");
+        assert!(fresh.env.is_empty() && fresh.profiles.is_empty());
+
+        store
+            .apply_agent_prefs_change(&AgentPrefsChange {
+                put_env: vec![
+                    env("claude", "ANTHROPIC_API_KEY", "sk-test"),
+                    env("codex", "T", "1"),
+                ],
+                put_config_memory: vec![
+                    memory("claude", "model", "sonnet"),
+                    memory("claude", "effort", "high"),
+                ],
+                put_profiles: vec![
+                    profile("p1", "量化", &[("A", "1"), ("B", "2")]),
+                    profile("p2", "写作", &[]),
+                ],
+                ..Default::default()
+            })
+            .unwrap();
+        store
+            .insert_agent_definition(&definition("agent-1", "交易助手"))
+            .unwrap();
+
+        // 只列改了的行：别的行原样，改值的留在原位，新加的排到后面。
+        store
+            .apply_agent_prefs_change(&AgentPrefsChange {
+                hooks_enabled: Some(false),
+                put_env: vec![env("claude", "ANTHROPIC_API_KEY", "sk-new")],
+                delete_env: vec![("codex".into(), "T".into())],
+                put_config_memory: vec![
+                    memory("claude", "model", "opus"),
+                    memory("claude", "mode", "plan"),
+                ],
+                delete_config_memory: vec![("claude".into(), "effort".into())],
+                put_profiles: vec![
+                    profile("p1", "量化改名", &[("A", "9")]),
+                    profile("p3", "新加", &[]),
+                ],
+                delete_profiles: vec!["p2".into()],
+            })
+            .unwrap();
+        let config = store.agent_config().unwrap();
+        assert!(!config.agent_hooks_enabled);
+        assert_eq!(
+            config.env,
+            vec![env("claude", "ANTHROPIC_API_KEY", "sk-new")]
+        );
+        assert_eq!(
+            config.config_memory,
+            vec![
+                memory("claude", "model", "opus"),
+                memory("claude", "mode", "plan")
+            ]
+        );
+        assert_eq!(
+            config.profiles,
+            vec![
+                profile("p1", "量化改名", &[("A", "9")]),
+                profile("p3", "新加", &[])
+            ]
+        );
+        assert_eq!(
+            config.agents,
+            vec![definition("agent-1", "交易助手")],
+            "偏好不碰定义"
+        );
+
+        store
+            .insert_agent_definition(&definition("agent-2", "写作"))
+            .unwrap();
         let renamed = store
             .modify_agent_definition::<StoreError>("agent-2", |record| {
                 record.name = "改名".into();
@@ -7691,7 +7692,7 @@ CREATE TABLE published_session (
         );
         assert!(store.delete_agent_definition("agent-2").unwrap());
         assert!(!store.delete_agent_definition("agent-2").unwrap());
-        let after_delete = store.get_agent_ui_snapshot().unwrap().unwrap();
+        let after_delete = store.agent_config().unwrap();
         assert_eq!(after_delete.agents.len(), 1);
         assert_eq!(after_delete.agents[0].id, "agent-1");
 
@@ -7726,10 +7727,10 @@ CREATE TABLE published_session (
         for (table, expected) in [
             ("agent_host_pref", 1i64),
             ("agent_acp_env", 1),
-            ("agent_acp_config_memory", 1),
+            ("agent_acp_config_memory", 2),
             ("agent_definition", 1),
             ("agent_profile", 2),
-            ("agent_profile_env", 2),
+            ("agent_profile_env", 1),
             ("published_session", 1),
         ] {
             let count: i64 = connection
@@ -7767,7 +7768,8 @@ CREATE TABLE published_session (
         assert_eq!(automations.revision, 3);
         assert_eq!(automations.automations[0].name, "Morning");
         assert_eq!(kept_history_title(&store), "keep");
-        assert!(store.get_agent_ui_snapshot().unwrap().is_none());
+        let agent_config = store.agent_config().unwrap();
+        assert!(agent_config.agents.is_empty() && agent_config.profiles.is_empty());
         drop(store);
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
     }
@@ -7822,12 +7824,12 @@ CREATE TABLE published_session (
         let store = Store::open_or_create(&path).unwrap();
         let (_, workspace) = store.workspace_directory().unwrap();
         assert_eq!(workspace.projects, ["/repo"], "v10→v11 不得丢掉已有项目");
-        let snapshot = store.get_agent_ui_snapshot().unwrap().unwrap();
-        assert_eq!(snapshot.env[0].engine_kind_id, "pi");
-        assert_eq!(snapshot.config_memory[0].engine_kind_id, "pi");
-        assert_eq!(snapshot.agents[0].engine_kind_id, "pi");
-        assert_eq!(snapshot.agents[0].model_provider, "");
-        assert_eq!(snapshot.agents[0].model_id, "");
+        let agent_config = store.agent_config().unwrap();
+        assert_eq!(agent_config.env[0].engine_kind_id, "pi");
+        assert_eq!(agent_config.config_memory[0].engine_kind_id, "pi");
+        assert_eq!(agent_config.agents[0].engine_kind_id, "pi");
+        assert_eq!(agent_config.agents[0].model_provider, "");
+        assert_eq!(agent_config.agents[0].model_id, "");
         drop(store);
 
         let connection = rusqlite::Connection::open(&path).unwrap();
@@ -8899,7 +8901,7 @@ CREATE TABLE worktree_inherit_skip_pattern (
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
         assert_eq!(store.list_paired_devices().unwrap().len(), 1);
         assert!(store.list_push_registrations().unwrap().is_empty());
-        let profiles = store.get_agent_ui_snapshot().unwrap().unwrap().profiles;
+        let profiles = store.agent_config().unwrap().profiles;
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].id, "old");
         assert_eq!(profiles[0].workspace_dir, "/tmp/quant");
@@ -8932,11 +8934,7 @@ CREATE TABLE worktree_inherit_skip_pattern (
 
         let store = Store::open_or_create(&path).unwrap();
         assert_eq!(Store::schema_version(&path), Some(STORE_SCHEMA_VERSION));
-        let profiles = store
-            .get_agent_ui_snapshot()
-            .unwrap()
-            .map(|snapshot| snapshot.profiles)
-            .unwrap_or_default();
+        let profiles = store.agent_config().unwrap().profiles;
         assert_eq!(
             profiles,
             vec![
