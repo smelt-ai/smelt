@@ -2,7 +2,11 @@
 
 推 `v*` tag 触发 `.github/workflows/release.yml`。各平台并行出包，全部成功后由 `publish` 一次建好 GitHub Release、
 传齐产物（iOS 例外，传到 TestFlight）。任何一个平台失败就不发，一键安装、运行时升级、应用内更新都不会看到缺包的
-版本；修好或在 Actions 里重跑失败的 job，`publish` 会接着跑。
+版本；修好或在 Actions 里重跑失败的 job，`publish` 会接着跑。GitHub 的 macOS runner 紧张时 job 会因为排不到机器被放弃，
+这种失败由 `rerun-unacquired.yml` 自动重跑（同一次运行最多两次），不用手动点。
+
+macOS 构建按冷编留足时间（arm64 120 分钟、Intel 180 分钟）：`Cargo.lock` 一变，`release-cache.yml` 预热好之前，
+或者预热的缓存被仓库 10GB 配额挤掉时，发版只能从头编，Intel 光编译就要 80 分钟以上。公证另有 30 分钟上限。
 
 | 产物 | job | 说明 |
 |---|---|---|

@@ -34,13 +34,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # 上限按冷编定：依赖一变（Cargo.lock 改了、旧缓存被挤掉）就是从头编。arm64 冷编约 55 分钟；
+          # Intel 光编译就要 80 分钟以上（2026-12-03 这里撞上 90 分钟被取消，缓存没存上，当天发版的
+          # Intel 只能冷编，又撞上限）。这里只编译、不公证，没有会一直挂着的等待。
           - runner: macos-26
             arch: arm64
+            timeout: 90
           - runner: macos-26-intel
             arch: x86_64
+            timeout: 180
     runs-on: ${{ matrix.runner }}
-    # Intel runner 冷编慢得多。
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

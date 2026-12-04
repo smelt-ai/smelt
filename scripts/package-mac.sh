@@ -501,7 +501,9 @@ if [[ "$NOTARIZE" -eq 1 ]]; then
   echo "▶ 提交公证（通常几分钟）…"
   notary_auth=(--key "$SMELT_ASC_KEY_PATH" --key-id "$SMELT_ASC_KEY_ID" --issuer "$SMELT_ASC_ISSUER_ID")
   # 不看退出码：被拒（Invalid）时 notarytool 也可能返回 0，以 JSON 里的 status 为准。
-  notary_result="$(xcrun notarytool submit "$DMG" "${notary_auth[@]}" --wait --output-format json)" || {
+  # --timeout：Apple 排队时 --wait 会一直等，不设上限 CI 要挂到 job 超时；等超时 status 是
+  # In Progress，下面当没通过处理。
+  notary_result="$(xcrun notarytool submit "$DMG" "${notary_auth[@]}" --wait --timeout 30m --output-format json)" || {
     echo "✗ 提交公证失败：$notary_result" >&2
     exit 1
   }

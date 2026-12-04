@@ -23,17 +23,21 @@ jobs:
       # 一个架构失败不连累另一个：重跑失败的 job 时只重编坏掉的那个。
       fail-fast: false
       matrix:
+        # 上限按冷编定：预热缓存（release-cache.yml）被挤掉或没存上时只能从头编。arm64 冷编约 55 分钟；
+        # Intel 光编译就要 80 分钟以上（2026-12-03 第一次编了 78 分钟，第二次到 90 分钟上限还没编完），
+        # 再加装 cargo-about、打包和公证。有缓存时 arm64 15 分钟、Intel 30 分钟左右。公证在 Apple
+        # 排队时会一直等，package-mac.sh 给它单设了 30 分钟上限，不靠这里兜。
         include:
           - runner: macos-26
             arch: arm64
             suffix: ""
+            timeout: 120
           - runner: macos-26-intel
             arch: x86_64
             suffix: "-x86_64"
+            timeout: 180
     runs-on: ${{ matrix.runner }}
-    # arm64 平时 15 分钟，Intel runner 慢得多；公证（notarytool --wait）在 Apple 排队时会一直等，
-    # 不设上限要卡 6 小时。
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.rust == 'true' }}
-      advisories: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.advisories == 'true' }}
+      licenses: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.licenses == 'true' }}
       mobile: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.mobile == 'true' }}
       android: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.android == 'true' }}
       pi-agent: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.pi-agent == 'true' }}
@@ -43,8 +43,7 @@ jobs:
           # 桌面与 smeltd 会嵌 assets/，所以这两处也算。
           # android：手机内核 smelt_mobile 及其依赖的 crate（`cargo tree -p smelt_mobile`
           # 里的本地 crate，加依赖时同步这里）和 Flutter 工程。ios-check 也看它。
-          # advisories：advisories 和 licenses 两项 deny 检查，只在依赖图或 deny 配置可能变时跑
-          # （cargo deny 本身很快，但拉 advisory-db 要网络；纯 .rs 改动不必每次扫）。
+          # licenses：依赖许可证白名单检查，只在依赖图或 deny 配置可能变时跑。
           filters: |
             workflow: &workflow
               - '.github/workflows/ci.yml'
@@ -60,7 +59,7 @@ jobs:
               - 'scripts/lint-*.sh'
               - 'agent/**'
               - 'assets/**'
-            advisories:
+            licenses:
               - *workflow
               - *toolchain
               - 'deny.toml'
@@ -97,11 +96,12 @@ jobs:
               - 'assets/**'
               - 'plugins/**'
 
-  # RustSec advisories 加依赖许可证白名单（见 deny.toml）；bans / sources 不跑。
-  # ubuntu 上跑：不编代码，只要 cargo metadata + advisory-db，通常几十秒内结束。
+  # 依赖许可证白名单（见 deny.toml）；bans / sources 不跑。结果只由依赖图决定，同一个提交
+  # 哪天跑都一样，所以拦合并。RustSec 安全通告每天在变，不放这里，见 advisories.yml。
+  # ubuntu 上跑：不编代码，只要 cargo metadata，通常几十秒内结束。
   cargo-deny:
     needs: changes
-    if: needs.changes.outputs.advisories == 'true'
+    if: needs.changes.outputs.licenses == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -117,13 +117,16 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@cargo-deny
 
-      - name: Check advisories and licenses
-        run: cargo deny check advisories licenses
+      - name: Check licenses
+        run: cargo deny check licenses
 
-  rust:
+  # macOS 上的两件事：workspace 测试（rust），和用桌面程序离线校验内置插件（plugin-check）。
+  # 整个 workspace 都编（GPUI 在 Linux 上编不过），runner 要 Apple Silicon（同 release.yml）。
+  # 两件事放在同一台机器上：macOS runner 紧张，排不到机器会被放弃，拆成两个 job 就多一倍机会
+  # 卡在排队上；而且两边编的是同一棵依赖树，缓存没命中时会各自冷编一遍。
+  macos:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    # 整个 workspace 都编（GPUI 在 Linux 上编不过），runner 要 Apple Silicon（同 release.yml）。
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.plugin-check == 'true'
     runs-on: macos-26
     steps:
       - name: Checkout
@@ -133,12 +136,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       # GPUI 等 git 依赖编译很慢，缓存 cargo registry 与 target。只在 main 上写，见文件头。
-      # plugin-check 读同一份（shared-key 两边要一致），它自己不写。
+      # 只改插件时只编 smelt 一个二进制，存下的缓存缺测试那部分依赖；rust-cache 键一命中就不再
+      # 存，缺的那块会一直缺到 Cargo.lock 下次变。所以只在跑了全量测试时存。
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: mac-dev
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.changes.outputs.rust == 'true' }}
 
       # 这里不跑 cargo fmt --check：仓库从来没有 rustfmt 干净过（main 上百余处
       # 漂移），加上去只会一上来就红，把真正的信号淹掉。要么先整体格式化一次，
@@ -151,25 +155,42 @@ jobs:
       # 插件只依赖 smelt-plugin-api、能力 crate 不依赖插件（AGENTS.md「crate 按两条轴分」）。
       # 只读 cargo metadata，几秒钟，放在编译之前。
       - name: crate 依赖分层
+        if: needs.changes.outputs.rust == 'true'
         run: ./scripts/lint-crate-deps.sh
 
       - name: Install cargo-nextest
+        if: needs.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@nextest
 
-      # 跳掉的两组测试都不是这里能给出有效信号的：
-      #
-      # - damage_gate_tests 走 Terminal::spawn 的完整生产路径，要一个真的 PTY、
-      #   真的 shell，以及本机活着的 smeltd。runner 上没有。
-      # - short_ordered_list_bubble_does_not_collapse_below_min_width 在 main 上
-      #   就是红的：gpui 的测试平台对 test window 抛 `not implemented: Test
-      #   Windows are not backed by a real platform window`，是 zed 依赖升级带来
-      #   的，与被测逻辑无关。修好后把它从下面的表达式里去掉。
+      # 跳掉的 damage_gate_tests 走 Terminal::spawn 的完整生产路径，要一个真的 PTY、
+      # 真的 shell，以及本机活着的 smeltd。runner 上没有，给不出有效信号。
       - name: Run tests
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo nextest run --workspace --no-fail-fast -E 'not test(damage_gate_tests)'
+
+      # 下面三步是 plugin-check：插件和宿主（插件运行时、宿主模块、组件库）哪边改了都可能让插件
+      # 挂不上。用桌面程序的 `smelt plugin check` 离线校验 plugins/ 下每个内置插件的清单、文案、
+      # 主题、TSX 打包、import 边界与 QuickJS 字节码编译（不改动插件目录）。测试挂了也照跑，
+      # 一轮看到两边的结果。
+      - name: Build smelt
+        id: build-smelt
+        if: ${{ !cancelled() && needs.changes.outputs.plugin-check == 'true' }}
+        run: cargo build --locked -p smelt --bin smelt
+
+      - name: Check plugins
+        if: ${{ !cancelled() && steps.build-smelt.outcome == 'success' }}
         run: |
-          cargo nextest run --workspace --no-fail-fast -E '
-            not test(damage_gate_tests)
-            and not test(short_ordered_list_bubble_does_not_collapse_below_min_width)
-          '
+          status=0
+          for dir in plugins/*/; do
+            echo "::group::$dir"
+            target/debug/smelt plugin check "$dir" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Plugin directories clean
+        if: ${{ !cancelled() && steps.build-smelt.outcome == 'success' }}
+        run: git diff --exit-code -- plugins
 
   # Windows 本机运行时（docs/windows-support.md）：桌面、smeltd 和它们的依赖
   # 在 windows-latest 上原生编译、跑测试。Unix 专用测试用 cfg 跳过。
@@ -202,10 +223,11 @@ jobs:
       - name: Run tests
         run: cargo nextest run --no-fail-fast -p smelt-sys -p smelt-paths -p smelt-client-store -p smelt-model -p smelt-runtime-client -p smelt-iroh -p smelt-client -p smelt-cli -p smelt-store -p smelt-git -p smelt-core -p smeltd -p smelt
 
+  # 纯 Dart（analyze、单测，不编原生、不用 Xcode），在 Linux 上跑：macOS runner 紧张，常排不到机器。
   mobile:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: mobile
@@ -371,42 +393,6 @@ jobs:
       - name: Test
         run: bun test ./plugins
 
-  # 用桌面程序的 `smelt plugin check` 离线校验 plugins/ 下每个内置插件的清单、文案、主题、TSX 打包、
-  # import 边界与 QuickJS 字节码编译（不改动插件目录）。
-  # 要链接 smelt-nsh / GPUI 依赖，在 macOS 上编；依赖缓存读 rust job 存的那份。
-  plugin-check:
-    needs: changes
-    if: needs.changes.outputs.plugin-check == 'true'
-    runs-on: macos-26
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: mac-dev
-          save-if: false
-
-      - name: Build smelt
-        run: cargo build --locked -p smelt --bin smelt
-
-      - name: Check plugins
-        run: |
-          status=0
-          for dir in plugins/*/; do
-            echo "::group::$dir"
-            target/debug/smelt plugin check "$dir" || status=1
-            echo "::endgroup::"
-          done
-          exit $status
-
-      - name: Plugin directories clean
-        run: git diff --exit-code -- plugins
-
   # 在发版出包的几个平台上把 smelt-agent 编出来跑一遍冒烟。Windows 嵌入文件的路径、可执行文件
   # 后缀都和 macOS / Linux 不一样；Linux x64 用的是 baseline 版的 Bun。开发机是 macOS，这些都测不到，
   # 不在这里跑就只能等发版时才暴露。
@@ -430,7 +416,7 @@ jobs:
   # 取消，以及排不到机器被放弃的 abandoned）。这样按路径跳过的 job 不会把 PR 卡在「等待检查」。
   ci-ok:
     if: always()
-    needs: [changes, cargo-deny, rust, mobile, android-build, ios-check, windows, pi-agent, plugins, plugin-check, smelt-agent]
+    needs: [changes, cargo-deny, macos, mobile, android-build, ios-check, windows, pi-agent, plugins, smelt-agent]
     runs-on: ubuntu-latest
     steps:
       - name: Summarize
