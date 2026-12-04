@@ -3,7 +3,8 @@
 # main 上那次不是重复劳动：GitHub 的缓存按分支隔离，只有 main 存的缓存所有 PR 都能读。
 # 所以缓存只在 main 上写（save-if），PR 只读——否则每个 PR 各存一份 2GB+，很快顶到
 # 仓库 10GB 的上限，把 main 那份挤掉，后面的 PR 全变冷启动。main 存新一代之前先瘦身、
-# 删掉同一家的旧代（scripts/ci-cache-trim.sh），每家只留一代，release 缓存才不会被挤掉。
+# 删掉同一家的旧代（scripts/ci-cache-trim.sh、ci-cache-drop-old.sh），每家只留一代，
+# release 缓存才不会被挤掉。
 name: ci
 
 on:
@@ -13,10 +14,12 @@ on:
   workflow_dispatch:
 
 # PR 上新推送会取消仍在跑的旧任务：工具链都很重，旧提交的结果已经没人看。
-# main 上每次推送各跑各的（按 sha 分组）：它要产出给 PR 共用的缓存，被紧接着的
-# 下一次合并取消的话，缓存就存不下来。
+# main 上不取消正在跑的：它要产出给 PR 共用的缓存，被紧接着的下一次合并取消的话，缓存就存不下来。
+# 但也不并行，一次跑完再跑下一次：存新一代缓存前要删掉旧代，两次都换了 Cargo.lock 的运行并行时，
+# 后一次删旧代那会儿前一次还没存，等它存上就两代并存、超出配额。排队的只留最新一个，中间的推送
+# 由它代替，它测的 main 已经包含中间那些改动。
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -306,20 +309,27 @@ jobs:
 
       # Gradle 9.1 / AGP 9 目前支持到 JDK 25，runner 默认的 JDK 未必在范围内，
       # 钉一个已知可用的。
-      # Gradle 依赖缓存：不缓存时每次都从 Maven Central 现下 Kotlin、AGP 那一整套，GitHub 的
-      # 机器常被它限流（429），发版的 Android 就挂。缓存键只由这几个文件的哈希决定，不带
-      # workflow 和 job 名，main 上这里存的发版也读得到；Flutter 自己那份 Gradle 工程的依赖
-      # 跟着 Flutter 版本走，所以带上 mise.toml。
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            mise.toml
-            mobile/**/*.gradle*
-            mobile/**/gradle-wrapper.properties
+
+      # Gradle 依赖缓存：不缓存时每次都从 Maven Central 现下 Kotlin、AGP 那一整套，GitHub 的
+      # 机器常被它限流（429），发版的 Android 就挂。缓存键只由这几个文件的哈希决定，不带
+      # workflow 和 job 名，main 上这里存的发版也读得到；Flutter 自己那份 Gradle 工程的依赖
+      # 跟着 Flutter 版本走，所以带上 mise.toml。键对不上就从空的开始，不按前缀拿旧代凑：
+      # 旧版本的依赖不会一代代跟下去。
+      # 不用 setup-java 自带的缓存：它在哪儿都存，改了这几个文件的 PR、读不到 main 那份的发版
+      # 都会各存一份 1.6GB。这里拆成读、存两步，只在 main 上存，见 Save Gradle cache。
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('mise.toml', 'mobile/**/*.gradle*', 'mobile/**/gradle-wrapper.properties') }}
 
       - name: Set up Android SDK
         # v3 默认还装已下线的 `tools` 包，sdkmanager 直接失败。
@@ -369,6 +379,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-cache-trim.sh v0-rust-android-Linux-
+
+      # 只在 main 上、换了一代时存，存之前删掉旧代，见 scripts/ci-cache-drop-old.sh。
+      - name: Drop old Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-cache-drop-old.sh gradle-Linux-
+
+      - name: Save Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   # iOS 一侧只检查手机内核能不能编过 aarch64-apple-ios：依赖在 iOS 上编不过（比如 netdev
   # 用了 macOS 才有的 libc 类型）这类问题，不在这里拦就只能等发版出包时才暴露。完整出包要签名，

@@ -1,7 +1,7 @@
 # 给 release.yml 的 macOS 打包预热 release 依赖缓存。Linux 两种架构冷编也只要 8 分钟，
 # 比 macOS、iOS 快，不在发版的关键路径上，不占缓存配额。Windows 冷编 40 到 65 分钟，和 Intel
-# 读到缓存时（35 到 55 分钟）差不多，也不预热：每家只留一代、瘦身后，加上它一共约 9.8GB，
-# 顶着仓库 10GB 的上限（2026-12-04 按各份实测大小算的），去掉它剩 8GB 出头，留得出余量。
+# 读到缓存时（35 到 55 分钟）差不多，也不预热：每家只留一代、瘦身后，加上它一共约 11GB，
+# 超出仓库 10GB 的上限；去掉它约 9GB（2026-12-04 按各份实测大小算的）。
 #
 # 发版跑在 tag 上，tag 上存的缓存别的 tag 读不到，只有 main 存的大家都能读；而 ci.yml 在 main
 # 上编的是测试用的 debug 产物，release 用不上。所以在 main 上按发版同样的命令编一遍 release，
@@ -67,18 +67,19 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      # shared-key 必须和 release.yml 的一致。
+      # shared-key 必须和 release.yml 的一致。只在 main 上存：在别的分支上手动跑时存的缓存只有
+      # 那个分支读得到，却一样占配额，也没有 Trim cache 删它。
       - name: Cache cargo
         id: cache
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: mac-release-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build release binaries
         run: cargo $BUILD_ARGS
 
-      # 存新一代前先瘦身、删旧代，见 scripts/ci-cache-trim.sh 文件头。只在 main 上：从别的分支
-      # 手动触发时存的缓存只有那个分支读得到，不碰 main 的。
+      # 存新一代前先瘦身、删旧代，见 scripts/ci-cache-trim.sh 文件头。
       - name: Trim cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         env:

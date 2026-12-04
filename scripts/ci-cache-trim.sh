@@ -16,10 +16,7 @@
 #    重新解压；而从 crates.io 现下载是边下边解压，冷编时下载加解压一千个包（macOS 16 秒、Windows
 #    50 秒）和有 .crate 时光解压（16 秒、51 秒）一样快。存着它不省时间，每份缓存白占 220MB，
 #    拉缓存还更慢。
-# 3. 删掉仓库里同前缀的旧代缓存。新一代存上之前旧代还在，两代并存一定超限，GitHub 按最久没读
-#    淘汰，挤掉的总是只在发版时才读的 release 缓存，接着 release-cache 只能从头编。前缀要带到
-#    操作系统那一段（rust-cache 的键是 v0-rust-<shared-key>-<系统>-<架构>-<哈希>），免得一家的
-#    前缀正好是另一家的开头（v0-rust-mac- 就会连 v0-rust-mac-release- 一起删）。
+# 3. 删掉同前缀的旧代缓存，见 ci-cache-drop-old.sh。
 set -euo pipefail
 
 prefix=$1
@@ -52,7 +49,7 @@ trim_target() {
     (cd "$dir" && tr '\n' '\0' <"$stale" | xargs -0 rm -rf --)
   done
   after=$(du -sk target | cut -f1)
-  echo "target: 用到 $units 个单元，删掉 $removed 项旧产物，$((before / 1024)) MB → $((after / 1024)) MB"
+  echo "target: 用到 $((units)) 个单元，删掉 $removed 项旧产物，$((before / 1024)) MB → $((after / 1024)) MB"
 }
 
 if [ $# -gt 0 ]; then
@@ -63,9 +60,5 @@ fi
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 rm -rf "${cargo_home//\\//}"/registry/cache/*
 
-# 3. 旧代缓存。只删 main 上的：PR 不存缓存，tag 上的别处读不到也不占这里的事。
-gh cache list --ref refs/heads/main --key "$prefix" --limit 100 --json key --jq '.[].key' |
-  while IFS= read -r key; do
-    echo "删旧缓存 $key"
-    gh cache delete "$key"
-  done
+# 3. 旧代缓存。
+"$(dirname "$0")/ci-cache-drop-old.sh" "$prefix"
