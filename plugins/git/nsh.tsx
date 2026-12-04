@@ -1711,7 +1711,7 @@ function LeftOutEntry(props: { entry: any; onOpen: () => void }) {
         {props.entry.path}
       </Text>
       <Text
-        class="shrink-0 text-(length:--type-small) text-muted-foreground"
+        class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
       >
         {reason() === "directory"
           ? t("diff.left_out_directory")
@@ -2459,7 +2459,7 @@ export function Main() {
                           style={{ paddingHorizontal: 8, height: 24 }}
                         >
                           <Text
-                            class="text-(length:--type-small) text-foreground"
+                            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                             style={{
                               numberOfLines: 1,
                             }}
@@ -2475,7 +2475,7 @@ export function Main() {
                           style={{ paddingHorizontal: 8, height: 24 }}
                         >
                           <Text
-                            class="text-(length:--type-small) text-foreground"
+                            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                             style={{
                               numberOfLines: 1,
                             }}
@@ -2539,7 +2539,7 @@ export function Main() {
                                   </If>
                                 </View>
                                 <Text
-                                  class="text-(length:--type-small)"
+                                  class="text-(length:--type-ui) leading-(--leading-ui)"
                                   style={{
                                     flex: 1,
                                     minWidth: 0,
@@ -2611,7 +2611,7 @@ export function Main() {
                       }}
                     >
                       <Text
-                        class="text-(length:--type-small) text-muted-foreground"
+                        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                         style={{
                           flex: 1,
                           minWidth: 0,
@@ -2921,7 +2921,7 @@ export function Main() {
                           }}
                         >
                           <Text
-                            class="text-(length:--type-small) text-muted-foreground"
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                             style={{
                               flex: 1,
                               minWidth: 0,
@@ -2984,7 +2984,7 @@ export function Main() {
                           >
                             <View style={{ paddingVertical: 4 }}>
                               <Text
-                                class="text-(length:--type-small) text-muted-foreground"
+                                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                                 style={{
                                   paddingHorizontal: 12,
                                   height: 22,
@@ -3221,7 +3221,7 @@ export function Main() {
                                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                                   <SmeltIcon path="icons/bot.svg" size={14} color={look().palette.text} />
                                   <Text
-                                    class="text-(length:--type-small) font-[530] text-foreground"
+                                    class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
                                   >
                                     {t("comment.title")}
                                   </Text>
@@ -3414,7 +3414,7 @@ export function Main() {
       >
         <If when={Boolean(dangerDialog()?.warning)}>
           <Text
-            class="text-(length:--type-small) leading-(--leading-small) text-bad"
+            class="text-(length:--type-ui) leading-(--leading-ui) text-bad"
           >
             {dangerDialog()?.warning ?? ""}
           </Text>

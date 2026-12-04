@@ -139,7 +139,7 @@ export function ErrorAlert(props: {
         <SmeltIcon path="icons/circle-x.svg" size={14} color={look().palette.bad} />
       </View>
       <Text
-        class="min-w-0 flex-1 text-(length:--type-small) leading-(--leading-small) text-foreground"
+        class="min-w-0 flex-1 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground"
       >
         {props.message}
       </Text>

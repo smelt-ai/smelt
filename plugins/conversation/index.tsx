@@ -1439,7 +1439,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
             }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-              <Text class="text-(length:--type-small) text-muted-foreground">
+              <Text class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground">
                 {ct("image.preview")}
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

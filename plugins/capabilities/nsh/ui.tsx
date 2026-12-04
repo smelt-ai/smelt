@@ -249,11 +249,11 @@ export function DropdownMenuButton(props: {
         }}
       >
         <Text
-          class="text-(length:--type-small) leading-(--leading-small)"
+          class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
           style={{
             fontWeight: props.quiet
-              ? look().type.small.weight
-              : look().type.small_medium.weight,
+              ? look().type.text_xsmall.weight
+              : look().type.text_xsmall_medium.weight,
             color: fg(),
             numberOfLines: 1,
           }}
@@ -319,7 +319,7 @@ export function UsesPopover(props: {
             }}
           >
             <Text
-              class="text-(length:--type-small) leading-(--leading-small) font-[530]"
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) font-medium"
               style={{
                 color: look().palette.button_secondary_foreground,
                 numberOfLines: 1,
@@ -369,7 +369,7 @@ export function UsesPopover(props: {
                       onChange={(next) => props.page.setAgentUse(props.usable, agent().id, next)}
                     >
                       <Text
-                        class="text-(length:--type-small) leading-(--leading-small)"
+                        class="text-(length:--type-text-small) leading-(--leading-text-small)"
                         style={{
                           color: p().text,
                           numberOfLines: 1,

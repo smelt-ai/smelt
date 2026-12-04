@@ -1759,7 +1759,7 @@ function EmptyState() {
               class="rounded-(--radius-md) border border-bad bg-card px-2.5 py-1.5"
             >
               <Text
-                class="text-(length:--type-small) leading-(--leading-small) text-bad"
+                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
               >
                 {addMachineError() ?? ""}
               </Text>
@@ -1817,7 +1817,7 @@ export function session() {
           }}
         >
           <Text
-            class="min-w-0 flex-1 text-(length:--type-small) leading-(--leading-small) text-bad"
+            class="min-w-0 flex-1 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
           >
             {failureBanner() ?? ""}
           </Text>

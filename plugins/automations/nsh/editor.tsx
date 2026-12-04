@@ -1047,7 +1047,7 @@ export function EditorForm(props: { editor: EditorState }) {
           <SectionHeading label={t("editor.where")} />
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Text
-              class="text-(length:--type-small) leading-(--leading-small)"
+              class="text-(length:--type-text-small) leading-(--leading-text-small)"
               style={{
                 flex: 1,
                 minWidth: 0,

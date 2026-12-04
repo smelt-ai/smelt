@@ -577,7 +577,7 @@ function OptionLabel(props: { label: string }) {
   const look = currentTheme;
   return (
     <Text
-      class="text-(length:--type-small) leading-(--leading-small) text-foreground"
+      class="text-(length:--type-text-small) leading-(--leading-text-small) text-foreground"
       style={{
         numberOfLines: 1,
       }}
@@ -613,7 +613,7 @@ function PlanBlock(props: { plan: PlanState; idleText?: string }) {
         <Each of={props.plan.steps} key={(step: string) => step}>
           {(step: () => string) => (
             <Text
-              class="font-mono text-(length:--type-small) leading-(--leading-small) text-foreground"
+              class="font-mono text-(length:--type-mono) leading-(--leading-mono) text-foreground"
             >
               {step()}
             </Text>
@@ -828,7 +828,7 @@ function ImportDialog() {
                           {info()?.name ?? ""}
                         </Text>
                         <Text
-                          class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+                          class="font-mono text-(length:--type-mono) leading-(--leading-mono) text-muted-foreground"
                           style={{ numberOfLines: 1 }}
                         >
                           {prettyPath(scanData().home, source() ?? "")}
@@ -1045,7 +1045,7 @@ function SkillRow(props: { skill: any }) {
                             paddingLeft: 24,
                             numberOfLines: 1,
                           }}
-                          class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+                          class="font-mono text-(length:--type-mono) leading-(--leading-mono) text-muted-foreground"
                         >
                           {prettyPath(scanData().home, copy().dir)}
                         </Text>
@@ -1189,7 +1189,7 @@ function SkillRow(props: { skill: any }) {
               style={{ flex: 1, minWidth: 0 }}
             >
               <Text
-                class="font-mono text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+                class="font-mono text-(length:--type-mono) leading-(--leading-mono) text-muted-foreground"
                 style={{ numberOfLines: 1 }}
               >
                 {`${prettyPath(scanData().home, s().dir)} · ${formatModified(s().modified_ms, t)}`}
@@ -1391,7 +1391,7 @@ export function main() {
         <View style={{ paddingBottom: 16 }}>
           <If when={offline()}>
             <View style={{ padding: 16 }}>
-              <Text class="text-(length:--type-small) text-muted-foreground">
+              <Text class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground">
                 {t("offline")}
               </Text>
             </View>
