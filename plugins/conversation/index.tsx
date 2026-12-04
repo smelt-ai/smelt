@@ -156,13 +156,9 @@ export function SmeltConversation(props: SmeltConversationProps) {
   );
 }
 
-function ConversationView({
-  props,
-  model,
-}: {
-  props: SmeltConversationProps;
-  model: ConversationModel;
-}) {
+function ConversationView(view: { props: SmeltConversationProps; model: ConversationModel }) {
+  // 一份界面只对应一段会话：模型和嵌入方的 props 对象在这次挂载里都不会换（换会话是换一份界面）。
+  const { props, model } = view;
   const look = theme;
   const visible = computed(() => props.active !== false);
 
