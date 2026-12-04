@@ -462,6 +462,8 @@ fn runtime_ids_cannot_be_shared_across_terminal_and_acp() {
 
 #[test]
 fn multiple_opens_and_watch_receive_the_same_output_independently() {
+    // 某一路没被接上转发时让读失败，而不是卡住整条测试。
+    const READ_LIMIT: Duration = Duration::from_secs(5);
     let sess = make_dummy_session(24, 80);
     let sessions = new_sessions();
     sessions.insert_for_test("t", Arc::clone(&sess));
@@ -494,6 +496,7 @@ fn multiple_opens_and_watch_receive_the_same_output_independently() {
             subscribers_a,
         );
     });
+    open_client.set_read_timeout(Some(READ_LIMIT)).unwrap();
     let mut open_br = BufReader::new(open_client.try_clone().unwrap());
     let open_header = read_header_and_snapshot(&mut open_br);
     assert_eq!(open_header["geometry_token"], sess.geometry_token.as_str());
@@ -518,6 +521,7 @@ fn multiple_opens_and_watch_receive_the_same_output_independently() {
             subscribers_b,
         );
     });
+    open2_client.set_read_timeout(Some(READ_LIMIT)).unwrap();
     let mut open2_br = BufReader::new(open2_client.try_clone().unwrap());
     read_header_and_snapshot(&mut open2_br);
 
@@ -533,15 +537,13 @@ fn multiple_opens_and_watch_receive_the_same_output_independently() {
             sessions_c,
         );
     });
+    watch_client.set_read_timeout(Some(READ_LIMIT)).unwrap();
     let mut watch_br = BufReader::new(watch_client.try_clone().unwrap());
     read_header_and_snapshot(&mut watch_br);
 
-    let out = sess.out.lock().unwrap();
-    assert_eq!(out.clients.len(), 2);
-    assert_eq!(out.watchers.len(), 1);
-    drop(out);
-
-    // 模拟 shell 输出一行字节，两个 open 和 watch 都该收到同一份转发。
+    // 模拟 shell 输出一行字节，两个 open 和 watch 都该收到同一份转发。客户端读到快照
+    // 时守护可能还没把它登记进连接表，但登记和转发都在 output_gate 下，这行输出一定
+    // 排在登记之后，所以这里只看收到了什么，不数连接表。
     pty_writer_end.write_all(b"hello\r\n").unwrap();
 
     let mut open_buf = [0u8; 7];
