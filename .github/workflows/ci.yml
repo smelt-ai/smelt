@@ -25,12 +25,12 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.rust == 'true' }}
+      macos: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.macos == 'true' }}
       licenses: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.licenses == 'true' }}
       mobile: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.mobile == 'true' }}
       android: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.android == 'true' }}
       pi-agent: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.pi-agent == 'true' }}
       plugins: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.plugins == 'true' }}
-      plugin-check: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.plugin-check == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -52,13 +52,18 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - '.cargo/**'
-            rust:
+            rust: &rust
               - *workflow
               - *toolchain
               - 'crates/**'
               - 'scripts/lint-*.sh'
               - 'agent/**'
               - 'assets/**'
+            # macos：测试会读 plugins/（smelt-nsh 起整套内置插件、逐个静态校验，smelt 查主题名撞没撞），
+            # 只改插件也得跑。
+            macos:
+              - *rust
+              - 'plugins/**'
             licenses:
               - *workflow
               - *toolchain
@@ -88,13 +93,6 @@ jobs:
               - *workflow
               - 'scripts/fetch-bun.sh'
               - 'plugins/**'
-            # plugin-check：插件和宿主（插件运行时、宿主模块、组件库）哪边改了都可能让插件挂不上。
-            plugin-check:
-              - *workflow
-              - *toolchain
-              - 'crates/**'
-              - 'assets/**'
-              - 'plugins/**'
 
   # 依赖许可证白名单（见 deny.toml）；bans / sources 不跑。结果只由依赖图决定，同一个提交
   # 哪天跑都一样，所以拦合并。RustSec 安全通告每天在变，不放这里，见 advisories.yml。
@@ -120,29 +118,36 @@ jobs:
       - name: Check licenses
         run: cargo deny check licenses
 
-  # macOS 上的两件事：workspace 测试（rust），和用桌面程序离线校验内置插件（plugin-check）。
-  # 整个 workspace 都编（GPUI 在 Linux 上编不过），runner 要 Apple Silicon（同 release.yml）。
-  # 两件事放在同一台机器上：macOS runner 紧张，排不到机器会被放弃，拆成两个 job 就多一倍机会
-  # 卡在排队上；而且两边编的是同一棵依赖树，缓存没命中时会各自冷编一遍。
+  # macOS 上跑整个 workspace 的测试（GPUI 在 Linux 上编不过），runner 要 Apple Silicon（同 release.yml）。
+  # 内置插件的校验也在测试里：smelt-nsh 的 all_builtin_plugins_have_no_undeclared_identifiers 逐个
+  # 离线校验 plugins/ 下的插件（清单、文案、主题、TSX 打包、import 边界、QuickJS 编译），smelt 的
+  # builtin_plugins_do_not_share_theme_names 查主题名撞没撞，和 `smelt plugin check` 是同一套检查。
+  # 不另编 smelt 去跑 `smelt plugin check`：单编 -p smelt 和 --workspace 打开的依赖特性不同，
+  # tokio、gpui-fast 等八十多个 crate 要重编一遍，每次多花 4–5 分钟。
   macos:
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.plugin-check == 'true'
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-26
+    # 不要调试信息：编译、链接更快，缓存也更小（拉缓存跟着快）。测试只看通过与否，panic 报的
+    # 文件行号不靠调试信息。
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # 机器上只留 rust-toolchain.toml 钉的那一版：cargo 只认它；而 rust-cache 的缓存键算进了
+      # 装着的每个工具链，镜像自带的 stable 一升级，缓存就整份对不上、冷编一遍。
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup toolchain install && rustup toolchain uninstall stable
 
       # GPUI 等 git 依赖编译很慢，缓存 cargo registry 与 target。只在 main 上写，见文件头。
-      # 只改插件时只编 smelt 一个二进制，存下的缓存缺测试那部分依赖；rust-cache 键一命中就不再
-      # 存，缺的那块会一直缺到 Cargo.lock 下次变。所以只在跑了全量测试时存。
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: mac-dev
-          save-if: ${{ github.ref == 'refs/heads/main' && needs.changes.outputs.rust == 'true' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # 这里不跑 cargo fmt --check：仓库从来没有 rustfmt 干净过（main 上百余处
       # 漂移），加上去只会一上来就红，把真正的信号淹掉。要么先整体格式化一次，
@@ -155,41 +160,19 @@ jobs:
       # 运行时和手机不带界面库、桌面和手机不链运行时内部、Rust 正式代码不写死插件 id（规则见
       # 脚本文件头）。只读 cargo metadata 和源码，几秒钟，放在编译之前。
       - name: crate 依赖分层
-        if: needs.changes.outputs.rust == 'true'
         run: ./scripts/lint-crate-deps.sh
 
       - name: Install cargo-nextest
-        if: needs.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@nextest
 
       # 跳掉的 damage_gate_tests 走 Terminal::spawn 的完整生产路径，要一个真的 PTY、
       # 真的 shell，以及本机活着的 smeltd。runner 上没有，给不出有效信号。
       - name: Run tests
-        if: needs.changes.outputs.rust == 'true'
         run: cargo nextest run --workspace --no-fail-fast -E 'not test(damage_gate_tests)'
 
-      # 下面三步是 plugin-check：插件和宿主（插件运行时、宿主模块、组件库）哪边改了都可能让插件
-      # 挂不上。用桌面程序的 `smelt plugin check` 离线校验 plugins/ 下每个内置插件的清单、文案、
-      # 主题、TSX 打包、import 边界与 QuickJS 字节码编译（不改动插件目录）。测试挂了也照跑，
-      # 一轮看到两边的结果。
-      - name: Build smelt
-        id: build-smelt
-        if: ${{ !cancelled() && needs.changes.outputs.plugin-check == 'true' }}
-        run: cargo build --locked -p smelt --bin smelt
-
-      - name: Check plugins
-        if: ${{ !cancelled() && steps.build-smelt.outcome == 'success' }}
-        run: |
-          status=0
-          for dir in plugins/*/; do
-            echo "::group::$dir"
-            target/debug/smelt plugin check "$dir" || status=1
-            echo "::endgroup::"
-          done
-          exit $status
-
+      # 插件校验不该改动插件目录。测试挂了也照查。
       - name: Plugin directories clean
-        if: ${{ !cancelled() && steps.build-smelt.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         run: git diff --exit-code -- plugins
 
   # Windows 本机运行时（docs/windows-support.md）：桌面、smeltd 和它们的依赖
@@ -201,12 +184,14 @@ jobs:
     # 不要调试信息：链接快得多，缓存也小。测试只看通过与否。
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # 只留钉住的那一版，原因见 macos job。
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup toolchain install && rustup toolchain uninstall stable
 
       # 全量编译占这个 job 大半时间。只在 main 上写，见文件头。仓库缓存顶到上限时先淘汰
       # 最久没用的，也就是旧 Cargo.lock 留下的那几代，正在用的不会被挤掉。

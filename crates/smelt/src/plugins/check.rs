@@ -174,4 +174,22 @@ mod tests {
         check_theme_names("me.sunset", &renamed, "themes/theme.json", installed()).unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// 仓库里的自带插件之间主题名不撞。插件自身的校验（清单、打包、编译）在 smelt-nsh 的
+    /// `all_builtin_plugins_have_no_undeclared_identifiers`，这里只补 `smelt plugin check` 多做的这一项。
+    #[test]
+    fn builtin_plugins_do_not_share_theme_names() {
+        let installed =
+            super::super::scan_theme_manifests(Some(&super::super::builtin::repo_dir()));
+        assert!(!installed.is_empty(), "plugins/ 下没找到插件");
+        let errors: Vec<String> = installed
+            .iter()
+            .filter_map(|(id, (root, manifest))| {
+                check_theme_names(id, root, &manifest.entry, installed.clone())
+                    .err()
+                    .map(|error| format!("{id}: {error}"))
+            })
+            .collect();
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
 }
