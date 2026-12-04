@@ -39,14 +39,14 @@ export function LoginPanel(props: { page: PageController; view: () => LoginViewS
         <View style={{ flex: 1, minWidth: 0 }}>
           <If when={failed()}>
             <Text
-              class="text-(length:--type-small) leading-(--leading-small) text-bad"
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-bad"
             >
               {t("auth.failed", { error: view().error ?? "" })}
             </Text>
           </If>
           <If when={waiting()}>
             <Text
-              class="text-(length:--type-small) leading-(--leading-small) text-muted-foreground"
+              class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
             >
               {t("auth.waiting")}
             </Text>

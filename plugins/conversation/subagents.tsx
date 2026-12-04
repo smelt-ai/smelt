@@ -78,7 +78,7 @@ export function SubagentsControl(props: {
                     style={{ paddingHorizontal: 8, paddingVertical: 6, gap: 8 }}
                   >
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text class="text-(length:--type-small) text-foreground" style={{ numberOfLines: 1 }}>
+                      <Text class="text-(length:--type-ui) leading-(--leading-ui) text-foreground" style={{ numberOfLines: 1 }}>
                         {sub().title}
                       </Text>
                       <Text class="text-(length:--type-text-xsmall) text-faint" style={{ numberOfLines: 1 }}>
@@ -351,7 +351,7 @@ export function SubagentDrawer(props: {
         >
           <SmeltIcon path="icons/bot.svg" size={14} color={look().palette.muted} />
           <Text
-            class="text-(length:--type-small) text-foreground"
+            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
             style={{
               flex: 1,
               minWidth: 0,

@@ -142,7 +142,7 @@ export function PermissionTray(props: {
           when={!props.submitting()}
           else={
             <View style={{ paddingLeft: 16, paddingVertical: 4 }}>
-              <Text class="text-(length:--type-small) text-muted-foreground">
+              <Text class="text-(length:--type-text-small) leading-(--leading-text-small) text-muted-foreground">
                 {ct("status.working")}
               </Text>
             </View>
@@ -207,16 +207,16 @@ export function ElicitationCard(props: {
         class="border-b border-b-border"
         style={{
           width: "100%",
-          paddingHorizontal: 14,
-          paddingTop: 12,
-          paddingBottom: 10,
+          paddingHorizontal: 18,
+          paddingTop: 14,
+          paddingBottom: 12,
           gap: 10,
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View class="rounded-full bg-need" style={{ width: 7, height: 7 }} />
           <Text
-            class="flex-1 text-(length:--type-small) font-[530] text-foreground"
+            class="flex-1 text-(length:--type-ui) font-[530] text-foreground"
           >
             {item()?.message || ct("elicit.title")}
           </Text>
@@ -244,7 +244,7 @@ export function ElicitationCard(props: {
                 return (
                   <View style={{ gap: 6 }}>
                     <If when={Boolean(field().title || field().key)}>
-                      <Text class="text-(length:--type-small) text-foreground">
+                      <Text class="text-(length:--type-ui) text-foreground">
                         {field().title || field().key}
                       </Text>
                     </If>
@@ -277,7 +277,7 @@ export function ElicitationCard(props: {
                                   gap: 2,
                                 }}
                               >
-                                <Text class="text-(length:--type-small) text-foreground">
+                                <Text class="text-(length:--type-ui) text-foreground">
                                   {elicitOptionDisplayLabel(opt())}
                                 </Text>
                                 <If when={Boolean(opt().description)}>
@@ -438,7 +438,7 @@ export function MemoryChangesCard(props: {
                           />
                           <View style={{ flex: 1, minWidth: 0 }}>
                             <Text
-                              class="text-(length:--type-small) text-foreground"
+                              class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                               style={{
                                 numberOfLines: 1,
                               }}

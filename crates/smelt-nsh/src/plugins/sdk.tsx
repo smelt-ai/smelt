@@ -2367,8 +2367,8 @@ export function SmeltSegmented<T extends string>(props: {
               <Text
                 class={
                   on()
-                    ? "text-(length:--type-small) leading-(--leading-small) font-[530] text-foreground"
-                    : "text-(length:--type-small) leading-(--leading-small) font-[440] text-muted-foreground"
+                    ? "text-(length:--type-ui) leading-(--leading-ui) font-[440] text-foreground"
+                    : "text-(length:--type-ui) leading-(--leading-ui) font-[440] text-muted-foreground"
                 }
                 style={{ numberOfLines: 1 }}
               >

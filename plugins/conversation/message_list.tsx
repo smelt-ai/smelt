@@ -394,7 +394,7 @@ function ToolCallRow(props: {
         <SmeltIcon spin={props.visible()} size={12} color={look().palette.muted} />
       </If>
       <Text
-        class="text-(length:--type-small)"
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
         style={{
           flex: 1,
           minWidth: 0,
@@ -445,7 +445,7 @@ function ToolCallRow(props: {
                       {ans().question}
                     </Text>
                     <If when={(ans().answer?.length ?? 0) > 0}>
-                      <Text class="text-(length:--type-small) text-foreground">
+                      <Text class="text-(length:--type-text-small) leading-(--leading-text-small) text-foreground">
                         {(ans().answer ?? []).join(", ")}
                       </Text>
                     </If>
@@ -586,7 +586,7 @@ function ToolCallRow(props: {
                           machine={props.machine()}
                           styles={
                             child().Assistant.thought
-                              ? { root: { color: look().palette.muted, fontSize: look().type.small.size } }
+                              ? { root: { color: look().palette.muted, fontSize: look().type.text_xsmall.size, lineHeight: look().type.text_xsmall.line_height } }
                               : undefined
                           }
                         />
@@ -664,7 +664,7 @@ function ToolCallRow(props: {
                         <SmeltIcon spin={props.visible()} size={12} color={look().palette.muted} />
                       </If>
                       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                        <Text class="text-(length:--type-small) text-foreground" style={{ numberOfLines: 1 }}>
+                        <Text class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground" style={{ numberOfLines: 1 }}>
                           {runItem().title || runItem().id}
                         </Text>
                         <If when={Boolean(liveMatch()?.lastActivity)}>
@@ -795,8 +795,8 @@ export function MessageList(props: {
   const thoughtMarkdownStyles = computed(() => ({
     root: {
       color: look().palette.muted,
-      fontSize: look().type.small.size,
-      lineHeight: look().type.small.line_height,
+      fontSize: look().type.text_xsmall.size,
+      lineHeight: look().type.text_xsmall.line_height,
     },
   }));
 
@@ -1234,7 +1234,7 @@ export function MessageList(props: {
                           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                             <SmeltIcon path="icons/circle-x.svg" size={14} color={look().palette.bad} />
                             <Text
-                              class="flex-1 text-(length:--type-small) font-[530] text-bad"
+                              class="flex-1 text-(length:--type-text-small) leading-(--leading-text-small) font-medium text-bad"
                             >
                               {ct("entry.turn_failed")}
                             </Text>
@@ -1254,7 +1254,7 @@ export function MessageList(props: {
                             </If>
                           </View>
                           <If when={Boolean(tf()?.detail)}>
-                            <Text class="text-(length:--type-small) text-foreground">
+                            <Text class="text-(length:--type-text-small) leading-(--leading-text-small) text-foreground">
                               {tf()?.detail ?? ""}
                             </Text>
                           </If>

@@ -250,15 +250,15 @@ const open = signal(false);
 
 字阶（字号与行高，随界面字号 `rem` 自动缩放）同样可直接写在 `class` 里，走引擎原生样式缓存、不订阅 JS `theme()`：
 
-| 字档 | `class` 写法 | 字重 |
-| --- | --- | --- |
-| `ui` / `ui_medium` | `text-(length:--type-ui) leading-(--leading-ui)` | `font-[440]` / `font-[530]` |
-| `ui_compact` | `text-(length:--type-ui-compact) leading-(--leading-ui-compact)` | `font-[440]` |
-| `small` / `small_medium` | `text-(length:--type-small) leading-(--leading-small)` | `font-[440]` / `font-[530]` |
-| `body` / `body_medium` | `text-(length:--type-body) leading-(--leading-body)` | `font-normal` / `font-medium` |
-| `text_small` / `text_small_medium` | `text-(length:--type-text-small) leading-(--leading-text-small)` | `font-normal` / `font-medium` |
-| `text_xsmall` / `text_xsmall_medium` | `text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)` | `font-normal` / `font-medium` |
-| `mono` | `text-(length:--type-mono) leading-(--leading-mono) font-mono` | `font-normal` |
+| 字档 | 字号 / 行高 | 用在哪 | `class` 写法 | 字重 |
+| --- | --- | --- | --- | --- |
+| `ui` / `ui_medium` | 13 / 20 | 界面文字的默认档：列表行标题、卡片标题、选项、对话框标题和说明 | `text-(length:--type-ui) leading-(--leading-ui)` | `font-[440]` / `font-[530]` |
+| `ui_compact` | 13 / 16 | 单行控件：输入框、菜单行 | `text-(length:--type-ui-compact) leading-(--leading-ui-compact)` | `font-[440]` |
+| `small` / `small_medium` | 11 / 12 | 只给徽标、键帽、悬停提示、菜单分组名；不用在正文、标题、选项和报错上 | `text-(length:--type-small) leading-(--leading-small)` | `font-[440]` / `font-[530]` |
+| `body` / `body_medium` | 14 / 21 | 对话正文这类长段落 | `text-(length:--type-body) leading-(--leading-body)` | `font-normal` / `font-medium` |
+| `text_small` / `text_small_medium` | 13 / 19.5 | 说明文字、复选框标签 | `text-(length:--type-text-small) leading-(--leading-text-small)` | `font-normal` / `font-medium` |
+| `text_xsmall` / `text_xsmall_medium` | 12 / 18 | 次要说明、副标题、行内报错 | `text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)` | `font-normal` / `font-medium` |
+| `mono` | 12 / 18 | 等宽：路径、命令 | `text-(length:--type-mono) leading-(--leading-mono) font-mono` | `font-normal` |
 
 > [!IMPORTANT]
 > 不要写死颜色（`#3a6ee1`、`text-blue-500`）。写死的颜色在别的主题、深色模式下会对不上，内置插件也一律不写。

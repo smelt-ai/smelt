@@ -257,12 +257,12 @@ export function DropdownButton(props: {
               flex: props.fill ? 1 : undefined,
               minWidth: 0,
               color: props.quiet ? look().palette.muted : look().palette.text,
-              fontSize: props.small ? look().type.small.size : look().type.ui.size,
-              lineHeight: props.small ? look().type.small.line_height : look().type.ui.line_height,
+              fontSize: props.small ? look().type.text_xsmall.size : look().type.ui.size,
+              lineHeight: props.small ? look().type.text_xsmall.line_height : look().type.ui.line_height,
               fontWeight: props.quiet
                 ? look().type.ui.weight
                 : props.small
-                  ? look().type.small_medium.weight
+                  ? look().type.text_xsmall_medium.weight
                   : look().type.ui_medium.weight,
               numberOfLines: 1,
             }}
