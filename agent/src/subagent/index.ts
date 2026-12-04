@@ -543,7 +543,9 @@ async function runAgentProcess(
           current.usage.cost += usage.cost?.total || 0;
           current.usage.contextTokens = usage.totalTokens || current.usage.contextTokens;
         }
-        if (!current.model && event.message.model) current.model = event.message.model;
+        if (event.message.provider && event.message.model) {
+          current.model = `${event.message.provider}/${event.message.model}`;
+        }
         if (event.message.stopReason) current.stopReason = event.message.stopReason;
         if (event.message.errorMessage) current.errorMessage = event.message.errorMessage;
         const output = extractAssistantText(event.message);
@@ -813,7 +815,10 @@ function registerSmeltSubagentTool(pi: ExtensionAPI): void {
               parentSessionId,
               title: subagentTitle(spec),
               agent: spec.agent || spec.label || "ad-hoc",
-              ...(spec.model ? { model: spec.model } : {}),
+              // 先报预计的模型；子进程第一条回复带着实际的 provider/model，由 progress 更正。
+              ...(spec.model || (!spec.agent && parentModel)
+                ? { model: spec.model || parentModel }
+                : {}),
             });
             id = registered.id;
             sessionFile = registered.sessionFile;
@@ -833,6 +838,7 @@ function registerSmeltSubagentTool(pi: ExtensionAPI): void {
                 turns: partial.usage.turns,
                 toolCalls: partial.toolCalls,
                 ...(partial.lastActivity ? { lastActivity: partial.lastActivity } : {}),
+                ...(partial.model ? { model: partial.model } : {}),
               }),
             )
           : undefined;
