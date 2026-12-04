@@ -196,8 +196,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: git diff --exit-code -- plugins
 
-      # main 要存新一代缓存（没有精确命中）时，先瘦身（删这次没用到的产物、下载的 .crate），再删
-      # 旧代缓存，见脚本文件头。cargo 参数要和 Run tests 编的一致。
+      # main 要存新一代缓存（没有精确命中）时，先瘦身（删这次没用到的产物），再删旧代缓存，见脚本
+      # 文件头。cargo 参数要和 Run tests 编的一致。
       - name: Trim cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         env:
@@ -299,7 +299,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
-    # 删旧代缓存要 actions 写权限，见 Trim cache。
+    # 删旧代缓存要 actions 写权限，见 Drop old cargo cache、Drop old Gradle cache。
     permissions:
       actions: write
       contents: read
@@ -372,13 +372,14 @@ jobs:
         working-directory: mobile
         run: flutter build apk --release --target-platform android-arm64
 
-      # 见 macos job。这里的 cargo 由 Gradle 里的 cargokit 调，参数和环境都在它那边，照着再编一遍
-      # 拿不准，所以不按编译单元删产物，只清 .crate、删旧代。
-      - name: Trim cache
+      # main 要存新一代缓存时先删旧代，见 scripts/ci-cache-drop-old.sh。这里的 cargo 由 Gradle 里的
+      # cargokit 调，参数和环境都在它那边，照着再编一遍拿不准，所以不像 macos job 那样按编译单元
+      # 删产物。
+      - name: Drop old cargo cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-cache-trim.sh v0-rust-android-Linux-
+        run: scripts/ci-cache-drop-old.sh v0-rust-android-Linux-
 
       # 只在 main 上、换了一代时存，存之前删掉旧代，见 scripts/ci-cache-drop-old.sh。
       - name: Drop old Gradle cache
