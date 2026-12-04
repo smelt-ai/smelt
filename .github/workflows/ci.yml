@@ -64,6 +64,8 @@ jobs:
             macos:
               - *rust
               - 'plugins/**'
+              - 'scripts/check-plugin-types.sh'
+              - 'scripts/fetch-bun.sh'
             licenses:
               - *workflow
               - *toolchain
@@ -169,6 +171,16 @@ jobs:
       # 真的 shell，以及本机活着的 smeltd。runner 上没有，给不出有效信号。
       - name: Run tests
         run: cargo nextest run --workspace --no-fail-fast -E 'not test(damage_gate_tests)'
+
+      # 内置插件的 TS 类型检查，规则见脚本文件头。类型声明的生成器是上一步顺带编好的 example，
+      # 不另编；tsc 在 Bun 上跑，Bun 和其他任务用同一份。测试挂了也照查。
+      - name: Install Bun
+        if: ${{ !cancelled() }}
+        run: dirname "$(scripts/fetch-bun.sh)" >> "$GITHUB_PATH"
+
+      - name: 插件类型检查
+        if: ${{ !cancelled() }}
+        run: PLUGIN_TYPES_BIN=target/debug/examples/plugin_types ./scripts/check-plugin-types.sh
 
       # 插件校验不该改动插件目录。测试挂了也照查。
       - name: Plugin directories clean

@@ -241,6 +241,7 @@ plugins/files/
 ### 检查
 
 - **单测**：`bun test plugins/<name>/tests`，测逻辑文件。
+- **类型**：`scripts/check-plugin-types.sh` 把整个 `plugins/` 当一个 TS 项目跑 tsc，CI 在测试后跑。`.ts`/`.tsx` 全查；JS 文件本身不查，但被 TS 引用时按推断出的类型参与检查，推不准的导出函数（`= null` 默认参数推成 `null`、`ok: true` / `kind: "start"` 这类判别字段被放宽成 `boolean` / `string`）写 JSDoc `@param` / `@returns`。
 - **清单与打包校验**：`smelt plugin check <目录>`（`crates/smelt/src/plugins/check.rs`）离线检查 `smelt-plugin.json`、`locales`、主题文件，并运行 `nsh-bundler` 与 `oxc` 外部 import 校验。
 - **分层**：`scripts/lint-crate-deps.sh` 查 Rust 正式代码里有没有写死插件的视图、命令、布局 id，删掉任意插件 Rust 不用改一行（另两条依赖方向见脚本文件头）。CI 在编译前跑。
 

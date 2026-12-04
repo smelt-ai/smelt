@@ -4,7 +4,7 @@
 //           + 右 <ResizablePanelGroup> 多仓分组改动树 & 每仓独立提交框
 // - 历史页：三栏 <ResizablePanelGroup>（分支树 + <SmeltVector> 矢量贝塞尔分支图/提交列表 + 提交详情/单文件 Diff）
 // - 全事件驱动（project.watch / project_changed / reconnected / window_activated），仅前台可见时 60s 自动 fetch。
-import { computed, effect, List, Overlay, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, List, Overlay, Scroll, type Signal, signal, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { SmeltIconPath } from "smelt/sdk";
 import {
@@ -248,7 +248,7 @@ const branchCache = new Map<string, { value: BranchList; stale: boolean; fetched
 const branchGeneration = new Map<string, number>();
 const branchInflight = new Set<string>();
 
-const commitMessages = new Map<string, ReturnType<typeof signal<string>>>();
+const commitMessages = new Map<string, Signal<string>>();
 
 function commitMessageSignal(repoKey: string) {
   let sig = commitMessages.get(repoKey);

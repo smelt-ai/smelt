@@ -59,6 +59,13 @@ export function scopeChoices(agents, installed, projectScope) {
   return choices;
 }
 
+/**
+ * 按名字或描述过滤技能（不区分大小写）。
+ * @template T
+ * @param {T[] | null | undefined} skills
+ * @param {string} rawQuery
+ * @returns {T[]}
+ */
 export function filterSkills(skills, rawQuery) {
   const query = String(rawQuery ?? "").trim().toLowerCase();
   if (!query) return skills ?? [];

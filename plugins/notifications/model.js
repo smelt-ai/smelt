@@ -143,6 +143,7 @@ export function statusTooltip(attention, running, t) {
  * 终端跳到挂着提醒的那格，其次是和整段状态一样的那格。
  *
  * bySession 见 attentionIndex；palette 是主题色（need、run、faint）。
+ * @returns {import("smelt/sdk").StatusMenuSpec}
  */
 export function buildMenu(rows, bySession, palette, t) {
   let running = 0;

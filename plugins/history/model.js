@@ -242,6 +242,7 @@ export function handoffTargets(sourceAcpId, sourceProfileId, conversationAgents,
  * 运行时随列表给的「resume_id -> 智能体定义 id」，只留这台机器上仍在的定义。
  * @param {Record<string, string> | null | undefined} bindings
  * @param {any} settings
+ * @returns {Record<string, string>}
  */
 export function knownBindings(bindings, settings) {
   if (!bindings || !settings || !Array.isArray(settings.agents)) return {};
@@ -279,8 +280,10 @@ export function toolSummary(tools) {
 
 /**
  * 按名称或原始标题过滤列表（不区分大小写）。
- * @param {Array<{ title: string, agent_title: string }>} sessions
+ * @template {{ title: string, agent_title: string }} T
+ * @param {T[]} sessions
  * @param {string} query
+ * @returns {T[]}
  */
 export function filterSessions(sessions, query) {
   const q = String(query ?? "").trim().toLowerCase();

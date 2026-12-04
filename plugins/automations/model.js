@@ -766,6 +766,7 @@ export function triggerPresetIsAdvanced(preset) {
   return preset === "webhook";
 }
 
+/** @returns {TriggerEntryDraft["triggerKind"]} */
 export function triggerPresetKind(preset) {
   if (preset === "hourly" || preset === "interval") return "interval";
   if (preset === "daily" || preset === "weekly") return "calendar";
@@ -989,6 +990,45 @@ export function scheduleFromRule(rule, t, rules) {
   );
 }
 
+/**
+ * 编辑器里一条排程规则的草稿。
+ * @typedef {object} ScheduleRuleDraft
+ * @property {"daily" | "weekdays" | "weekly" | "interval"} kind
+ * @property {"minutes" | "hours"} intervalUnit
+ * @property {"everyday" | "weekdays" | "weekly"} intervalDayScope
+ * @property {number} weekdayMask
+ * @property {string} time
+ * @property {string} interval
+ * @property {string} windowStart
+ * @property {string} windowEnd
+ * @property {boolean} windowOpen
+ */
+
+/**
+ * 编辑器里一条触发条目：排程（日历或间隔）或 webhook。
+ * @typedef {{ uid: string, triggerKind: "calendar" | "interval", schedule: ScheduleRuleDraft }
+ *   | { uid: string, triggerKind: "webhook", webhookSecret: string }} TriggerEntryDraft
+ */
+
+/**
+ * 从一条自动化读出来的编辑器草稿，不含编辑过程中的状态。
+ * @typedef {object} AutomationDraft
+ * @property {string | null} machine
+ * @property {string} id
+ * @property {boolean} isNew
+ * @property {"agent" | "shell"} actionKind
+ * @property {string} agentId
+ * @property {string} name
+ * @property {string} prompt
+ * @property {string} command
+ * @property {any[]} retainedEvents
+ * @property {TriggerEntryDraft[]} entries
+ * @property {"never" | "failures_only" | "always"} notification
+ * @property {string | null} workspaceDir
+ * @property {string[]} placeholders
+ */
+
+/** @returns {ScheduleRuleDraft} */
 export function createScheduleRuleDraft(schedule) {
   let hour = 9;
   let minute = 0;
@@ -1061,6 +1101,9 @@ export function createScheduleRuleDraft(schedule) {
 /**
  * 构建触发器编辑条目（Bug Fix #4）：
  * webhook 条目只存 `{ uid, triggerKind: "webhook", webhookSecret }`，不创建无用的排程输入状态。
+ * @param {string} uid
+ * @param {TriggerEntryDraft["triggerKind"]} triggerKind
+ * @returns {TriggerEntryDraft}
  */
 export function createTriggerEntryDraft(uid, triggerKind, schedule, webhookSecret, uuidFn) {
   if (triggerKind === "webhook") {
@@ -1212,7 +1255,10 @@ export function computeDraftMissingFields(draft, agentExists, t, uuidFn, rules) 
   );
 }
 
-/** 从 Automation 对象构建编辑器草稿（不带死字段 `name_editing`）。 */
+/**
+ * 从 Automation 对象构建编辑器草稿（不带死字段 `name_editing`）。
+ * @returns {AutomationDraft}
+ */
 export function buildDraftFromAutomation(automation, machine, isNew, nextUid, uuidFn) {
   const actionKind = actionKindFromAction(automation.action);
   const agentId = actionAgentDefinitionId(automation.action) ?? "";
@@ -1259,7 +1305,10 @@ export function buildDraftFromAutomation(automation, machine, isNew, nextUid, uu
   };
 }
 
-/** 从编辑器草稿组装发往 smeltd 的 `Automation` 线格式对象。 */
+/**
+ * 从编辑器草稿组装发往 smeltd 的 `Automation` 线格式对象。
+ * @returns {{ ok: true, automation: Record<string, any> } | { ok: false, error: string }}
+ */
 export function buildAutomationWireFromDraft(draft, enabled, t, uuidFn, rules) {
   const triggerRes = triggerFromDraft(draft.entries, draft.retainedEvents, t, uuidFn, rules);
   if (!triggerRes.ok) return triggerRes;
@@ -1871,7 +1920,14 @@ export function classifyAcpEntry(entry) {
   return { type: "unknown" };
 }
 
-/** 识别外部标记的 `ToolOutputPart`。 */
+/**
+ * 识别外部标记的 `ToolOutputPart`。
+ * @returns {{ type: "unknown" }
+ *   | { type: "text", text: string }
+ *   | { type: "diff", path: string, oldText: string, newText: string }
+ *   | { type: "terminal", id: string, output: string, truncated: boolean, exitCode: number | null, signal: string | null }
+ *   | { type: "image", mime: string }}
+ */
 export function classifyToolOutputPart(part) {
   if (!part || typeof part !== "object") return { type: "unknown" };
   if (typeof part.Text === "string") {

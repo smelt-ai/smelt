@@ -112,7 +112,10 @@ export function restoreTree(storedJson, paneIds) {
   return reconcileTree(decoded, ids);
 }
 
-/** 对已有的内存树做目录对账：支持把刚分屏的新格子插到指定格子的右边/下边。 */
+/**
+ * 对已有的内存树做目录对账：支持把刚分屏的新格子插到指定格子的右边/下边。
+ * @param {Map<string, { beside: string | null, axis: "horizontal" | "vertical" }> | null} [expectedMap]
+ */
 export function reconcileTree(currentTree, paneIds, expectedMap = null) {
   const ids = dedupIds(paneIds);
   if (ids.length === 0) return null;
