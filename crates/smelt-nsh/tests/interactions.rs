@@ -1,7 +1,7 @@
 //! 主壳端到端 GPUI 交互回归测试（独立进程，避开 `nsh_platform_gpui::rt::JOBS` 单进程 `OnceLock`）：
 //! 真实加载仓库 `plugins/`（纯 NSH `<Icon>` 与 `<SmeltButton>`，不经任何测试插桩），验证：
 //! 1. 本机上线后事件驱动唤醒 `waitOnline`，底部栏渲染出 Claude 额度芯片；
-//! 2. 悬停展开的项目行触发 `icons/folder-open.svg` -> 折叠箭头切换；
+//! 2. 悬停展开的项目行触发 `icons/folder-open.svg` -> 折叠箭头切换，点箭头、点项目名字都折叠/展开；
 //! 3. 悬停会话行右侧露出关闭按钮；
 //! 4. 拖拽会话行调整顺序且不误触发打开会话。
 
@@ -506,6 +506,35 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
         },
     );
 
+    // 2b. 点行首折叠箭头：项目下的会话收起，再点展开回来。
+    // 列表左内边距 8 + 行左内边距 8 + 16 宽的行首格一半 = x 24。
+    let chevron = point(px(24.), a_rect.origin.y - px(22.));
+    cx.simulate_mouse_move(chevron, None, Modifiers::default());
+    cx.simulate_click(chevron, Modifiers::default());
+    wait_for(cx, "点折叠箭头后项目收起", |cx| {
+        session_above(cx, "Alpha Chat", "Beta Chat").is_none()
+            && has_a11y(cx, Some("Button"), "Expand")
+    });
+    cx.simulate_click(chevron, Modifiers::default());
+    wait_for(cx, "再点折叠箭头后项目展开", |cx| {
+        session_above(cx, "Alpha Chat", "Beta Chat") == Some(true)
+            && has_a11y(cx, Some("Button"), "Collapse")
+    });
+
+    // 2c. 点项目名字也折叠/展开（同时选中项目）。
+    let project_name = point(px(80.), a_rect.origin.y - px(22.));
+    cx.simulate_mouse_move(project_name, None, Modifiers::default());
+    cx.simulate_click(project_name, Modifiers::default());
+    wait_for(cx, "点项目名字后项目收起", |cx| {
+        session_above(cx, "Alpha Chat", "Beta Chat").is_none()
+            && has_a11y(cx, Some("Button"), "Expand")
+    });
+    cx.simulate_click(project_name, Modifiers::default());
+    wait_for(cx, "再点项目名字后项目展开", |cx| {
+        session_above(cx, "Alpha Chat", "Beta Chat") == Some(true)
+            && has_a11y(cx, Some("Button"), "Collapse")
+    });
+
     // 3. 悬停会话行：右侧露出纯 NSH SmeltButton 关闭按钮。
     cx.simulate_mouse_move(
         point(a_rect.center().x + px(40.), a_rect.center().y),
@@ -592,15 +621,21 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
     cx.simulate_click(plus_pos, Modifiers::default());
     wait_for(
         cx,
-        "点击项目行 + 号弹出新建会话菜单并列出 Zsh",
-        |cx| has_a11y(cx, Some("Button"), "Zsh"),
+        "点击项目行 + 号弹出新建会话菜单并列出 Zsh，项目不跟着收起",
+        |cx| {
+            has_a11y(cx, Some("Button"), "Zsh")
+                && session_above(cx, "Alpha Chat", "Beta Chat") == Some(true)
+        },
     );
 
     cx.simulate_click(plus_pos, Modifiers::default());
     wait_for(
         cx,
-        "再次点击项目行 + 号收起新建会话菜单",
-        |cx| !has_a11y(cx, Some("Button"), "Zsh"),
+        "再次点击项目行 + 号收起新建会话菜单，项目仍展开",
+        |cx| {
+            !has_a11y(cx, Some("Button"), "Zsh")
+                && session_above(cx, "Alpha Chat", "Beta Chat") == Some(true)
+        },
     );
 
     shell.update(cx, |shell, cx| shell.shutdown(cx));
