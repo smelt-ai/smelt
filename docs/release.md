@@ -36,9 +36,9 @@ scripts/release.sh             # 正式版：有进行中的 rc 就去掉 -rc.N 
 scripts/release.sh --dry-run   # 只看会取到哪个号
 ```
 
-脚本在本地 `main` 的当前提交上打 tag，不改文件、不提交，最后打印推送命令，确认后自己推：本地 `main` 和
-GitHub 一致时只推 tag（`git push <远端> v<版本>`）；本地领先时连 `main` 一起推（`git push --atomic <远端> main v<版本>`），
-直接推 `main` 会绕过 PR 和 `ci-ok` 检查，需要管理员权限。发版流水线自己会完整构建一遍。
+脚本在本地 `main` 的当前提交上打 tag，不改文件、不提交，最后打印推送命令（`git push <远端> v<版本>`），确认后自己推。
+本地 `main` 必须和 GitHub 上的一致：`main` 只经 PR 进提交，规则集要求 `ci-ok` 通过、管理员也不能绕过，本地领先的
+提交推不上去，要先开 PR 合进去。发版流水线自己会完整构建一遍。
 
 tag 带 `-` 后缀就发成预发布：不会成为 Latest，Linux 一键安装默认也不会装它（要装得设 `SMELT_VERSION`）。
 
