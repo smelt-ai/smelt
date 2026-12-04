@@ -220,7 +220,8 @@ const gitMarks = new Map<string, GitCacheEntry>();
 const gitInflight = new Set<string>();
 const gitGeneration = new Map<string, number>();
 
-const watches = new Set<string>();
+/** 在监听的项目 → 这次 project.watch 请求的标记；重连后重开监听会换一个新标记。 */
+const watches = new Map<string, object>();
 const parked = new Map<string, ParkedProjectUi>();
 let focusEditorOnMount = false;
 /** 打开过的文本 / 图片内容，跨项目、跨切换复用。 */
@@ -373,8 +374,11 @@ function clearFailedWhere(set: Set<string>, predicate: (machine: string | null, 
 function ensureWatch(machine: string | null, root: string) {
   const key = projectKey(machine, root);
   if (watches.has(key) || failedWatches.has(key)) return;
-  watches.add(key);
+  const attempt = {};
+  watches.set(key, attempt);
   void call(machine, "project.watch", { root }).catch((error) => {
+    // 请求在路上时已经重连、重开了监听：这次失败不作数，别动新开的那份。
+    if (watches.get(key) !== attempt) return;
     watches.delete(key);
     failedWatches.add(key);
     console.error(`[files] project.watch(${root}) failed:`, error);
@@ -422,7 +426,7 @@ function markGitMarksStaleWhere(predicate: (machine: string | null, root: string
 function markEverythingStale(machineFilter: string | null | undefined) {
   const matchesMachine = (m: string | null) => machineFilter === undefined || m === machineFilter;
   clearFailedWhere(failedWatches, (m) => matchesMachine(m));
-  for (const key of watches) {
+  for (const key of watches.keys()) {
     const sep = key.indexOf("\0");
     const m = sep > 0 ? key.slice(0, sep) : null;
     const root = sep >= 0 ? key.slice(sep + 1) : key;
@@ -459,16 +463,18 @@ function ensureDir(machine: string | null, dir: string) {
   void callDetail(machine, "fs.read_dir", { path: dir })
     .then((outcome) => {
       dirInflight.delete(key);
-      // 目录没了、没权限读：当空目录显示。连不上之类的失败等重连后再取。
+      const stale = (dirGeneration.get(key) ?? 0) !== gen;
+      // 目录没了、没权限读：当空目录显示。连不上之类的失败等重连后再取；请求在路上时
+      // 已经重连或失效过，这次失败就不作数，按新状态再取。
       const unreadable =
         !outcome.ok && (outcome.code === "not_found" || outcome.code === "permission_denied");
       if (!outcome.ok && !unreadable) {
-        failedDirs.add(key);
+        if (!stale) failedDirs.add(key);
+        else if (viewShown(VIEW_ID)) refreshVisible();
         return;
       }
       failedDirs.delete(key);
       const entries = outcome.ok ? treeEntries(outcome.value?.entries) : [];
-      const stale = (dirGeneration.get(key) ?? 0) !== gen;
       getDirMap(machine).set(dir, { entries, stale });
       bumpCache();
       tryFlushReveal();
@@ -503,7 +509,9 @@ function ensureGitStatus(machine: string | null, root: string) {
     })
     .catch(() => {
       gitInflight.delete(key);
-      failedGitMarks.add(key);
+      // 请求在路上时已经重连或失效过：这次失败不作数，按新状态再取。
+      if ((gitGeneration.get(key) ?? 0) === gen) failedGitMarks.add(key);
+      else if (viewShown(VIEW_ID)) ensureGitStatus(machine, root);
     });
 }
 
@@ -1453,7 +1461,7 @@ onEvent(
     if (event.type === "reconnected") {
       const machine = event.machine ?? null;
       markEverythingStale(machine);
-      for (const key of [...watches]) {
+      for (const key of [...watches.keys()]) {
         const sep = key.indexOf("\0");
         const m = sep > 0 ? key.slice(0, sep) : null;
         if (m === machine) watches.delete(key);

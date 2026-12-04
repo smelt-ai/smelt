@@ -264,7 +264,8 @@ const indexPending = new Map<string, { completed: boolean }>();
 const repoCollapsed = new Set<string>();
 const treeCollapsed = new Set<string>();
 const collapsedDiffFiles = new Set<string>();
-const watches = new Set<string>();
+/** 在监听的项目 → 这次 project.watch 请求的标记；重连后重开监听会换一个新标记。 */
+const watches = new Map<string, object>();
 const failedWatches = new Set<string>();
 const parked = new Map<string, ParkedUi>();
 const autofetchAt = new Map<string, number>();
@@ -346,8 +347,11 @@ function syncBadge() {
 function ensureWatch(project: ProjectRef) {
   const k = projectKey(project.machine, project.root);
   if (watches.has(k) || failedWatches.has(k)) return;
-  watches.add(k);
+  const attempt = {};
+  watches.set(k, attempt);
   void call(project.machine, "project.watch", { root: project.root }).catch((err) => {
+    // 请求在路上时已经重连、重开了监听：这次失败不作数，别动新开的那份。
+    if (watches.get(k) !== attempt) return;
     watches.delete(k);
     failedWatches.add(k);
     console.error(`[git] project.watch(${project.root}) failed:`, err);
@@ -562,6 +566,11 @@ function ensureBranches(repo: ProjectRef) {
     })
     .catch((err) => {
       branchInflight.delete(k);
+      // 请求在路上时已经重连或失效过：这次失败不作数，按新状态再取。
+      if ((branchGeneration.get(k) ?? 0) !== reqGen) {
+        ensureBranches(repo);
+        return;
+      }
       console.error(`[git] branches(${repo.root}) failed:`, err);
       const existing = branchCache.get(k);
       if (existing) {
@@ -1534,7 +1543,7 @@ onEvent(
           statusInflight.delete(k);
         }
       }
-      for (const k of [...watches]) {
+      for (const k of [...watches.keys()]) {
         const [m] = splitProjectKey(k);
         if (m === machine) watches.delete(k);
       }
