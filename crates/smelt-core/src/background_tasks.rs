@@ -3404,7 +3404,7 @@ mod tests {
 
         send_line(
             &mut conn,
-            serde_json::json!({"op": "progress", "id": first, "turns": 3, "toolCalls": 5, "lastActivity": "运行了 rg"}),
+            serde_json::json!({"op": "progress", "id": first, "turns": 3, "toolCalls": 5, "lastActivity": "运行了 rg", "model": "modelsight/GPT-6.1-Terra"}),
         );
         let views = until_subagents(&events, |views| {
             views.iter().any(|view| view.id == first && view.turns == 3)
@@ -3412,6 +3412,7 @@ mod tests {
         let progressed = views.iter().find(|view| view.id == first).unwrap();
         assert_eq!(progressed.tool_calls, 5);
         assert_eq!(progressed.last_activity.as_deref(), Some("运行了 rg"));
+        assert_eq!(progressed.model.as_deref(), Some("modelsight/GPT-6.1-Terra"));
         assert!(progressed.revision > 0);
 
         send_line(&mut conn, serde_json::json!({"op": "end", "id": first, "status": "completed"}));

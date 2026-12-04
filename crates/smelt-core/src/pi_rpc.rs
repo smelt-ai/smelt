@@ -6059,7 +6059,7 @@ mod tests {
                     "details": {
                         "mode": "single",
                         "background": false,
-                        "runs": [{"id": "sa-1", "title": "find auth", "agent": "scout", "status": "running"}]
+                        "runs": [{"id": "sa-1", "title": "find auth", "agent": "scout", "model": "github-copilot/claude-opus-5.5", "status": "running"}]
                     }
                 }
             }),
@@ -6088,6 +6088,10 @@ mod tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].id, "sa-1");
         assert_eq!(runs[0].status, crate::acp_session::SubagentStatus::Running);
+        assert_eq!(
+            runs[0].model.as_deref(),
+            Some("github-copilot/claude-opus-5.5")
+        );
         assert!(event_rx.try_recv().is_err());
     }
 

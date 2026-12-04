@@ -538,6 +538,9 @@ pub struct SubagentRun {
     pub title: String,
     #[serde(default)]
     pub agent: String,
+    /// 实际跑的 `provider/model`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub status: crate::acp_session::SubagentStatus,
 }
 
@@ -562,6 +565,7 @@ pub fn subagent_runs_from_value(runs: Option<&serde_json::Value>) -> Vec<Subagen
                 id,
                 title: text("title"),
                 agent: text("agent"),
+                model: Some(text("model")).filter(|model| !model.is_empty()),
                 status: crate::acp_session::SubagentStatus::parse(&text("status")),
             })
         })
