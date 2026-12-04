@@ -1,5 +1,7 @@
-# 给 release.yml 的 macOS、Windows 打包预热 release 依赖缓存。Linux 两种架构冷编也只要 8 分钟，
-# 比 macOS、iOS 快，不在发版的关键路径上，不占缓存配额。
+# 给 release.yml 的 macOS 打包预热 release 依赖缓存。Linux 两种架构冷编也只要 8 分钟，
+# 比 macOS、iOS 快，不在发版的关键路径上，不占缓存配额。Windows 冷编 40 到 65 分钟，和 Intel
+# 读到缓存时（35 到 55 分钟）差不多，也不预热：每家只留一代、瘦身后，加上它一共约 9.8GB，
+# 顶着仓库 10GB 的上限（2026-12-04 按各份实测大小算的），去掉它剩 8GB 出头，留得出余量。
 #
 # 发版跑在 tag 上，tag 上存的缓存别的 tag 读不到，只有 main 存的大家都能读；而 ci.yml 在 main
 # 上编的是测试用的 debug 产物，release 用不上。所以在 main 上按发版同样的命令编一遍 release，
@@ -23,9 +25,17 @@ on:
     - cron: "0 3 * * 1"
   workflow_dispatch:
 
+# 不取消正在跑的：Cargo.lock 一天改好几次，取消的话 Intel 那份（要编一两个小时）永远存不上
+# （2026-12-03、04 两天 15 次里 10 次被取消或超时）。同组最多一个在跑、一个排队，中间的推送
+# 由排队那个（最新的）代替。
 concurrency:
   group: release-cache
-  cancel-in-progress: true
+  cancel-in-progress: false
+
+# 删旧代缓存要 actions 写权限，见 Trim cache。
+permissions:
+  actions: write
+  contents: read
 
 jobs:
   mac:
@@ -34,17 +44,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 上限按冷编定：依赖一变（Cargo.lock 改了、旧缓存被挤掉）就是从头编。arm64 冷编约 55 分钟；
-          # Intel 光编译就要 80 分钟以上（2026-12-03 这里撞上 90 分钟被取消，缓存没存上，当天发版的
-          # Intel 只能冷编，又撞上限）。这里只编译、不公证，没有会一直挂着的等待。
+          # 上限按冷编定：没有上一代可接着编时就是从头编。arm64 冷编约 55 分钟；Intel 冷编 80 分钟到
+          # 三个多小时不等（2026-12-04 编了 180 分钟还没完，被取消，缓存没存上）。这里只编译、
+          # 不公证，没有会一直挂着的等待，Intel 给到 300 分钟（托管机器上限 360），保证存得上第一份；
+          # 之后每家只留一代、不会被挤掉，都是接着上一代编。
           - runner: macos-26
             arch: arm64
             timeout: 90
           - runner: macos-26-intel
             arch: x86_64
-            timeout: 180
+            timeout: 300
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
+    # 和 scripts/package-mac.sh --build 编的是同一组目标、同样的参数，产物才对得上。
+    # Build 和 Trim cache 共用这一份。
+    env:
+      BUILD_ARGS: build --release --bin smelt --bin smeltd --bin smelt-notify --bin smelt-installer
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -54,31 +69,18 @@ jobs:
 
       # shared-key 必须和 release.yml 的一致。
       - name: Cache cargo
+        id: cache
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: mac-release-${{ matrix.arch }}
 
-      # 和 scripts/package-mac.sh --build 编的是同一组目标、同样的参数，产物才对得上。
       - name: Build release binaries
-        run: cargo build --release --bin smelt --bin smeltd --bin smelt-notify --bin smelt-installer
+        run: cargo $BUILD_ARGS
 
-  windows:
-    runs-on: windows-latest
-    # 冷编要 40 分钟。
-    timeout-minutes: 90
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      # shared-key 必须和 release.yml 的一致。
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: windows-release
-
-      # 和 release.yml 的 windows job 同一条命令。
-      - name: Build release binaries
-        run: cargo build --release -p smelt -p smelt-cli -p smeltd --locked
+      # 存新一代前先瘦身、删旧代，见 scripts/ci-cache-trim.sh 文件头。只在 main 上：从别的分支
+      # 手动触发时存的缓存只有那个分支读得到，不碰 main 的。
+      - name: Trim cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-cache-trim.sh v0-rust-mac-release-${{ matrix.arch }}-Darwin- $BUILD_ARGS
