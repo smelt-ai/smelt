@@ -1100,7 +1100,12 @@ fn forgetting_before_push_settings_are_known_still_clears_the_registration() {
 }
 
 /// 换了地址重新配对时，节点用配对时已连上的状态机建：订阅当场就回调「已连上」并起推送同步，
-/// 这时节点必须已经登记，同步线程才找得到它。
+/// 这时节点必须已经登记，同步线程才找得到它。撤旧节点时同理：旧节点赶在撤掉前重连上，视图也
+/// 不能报一台按 id 找不到节点的机器「已连上」。
+///
+/// 不数 `push.register` 的次数：地址变了先改 endpoint 形态，所有节点都会重连，旧节点赶在被
+/// 撤掉前连上就会按设计再登记一次。旧节点撤掉时它的推送状态一起清掉，所以「支持推送」再变成
+/// 是，只能是新节点自己登记成功。
 #[test]
 fn a_re_paired_node_is_registered_before_its_connection_is_reported() {
     let a = FakeRuntime::new("ra", "mac-a");
@@ -1132,6 +1137,6 @@ fn a_re_paired_node_is_registered_before_its_connection_is_reported() {
     h.pair(&a, Some("relay.example")).unwrap();
     assert_eq!(*found.lock().unwrap(), [true]);
     wait_until("新节点登记推送", || {
-        push_calls(&a) == ["push.register", "push.register"]
+        h.push_supported("ra") == Some(true)
     });
 }
