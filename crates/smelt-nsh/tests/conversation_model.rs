@@ -1,8 +1,9 @@
 //! 对话状态跟着会话、不跟着界面（独立进程，避开 `nsh_platform_gpui::rt::JOBS` `OnceLock`）：
 //! 真实在 QuickJS 沙箱里挂载 `smelt/conversation` 的 `<SmeltConversation>`，只看外面看得到的
-//! `acp.subscribe` / `acp.unsubscribe` 调用和输入框里的字，验证：
-//! 1. 同一轮里先卸后挂（分屏重排）不断流：不退订、不重订，草稿还在；
-//! 2. 换到别的会话再换回来：草稿还在，预填不再放一次；会话收到过一帧以后再连不带分叉参数；
+//! `acp.subscribe` / `acp.unsubscribe` 调用、输入框里的字和露出来的消息，验证：
+//! 1. 同一轮里先卸后挂（分屏重排）不断流：不退订、不重订，草稿还在，还停在翻到的地方；
+//! 2. 换到别的会话再换回来：草稿还在，还停在翻到的地方，预填不再放一次；会话收到过一帧以后
+//!    再连不带分叉参数；
 //! 3. 整个卸下（没人看了）才退订。
 
 use std::{
@@ -12,7 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{
+    Modifiers, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
+    VisualTestContext, point, px,
+};
 use nsh_core::element::description::SetDescription;
 use nsh_platform_gpui::{AppOptions, AppView, Limits};
 use serde_json::{Value, json};
@@ -100,6 +104,48 @@ fn composer_text(cx: &mut VisualTestContext) -> Option<String> {
                 .unwrap_or_default()
                 .to_owned()
         })
+}
+
+/// 有没有露出含这段字的节点（列表只画视口里的行）。
+fn shows_text(cx: &mut VisualTestContext, needle: &str) -> bool {
+    let Some(raw) = cx.update(|window, _| window.debug_a11y_tree_json()) else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    parsed["nodes"]
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .any(|node| {
+            ["/aria/value", "/aria/label"].iter().any(|ptr| {
+                node.pointer(ptr)
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| text.contains(needle))
+            })
+        })
+}
+
+/// 一帧就绪快照，带 40 条提问（`条目-00` … `条目-39`），窗口里放不下。
+fn snapshot_with_entries(sub_id: &str, revision: u64) -> Value {
+    let entries: Vec<Value> = (0..40)
+        .map(|i| json!({ "User": format!("条目-{i:02}") }))
+        .collect();
+    json!({
+        "sub_id": sub_id,
+        "kind": "snapshot",
+        "snapshot": {
+            "phase": "ready",
+            "replaying_history": false,
+            "entries": entries,
+            "entries_offset": 0,
+            "entries_total": 40,
+            "snapshot_revision": revision,
+            "config_options": [],
+            "model": null,
+        },
+    })
 }
 
 #[gpui::test]
@@ -257,36 +303,45 @@ fn conversation_state_follows_session_not_view(cx: &mut TestAppContext) {
         composer_text(cx).as_deref() == Some("预填")
     });
 
-    // 会话起来了（收到第一帧），再打几个字。
+    // 会话起来了（收到第一帧，40 条消息，贴底显示最新的），再打几个字。
     host.send_to(
         "probe",
         "smelt.acp.event",
-        json!({
-            "sub_id": first.sub_id,
-            "kind": "snapshot",
-            "snapshot": {
-                "phase": "ready",
-                "replaying_history": false,
-                "entries": [],
-                "entries_offset": 0,
-                "entries_total": 0,
-                "snapshot_revision": 1,
-                "config_options": [],
-                "model": null,
-            },
-        }),
+        snapshot_with_entries(&first.sub_id, 1),
     );
     host.broadcast("test.type", json!("草稿"));
     wait_until(cx, "打字进输入框", &|cx| {
         composer_text(cx).as_deref() == Some("预填 草稿")
     });
+    wait_until(cx, "贴底显示最新一条", &|cx| {
+        shows_text(cx, "条目-39")
+    });
+    assert!(
+        !shows_text(cx, "条目-00"),
+        "40 条应该放不下，最早的一条不该露出来"
+    );
 
-    // 1. 同一轮里先卸后挂：不退订、不重订，草稿还在。
+    // 翻到最上面。
+    wait_until(cx, "翻到最上面", &|cx| {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(400.), px(200.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(400.))),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::default(),
+        });
+        shows_text(cx, "条目-00")
+    });
+    settle(cx);
+
+    // 1. 同一轮里先卸后挂：不退订、不重订，草稿还在，还停在最上面。
     host.broadcast("test.move", Value::Null);
     settle(cx);
     assert_eq!(subscribe_count(), 1, "先卸后挂不应重新订阅");
     assert!(unsubscribed().is_empty(), "先卸后挂不应退订");
     assert_eq!(composer_text(cx).as_deref(), Some("预填 草稿"));
+    assert!(shows_text(cx, "条目-00"), "重挂后应停在翻到的地方");
+    assert!(!shows_text(cx, "条目-39"), "重挂后不该跳回最新处");
 
     // 2. 换到别的会话：旧的退订，新的输入框是空的。
     host.broadcast("test.session", json!("acp-b"));
@@ -311,6 +366,17 @@ fn conversation_state_follows_session_not_view(cx: &mut TestAppContext) {
     assert_eq!(unsubscribed()[1], b_sub);
     settle(cx);
     assert_eq!(composer_text(cx).as_deref(), Some("预填 草稿"));
+    // 实时条目到手之前先显示上次的最后一段，停在翻到的地方；实时条目到了也不跳。
+    assert!(shows_text(cx, "条目-00"), "换回来应停在翻到的地方");
+    assert!(!shows_text(cx, "条目-39"));
+    host.send_to(
+        "probe",
+        "smelt.acp.event",
+        snapshot_with_entries(&again.sub_id, 2),
+    );
+    settle(cx);
+    assert!(shows_text(cx, "条目-00"), "实时条目到了不该跳走");
+    assert!(!shows_text(cx, "条目-39"));
 
     // 3. 整个卸下：退订。
     host.broadcast("test.show", json!(false));
