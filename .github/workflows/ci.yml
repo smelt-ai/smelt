@@ -172,6 +172,19 @@ jobs:
       - name: Run tests
         run: cargo nextest run --workspace --no-fail-fast -E 'not test(damage_gate_tests)'
 
+      # 诊断（不合并）：在 PR 上试跑真正的瘦身脚本，gh 换成只打印的假命令，不动仓库缓存。
+      - name: 诊断：试跑缓存瘦身
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          fake=$(mktemp -d) && printf '#!/bin/sh\necho "（试跑，不删）gh $*"\n' > "$fake/gh" && chmod +x "$fake/gh"
+          printf '%s MB zstd  瘦身前 target/debug\n' $(( $(tar -cf - -C target debug | zstd -T0 -q -c | wc -c) / 1048576 ))
+          time PATH="$fake:$PATH" scripts/ci-cache-trim.sh v0-rust-mac-dev-Darwin- test --no-run --workspace
+          echo "瘦身后用 nextest 再编一遍，重编的单元数（应为 0）：$(cargo nextest list --workspace 2>&1 >/dev/null | grep -cE '^ +Compiling')"
+          printf '%s MB zstd  瘦身后 target/debug\n' $(( $(tar -cf - -C target debug | zstd -T0 -q -c | wc -c) / 1048576 ))
+
       # 内置插件的 TS 类型检查，规则见脚本文件头。类型声明的生成器是上一步顺带编好的 example，
       # 不另编；tsc 在 Bun 上跑，Bun 和其他任务用同一份。测试挂了也照查。
       - name: Install Bun
@@ -219,6 +232,19 @@ jobs:
       # 不再单独 cargo check：check 只出元数据，测试还得从头再编一遍，白花 8 分钟。
       - name: Run tests
         run: cargo nextest run --no-fail-fast -p smelt-sys -p smelt-paths -p smelt-client-store -p smelt-model -p smelt-runtime-client -p smelt-iroh -p smelt-client -p smelt-cli -p smelt-store -p smelt-git -p smelt-core -p smeltd -p smelt
+
+      # 诊断（不合并）：在 PR 上试跑真正的瘦身脚本，gh 换成只打印的假命令，不动仓库缓存。
+      - name: 诊断：试跑缓存瘦身
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          fake=$(mktemp -d) && printf '#!/bin/sh\necho "（试跑，不删）gh $*"\n' > "$fake/gh" && chmod +x "$fake/gh"
+          printf '%s MB zstd  瘦身前 target/debug\n' $(( $(tar -cf - -C target debug | zstd -T0 -q -c | wc -c) / 1048576 ))
+          time PATH="$fake:$PATH" scripts/ci-cache-trim.sh v0-rust-windows-Windows_NT- test --no-run -p smelt-sys -p smelt-paths -p smelt-client-store -p smelt-model -p smelt-runtime-client -p smelt-iroh -p smelt-client -p smelt-cli -p smelt-store -p smelt-git -p smelt-core -p smeltd -p smelt
+          echo "瘦身后用 nextest 再编一遍，重编的单元数（应为 0）：$(cargo nextest list -p smelt-sys -p smelt-paths -p smelt-client-store -p smelt-model -p smelt-runtime-client -p smelt-iroh -p smelt-client -p smelt-cli -p smelt-store -p smelt-git -p smelt-core -p smeltd -p smelt 2>&1 >/dev/null | grep -cE '^ +Compiling')"
+          printf '%s MB zstd  瘦身后 target/debug\n' $(( $(tar -cf - -C target debug | zstd -T0 -q -c | wc -c) / 1048576 ))
 
   # 纯 Dart（analyze、单测，不编原生、不用 Xcode），在 Linux 上跑：macOS runner 紧张，常排不到机器。
   mobile:
