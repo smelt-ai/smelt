@@ -894,21 +894,18 @@ export function onAcpEvent(listener: (event: any) => void): () => void {
 export function acpSubscribe(params: {
   subId: string;
   machine: string | null;
-  reuseKey?: string;
   launch: Record<string, unknown>;
 }): Promise<void> {
   return host.call("acp.subscribe", {
     sub_id: params.subId,
     machine: params.machine ?? null,
-    reuse_key: params.reuseKey ?? null,
     launch: params.launch,
   });
 }
 
-export function acpUnsubscribe(subId: string, reuseKey?: string): Promise<void> {
+export function acpUnsubscribe(subId: string): Promise<void> {
   return host.call("acp.unsubscribe", {
     sub_id: subId,
-    reuse_key: reuseKey ?? null,
   });
 }
 

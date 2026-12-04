@@ -155,7 +155,6 @@ export function ConversationPane(props: {
   many: boolean;
   visible?: boolean;
   safeArea: any;
-  reuseKey?: string;
   focusSeq?: number;
   onFocusIn?: () => void;
   onAtLatestChange: (machine: string | null, sessionId: string, atLatest: boolean) => void;
@@ -276,7 +275,6 @@ export function ConversationPane(props: {
           embedded={embedded()}
           title={floatingTitle()}
           safeArea={props.safeArea}
-          reuseKey={props.reuseKey}
           focusSeq={props.focusSeq ?? 0}
           conversationRef={(api) => conversation.set(api)}
           refreshModelsSeq={piConfigSeq()}

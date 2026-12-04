@@ -434,10 +434,9 @@ export declare function onAcpEvent(listener: (event: any) => void): () => void;
 export declare function acpSubscribe(params: {
   subId: string;
   machine: string | null;
-  reuseKey?: string;
   launch: Record<string, unknown>;
 }): Promise<void>;
-export declare function acpUnsubscribe(subId: string, reuseKey?: string): Promise<void>;
+export declare function acpUnsubscribe(subId: string): Promise<void>;
 export declare function acpAction(subId: string, action: unknown, imageRefs?: string[]): Promise<void>;
 export declare function acpHistory(
   machine: string | null,

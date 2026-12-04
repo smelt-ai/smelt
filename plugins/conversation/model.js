@@ -1431,8 +1431,6 @@ export function formatFetchProgress(progress, t) {
 
 /** 每个对话留最后几条：和首帧补的一页一样多。 */
 export const CONVERSATION_CACHE_TAIL = 100;
-/** 最多留几个对话，超出丢最久没打开的。 */
-export const CONVERSATION_CACHE_LIMIT = 10;
 /** 所有缓存加起来的字符数上限（约 16MB），超出丢最久没打开的；单个对话超了只留放得下的最后几条。 */
 export const CONVERSATION_CACHE_BUDGET = 16 * 1024 * 1024;
 
@@ -1459,7 +1457,7 @@ export function cacheConversationTail(
   entries,
   window,
   turnTimings,
-  { tail = CONVERSATION_CACHE_TAIL, sessions = CONVERSATION_CACHE_LIMIT, budget = CONVERSATION_CACHE_BUDGET } = {},
+  { tail = CONVERSATION_CACHE_TAIL, budget = CONVERSATION_CACHE_BUDGET } = {},
 ) {
   if (!Array.isArray(entries) || entries.length === 0) return;
   let start = entries.length;
@@ -1480,7 +1478,7 @@ export function cacheConversationTail(
   });
   let total = 0;
   for (const hit of cache.values()) total += hit.size;
-  while (cache.size > sessions || total > budget) {
+  while (total > budget) {
     const oldest = cache.keys().next().value;
     total -= cache.get(oldest).size;
     cache.delete(oldest);

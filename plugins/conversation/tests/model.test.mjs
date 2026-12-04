@@ -688,14 +688,21 @@ describe("对话尾部缓存", () => {
     expect(cache.get("k").entries).toEqual(["a", "b"]);
   });
 
-  test("超出上限丢最久没用的，取用算最近用过", () => {
+  test("超预算丢最久没用的，取用算最近用过", () => {
     const cache = new Map();
-    cacheConversationTail(cache, "a", ["1"], { offset: 0 }, [], { sessions: 2 });
-    cacheConversationTail(cache, "b", ["1"], { offset: 0 }, [], { sessions: 2 });
+    const item = "x".repeat(40);
+    cacheConversationTail(cache, "a", [item], { offset: 0 }, [], { budget: 100 });
+    cacheConversationTail(cache, "b", [item], { offset: 0 }, [], { budget: 100 });
     expect(takeCachedConversation(cache, "a")).not.toBeNull();
-    cacheConversationTail(cache, "c", ["1"], { offset: 0 }, [], { sessions: 2 });
+    cacheConversationTail(cache, "c", [item], { offset: 0 }, [], { budget: 100 });
     expect([...cache.keys()]).toEqual(["a", "c"]);
     expect(takeCachedConversation(cache, "b")).toBeNull();
+  });
+
+  test("不按个数封顶：放得下就都留着", () => {
+    const cache = new Map();
+    for (let i = 0; i < 50; i++) cacheConversationTail(cache, `k${i}`, ["1"], { offset: 0 }, []);
+    expect(cache.size).toBe(50);
   });
 
   test("估大小数字符串长度，嵌套也算", () => {

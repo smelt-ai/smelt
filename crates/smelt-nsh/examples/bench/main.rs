@@ -139,6 +139,14 @@ const SCENARIOS: &[ScenarioInfo] = &[
         summary: "真实：<SmeltConversation> 200 条消息 60Hz 滚轮往返滚动",
     },
     ScenarioInfo {
+        name: "real-conv-switch",
+        summary: "真实：两段 200 条消息的对话每 250ms 互切，只挂当前这段（切一次重挂一次）",
+    },
+    ScenarioInfo {
+        name: "real-conv-switch-kept",
+        summary: "对照：同上，但两段都挂着、只切显示",
+    },
+    ScenarioInfo {
         name: "real-term-idle",
         summary: "真实：单个 TerminalCanvas（200 行彩色输出后静默）",
     },
@@ -397,6 +405,7 @@ impl Bench {
         let mut ready_wait: Option<oneshot::Receiver<()>> = None;
         let mut shell_setup: Option<RealShellSetup> = None;
         let mut conv_stream = None;
+        let mut conv_host: Option<smelt_nsh::plugins::PluginHost> = None;
         let mut term_controller: Option<Arc<BenchTerminalConnector>> = None;
         let mut expected_term_connections = 0usize;
         let mut boot_t0: Option<Instant> = None;
@@ -447,7 +456,9 @@ impl Bench {
             | "real-conv-stream-30"
             | "real-conv-stream-60"
             | "real-conv-grow"
-            | "real-conv-scroll" => {
+            | "real-conv-scroll"
+            | "real-conv-switch"
+            | "real-conv-switch-kept" => {
                 let kind = match mode {
                     "real-conv-idle" => RealConvMode::Idle,
                     "real-conv-sweep" => RealConvMode::Sweep,
@@ -455,9 +466,12 @@ impl Bench {
                     "real-conv-stream-60" => RealConvMode::Stream60,
                     "real-conv-grow" => RealConvMode::Grow,
                     "real-conv-scroll" => RealConvMode::Scroll,
+                    "real-conv-switch" => RealConvMode::Switch,
+                    "real-conv-switch-kept" => RealConvMode::SwitchKept,
                     _ => unreachable!(),
                 };
                 let setup = setup_real_conv(kind, window, cx);
+                conv_host = Some(setup.host);
                 temp_dirs.push(setup.stage);
                 conv_errors = Some(setup.errors);
                 ready_wait = Some(setup.ready_rx);
@@ -949,6 +963,18 @@ impl Bench {
                         scrolls += 1;
                     }
                     extra.scroll_events = Some(scrolls);
+                }
+                "real-conv-switch" | "real-conv-switch-kept" => {
+                    let host = conv_host.clone().expect("conv host");
+                    let mut switches = 0usize;
+                    while measure_t0.elapsed() < measure_dur {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(250))
+                            .await;
+                        host.broadcast("bench.switch", Value::Null);
+                        switches += 1;
+                    }
+                    extra.switches = Some(switches);
                 }
                 "real-session-switch" => {
                     let mut switches = 0usize;

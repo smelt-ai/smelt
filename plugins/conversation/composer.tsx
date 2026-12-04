@@ -9,6 +9,7 @@ import {
   Scroll,
   signal,
   Text,
+  untracked,
   View,
 } from "nsh";
 import { Input } from "nsh/base";
@@ -29,6 +30,7 @@ import {
   windowActive,
 } from "smelt/sdk";
 import { ElicitationCard, PermissionTray } from "./cards.tsx";
+import type { AttachedImage, ConversationModel } from "./conversation_model.ts";
 import { ct } from "./i18n.ts";
 import {
   buildCompletionCandidates,
@@ -43,20 +45,10 @@ import {
 import { CapabilitiesPopover, ModelConfigPopover, UsagePopover } from "./model_popover.tsx";
 import { BackgroundTasksControl, SubagentsControl } from "./subagents.tsx";
 
-export interface AttachedImage {
-  ref_id: string;
-  mime: string;
-  preview_uri: string;
-  width: number;
-  height: number;
-}
-
 /** 输入框的命令式接口：外面要往草稿里放东西时直接调，不经信号接力。 */
 export interface ComposerApi {
   /** 接在草稿后面（草稿不是空格或换行结尾就先补一个空格），光标放到末尾并聚焦。 */
   insert(text: string): void;
-  /** 把没发出去的草稿放回来：文字放在现有草稿前面，图片接在已有附件后面，并聚焦。 */
-  restore(text: string, images: AttachedImage[]): void;
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
@@ -64,6 +56,8 @@ const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
 const ROOMY_INPUT_LINES = 3;
 
 export function Composer(props: {
+  /** 草稿、附图、计划展开放在会话模型里：输入框卸下再挂上（切会话、分屏重排）都还在。 */
+  conversation: ConversationModel;
   machine: () => string | null;
   cwd: () => string | null;
   visible?: () => boolean;
@@ -119,24 +113,32 @@ export function Composer(props: {
   onFocusIn?: () => void;
 }) {
   const look = theme;
-  const draft = signal("");
-  const attachments = signal<AttachedImage[]>([]);
+  const { draft, attachments, planExpanded } = props.conversation;
   const inputHeight = signal(40);
   // 正文档 14/21，跟着界面字号缩放
   const lineHeight = computed(() => (21 / 16) * (look().rem ?? 16));
-  const planExpanded = signal(false);
   const workspaceFiles = signal<string[]>([]);
   const filesLoadedCwd = signal<string | null>(null);
   const completionDismissed = signal(false);
-  const caretPos = signal(0);
+  const caretPos = signal(untracked(draft).length);
 
   let inputApi: any = null;
   let lastFocusSeq = 0;
+  let lastFocusRequest = untracked(props.conversation.focusRequest);
 
   effect(() => {
     const seq = props.focusSeq();
     if (seq > 0 && seq !== lastFocusSeq) {
       lastFocusSeq = seq;
+      inputApi?.focus?.();
+    }
+  });
+
+  // 模型把草稿放回来了（清空队列、首条提问发不出去、分叉预填）：给输入框焦点。
+  effect(() => {
+    const req = props.conversation.focusRequest();
+    if (req !== lastFocusRequest) {
+      lastFocusRequest = req;
       inputApi?.focus?.();
     }
   });
@@ -147,16 +149,6 @@ export function Composer(props: {
       const next = cur ? `${cur}${cur.endsWith(" ") || cur.endsWith("\n") ? "" : " "}${text}` : text;
       draft.set(next);
       caretPos.set(next.length);
-      inputApi?.focus?.();
-    },
-    restore(text, images) {
-      if (text) {
-        const cur = draft().trim();
-        draft.set(cur ? `${text}\n${cur}` : text);
-      }
-      if (images.length > 0) {
-        attachments.set([...attachments(), ...images]);
-      }
       inputApi?.focus?.();
     },
   };

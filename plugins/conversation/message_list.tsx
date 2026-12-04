@@ -1,6 +1,6 @@
 // 对话消息流列表：自然时间序虚拟列表（initialScrollAtEnd + maintainVisibleContentPosition 自动粘底，
 // 零 inverted 空闲唤醒）、局部流式信号、跨气泡选区、折叠过程行、差异弹窗入口、子智能体卡片与右键菜单。
-import { cleanup, computed, Image, List, Scroll, type Signal, signal, Text, View } from "nsh";
+import { cleanup, computed, Image, List, Scroll, type Signal, signal, Text, untracked, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import {
   clipboardWrite,
@@ -745,12 +745,21 @@ export function MessageList(props: {
   onOpenConversation?: (sid: string) => void;
   listRef?: (api: any) => void;
   topPadding?: () => number;
+  /** 展开了哪些工具调用、思考、任务说明：放在会话模型里，列表卸下再挂上还是展开的。 */
+  expandedTools: Signal<Set<string>>;
+  expandedThoughts: Signal<Set<string>>;
+  expandedTaskNotes: Signal<Set<string>>;
+  /** 挂上时从这一行开始显示（上次翻上去时视口里的第一行）；没有或已不在手里就贴底。 */
+  initialScrollKey?: string | null;
 }) {
   const look = theme;
   const isVisible = () => (props.visible ? props.visible() : true);
-  const expandedTools = signal<Set<string>>(new Set());
-  const expandedThoughts = signal<Set<string>>(new Set());
-  const expandedTaskNotes = signal<Set<string>>(new Set());
+  const { expandedTools, expandedThoughts, expandedTaskNotes } = props;
+  const initialIndex = (() => {
+    const key = props.initialScrollKey;
+    if (!key) return -1;
+    return untracked(props.rows).findIndex((r: any) => r.key === key);
+  })();
   const copiedKey = signal<string | null>(null);
   const selectedText = signal("");
   let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -815,7 +824,8 @@ export function MessageList(props: {
         }}
         each={props.rows()}
         keyExtractor={(r: any) => r.key}
-        initialScrollAtEnd
+        initialScrollAtEnd={initialIndex < 0}
+        initialScrollIndex={initialIndex < 0 ? undefined : initialIndex}
         alignment="bottom"
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 96 }}
         estimatedItemSize={100}
