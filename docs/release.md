@@ -5,8 +5,10 @@
 版本；修好或在 Actions 里重跑失败的 job，`publish` 会接着跑。GitHub 的 macOS runner 紧张时 job 会因为排不到机器被放弃，
 这种失败由 `rerun-unacquired.yml` 自动重跑（同一次运行最多两次），不用手动点。
 
-macOS 构建按冷编留足时间（arm64 120 分钟、Intel 180 分钟）：`Cargo.lock` 一变，`release-cache.yml` 预热好之前，
-或者预热的缓存被仓库 10GB 配额挤掉时，发版只能从头编，Intel 光编译就要 80 分钟以上。公证另有 30 分钟上限。
+macOS 构建按冷编留足时间（arm64 120 分钟、Intel 180 分钟）。发版读 `release-cache.yml` 在 main 上预热的依赖缓存：
+`Cargo.lock` 变了而预热还没跑完时，接着上一代编，只重编变了的依赖。预热每家只留一代、存之前删掉没用到的产物
+（`scripts/ci-cache-trim.sh`），不会因为两代并存超出仓库 10GB 配额而被挤掉；一代都没有时才从头编，Intel 冷编
+80 分钟到三个多小时不等，可能撞上限。公证另有 30 分钟上限。
 
 | 产物 | job | 说明 |
 |---|---|---|
@@ -138,7 +140,8 @@ tag 带 `-` 后缀就发成预发布：不会成为 Latest，Linux 一键安装�
 不删。
 
 桌面在自己旁边找 `smeltd.exe`、`smelt-notify.exe`、`smelt-agent.exe`。安装程序和其它产物一起由 `publish` 传到
-Release，校验和写在同一份 `SHA256SUMS` 里。`windows` 读 `release-cache.yml` 在 main 上预热的依赖缓存，冷编要 40 分钟。
+Release，校验和写在同一份 `SHA256SUMS` 里。`windows` 不读缓存、每次冷编，40 到 65 分钟，和 Intel 读到缓存时
+差不多：仓库 10GB 缓存配额放不下它那一份，见 `release-cache.yml` 文件头。
 
 这一版 exe 和安装程序都不签名。下载后 Windows SmartScreen 可能提示未知发布者，选择仍要运行即可。
 桌面的应用内更新认的就是这个安装程序：发布里同时有它和 `SHA256SUMS`、清单里已经有它的校验和，才算这个发布能装。

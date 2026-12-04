@@ -2,7 +2,8 @@
 #
 # main 上那次不是重复劳动：GitHub 的缓存按分支隔离，只有 main 存的缓存所有 PR 都能读。
 # 所以缓存只在 main 上写（save-if），PR 只读——否则每个 PR 各存一份 2GB+，很快顶到
-# 仓库 10GB 的上限，把 main 那份挤掉，后面的 PR 全变冷启动。
+# 仓库 10GB 的上限，把 main 那份挤掉，后面的 PR 全变冷启动。main 存新一代之前先瘦身、
+# 删掉同一家的旧代（scripts/ci-cache-trim.sh），每家只留一代，release 缓存才不会被挤掉。
 name: ci
 
 on:
@@ -130,6 +131,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
     runs-on: macos-26
+    # 删旧代缓存要 actions 写权限，见 Trim cache。
+    permissions:
+      actions: write
+      contents: read
     # 不要调试信息：编译、链接更快，缓存也更小（拉缓存跟着快）。测试只看通过与否，panic 报的
     # 文件行号不靠调试信息。
     env:
@@ -146,6 +151,7 @@ jobs:
 
       # GPUI 等 git 依赖编译很慢，缓存 cargo registry 与 target。只在 main 上写，见文件头。
       - name: Cache cargo
+        id: cache
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: mac-dev
@@ -187,16 +193,30 @@ jobs:
         if: ${{ !cancelled() }}
         run: git diff --exit-code -- plugins
 
+      # main 要存新一代缓存（没有精确命中）时，先瘦身（删这次没用到的产物、下载的 .crate），再删
+      # 旧代缓存，见脚本文件头。cargo 参数要和 Run tests 编的一致。
+      - name: Trim cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-cache-trim.sh v0-rust-mac-dev-Darwin- test --no-run --workspace
+
   # Windows 本机运行时（docs/windows-support.md）：桌面、smeltd 和它们的依赖
   # 在 windows-latest 上原生编译、跑测试。Unix 专用测试用 cfg 跳过。
   windows:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
+    # 删旧代缓存要 actions 写权限，见 Trim cache。
+    permissions:
+      actions: write
+      contents: read
     # 不要调试信息：链接快得多，缓存也小。测试只看通过与否。
+    # PACKAGES 是测的那几个包，Run tests 和 Trim cache 共用一份。
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_TERM_COLOR: always
+      PACKAGES: -p smelt-sys -p smelt-paths -p smelt-client-store -p smelt-model -p smelt-runtime-client -p smelt-iroh -p smelt-client -p smelt-cli -p smelt-store -p smelt-git -p smelt-core -p smeltd -p smelt
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -205,9 +225,9 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install && rustup toolchain uninstall stable
 
-      # 全量编译占这个 job 大半时间。只在 main 上写，见文件头。仓库缓存顶到上限时先淘汰
-      # 最久没用的，也就是旧 Cargo.lock 留下的那几代，正在用的不会被挤掉。
+      # 全量编译占这个 job 大半时间。只在 main 上写，见文件头。
       - name: Cache cargo
+        id: cache
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -218,7 +238,15 @@ jobs:
       # 本机运行时这条链在 Windows 上换了实现，单测在这里真跑一遍。编译错误也在这一步报，
       # 不再单独 cargo check：check 只出元数据，测试还得从头再编一遍，白花 8 分钟。
       - name: Run tests
-        run: cargo nextest run --no-fail-fast -p smelt-sys -p smelt-paths -p smelt-client-store -p smelt-model -p smelt-runtime-client -p smelt-iroh -p smelt-client -p smelt-cli -p smelt-store -p smelt-git -p smelt-core -p smeltd -p smelt
+        run: cargo nextest run --no-fail-fast ($env:PACKAGES -split ' ')
+
+      # 见 macos job。这个 job 没设 shared-key，键是 v0-rust-windows-Windows_NT-…。
+      - name: Trim cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-cache-trim.sh v0-rust-windows-Windows_NT- test --no-run $PACKAGES
 
   # 纯 Dart（analyze、单测，不编原生、不用 Xcode），在 Linux 上跑：macOS runner 紧张，常排不到机器。
   mobile:
@@ -268,6 +296,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
+    # 删旧代缓存要 actions 写权限，见 Trim cache。
+    permissions:
+      actions: write
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -309,6 +341,7 @@ jobs:
       # shared-key 要和 release.yml 的 android 一致：缓存键默认带 job 名，两边 job 名
       # 不同，发版那边就一直读不到这里存的。
       - name: Cache cargo
+        id: cache
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: android
@@ -328,6 +361,14 @@ jobs:
       - name: Build release APK
         working-directory: mobile
         run: flutter build apk --release --target-platform android-arm64
+
+      # 见 macos job。这里的 cargo 由 Gradle 里的 cargokit 调，参数和环境都在它那边，照着再编一遍
+      # 拿不准，所以不按编译单元删产物，只清 .crate、删旧代。
+      - name: Trim cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-cache-trim.sh v0-rust-android-Linux-
 
   # iOS 一侧只检查手机内核能不能编过 aarch64-apple-ios：依赖在 iOS 上编不过（比如 netdev
   # 用了 macOS 才有的 libc 类型）这类问题，不在这里拦就只能等发版出包时才暴露。完整出包要签名，

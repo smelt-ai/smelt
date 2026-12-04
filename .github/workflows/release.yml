@@ -438,7 +438,7 @@ jobs:
   # 安装程序（scripts/windows-installer.iss）。第一版不签名。
   windows:
     runs-on: windows-latest
-    # 冷编要 40 分钟，读到预热缓存时快得多。
+    # 不读缓存、每次冷编，40 到 65 分钟，原因见 release-cache.yml 文件头。
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -450,14 +450,6 @@ jobs:
       - name: Version from tag
         shell: bash
         run: echo "SMELT_BUILD_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-
-      # 冷编要 40 分钟，是整个发版最慢的一条。只读 release-cache.yml 在 main 上预热的依赖缓存，
-      # 原因同 build job。
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: windows-release
-          save-if: false
 
       - name: Build
         run: cargo build --release -p smelt -p smelt-cli -p smeltd --locked
