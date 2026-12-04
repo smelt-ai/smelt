@@ -35,7 +35,9 @@ Claude/Grok、Codex、Copilot、Antigravity、Cursor、OpenCode、Kiro v3 的 ho
 事件包含生命周期语义以及可用的 tool/agent 身份。Cursor 使用 `~/.cursor/hooks.json`，
 OpenCode 使用 `~/.config/opencode/plugins/smelt-notifications.js`（设置 `XDG_CONFIG_HOME`
 时跟随该目录），Kiro v3 engine 使用 `~/.kiro/hooks/smelt-notifications.json`；同一 CLI
-的默认 v2 engine 不读取该全局 hooks 目录。Pi 快捷终端由 smeltd 进程级注入随应用打包的
+的默认 v2 engine 不读取该全局 hooks 目录。安装只写本机装了的 agent：它的配置根目录
+（`~/.claude`、`~/.grok`、`~/.gemini/config` 等）在才算装了，不替没装的 agent 建目录；
+状态也只列这些 agent。Pi 快捷终端由 smeltd 进程级注入随应用打包的
 `--extension`，不修改用户 `~/.pi` 配置；扩展用 `agent_start` / `tool_execution_*` /
 `agent_settled` 上报运行、工具和最终完成状态，其中 `agent_settled` 保证自动重试、压缩重试
 和排队 follow-up 尚未结束时不会提前报完成。Pi 的原生 RPC 对话驱动和其它以 ACP 方式启动的

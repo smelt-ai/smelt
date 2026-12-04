@@ -445,8 +445,8 @@ hooks:
     en: "Connected"
     zh-CN: "已接入"
   description:
-    en: "Connects Smelt notifications to each agent's user-level config, adding and removing only Smelt's own entries. It doesn't take part in tool permission decisions and takes effect after reopening a session."
-    zh-CN: "把 Smelt 的通知接进各家 Agent 的用户级配置，只增删 Smelt 自己的条目；不介入工具权限决策，重开会话后生效。"
+    en: "Connects Smelt notifications to the user-level config of each agent installed on this machine, adding and removing only Smelt's own entries. It doesn't take part in tool permission decisions and takes effect after reopening a session."
+    zh-CN: "把 Smelt 的通知接进本机已装 Agent 的用户级配置，只增删 Smelt 自己的条目；不介入工具权限决策，重开会话后生效。"
   install:
     en: "Install hooks"
     zh-CN: "安装 hooks"
