@@ -53,7 +53,7 @@ const ACTIVE_RUN_STATUSES = new Set([
   "waiting_for_user",
 ]);
 
-/** 插件 SQLite 库迁移：与原 Rust `crates/plugins/automations/src/store.rs` 保持 100% 同一表结构。 */
+/** 插件 SQLite 库的迁移步骤，只往后加。 */
 export const DELIVERED_STORE_MIGRATIONS = [
   `
     CREATE TABLE delivered (
@@ -139,7 +139,7 @@ export function parseDeliveredKey(key) {
 // ---- 插件 SQLite 库：已发通知表 `delivered(machine, run_id)` ----
 
 /**
- * 与原 Rust `crates/plugins/automations/src/store.rs` 等价的 SQLite 仓储。
+ * 已发通知的 SQLite 仓储。
  * `db` 为 `{ migrate, query, execute }`（运行时用 `smelt/sdk` 的 `store`，单测用 `bun:sqlite`）。
  */
 export class DeliveredStore {

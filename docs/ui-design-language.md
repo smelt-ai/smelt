@@ -330,7 +330,7 @@ diff 底色、`need` 和 `bad` 的浅底（悬停用的 8%–12% 透明度）都
 - 确认框不放右上角的 ×，Esc 和「取消」就是关。
 - Enter 在普通确认里执行；在危险确认里等于取消，只有点危险按钮才执行。破坏性操作不做默认按钮。
 - 对话框层是 `smelt_ui::dialog`：挂在 gpui-base 的 `Root` 上，`open` 压一张、`close` 关最上面那张；遮罩只铺最底下那张，叠起来不越压越黑。正文用 `dialog::content`、按钮行用 `dialog::footer`，不另画遮罩卡片。
-- 宿主自己的对话框（`crates/smelt/src/host_dialog.rs`，退出确认 `Quit` 与目录选择 `DirPicker`）也已统一走 `smelt_ui::dialog` 单层；改名与关闭确认已随功能迁入各插件。
+- 宿主自己的对话框（退出确认 `Quit` 与目录选择 `DirPicker`）由 NSH 主壳按宿主给的状态画（`crates/smelt-nsh/shell/MainShell.tsx` 的 `HostDialogs`），用的是插件也在用的 `SmeltDialog`；改名与关闭确认已随功能迁入各插件。
 
 ---
 

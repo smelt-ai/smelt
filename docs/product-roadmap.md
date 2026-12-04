@@ -148,7 +148,7 @@ flowchart LR
 
 **目标体验：** 在 smelt 内走完 **改动 → 审查 → 回注 agent → 再 diff → 提交 → 回看** 整条链路，不必跳到别的 Git 客户端或飞书里搬评论。
 
-- [x] **审查与回看基础：** diff 行内选区评论回注（`crates/plugins/git/src/panel/diff.rs`）、Git log / 分支图 / 单 commit diff（`crates/plugins/git/src/log_view.rs`）、任务工作树及关闭保护（`crates/smelt-git/src/worktree.rs`）
+- [x] **审查与回看基础：** diff 行内选区评论回注、Git log / 分支图 / 单 commit diff（`plugins/git/nsh.tsx`）、任务工作树及关闭保护（`crates/smelt-git/src/worktree.rs`）
 - [ ] **提交体验：** stage/commit/push 手感打磨 · AI commit message · 提交后可一键回到该次 diff · 评论与 commit/sha 关联回溯
 - [ ] 从 diff/tool 跳文件定位 · 外部变更提示 · 分支/stash
 - [ ] 联机 review（后置，同一回注管道）

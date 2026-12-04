@@ -1,4 +1,4 @@
-//! 技能磁盘逻辑单测（从旧 crates/plugins/skills/src/tests.rs 完整迁入 smeltd）。
+//! 技能磁盘逻辑单测。
 
 use std::fs;
 use std::os::unix::fs::symlink;

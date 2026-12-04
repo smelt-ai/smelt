@@ -298,7 +298,7 @@ pub enum ApprovalPosture {
 | **Phase 1：总线引擎无关化 + 非 Pi 接收侧** | `ApprovalPosture`、`<peer-message>` 历史解析、`peer_messages.rs` 放开非 Pi 与 `session_spawn(agent, cwd)`、`acp_host.rs` `AcpPromptOrigin::Peer` 排队投递与 `Task` 自动兜底回报 | Pi 可以发现、拉起并双向协作控制 Codex / Claude / Antigravity / 自定义 Agent，冷恢复展示正常 |
 | **Phase 2：ACP MCP 注入（第三方发起侧）** | 抽离 `PeerSocket`、`smeltd --peer-mcp` stdio 桥（含 `-32601` 兼容）、`acp_conn.rs` 注入 `mcp_servers` 与降级、UI 识别 MCP 工具名事件行 | Claude Code、Codex、Antigravity (`agy`)、OpenCode 及支持 MCP 的自定义 ACP 之间任意双向互聊 |
 | **Phase 3：CLI 兜底 + 进程树鉴权** | `acp_terminal.rs` 登记终端进程组、Control API `peer.*` + 进程树鉴权、`smelt peer` CLI 子命令、自适应引导语 | 忽略 `mcp_servers` 的自定义 ACP 同样具备完整双向协作能力 |
-| **Phase 4：Pi 扩展与 UI 收口** | `agent/src/session-peers.ts` & `peer-message.ts` 补齐 `agent`/`cwd` 参数与通用文案、`crates/plugins/conversation` 事件行显示引擎标签、更新 `docs/control-api.md` 与 `agent/skills/smelt/SKILL.md` | 桌面 / 手机 / 跨机器全链路一致 |
+| **Phase 4：Pi 扩展与 UI 收口** | `agent/src/session-peers.ts` & `peer-message.ts` 补齐 `agent`/`cwd` 参数与通用文案、`plugins/conversation` 事件行显示引擎标签、更新 `docs/control-api.md` 与 `agent/skills/smelt/SKILL.md` | 桌面 / 手机 / 跨机器全链路一致 |
 
 ---
 

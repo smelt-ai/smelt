@@ -1,6 +1,6 @@
 # 本地状态存储
 
-Smelt 自有的结构化状态分两份 SQLite，都在 `~/.smelt/`（Windows 上是 `%USERPROFILE%\.smelt`，可用 `SMELT_HOME` 改）。不再用 JSON 文件当数据库。`~/.smelt` 顶层放什么在 `smelt_paths::DECLARED_ENTRIES` 里登记，新加的文件或目录要先登记；没登记的（旧 JSON、迁库备份 `*.bak-v*`、下线功能的目录）都是历史残留，设置「系统 → 清理残留」列出来，确认后删掉（维护插件 `crates/plugins/maintenance/src/residue.rs`）。插件的数据一律放 `plugin-data/<插件 id>/`，不另占顶层。
+Smelt 自有的结构化状态分两份 SQLite，都在 `~/.smelt/`（Windows 上是 `%USERPROFILE%\.smelt`，可用 `SMELT_HOME` 改）。不再用 JSON 文件当数据库。`~/.smelt` 顶层放什么在 `smelt_paths::DECLARED_ENTRIES` 里登记，新加的文件或目录要先登记；没登记的（旧 JSON、迁库备份 `*.bak-v*`、下线功能的目录）都是历史残留，设置「系统 → 清理残留」列出来，确认后删掉（宿主的维护页，`crates/smelt/src/maintenance/residue.rs`）。插件的数据一律放 `plugin-data/<插件 id>/`，不另占顶层。
 
 ## 原则
 

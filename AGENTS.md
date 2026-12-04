@@ -29,7 +29,7 @@
 | 场景 | 文档 / Skill |
 | --- | --- |
 | 改 `crates/` Rust 代码（crate 分层、`render_guard`、事件驱动例外、测试与 `rustfmt` 细则） | `.agents/skills/smelt-rust/SKILL.md` |
-| 新增/拆分功能、Rust/JS 分工三问、宿主边界、迁移 `crates/plugins/` | `docs/app-plugins.md` |
+| 新增/拆分功能、Rust/JS 分工三问、宿主边界 | `docs/app-plugins.md` |
 | SQLite 库分工、原则、插件库路径与迁移历史 | `docs/local-storage.md` |
 | 桌面视觉语言、文案克制原则、主题令牌与 `smelt-ui` snapshots | `docs/ui-design-language.md` |
 | Control API、通知模型、事件总线 | `docs/control-api.md`、`docs/notification-architecture.md`、`docs/event-bus-architecture.md` |

@@ -64,11 +64,11 @@ import {
 const VIEW_ID = "smelt.history/main";
 const TOPIC_HISTORY_CHANGED = "history.changed";
 
-// 约定：smelt.agents 的命令与事件（权威定义在 crates/plugins/agents/src/contract.rs）。
+// 约定：smelt.agents 的命令与事件（权威定义在 plugins/agents/contract.js）。
 const AGENT_SETTINGS_CMD = "smelt.agents/agent-settings";
 const AGENT_SETTINGS_CHANGED_EVENT = "smelt.agents/agent-settings-changed";
 
-// 约定：smelt.sessions 的命令（权威定义在 crates/plugins/sessions/src/contract.rs）。
+// 约定：smelt.sessions 的命令（权威定义在 plugins/sessions/contract.js）。
 const RESUME_CMD = "smelt.sessions/resume";
 const RESUME_IN_TERMINAL_CMD = "smelt.sessions/resume-in-terminal";
 const HANDOFF_CMD = "smelt.sessions/handoff";

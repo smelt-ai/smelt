@@ -263,7 +263,7 @@ describe("webhook secret", () => {
   });
 });
 
-// ---- 3. SQLite DeliveredStore（与 crates/plugins/automations/src/store.rs 一致） ----
+// ---- 3. SQLite DeliveredStore ----
 
 describe("DeliveredStore (SQLite)", () => {
   test("preserves exact delivered(machine, run_id) schema and keeps local and remote apart", async () => {
@@ -506,7 +506,7 @@ describe("notifications & projection application", () => {
   });
 });
 
-// ---- 6. 排程解析、校验、草稿往返与文案（crates/plugins/automations/src/tests.rs） ----
+// ---- 6. 排程解析、校验、草稿往返与文案 ----
 
 describe("schedules, validation, copy & formatting", () => {
   test("clockInputIsEditable accepts partial valid values and rejects impossible times", () => {
@@ -801,7 +801,7 @@ describe("schedules, validation, copy & formatting", () => {
   });
 });
 
-// ---- 7. 模板与占位符（crates/plugins/automations/src/templates.rs） ----
+// ---- 7. 模板与占位符 ----
 
 describe("templates", () => {
   test("9 unique builtin templates have valid copy and placeholders in both en and zh-CN", () => {

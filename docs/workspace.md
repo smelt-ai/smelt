@@ -157,8 +157,8 @@ UI 线程对网格做快照并重绘。PTY 本身在 `smeltd`。
 推出来的：对话上同时有 provider 身份和智能体，写入那次就记进 `history_agent_binding`，
 客户端不另发调用。agent 自己写新存档、记下新归属都没有推送：历史页露出来、换来源、
 换项目时超过 10 秒才重读，也可以手动刷新，不在后台定时扫。
-实现是内置插件 `crates/plugins/history`，续接、迁移经会话插件的命令 `smelt.sessions/*`
-（`crates/plugins/sessions/src/contract.rs`）开会话。
+实现是内置插件 `plugins/history`，续接、迁移经会话插件的命令 `smelt.sessions/*`
+（`plugins/sessions/contract.js`）开会话。
 
 ### 终端能力
 - **内嵌真终端**：能跑交互式程序与全屏 TUI（`claude`、`htop`、`vim` 等）
@@ -351,7 +351,7 @@ smeltd mcp add <id>              # 内置 MCP 预设：playwright、figma、rea�
 
 `smelt agent …`、`smelt automation …`、`smelt settings …` 经本机 smeltd 的 Control API 读写，内置的 `smelt` 技能靠它。运行时给智能体子进程的 PATH 最前面是 `~/.smelt/bin`（`crates/smelt-core/src/login_env.rs`），三个平台的智能体都能直接敲 `smelt`：
 
-- macOS：GUI 的 `smelt` 自己就是命令行。桌面每次启动把 `~/.smelt/bin/smelt` 拨成指向当前 App 的软链接。终端里要用，在设置「维护 → 命令行」点「安装」，放 `/usr/local/bin/smelt` → `~/.smelt/bin/smelt`，目录写不进去时弹管理员授权框（维护插件的 `crates/plugins/maintenance/src/cli_command.rs`）。
+- macOS：GUI 的 `smelt` 自己就是命令行。桌面每次启动把 `~/.smelt/bin/smelt` 拨成指向当前 App 的软链接。终端里要用，在设置「维护 → 命令行」点「安装」，放 `/usr/local/bin/smelt` → `~/.smelt/bin/smelt`，目录写不进去时弹管理员授权框（宿主维护页的 `crates/smelt/src/maintenance/cli_command.rs`）。
 - Linux：运行时包里的 `smelt` 装进 `~/.smelt/bin`，远程升级时随其它小工具一起换；终端里的命令由 `install.sh` 链好。
 - Windows：安装程序的「把 smelt 命令加入 PATH」把安装目录加进用户 PATH，敲 `smelt` 找到 `smelt.com`。
 
@@ -361,7 +361,7 @@ smeltd mcp add <id>              # 内置 MCP 预设：playwright、figma、rea�
 
 ### 终端 Dock
 
-`Cmd+D` / `Cmd+Shift+D` 仍是左右或上下分屏。同一格还可以叠几个终端（标签组）。运行时只记一段对话里有哪些终端、按什么顺序（`session.position`，运行时库 schema v22 起没有 `layout_node`）；怎么分屏是每台设备自己的界面状态，归会话插件，存在它自己库的 `session_layout` 表（分屏是带版本号的 JSON，见 `crates/plugins/sessions/src/split_layout.rs`）。
+`Cmd+D` / `Cmd+Shift+D` 仍是左右或上下分屏。同一格还可以叠几个终端（标签组）。运行时只记一段对话里有哪些终端、按什么顺序（`session.position`，运行时库 schema v22 起没有 `layout_node`）；怎么分屏是每台设备自己的界面状态，归会话插件，存在它自己库的 `session_layout` 表（分屏是带版本号的 JSON，见 `plugins/sessions/split_tree.js`）。
 
 ### 闲置挂起
 
