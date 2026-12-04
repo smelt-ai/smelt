@@ -182,19 +182,16 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     # 不要调试信息：链接快得多，缓存也小。测试只看通过与否。
-    # cargo、rustup 的目录放到 D:：标准 runner 上 D: 比系统盘 C: 快（工作区本来就在 D:）。
-    # RUSTUP_HOME 是新目录，里面只有钉住的那一版，缓存键不跟着镜像自带的 stable 变（见 macos job）。
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_TERM_COLOR: always
-      CARGO_HOME: D:\.cargo
-      RUSTUP_HOME: D:\.rustup
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # 只留钉住的那一版，原因见 macos job。
       - name: Install Rust toolchain
-        run: rustup toolchain install
+        run: rustup toolchain install && rustup toolchain uninstall stable
 
       # 全量编译占这个 job 大半时间。只在 main 上写，见文件头。仓库缓存顶到上限时先淘汰
       # 最久没用的，也就是旧 Cargo.lock 留下的那几代，正在用的不会被挤掉。
@@ -208,14 +205,8 @@ jobs:
 
       # 本机运行时这条链在 Windows 上换了实现，单测在这里真跑一遍。编译错误也在这一步报，
       # 不再单独 cargo check：check 只出元数据，测试还得从头再编一遍，白花 8 分钟。
-      # 测试的临时文件（SQLite 库、git 仓库等）也放 D:。
       - name: Run tests
-        env:
-          TMP: D:\tmp
-          TEMP: D:\tmp
-        run: |
-          New-Item -ItemType Directory -Force D:\tmp | Out-Null
-          cargo nextest run --no-fail-fast -p smelt-sys -p smelt-paths -p smelt-client-store -p smelt-model -p smelt-runtime-client -p smelt-iroh -p smelt-client -p smelt-cli -p smelt-store -p smelt-git -p smelt-core -p smeltd -p smelt
+        run: cargo nextest run --no-fail-fast -p smelt-sys -p smelt-paths -p smelt-client-store -p smelt-model -p smelt-runtime-client -p smelt-iroh -p smelt-client -p smelt-cli -p smelt-store -p smelt-git -p smelt-core -p smeltd -p smelt
 
   # 纯 Dart（analyze、单测，不编原生、不用 Xcode），在 Linux 上跑：macOS runner 紧张，常排不到机器。
   mobile:
