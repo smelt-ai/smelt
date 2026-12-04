@@ -752,9 +752,10 @@ impl Shared {
     }
 
     /// 撤掉一台机器的节点：从视图和指挥台拿掉，停掉它，告诉会话目录的订阅者它的列表空了。
+    /// 先拿掉视图里的状态再撤登记（和 `add_node` 先登记再订阅对称）：反过来的话，旧节点赶在
+    /// 中间重连上，视图会报一台按 id 找不到节点的机器「已连上」。调用方持有 `ops`。
     fn remove_node(&self, runtime_id: &str) {
-        let removed = lock(&self.registry).nodes.remove(runtime_id);
-        let Some(node) = removed else {
+        let Some(node) = lock(&self.registry).nodes.get(runtime_id).cloned() else {
             return;
         };
         {
@@ -768,6 +769,7 @@ impl Shared {
                 view.push.remove(runtime_id);
             }
         }
+        lock(&self.registry).nodes.remove(runtime_id);
         node.shutdown();
         let event = CatalogEvent {
             runtime_id: runtime_id.to_string(),
