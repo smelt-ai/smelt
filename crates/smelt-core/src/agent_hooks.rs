@@ -10,6 +10,9 @@ type HookOperation = fn() -> Result<(), String>;
 
 struct HookIntegration {
     label: &'static str,
+    /// 这家 agent 的配置根目录（参数是用户主目录）。目录在才算本机装了它；
+    /// 它的 hook 文件都写在这个目录里。
+    home: fn(&std::path::Path) -> std::path::PathBuf,
     installed: fn() -> bool,
     install: HookOperation,
     uninstall: HookOperation,
@@ -20,16 +23,50 @@ pub fn smelt_notify_path() -> std::path::PathBuf {
     crate::agent_event::notify_executable_path()
 }
 
+fn claude_home(user_home: &std::path::Path) -> std::path::PathBuf {
+    user_home.join(".claude")
+}
+
+fn grok_home(user_home: &std::path::Path) -> std::path::PathBuf {
+    user_home.join(".grok")
+}
+
+fn copilot_home(user_home: &std::path::Path) -> std::path::PathBuf {
+    user_home.join(".copilot")
+}
+
+fn codex_home(user_home: &std::path::Path) -> std::path::PathBuf {
+    user_home.join(".codex")
+}
+
+/// Gemini CLI 也用 `~/.gemini`，`config` 子目录才是 Antigravity 自己的。
+fn antigravity_home(user_home: &std::path::Path) -> std::path::PathBuf {
+    user_home.join(".gemini").join("config")
+}
+
+fn cursor_home(user_home: &std::path::Path) -> std::path::PathBuf {
+    user_home.join(".cursor")
+}
+
+fn kiro_home(user_home: &std::path::Path) -> std::path::PathBuf {
+    user_home.join(".kiro")
+}
+
+/// 设了 `XDG_CONFIG_HOME` 就跟随它，和 OpenCode 自己找配置的方式一致。
+fn opencode_home(user_home: &std::path::Path) -> std::path::PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| user_home.join(".config"))
+        .join("opencode")
+}
+
 fn claude_settings_path() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join(".claude").join("settings.json"))
+    dirs::home_dir().map(|h| claude_home(&h).join("settings.json"))
 }
 
 fn grok_hooks_path() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| {
-        h.join(".grok")
-            .join("hooks")
-            .join("smelt-notifications.json")
-    })
+    dirs::home_dir().map(|h| grok_home(&h).join("hooks").join("smelt-notifications.json"))
 }
 
 /// Claude Code 认的回合事件。不要把 `StopCancelled` 放进来：那是 Grok 的中断事件，
@@ -131,40 +168,31 @@ const KIRO_HOOK_EVENTS: &[&str] = &[
 const OPENCODE_PLUGIN_MARKER: &str = "// Managed by Smelt agent notifications v1.";
 
 fn copilot_hooks_path() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join(".copilot").join("hooks").join("smelt.json"))
+    dirs::home_dir().map(|h| copilot_home(&h).join("hooks").join("smelt.json"))
 }
 
 fn codex_hooks_path() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join(".codex").join("hooks.json"))
+    dirs::home_dir().map(|h| codex_home(&h).join("hooks.json"))
 }
 
 fn antigravity_hooks_path() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join(".gemini").join("config").join("hooks.json"))
+    dirs::home_dir().map(|h| antigravity_home(&h).join("hooks.json"))
 }
 
 fn cursor_hooks_path() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join(".cursor").join("hooks.json"))
+    dirs::home_dir().map(|h| cursor_home(&h).join("hooks.json"))
 }
 
 fn kiro_hooks_path() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| {
-        h.join(".kiro")
-            .join("hooks")
-            .join("smelt-notifications.json")
-    })
+    dirs::home_dir().map(|h| kiro_home(&h).join("hooks").join("smelt-notifications.json"))
 }
 
 fn opencode_plugin_path() -> Option<std::path::PathBuf> {
-    let config_root = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".config")))?;
-    Some(
-        config_root
-            .join("opencode")
+    dirs::home_dir().map(|h| {
+        opencode_home(&h)
             .join("plugins")
-            .join("smelt-notifications.js"),
-    )
+            .join("smelt-notifications.js")
+    })
 }
 
 fn provider_hook_command(provider: &str, event: &str) -> String {
@@ -205,16 +233,20 @@ fn smelt_notify_available() -> bool {
     smelt_notify_path().is_file()
 }
 
-/// 所有已注册 provider 的 hooks 接入状态。每次实时读配置文件；客户端自己缓存结果。
+/// 本机装了的 agent 的 hooks 接入状态；没装的不列。每次实时读配置文件；客户端自己缓存结果。
 pub fn hooks_status() -> AgentHooksStatus {
+    let providers = dirs::home_dir()
+        .map(|user_home| {
+            installed_agents(&user_home)
+                .map(|integration| HookProviderStatus {
+                    label: integration.label.to_string(),
+                    installed: (integration.installed)(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     AgentHooksStatus {
-        providers: HOOK_INTEGRATIONS
-            .iter()
-            .map(|integration| HookProviderStatus {
-                label: integration.label.to_string(),
-                installed: (integration.installed)(),
-            })
-            .collect(),
+        providers,
         notify_path: smelt_notify_path().to_string_lossy().into_owned(),
     }
 }
@@ -735,34 +767,44 @@ pub fn uninstall_codex_hooks() -> Result<(), String> {
     uninstall_hook_file(codex_hooks_path(), CODEX_HOOK_EVENTS)
 }
 
-/// Claude hooks 是否已完整装上 smelt-notify。
+/// Claude Code settings 是否已完整装上 smelt-notify。
 pub fn claude_hooks_installed() -> bool {
     hook_file_installed(claude_settings_path(), CLAUDE_HOOK_EVENTS)
-        && hook_file_installed(grok_hooks_path(), CLAUDE_HOOK_EVENTS)
+}
+
+/// 把 smelt-notify 写入 Claude settings（幂等）。
+///
+/// `StopCancelled` 只属于 Grok，这里从已有的 Claude settings 里清掉。旧版本把它
+/// 和 Claude 事件写在同一张表里，Claude Code 会因此每次启动弹出 Settings Warning。
+pub fn install_claude_hooks() -> Result<(), String> {
+    let claude = claude_settings_path().ok_or_else(|| "no home directory".to_string())?;
+    install_hook_file(claude.clone(), CLAUDE_HOOK_EVENTS, "claude", false)?;
+    uninstall_hook_file(Some(claude), GROK_ONLY_HOOK_EVENTS)
+}
+
+/// 从 Claude settings 移除 smelt-notify（其它 hook 保留）。
+pub fn uninstall_claude_hooks() -> Result<(), String> {
+    uninstall_hook_file(claude_settings_path(), CLAUDE_HOOK_EVENTS)?;
+    uninstall_hook_file(claude_settings_path(), GROK_ONLY_HOOK_EVENTS)
+}
+
+fn grok_hooks_installed() -> bool {
+    hook_file_installed(grok_hooks_path(), CLAUDE_HOOK_EVENTS)
         && hook_file_installed(grok_hooks_path(), GROK_ONLY_HOOK_EVENTS)
 }
 
-/// 把 smelt-notify 写入 Claude settings 和 Grok 自己的 hooks 目录（幂等）。
+/// 把 smelt-notify 写入 Grok 自己的 hooks 目录（幂等）。
 ///
 /// Grok TUI 读 `~/.grok/hooks/` 与 config 层，不只读 `~/.claude/settings.json`。
 /// 只写 Claude 时，Grok 会话能靠 OSC 改标题，但 Stop/idle 进不了 smeltd，
 /// 侧栏会停在最后一次 PostToolUse 的运行蓝。
-///
-/// `StopCancelled` 只写给 Grok，并从已有的 Claude settings 里清掉。旧版本把它
-/// 和 Claude 事件写在同一张表里，Claude Code 会因此每次启动弹出 Settings Warning。
-pub fn install_claude_hooks() -> Result<(), String> {
-    let claude = claude_settings_path().ok_or_else(|| "no home directory".to_string())?;
+fn install_grok_hooks() -> Result<(), String> {
     let grok = grok_hooks_path().ok_or_else(|| "no home directory".to_string())?;
-    install_hook_file(claude.clone(), CLAUDE_HOOK_EVENTS, "claude", false)?;
-    uninstall_hook_file(Some(claude), GROK_ONLY_HOOK_EVENTS)?;
     install_hook_file(grok.clone(), CLAUDE_HOOK_EVENTS, "grok", false)?;
     install_hook_file(grok, GROK_ONLY_HOOK_EVENTS, "grok", false)
 }
 
-/// 从 Claude settings 和 Grok hooks 目录移除 smelt-notify（其它 hook 保留）。
-pub fn uninstall_claude_hooks() -> Result<(), String> {
-    uninstall_hook_file(claude_settings_path(), CLAUDE_HOOK_EVENTS)?;
-    uninstall_hook_file(claude_settings_path(), GROK_ONLY_HOOK_EVENTS)?;
+fn uninstall_grok_hooks() -> Result<(), String> {
     uninstall_hook_file(grok_hooks_path(), CLAUDE_HOOK_EVENTS)?;
     uninstall_hook_file(grok_hooks_path(), GROK_ONLY_HOOK_EVENTS)
 }
@@ -1351,64 +1393,79 @@ fn uninstall_opencode_plugin() -> Result<(), String> {
 
 const HOOK_INTEGRATIONS: &[HookIntegration] = &[
     HookIntegration {
-        label: "Claude / Grok",
+        label: "Claude Code",
+        home: claude_home,
         installed: claude_hooks_installed,
         install: install_claude_hooks,
         uninstall: uninstall_claude_hooks,
     },
     HookIntegration {
+        label: "Grok",
+        home: grok_home,
+        installed: grok_hooks_installed,
+        install: install_grok_hooks,
+        uninstall: uninstall_grok_hooks,
+    },
+    HookIntegration {
         label: "Copilot",
+        home: copilot_home,
         installed: copilot_hooks_installed,
         install: install_copilot_hooks,
         uninstall: uninstall_copilot_hooks,
     },
     HookIntegration {
         label: "Codex",
+        home: codex_home,
         installed: codex_hooks_installed,
         install: install_codex_hooks,
         uninstall: uninstall_codex_hooks,
     },
     HookIntegration {
         label: "Antigravity",
+        home: antigravity_home,
         installed: antigravity_hooks_installed,
         install: install_antigravity_hooks,
         uninstall: uninstall_antigravity_hooks,
     },
     HookIntegration {
         label: "Cursor",
+        home: cursor_home,
         installed: cursor_hooks_installed,
         install: install_cursor_hooks,
         uninstall: uninstall_cursor_hooks,
     },
     HookIntegration {
         label: "OpenCode",
+        home: opencode_home,
         installed: opencode_plugin_installed,
         install: install_opencode_plugin,
         uninstall: uninstall_opencode_plugin,
     },
     HookIntegration {
         label: "Kiro v3",
+        home: kiro_home,
         installed: kiro_hooks_installed,
         install: install_kiro_hooks,
         uninstall: uninstall_kiro_hooks,
     },
 ];
 
-#[derive(Clone, Copy)]
-enum HookOperationKind {
-    Install,
-    Uninstall,
+/// 本机装了的 agent：配置根目录在才算。不替没装的 agent 建目录、写 hook。
+fn installed_agents(
+    user_home: &std::path::Path,
+) -> impl Iterator<Item = &'static HookIntegration> + '_ {
+    HOOK_INTEGRATIONS
+        .iter()
+        .filter(move |integration| (integration.home)(user_home).is_dir())
 }
 
-fn run_all_hook_operations(kind: HookOperationKind) -> Result<(), String> {
-    let errors = HOOK_INTEGRATIONS
-        .iter()
+fn run_hook_operations<'a>(
+    integrations: impl Iterator<Item = &'a HookIntegration>,
+    operation: fn(&HookIntegration) -> HookOperation,
+) -> Result<(), String> {
+    let errors = integrations
         .filter_map(|integration| {
-            let operation = match kind {
-                HookOperationKind::Install => integration.install,
-                HookOperationKind::Uninstall => integration.uninstall,
-            };
-            operation()
+            operation(integration)()
                 .err()
                 .map(|error| format!("{}: {error}", integration.label))
         })
@@ -1427,11 +1484,17 @@ pub fn install_agent_hooks() -> Result<(), String> {
             smelt_notify_path().display()
         ));
     }
-    run_all_hook_operations(HookOperationKind::Install)
+    let user_home = dirs::home_dir().ok_or_else(|| "no home directory".to_string())?;
+    run_hook_operations(installed_agents(&user_home), |integration| {
+        integration.install
+    })
 }
 
+/// 卸载不看 agent 装没装：各家的卸载在文件不在时本来就什么都不写。
 pub fn uninstall_agent_hooks() -> Result<(), String> {
-    run_all_hook_operations(HookOperationKind::Uninstall)
+    run_hook_operations(HOOK_INTEGRATIONS.iter(), |integration| {
+        integration.uninstall
+    })
 }
 
 #[cfg(test)]
@@ -1459,7 +1522,8 @@ mod provider_extension_tests {
         assert_eq!(
             labels,
             vec![
-                "Claude / Grok",
+                "Claude Code",
+                "Grok",
                 "Copilot",
                 "Codex",
                 "Antigravity",
@@ -1682,6 +1746,31 @@ mod hook_file_tests {
                 })
                 .count()
         }
+    }
+
+    #[test]
+    fn only_agents_whose_config_home_exists_get_hooks() {
+        let user_home = temp_dir("hook-installed-agents");
+        std::fs::create_dir_all(user_home.join(".claude")).unwrap();
+        std::fs::create_dir_all(user_home.join(".gemini").join("config")).unwrap();
+        std::fs::create_dir_all(user_home.join(".kiro")).unwrap();
+        // 只有 `~/.gemini` 是 Gemini CLI，不算装了 Antigravity；同名文件也不算目录。
+        let gemini_only = temp_dir("hook-gemini-only");
+        std::fs::create_dir_all(gemini_only.join(".gemini")).unwrap();
+        std::fs::write(gemini_only.join(".grok"), "").unwrap();
+
+        let labels = |home: &std::path::Path| {
+            installed_agents(home)
+                .map(|integration| integration.label)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(&user_home),
+            vec!["Claude Code", "Antigravity", "Kiro v3"]
+        );
+        assert!(labels(&gemini_only).is_empty());
+        std::fs::remove_dir_all(user_home).unwrap();
+        std::fs::remove_dir_all(gemini_only).unwrap();
     }
 
     #[test]
