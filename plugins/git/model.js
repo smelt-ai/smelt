@@ -122,6 +122,10 @@ export function fullFilePath(root, path, aggregate) {
   return `${root}/${path}`;
 }
 
+/**
+ * 按 porcelain 状态码把改动分成已暂存和未暂存两组（一个文件两边都有改动时两组都出现）。
+ * @returns {{ staged: [string, string][], changed: [string, string][] }} 每项是 `[状态码, 路径]`
+ */
 export function splitStagedAndChanged(files) {
   const staged = [];
   const changed = [];

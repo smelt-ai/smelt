@@ -78,7 +78,10 @@ export class SessionList {
     this.store = store;
     /** 侧栏的置顶、顺序、折叠（库里那份的缓存）。只经下面的 set_* 改。 */
     this.ui = ui;
-    /** 选中的会话或项目：会话插件那份的只读缓存，只由 on_selection 换。 */
+    /**
+     * 选中的会话或项目：会话插件那份的只读缓存，只由 on_selection 换。
+     * @type {import("./model.js").Selection}
+     */
     this.selection = { kind: "none" };
     /**
      * 刚由会话插件写进目录、还没在列表里露过面的会话：列表等它出现在侧栏里时取走，播一次落进

@@ -4,7 +4,7 @@
 // - 活体会话按 `display: none/flex` 常驻，切会话零重连、终端不丢屏；
 // - 分屏重构时通过 `smelt.view` 的 `reuseKey` 同帧接管活体 `ViewInstance`，分屏/关格不丢输入草稿与滚动位置；
 // - 等待一律事件驱动（目录版本号比对 + 宿主状态推送），无轮询定时器。
-import { computed, signal, Text, View } from "nsh";
+import { computed, type Signal, signal, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import {
   bootTask,
@@ -165,10 +165,10 @@ interface PaneSpec {
 interface LiveSession {
   keyStr: string;
   key: ConversationKey;
-  tree: ReturnType<typeof signal<any>>;
+  tree: Signal<any>;
   latestTree: any;
-  activePaneId: ReturnType<typeof signal<string | null>>;
-  specs: ReturnType<typeof signal<Map<string, PaneSpec>>>;
+  activePaneId: Signal<string | null>;
+  specs: Signal<Map<string, PaneSpec>>;
   expectedPanes: Map<string, { beside: string | null; axis: "horizontal" | "vertical" }>;
   userEditedLayout: boolean;
   lastSaved: { active_pane: string | null; layout: string | null };

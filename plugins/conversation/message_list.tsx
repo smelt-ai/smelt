@@ -1,6 +1,6 @@
 // 对话消息流列表：自然时间序虚拟列表（initialScrollAtEnd + maintainVisibleContentPosition 自动粘底，
 // 零 inverted 空闲唤醒）、局部流式信号、跨气泡选区、折叠过程行、差异弹窗入口、子智能体卡片与右键菜单。
-import { cleanup, computed, Image, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, Image, List, Scroll, type Signal, signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import {
   clipboardWrite,
@@ -786,7 +786,7 @@ export function MessageList(props: {
     }
   });
 
-  const toggleSet = (sig: ReturnType<typeof signal<Set<string>>>, key: string) => {
+  const toggleSet = (sig: Signal<Set<string>>, key: string) => {
     const next = new Set(sig());
     if (!next.delete(key)) next.add(key);
     sig.set(next);

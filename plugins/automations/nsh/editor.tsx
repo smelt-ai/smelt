@@ -44,6 +44,8 @@ import {
   webhookCurlExample,
   webhookUrl,
   weekdayLabel,
+  type ScheduleRuleDraft,
+  type TriggerEntryDraft,
 } from "../model.js";
 import { AGENTS_VIEW } from "../contract.js";
 import {
@@ -67,7 +69,6 @@ import {
   removeEditorTriggerEntry,
   route,
   runOnceFromEditor,
-  type ScheduleRuleDraft,
   selectAutomationRun,
   selectedRunId,
   setAutomationEnabled,
@@ -90,7 +91,6 @@ import {
   startDeleteAutomation,
   storeVersion,
   toggleTriggerWeekday,
-  type TriggerEntryDraft,
 } from "./state.ts";
 import {
   ContentCard,

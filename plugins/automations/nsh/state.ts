@@ -75,6 +75,9 @@ import {
   templatePlaceholders,
   triggerPresetKind,
   triggerPresetSchedule,
+  type AutomationDraft,
+  type ScheduleRuleDraft,
+  type TriggerEntryDraft,
 } from "../model.js";
 
 // ---- 类型定义 ----
@@ -84,45 +87,9 @@ export interface AutomationRef {
   id: string;
 }
 
-export interface ScheduleRuleDraft {
-  kind: "daily" | "weekdays" | "weekly" | "interval";
-  intervalUnit: "minutes" | "hours";
-  intervalDayScope: "everyday" | "weekdays" | "weekly";
-  weekdayMask: number;
-  time: string;
-  interval: string;
-  windowStart: string;
-  windowEnd: string;
-  windowOpen: boolean;
-}
-
-export type TriggerEntryDraft =
-  | {
-      uid: string;
-      triggerKind: "calendar" | "interval";
-      schedule: ScheduleRuleDraft;
-    }
-  | {
-      uid: string;
-      triggerKind: "webhook";
-      webhookSecret: string;
-    };
-
-export interface EditorState {
+/** 编辑器状态：草稿（`AutomationDraft`，见 model.js）加编辑过程中的状态。 */
+export interface EditorState extends AutomationDraft {
   instanceId: string;
-  machine: string | null;
-  id: string;
-  isNew: boolean;
-  actionKind: "agent" | "shell";
-  agentId: string;
-  name: string;
-  prompt: string;
-  command: string;
-  retainedEvents: any[];
-  entries: TriggerEntryDraft[];
-  notification: "never" | "failures_only" | "always";
-  workspaceDir: string | null;
-  placeholders: string[];
   draftRevision: number;
   savedRevision: number;
   savingRevision: number | null;
@@ -1041,7 +1008,7 @@ export function addEditorTriggerPreset(preset: string) {
     schedule,
     null,
     newSessionId,
-  ) as TriggerEntryDraft;
+  );
   mutateEditorDraft((cur) => ({
     ...cur,
     entries: [...cur.entries, entry],
@@ -1296,14 +1263,15 @@ export async function persistEditor(opts: PersistOptions): Promise<boolean> {
         error: errMsg(err),
       }));
       return false;
-    } finally {
-      if (inflightSavePromise === task) {
-        inflightSavePromise = null;
-      }
     }
   })();
 
   inflightSavePromise = task;
+  // 完成后（成败都算）还是它就清掉。挂在赋值之后：写在 task 自己的 finally 里会在它赋值前读它。
+  const clear = () => {
+    if (inflightSavePromise === task) inflightSavePromise = null;
+  };
+  void task.then(clear, clear);
   return task;
 }
 

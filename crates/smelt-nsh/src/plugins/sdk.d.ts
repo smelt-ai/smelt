@@ -160,10 +160,10 @@ export declare const SmeltNativeDesktop: (props: {
   reconnectSeq?: number;
   style?: StyleProp<ViewStyle>;
   onConnected?: (event: unknown) => void;
-  onDisconnected?: (event: unknown) => void;
-  onClipboard?: (event: unknown) => void;
-  onText?: (event: unknown) => void;
-  onError?: (event: unknown) => void;
+  onDisconnected?: (event: { clean: boolean }) => void;
+  onClipboard?: (event: { text: string }) => void;
+  onText?: (event: { text: string }) => void;
+  onError?: (event: { kind: string; message: string }) => void;
 }) => JSX.Element;
 
 export declare const SmeltNativeTerminal: (props: {
@@ -174,9 +174,12 @@ export declare const SmeltNativeTerminal: (props: {
   searchQuery?: { open: boolean; query: string } | null;
   searchStep?: { seq: number; query: string; backward: boolean } | null;
   style?: StyleProp<ViewStyle>;
-  onStateChange?: (event: unknown) => void;
-  onReconnecting?: (event: unknown) => void;
-  onWriteError?: (event: unknown) => void;
+  onStateChange?: (event: {
+    state: "idle" | "connecting" | "live" | "failed";
+    error: string | null;
+  }) => void;
+  onReconnecting?: (event: { active: boolean }) => void;
+  onWriteError?: (event: { kind: string }) => void;
   onFocusIn?: (event: unknown) => void;
   onSearchOpen?: (event: unknown) => void;
   onSearchStatus?: (event: { current?: number; total?: number }) => void;

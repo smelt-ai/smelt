@@ -787,6 +787,19 @@ export function buildInitialPrompt(pendingPrompt) {
   return { text: pendingPrompt, images: [] };
 }
 
+/**
+ * 新对话的启动参数。
+ * @param {{
+ *   sessionId: string,
+ *   cwd: string | null,
+ *   launchSpec: unknown,
+ *   agentId: string,
+ *   dirAcp?: any,
+ *   directSpec?: { binding?: unknown } | null,
+ *   start?: { fork?: { provider_session_id?: string | null, cut?: unknown } | null } | null,
+ *   initialConfig?: [string, string][],
+ * }} params
+ */
 export function buildAcpLaunchPayload({
   sessionId,
   cwd,

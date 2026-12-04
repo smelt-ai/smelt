@@ -1,6 +1,18 @@
 // 通用 `<SmeltConversation>` 能力组件（通过 `import { SmeltConversation } from "smelt/sdk"` 供所有插件直接嵌入）。
 // 零跨 VM 插槽跳转，零 Rust UI 视图；直接对接宿主纯非 UI ACP 订阅中心 `acp.*` 与 `mermaid.render`。
-import { batch, cleanup, computed, effect, Image, LayoutAnimation, signal, Text, untracked, View } from "nsh";
+import {
+  batch,
+  cleanup,
+  computed,
+  effect,
+  Image,
+  LayoutAnimation,
+  type LayoutAnimationConfig,
+  signal,
+  Text,
+  untracked,
+  View,
+} from "nsh";
 import {
   acpAction,
   acpHistory,
@@ -168,7 +180,7 @@ function agentShortLabel(agentId: string): string {
 }
 
 /** 空对话居中与消息流互换的过渡：位置先快后慢，不回弹；离开的先淡出，新出现的稍后淡入。 */
-const WELCOME_LAYOUT_TRANSITION = {
+const WELCOME_LAYOUT_TRANSITION: LayoutAnimationConfig = {
   duration: 260,
   update: { type: "easeInEaseOut" },
   delete: { type: "easeIn", property: "opacity", duration: 140 },
