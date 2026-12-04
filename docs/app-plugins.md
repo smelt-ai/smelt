@@ -207,7 +207,7 @@
 
 ### 画面和数据
 
-性能基准在 `crates/smelt-nsh/bench/` 与 `crates/smelt-nsh/examples/bench.rs`，写法规则：
+性能基准在 `crates/smelt-nsh/bench/` 与 `crates/smelt-nsh/examples/bench/`，写法规则：
 
 1. 长内容用虚拟列表，或按行拆细粒度组件/信号。
 2. 持续变的条目按局部信号更新，避免变化一次整棵树重绘。
@@ -242,7 +242,7 @@ plugins/files/
 
 - **单测**：`bun test plugins/<name>/tests`，测逻辑文件。
 - **清单与打包校验**：`smelt plugin check <目录>`（`crates/smelt/src/plugins/check.rs`）离线检查 `smelt-plugin.json`、`locales`、主题文件，并运行 `nsh-bundler` 与 `oxc` 外部 import 校验。
-- **对照出图**：从 Rust 插件迁过来时，同一份场景让两版各画一张图比对，删 Rust 版之前做。
+- **分层**：`scripts/lint-crate-deps.sh` 查 Rust 正式代码里有没有写死插件的视图、命令、布局 id，删掉任意插件 Rust 不用改一行（另两条依赖方向见脚本文件头）。CI 在编译前跑。
 
 ## 终态：各功能怎么分
 
@@ -286,28 +286,6 @@ plugins/files/
 - **到点或有事时自动做**：用自动化。在 smelt 外面用脚本驱动 smeltd 的，走 Control API（`docs/control-api.md`）。
 - **App 里多一样东西、改一样东西**：写 JS 插件，或复制随 App 带的插件改。
 - **JS 做不到**：补进 Rust 能力层，同时补 JS 映射，不另开口子。
-
-## 迁移
-
-### 已经做完的（2026-11-09 ~ 11-19）
-
-功能从宿主搬成了 Rust 插件（`crates/plugins/*`）：视图一张表、设置进主窗口、页面路由、命令注册表、菜单贡献、插槽、话题登记、目录只有 smeltd 写、会话名由 smeltd 给，宿主里的会话代码全部搬走。`Workspace` 只剩窗口和工作台机制。宿主源码不点名插件的 id，由 `scripts/lint-crate-deps.sh` 守着。JS 那边补齐了插件接口的映射和一批 `smelt-ui` 组件。
-
-### 方法：一个 Rust 插件拆成能力和 JS 插件
-
-1. **列清单。** 把它做的每样东西按「分工」三问分到 Rust 或 JS。拿不准的问用户。
-2. **补能力。** Rust 那部分补进能力层，同时补 JS 映射，只补真用到的。补之前先看能不能并进已有的机制。
-3. **写 JS 插件。** 沿用原 id，视图、命令、菜单、插槽的 id 都不变。行为和 Rust 版保持一致：做不到一样、或觉得旧行为该改的，先停下来问用户，改进等迁完另提。Rust 版的测试里，纯逻辑的那些改写成 JS 单测。
-4. **对照。** 同一份场景让两版各画一张图比对，在真的 App 里过一遍功能清单，测性能（每步耗时、空闲有没有周期唤醒）。
-5. **切换。** 同一个提交删掉 Rust 插件和应用 `smelt` 里那行 `register`。开发途中只在本地注释掉 Rust 版的登记，不提交两份同 id 的插件。
-6. **自查。** Rust 里还有没有它的名字，有没有给它开专用接口。
-
-### 剩余迁移顺序
-
-1. **小插件**：`ide`、`maintenance`。
-2. **中等的**：`history`、`notifications`、`skills`、`resources`、`desktop`、`updater`。
-3. **大的**：`agents`、`automations`、`capabilities`、`files`、`git`。
-4. **会话与对话**：`sessions`、`terminal` 外围、对话页（见「待定」）。
 
 ## 待定，要确认后再动
 

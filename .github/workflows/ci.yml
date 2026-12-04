@@ -152,8 +152,8 @@ jobs:
       # （环境变量、子进程、进程组、信号），同一个进程里跑会互相串味。
       # --no-fail-fast：一条挂了也把其余的跑完，一轮就看到全部失败，不用一条条修了再跑。
 
-      # 插件只依赖 smelt-plugin-api、能力 crate 不依赖插件（AGENTS.md「crate 按两条轴分」）。
-      # 只读 cargo metadata，几秒钟，放在编译之前。
+      # 运行时和手机不带界面库、桌面和手机不链运行时内部、Rust 正式代码不写死插件 id（规则见
+      # 脚本文件头）。只读 cargo metadata 和源码，几秒钟，放在编译之前。
       - name: crate 依赖分层
         if: needs.changes.outputs.rust == 'true'
         run: ./scripts/lint-crate-deps.sh

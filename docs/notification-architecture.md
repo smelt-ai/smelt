@@ -23,7 +23,7 @@ OSC 9/99/777 / BEL（smeltd 扫）──────→ Informational AttentionI
 - `AgentStatus`：UI 三态（要你 / 运行中 / 空闲），由 `AgentStatus::from_daemon_phase` 压缩。未读不占一态。
 - `AttentionItem`：一次性关注事件，包含会话、标题、正文和 `AttentionKind`。
 - `AttentionKind`：审批、输入、成功、失败、响铃、普通提示。
-- `AttentionStore`：手机端投影（`crates/smelt-mobile/src/catalog/projection.rs`）按 session id 保存当前事件、已读状态、行动项解决状态、投递队列和 60 秒去重指纹；桌面端（`crates/plugins/notifications`）直接镜像运行时 `AttentionLedger` 的 `attention.changed` 推送。
+- `AttentionStore`：手机端投影（`crates/smelt-mobile/src/catalog/projection.rs`）按 session id 保存当前事件、已读状态、行动项解决状态、投递队列和 60 秒去重指纹；桌面端（`plugins/notifications`）直接镜像运行时 `AttentionLedger` 的 `attention.changed` 推送。
 
 `AgentStatus` 不携带未读；`AttentionItem` 不充当持续状态。用户读过一条完成消息后，
 会话仍可处于 `Succeeded`，但不应继续显示未读。
@@ -280,7 +280,7 @@ smeltd 自己产生，不依赖手机连着，也不依赖桌面 GUI 在线；AP
 
 ### 应用内浮层
 
-远程桌面（`crates/plugins/desktop`）的 `WebView` 为隔离快捷键、IME 和 first responder 使用独立原生子窗口，主 GPUI 内容树里的元素无法盖住它；出现确认框、命令面板、菜单或拖拽预览时，宿主暂时隐藏该 WebView 并把 first responder 交回 GPUI，不为浮层再开透明 NSWindow。
+远程桌面（`crates/smelt-desktop`）的 `WebView` 为隔离快捷键、IME 和 first responder 使用独立原生子窗口，主 GPUI 内容树里的元素无法盖住它；出现确认框、命令面板、菜单或拖拽预览时，宿主暂时隐藏该 WebView 并把 first responder 交回 GPUI，不为浮层再开透明 NSWindow。
 
 会话关注、自动化提醒和操作结果一律走系统通知。
 

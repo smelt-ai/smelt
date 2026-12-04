@@ -25,7 +25,7 @@ How the product works today.
 
 Current behavior. Keep these in sync with the code.
 
-- [`app-plugins.md`](app-plugins.md) — The whole app as NSH JS/TSX plugins: host/capability boundaries, NSH A2 runtime, migrated plugins, and remaining migration order.
+- [`app-plugins.md`](app-plugins.md) — The whole app as NSH JS/TSX plugins: host/capability boundaries, and the NSH A2 runtime.
 - [`control-api.md`](control-api.md) — `smeltd` Control API v3, the short request protocol shared by desktop, mobile, and CLI.
 - [`notification-architecture.md`](notification-architecture.md) — Status, attention, and notification model.
 - [`event-bus-architecture.md`](event-bus-architecture.md) — In-process ephemeral event bus (`smelt-event-protocol` v7) and `event_subscribe`.

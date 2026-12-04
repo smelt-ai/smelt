@@ -1,11 +1,12 @@
-//! 插件和宿主之间唯一的接口。
+//! 宿主给 NSH 插件运行时（`smelt-nsh`）和能力 crate（`smelt-terminal`、`smelt-acp`、
+//! `smelt-desktop`）的接口。
 //!
-//! 宿主（`smelt` 主程序）启动时实现 [`Host`]，用 [`install`] 装成全局；插件用 [`host`] 取。
-//! 插件 crate 只依赖本 crate 和 gpui 组件库：要用的协议类型、运行时客户端、共用界面经
-//! 这里再导出（[`model`]、[`client`]、[`ui`]）。设计见 `docs/app-plugins.md`。
+//! 宿主（`smelt` 主程序）启动时实现 [`Host`]，用 [`install`] 装成全局；用的一方用 [`host`] 取。
+//! 协议类型、运行时客户端、共用界面经这里再导出（[`model`]、[`client`]、[`ui`]）。设计见
+//! `docs/app-plugins.md`。
 //!
-//! 宿主到插件的通知是 gpui 事件（[`HostEvent`]），插件用 `cx.subscribe(&events(cx), …)`
-//! 订阅，不轮询。
+//! 宿主发出的通知是 gpui 事件（[`HostEvent`]），用 `cx.subscribe(&events(cx), …)` 订阅，
+//! 不轮询。
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -273,7 +274,7 @@ pub struct OpenInFileManager {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostEvent {
     /// 那台机器推了一条运行时话题：有插件用 [`register_topics`] 登记要的那些，按并集订，
-    /// 推来的广播给所有 Rust 插件，按 `topic` 认自己要的（JS 插件只收自己登记的）。宿主原样
+    /// 推来的在 Rust 这边广播给所有订阅者，按 `topic` 认自己要的（JS 插件只收自己登记的）。宿主原样
     /// 转发，不解读。读哪个话题就自己登记哪个，别的插件登记了也一样：靠别人登记的，那个插件
     /// 一删这里就断了。
     RuntimeTopic {

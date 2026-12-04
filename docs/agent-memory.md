@@ -191,7 +191,7 @@ Pi 的系统提示是按名字分节的。每轮把当前分节和对话记录�
    - **自动**（没指定时）：只在当前对话所用模型的提供方里挑文本模型——没标价（价格 0：免费或
      没标）且名字像轻量款（flash / mini / haiku / lite / nano / small / fast / turbo）的优先；
      否则标了价里最便宜的；都没标价时按名字挑；都没有用当前模型。同档按 id 排序，结果稳定。
-   - 换了模型可以用 `scripts/recall-eval-live.ts <provider/model>` 跑评测集量准确率和延迟。
+   - 换了模型可以用 `agent/scripts/recall-eval-live.ts <provider/model>` 跑评测集量准确率和延迟。
 
 **时机**
 
@@ -207,7 +207,7 @@ Pi 的系统提示是按名字分节的。每轮把当前分节和对话记录�
 `memory_search` 只读记忆，和内建 read 一样免审批；按身份认，同名的用户扩展工具不算。
 
 **评测**（`tests/recall-eval.test.ts`，固定在 `tests/fixtures/recall-eval.json`：25 条中文记忆、
-13 个直说问题、13 个换说法问题、5 个无关问题；`scripts/recall-eval-live.ts` 用真实模型评重排）
+13 个直说问题、13 个换说法问题、5 个无关问题；`agent/scripts/recall-eval-live.ts` 用真实模型评重排）
 
 | 层 | 直说 Recall@3 | 换说法 Recall@3 | 无关问题 |
 |---|---|---|---|
@@ -367,7 +367,7 @@ Pi 进程不链接 `smelt-store`、不直接打开数据库。对话的驱动线
 配置页只留一行摘要（`render_agent_memory_summary`）：开关、两层条数、待确认条数、"管理"入口。
 条目不在这里列，记忆再多也只占一行。
 
-记忆页签（`crates/plugins/agents/src/editor.rs`），通过 Control API `agent.memory.list` 拉取数据并调用 `agent.memory.watch` 订阅变化（同时支持本机与远程运行时），不在渲染里扫，以下时机重取：
+记忆页签（`plugins/agents/nsh/`，取数在 `state.ts`），通过 Control API `agent.memory.list` 拉取数据并调用 `agent.memory.watch` 订阅变化（同时支持本机与远程运行时），不在渲染里扫，以下时机重取：
 
 - 打开编辑器、点刷新、删除或采纳后；
 - 运行时推送 `agent_memory.changed` 事件（两层记忆目录文件变化）；
@@ -410,7 +410,7 @@ Pi 进程不链接 `smelt-store`、不直接打开数据库。对话的驱动线
 |---|---|
 | `crates/smelt-model/src/agent_kind/mod.rs` | 记忆目录环境变量常量（`SMELT_AGENT_LAUNCH_IDENTITY_ENVS`） |
 | `crates/smelt-core/src/agent_definition_store.rs` | `prepare_agent_definition_launch` 设置记忆目录；`agent_memory_dir` / `user_memory_dir` |
-| `crates/plugins/conversation/` | 设置刷新时保留 `SMELT_AGENT_LAUNCH_IDENTITY_ENVS` 与对话内记忆变更卡片 |
+| `plugins/conversation/cards.tsx` | 对话内记忆变更卡片（`MemoryChangesCard`） |
 | `crates/smelt-core/src/agent_memory.rs` | 列出、删除、采纳记忆 |
 | `agent/src/agent-memory.ts` | 消费并规范化记忆目录 |
 | `agent/src/memory-files.ts` | 路径解析、内容与预算校验、分层渲染记忆段落 |
@@ -426,7 +426,7 @@ Pi 进程不链接 `smelt-store`、不直接打开数据库。对话的驱动线
 | `crates/smelt-cli/src/agent.rs` | `smelt agent create/update --memory on\|off` |
 | `agent/src/runtime-extensions.ts` | 注册 `smelt-memory`，位于 `smelt-permission` 之前 |
 | `agent/src/smelt-permission.ts` | 合法记忆写入免审批 |
-| `crates/plugins/agents/` | 桌面智能体编辑页「记忆」页签与卡片 |
+| `plugins/agents/` | 桌面智能体编辑页「记忆」页签与卡片 |
 | `mobile/lib/features/agents/agent_memory_page.dart` | 手机端记忆列表、采纳与删除（对话卡片在 `memory_changes_card.dart`） |
 
 ## 11. 已定
@@ -456,7 +456,7 @@ Pi 进程不链接 `smelt-store`、不直接打开数据库。对话的驱动线
 - 每轮自动召回只用关键词；向量相似度的注入门槛（现为保守的 0.75，仅在 `memory_search` 且
   重排不可用时用）要按实际配置的向量模型用评测集重新标定。
 - `appliesTo` 用 `resolve` 而非 `realpath`；分词不覆盖日文假名 / 韩文。
-- 评测集只有 25 条记忆，应补充更多真实场景的问题，定期用 `scripts/recall-eval-live.ts` 回归。
+- 评测集只有 25 条记忆，应补充更多真实场景的问题，定期用 `agent/scripts/recall-eval-live.ts` 回归。
 - 时效建模（`expires` / `review_after`）未做，过期事实仍可能被召回。
 
 **第二阶段（见第 9 节）**
