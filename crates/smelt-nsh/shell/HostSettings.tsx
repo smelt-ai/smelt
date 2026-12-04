@@ -538,9 +538,9 @@ function CliSettingsView(props: { data: () => any }) {
             <SmeltButton
               size="sm"
               label={props.data().button_label}
-              loading={Boolean(props.data().installing)}
+              loading={Boolean(props.data().running)}
               disabled={Boolean(props.data().disabled)}
-              onPress={() => sendSettingsAction({ page: "cli", kind: "install" })}
+              onPress={() => sendSettingsAction({ page: "cli", kind: props.data().action })}
             />
           </SmeltSettingRow>
         </SmeltSectionCell>

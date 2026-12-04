@@ -196,10 +196,10 @@ impl Workspace {
             }
             #[cfg(target_os = "macos")]
             "cli" => {
-                if action["kind"].as_str() == Some("install") {
+                if let Some(kind) = action["kind"].as_str() {
                     self.host_settings
                         .cli
-                        .install(|ws| &mut ws.host_settings.cli, cx);
+                        .run(kind, |ws| &mut ws.host_settings.cli, cx);
                     self.sync_host_settings(cx);
                 }
             }

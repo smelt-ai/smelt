@@ -351,7 +351,7 @@ smeltd mcp add <id>              # 内置 MCP 预设：playwright、figma、rea�
 
 `smelt agent …`、`smelt automation …`、`smelt settings …` 经本机 smeltd 的 Control API 读写，内置的 `smelt` 技能靠它。运行时给智能体子进程的 PATH 最前面是 `~/.smelt/bin`（`crates/smelt-core/src/login_env.rs`），三个平台的智能体都能直接敲 `smelt`：
 
-- macOS：GUI 的 `smelt` 自己就是命令行。桌面每次启动把 `~/.smelt/bin/smelt` 拨成指向当前 App 的软链接。终端里要用，在设置「维护 → 命令行」点「安装」，放 `/usr/local/bin/smelt` → `~/.smelt/bin/smelt`，目录写不进去时弹管理员授权框（宿主维护页的 `crates/smelt/src/maintenance/cli_command.rs`）。
+- macOS：GUI 的 `smelt` 自己就是命令行。桌面每次启动把 `~/.smelt/bin/smelt` 拨成指向当前 App 的软链接。终端里要用，在设置「系统 → 命令行」点「安装」，放 `/usr/local/bin/smelt` → `~/.smelt/bin/smelt`；装好后同一个按钮变成「卸载」，只删指向这个 App 的 `/usr/local/bin/smelt`，`~/.smelt/bin/smelt` 留给智能体。目录写不进去时弹管理员授权框（宿主维护页的 `crates/smelt/src/maintenance/cli_command.rs`）。
 - Linux：运行时包里的 `smelt` 装进 `~/.smelt/bin`，远程升级时随其它小工具一起换；终端里的命令由 `install.sh` 链好。
 - Windows：安装程序的「把 smelt 命令加入 PATH」把安装目录加进用户 PATH，敲 `smelt` 找到 `smelt.com`。
 
