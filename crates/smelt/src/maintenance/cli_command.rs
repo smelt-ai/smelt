@@ -2,8 +2,9 @@
 //!
 //! - `~/.smelt/bin/smelt`：每次启动都指向正在跑的这个 App。运行时给智能体的 PATH 最前面就是
 //!   `~/.smelt/bin`（见 `smelt_core::login_env`），内置的 `smelt` 技能靠它。
-//! - `/usr/local/bin/smelt`：按需安装，指向上面那个链接，App 换了位置也跟着走。目录一般归
-//!   root，写不进去就经 osascript 弹系统的管理员授权框。
+//! - `/usr/local/bin/smelt`：按需安装、卸载，指向上面那个链接，App 换了位置也跟着走。目录
+//!   一般归 root，写不进去就经 osascript 弹系统的管理员授权框。卸载只删指向这个 App 的链接，
+//!   `~/.smelt/bin/smelt` 留着给智能体用。
 //!
 //! 这里全是阻塞的文件 IO 和子进程，只在后台线程上调。
 
@@ -28,10 +29,12 @@ pub(crate) enum SystemCommand {
     Taken,
 }
 
-/// 安装 `/usr/local/bin/smelt` 的结构化错误。
+/// 安装、卸载 `/usr/local/bin/smelt` 的结构化错误。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum InstallError {
+pub(crate) enum CommandError {
     Taken,
+    /// 卸载时那里的东西不指向这个 App，不删。
+    NotOurs,
     Cancelled,
     NoHome,
     LinkFailed(String),
@@ -99,17 +102,43 @@ fn classify(link: &Path, exe: &Path) -> SystemCommand {
 
 /// 放好 `~/.smelt/bin/smelt`，再在 `/usr/local/bin` 放一个指向它的链接，写不进去就弹系统的
 /// 管理员授权框，要等人点，所以只在后台调。
-pub(crate) fn install() -> Result<(), InstallError> {
+pub(crate) fn install() -> Result<(), CommandError> {
     if system_command() == SystemCommand::Taken {
-        return Err(InstallError::Taken);
+        return Err(CommandError::Taken);
     }
-    sync_managed_link().map_err(InstallError::LinkFailed)?;
-    let target = managed_link().ok_or(InstallError::NoHome)?;
+    sync_managed_link().map_err(CommandError::LinkFailed)?;
+    let target = managed_link().ok_or(CommandError::NoHome)?;
     // /usr/local/bin 归当前用户（装过 Intel 版 Homebrew 的机器常见）时不用提权。
     if link_without_privileges(&target).is_ok() {
         return Ok(());
     }
-    link_with_administrator(&target)
+    run_as_administrator(&format!(
+        "mkdir -p /usr/local/bin && ln -sfn {} {SYSTEM_LINK}",
+        shell_quote(&target.to_string_lossy())
+    ))
+}
+
+/// 删掉指向这个 App 的 `/usr/local/bin/smelt`，删不动就弹管理员授权框，所以只在后台调。
+pub(crate) fn uninstall() -> Result<(), CommandError> {
+    let exe = smelt_plugin_api::paths::current_exe()
+        .map_err(|error| CommandError::Failed(error.to_string()))?;
+    uninstall_at(Path::new(SYSTEM_LINK), &exe)
+}
+
+fn uninstall_at(link: &Path, exe: &Path) -> Result<(), CommandError> {
+    match classify(link, exe) {
+        SystemCommand::Missing => return Ok(()),
+        SystemCommand::Installed => {}
+        _ => return Err(CommandError::NotOurs),
+    }
+    match std::fs::remove_file(link) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            run_as_administrator(&format!("rm -f {}", shell_quote(&link.to_string_lossy())))
+        }
+        Err(error) => Err(CommandError::Failed(error.to_string())),
+    }
 }
 
 fn link_without_privileges(target: &Path) -> std::io::Result<()> {
@@ -124,28 +153,25 @@ fn link_without_privileges(target: &Path) -> std::io::Result<()> {
     })
 }
 
-fn link_with_administrator(target: &Path) -> Result<(), InstallError> {
-    let command = format!(
-        "mkdir -p /usr/local/bin && ln -sfn {} {SYSTEM_LINK}",
-        shell_quote(&target.to_string_lossy())
-    );
+/// 经 osascript 弹系统的管理员授权框，以 root 跑一条 `sh -c` 命令。
+fn run_as_administrator(command: &str) -> Result<(), CommandError> {
     let script = format!(
         "do shell script {} with administrator privileges",
-        applescript_string(&command)
+        applescript_string(command)
     );
     let output = std::process::Command::new("/usr/bin/osascript")
         .args(["-e", &script])
         .output()
-        .map_err(|error| InstallError::OsascriptFailed(error.to_string()))?;
+        .map_err(|error| CommandError::OsascriptFailed(error.to_string()))?;
     if output.status.success() {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     // 授权框点了取消。
     if stderr.contains("(-128)") {
-        return Err(InstallError::Cancelled);
+        return Err(CommandError::Cancelled);
     }
-    Err(InstallError::Failed(stderr.trim().to_string()))
+    Err(CommandError::Failed(stderr.trim().to_string()))
 }
 
 /// 放进 `sh -c` 的单引号字符串。
@@ -205,6 +231,35 @@ mod tests {
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, "").unwrap();
         assert_eq!(classify(&link, &exe), SystemCommand::Taken);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn uninstall_removes_only_our_link() {
+        let root = test_temp_dir("uninstall");
+        let exe = root.join("smelt-app");
+        let other = root.join("other");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::write(&other, "").unwrap();
+        let managed = root.join("managed");
+        std::os::unix::fs::symlink(&exe, &managed).unwrap();
+        let link = root.join("smelt");
+
+        assert_eq!(uninstall_at(&link, &exe), Ok(()));
+
+        std::os::unix::fs::symlink(&managed, &link).unwrap();
+        assert_eq!(uninstall_at(&link, &exe), Ok(()));
+        assert!(std::fs::symlink_metadata(&link).is_err());
+        assert_eq!(std::fs::read_link(&managed).unwrap(), exe);
+
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        assert_eq!(uninstall_at(&link, &exe), Err(CommandError::NotOurs));
+        assert_eq!(std::fs::read_link(&link).unwrap(), other);
+
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, b"someone else").unwrap();
+        assert_eq!(uninstall_at(&link, &exe), Err(CommandError::NotOurs));
+        assert_eq!(std::fs::read(&link).unwrap(), b"someone else");
         let _ = std::fs::remove_dir_all(&root);
     }
 
