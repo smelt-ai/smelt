@@ -1,0 +1,40 @@
+# RustSec 安全通告（cargo deny check advisories）。
+#
+# 通告库每天在变：同一个提交今天过、明天就可能红，红了也不是这次改动造成的。所以它不放进
+# ci.yml（ci-ok 是合并的必需检查，结果应该只由提交决定），单独在这里跑：每天在 main 上扫一遍，
+# 依赖变动的 PR 和推送也扫，结果只作提示、不拦合并。红了就升级受影响的依赖，或者在 deny.toml
+# 的 [advisories] ignore 里写明为什么可以先不管。
+name: advisories
+
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/advisories.yml"
+      - "Cargo.lock"
+      - "deny.toml"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/advisories.yml"
+      - "Cargo.lock"
+      - "deny.toml"
+
+jobs:
+  cargo-deny:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # 跟 rust-toolchain.toml 对齐，原因同 ci.yml 的 cargo-deny。
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@cargo-deny
+
+      - name: Check advisories
+        run: cargo deny check advisories
