@@ -1286,6 +1286,81 @@ pub fn undo_prompt_sent(
     Some(taken)
 }
 
+/// Pi 没收下刚发出的这一句，它退回了守护的队列，等 Pi 空下来重发。气泡留着，但这条投递
+/// 先从回合上摘下：Pi 拒收是因为它还在跑别的（后台结果自己起的一轮、压缩），那一轮的
+/// 结束会收掉现在这个回合，不能把那一轮的回答记成这条投递的结果。重发时再挂回来。
+pub fn note_prompt_refused(state: &mut AcpSessionState) {
+    state.active_delivery_id = None;
+}
+
+/// 被 Pi 拒收、退回队列的那一句重新发出。气泡第一次发出时已经写过，这里只重新开回合：
+/// 拒收后界面收回了占位的转圈（或被 Pi 之前那一轮的结束收掉），不重开的话 Pi 在答这一句，
+/// 界面却是空闲——不转圈、不能停，答完也没有完成提示。
+///
+/// 气泡被挪动过时返回它原来的位置（消息流从这里起变了）。
+pub fn note_prompt_resent(
+    state: &mut AcpSessionState,
+    delivery_id: Option<String>,
+) -> Option<usize> {
+    state.active_delivery_id = delivery_id;
+    let moved = move_resent_bubble_to_end(state);
+    // 计时挂在这条气泡上，从用户第一次发出算起；被之前那一轮的结束收过尾的，重新打开。
+    let last_index = state.entries_total().saturating_sub(1);
+    if let Some(timing) = state.turn_timings.last_mut()
+        && timing.user_index == last_index
+    {
+        timing.ended_at_ms = None;
+    }
+    if state.turn_started_at_ms.is_some() {
+        return moved;
+    }
+    // 与 `begin_turn_with_entry` 相同的回合起点，只是不写条目、不记新的计时。
+    state.cancel_requested = false;
+    let _ = finalize_dangling_tool_calls(state);
+    state.turn_seq = state.turn_seq.saturating_add(1);
+    state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Thinking);
+    state.end_reason.clear();
+    state.end_code = None;
+    state.completed_delivery_id = None;
+    state.completed_unread = false;
+    state.turn_outcome = None;
+    state.provider_retry = None;
+    state.turn_started_at_ms = Some(unix_time_ms());
+    moved
+}
+
+/// 拒收到重发之间，挡住它的那一轮（Pi 自己起的）可能已经把输出接在这条气泡后面。重发时
+/// 把气泡挪到末尾，跟 Pi 自己的会话记录同序：那一轮在前，这一句和它的回答在后。不挪的话，
+/// 这一句的回答会接在那一轮的正文上拼成一段，投递结果取到的也是拼起来的那段。
+fn move_resent_bubble_to_end(state: &mut AcpSessionState) -> Option<usize> {
+    if state.replaying_history || state.replay_baseline.is_some() {
+        return None;
+    }
+    let local = state
+        .turn_timings
+        .last()?
+        .user_index
+        .checked_sub(state.entries_base)?;
+    if local + 1 >= state.entries.len()
+        || !matches!(
+            state.entries[local],
+            AcpEntry::User(_) | AcpEntry::UserWithImages { .. }
+        )
+        || state.entries[local + 1..]
+            .iter()
+            .any(|entry| matches!(entry, AcpEntry::User(_) | AcpEntry::UserWithImages { .. }))
+    {
+        return None;
+    }
+    let bubble = state.entries.remove(local);
+    state.entries.push(bubble);
+    let moved_to = state.entries_base + state.entries.len() - 1;
+    if let Some(timing) = state.turn_timings.last_mut() {
+        timing.user_index = moved_to;
+    }
+    Some(state.entries_base + local)
+}
+
 /// 换上一条新的用户提示。id 取毫秒时间且严格大于上一条：进程重启后也不会撞上
 /// 客户端已经关掉的那条。
 /// `note` 是运行时自己说的提示的种类，`text` 是同一句的英文兜底；智能体的原话没有种类。
