@@ -251,18 +251,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # 版本要求和 Gradle 缓存的说明同 ci.yml 的 android-build：缓存键只看下面这几个文件，
-      # 读的是 main 上 CI 存的那份。
+      # 版本要求同 ci.yml 的 android-build。
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            mise.toml
-            mobile/**/*.gradle*
-            mobile/**/gradle-wrapper.properties
+
+      # 只读 main 上 ci.yml 的 android-build 存的那份，说明见那边。路径和键要和那边一字不差：
+      # 路径也算进缓存的版本，差一点就读不到。tag 上不存：存了别处读不到，白占配额。
+      - name: Restore Gradle cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('mise.toml', 'mobile/**/*.gradle*', 'mobile/**/gradle-wrapper.properties') }}
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -438,7 +442,7 @@ jobs:
   # 安装程序（scripts/windows-installer.iss）。第一版不签名。
   windows:
     runs-on: windows-latest
-    # 冷编要 40 分钟，读到预热缓存时快得多。
+    # 不读缓存、每次冷编，40 到 65 分钟，原因见 release-cache.yml 文件头。
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -450,14 +454,6 @@ jobs:
       - name: Version from tag
         shell: bash
         run: echo "SMELT_BUILD_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-
-      # 冷编要 40 分钟，是整个发版最慢的一条。只读 release-cache.yml 在 main 上预热的依赖缓存，
-      # 原因同 build job。
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: windows-release
-          save-if: false
 
       - name: Build
         run: cargo build --release -p smelt -p smelt-cli -p smeltd --locked
