@@ -451,7 +451,7 @@
       <strong>零新 SQL 账本。</strong>
       不新增 <code>session_messages</code>、<code>session_links</code>，不为这个功能扩展 <code>smelt.sqlite3</code>。
       <code>sourceSessionId</code>、<code>kind</code>、<code>hops</code>、<code>replyTo</code> 住在那条自定义消息的 <code>details</code> 里；
-      发件队列、链预算只在主 daemon 内存里。
+      发件队列只在主 daemon 内存里；这一轮还剩几跳由会话归约按回合的输入算，也只在内存里（§9.1）。
     </li>
     <li>
       <strong>来源只认绑定。</strong>
@@ -822,7 +822,7 @@ fn ensure_conversation_runtime(id) -&gt; Result&lt;Slot, String&gt;</code></pre>
       </tr>
       <tr>
         <td>主 daemon 崩溃重启</td>
-        <td>发件队列和链预算都在内存里，一起没了。驱动线程也在这个进程里，一起退出。升级会停掉旧守护，收割 agent 子进程；进行中的回合记为中断，会话正文在 agent 自己的历史里</td>
+        <td>发件队列和各会话的跳数都在内存里，一起没了。驱动线程也在这个进程里，一起退出。升级会停掉旧守护，收割 agent 子进程；进行中的回合记为中断，会话正文在 agent 自己的历史里</td>
         <td>还在排队的信丢失，<strong>没有退信</strong>（§12）</td>
       </tr>
     </tbody>
@@ -885,7 +885,7 @@ fn ensure_conversation_runtime(id) -&gt; Result&lt;Slot, String&gt;</code></pre>
       </tr>
       <tr>
         <td><code>hops</code></td>
-        <td>只作记录：投递时对方还剩几跳。权威在主 daemon 内存里的链预算，见 §9.1</td>
+        <td>这封信再往下转还剩几跳。它进了会话，会话归约就拿它定这一轮的跳数，见 §9.1</td>
       </tr>
       <tr>
         <td><code>replyTo</code></td>
@@ -987,7 +987,8 @@ fn ensure_conversation_runtime(id) -&gt; Result&lt;Slot, String&gt;</code></pre>
   <p>
     一封信失败时，主 daemon 给发送方投一条 <code>kind=bounce</code> 的 <code>smelt.peer_message</code>：
     来源是没收到的那个对话，正文写明哪条消息、为什么没送到，附原文开头。
-    退信走同一个发件队列，但不过门卫、不耗跳数、不算积压；退信自己再失败只记日志，不再退。
+    退信走同一个发件队列，但不过门卫、不算积压；退信自己再失败只记日志，不再退。
+    退信带回原信剩的跳数，进了 A 的会话和别的信一样算：A 因为它再发照样少一跳，「发 → 退信 → 再发」转不了几圈。
     它会叫醒发送方开一轮：模型需要知道，才能换个对象或者告诉用户。
   </p>
 
@@ -1098,8 +1099,8 @@ sequenceDiagram
       </tr>
       <tr>
         <td>跳数</td>
-        <td>主 daemon 内存里每个对话一个链预算（初始 8）</td>
-        <td>A 发一条，消息带 A 的预算减一，减到 0 拒绝（<code>hops_exhausted</code>）；B 的预算记成 <code>min(现值, 消息带的)</code>；用户在 B 里说话时复位。daemon 重启回到初始值，仍然有界</td>
+        <td>跟着回合的输入走，像网络包的 TTL：会话归约记这一轮还剩几跳（<code>AcpSessionState::peer_hops</code>，初始 8）</td>
+        <td>A 发一条，信上带 A 这一轮剩的跳数减一，剩 0 拒绝（<code>hops_exhausted</code>）。信进了 B 的会话才算数：开一轮的信直接定 B 这一轮的跳数，一轮里后来插进来的信只往下压；用户说的话被模型读到时给满。退信也是信，带回原信剩的跳数。后台任务、子智能体交回结果开的一轮沿用上一轮。不按对话记账，旧链剩的不会卡住新链。daemon 重启回到初始值，仍然有界</td>
       </tr>
       <tr>
         <td>权限</td>

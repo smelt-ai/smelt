@@ -248,13 +248,12 @@ pub(crate) struct AcpSession {
     pub(crate) peer_mcp_connected: Arc<AtomicBool>,
 }
 
-/// 正在处理的跨对话 `Task` 来信上下文。
+/// 正在处理的跨对话 `Task` 来信上下文。这一轮剩几跳看会话归约（`peer_hops`）。
 #[derive(Clone, Debug)]
 pub(crate) struct ActivePeerTask {
     pub(crate) message_id: String,
     pub(crate) source_session_id: String,
     pub(crate) source_title: String,
-    pub(crate) hops: u32,
     pub(crate) replied: bool,
 }
 
@@ -2070,6 +2069,7 @@ pub(crate) fn start_acp_event_drain(
                                 sess.active_peer_task.lock().take().map(|task| {
                                     (
                                         task,
+                                        reduced.peer_hops(),
                                         last_turn_reply(reduced.entries()),
                                         reduced.turn_outcome,
                                     )
@@ -2088,14 +2088,15 @@ pub(crate) fn start_acp_event_drain(
                             provider_idle,
                             &subscribers,
                         );
-                        if let Some((task, reply_text, outcome)) = auto_complete
+                        if let Some((task, hops, reply_text, outcome)) = auto_complete
                             && !task.replied
-                            && task.hops > 0
+                            && hops > 0
                         {
                             crate::peer_messages::auto_complete_task(
                                 &session_id,
                                 sess,
                                 task,
+                                hops,
                                 reply_text,
                                 outcome,
                                 &acp_sessions,
@@ -2764,15 +2765,19 @@ fn remember_outgoing_prompt(
     }
     match origin {
         AcpPromptOrigin::User => {
-            smelt_core::acp_session::note_prompt_sent_with_delivery(
+            smelt_core::acp_session::begin_turn(
                 &mut sess.reduced.lock(),
-                text,
-                images,
+                smelt_core::acp_session::TurnInput::User { text, images },
                 delivery_id,
             );
         }
         AcpPromptOrigin::Peer { delivery, .. } => {
-            smelt_core::acp_session::note_peer_message_sent(&mut sess.reduced.lock(), &delivery);
+            // 非 Pi 的信写成事件行、自成一轮，不画成用户气泡。
+            smelt_core::acp_session::begin_turn(
+                &mut sess.reduced.lock(),
+                smelt_core::acp_session::TurnInput::Peer(delivery.clone()),
+                Some(delivery.id.clone()),
+            );
             mark_non_pi_peer_delivered(sess, &delivery);
         }
     }
@@ -2834,7 +2839,6 @@ fn mark_non_pi_peer_delivered(
             message_id: delivery.id.clone(),
             source_session_id: delivery.source_session_id.clone(),
             source_title: delivery.source_title.clone(),
-            hops: delivery.hops,
             replied: false,
         });
     }
@@ -3510,16 +3514,6 @@ pub(crate) fn apply_acp_user_action(
     subscribers: &EventHubHandle,
 ) -> Result<(), &'static str> {
     use smelt_core::acp_session::AcpUserAction;
-    // 用户在这个对话里说话了，别的对话发来的消息链断在这里。
-    if matches!(
-        action,
-        AcpUserAction::Prompt { .. }
-            | AcpUserAction::FollowUp { .. }
-            | AcpUserAction::DeliverQueuedNow { .. }
-    ) {
-        let id = sess.state.lock().id.clone();
-        crate::peer_messages::reset_chain(&id);
-    }
     // 回复、批准、回答、停下、重试：用户看过这段对话了。带投递 id 的是任务、自动化送来的。
     if matches!(
         action,
@@ -4125,8 +4119,7 @@ pub(crate) fn handle_acp_submit_input<C: ClientSocket>(
                 "automation Run input is daemon-owned",
             ));
         }
-        // 用户在这个对话里说话了，别的对话发来的消息链断在这里，提醒也算看过。
-        crate::peer_messages::reset_chain(id);
+        // 用户在这个对话里说话了，提醒也算看过。
         subscribers.mark_attention_read(id);
         let slot = conversation_slot(id, sessions, acp_sessions, workspace_directory, subscribers)
             .and_then(|slot| {

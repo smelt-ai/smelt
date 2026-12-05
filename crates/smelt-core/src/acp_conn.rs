@@ -376,6 +376,9 @@ pub enum ConversationEvent {
     PeerInbox(Vec<crate::acp_session::PeerMessageView>),
     /// 后台任务结束。归约写成状态行，不开回合，也不当成用户说的话。
     BackgroundNotice(crate::acp_chat::TaskNote),
+    /// 别的对话的信进了会话（Pi 把它写成自定义消息，`message_end` 时到这里；重放时也是）。
+    /// 归约经回合输入的入口写进正文、定这一轮的跳数。
+    PeerMessage(crate::acp_session::PeerDelivery),
     /// 模型状态：当前名 + 可选列表。来自会话配置项里 category=Model 的那条
     /// select；建会话时给一次，切换或 agent 侧改动时通过 ConfigOptionUpdate 再给。
     /// 取不到就一直是 None，UI 不假装知道。

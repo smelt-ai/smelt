@@ -3271,15 +3271,17 @@ fn handle_event(
             // （`smelt_background_notify`），这里再发一次会重复。
             if let Some(message) = event.get("message")
                 && message.get("role").and_then(serde_json::Value::as_str) == Some("custom")
-                && let Some(note) = crate::acp_chat::task_note_from_pi_custom(message)
-                && matches!(
-                    note.kind,
-                    crate::acp_chat::TaskNoteKind::Subagent
-                        | crate::acp_chat::TaskNoteKind::PeerMessage
-                )
             {
-                let _ = event_tx.try_send(ConversationEvent::BackgroundNotice(note));
-                return;
+                if let Some(delivery) = crate::acp_chat::peer_delivery_from_pi_custom(message) {
+                    let _ = event_tx.try_send(ConversationEvent::PeerMessage(delivery));
+                    return;
+                }
+                if let Some(note) = crate::acp_chat::task_note_from_pi_custom(message)
+                    && note.kind == crate::acp_chat::TaskNoteKind::Subagent
+                {
+                    let _ = event_tx.try_send(ConversationEvent::BackgroundNotice(note));
+                    return;
+                }
             }
             if let Some(message) = event.get("message")
                 && message.get("role").and_then(serde_json::Value::as_str) == Some("assistant")
@@ -4137,6 +4139,10 @@ fn replay_messages(
                 });
             }
             Some("custom") => {
+                if let Some(delivery) = crate::acp_chat::peer_delivery_from_pi_custom(message) {
+                    let _ = event_tx.try_send(ConversationEvent::PeerMessage(delivery));
+                    continue;
+                }
                 if let Some(note) = crate::acp_chat::task_note_from_pi_custom(message) {
                     let _ = event_tx.try_send(ConversationEvent::BackgroundNotice(note));
                     continue;
@@ -6027,6 +6033,52 @@ mod tests {
         assert_eq!(notes.len(), 1, "子智能体发一条，后台任务这里不发");
         assert_eq!(notes[0].id, "sub-1");
         assert_eq!(notes[0].kind, crate::acp_chat::TaskNoteKind::Subagent);
+    }
+
+    /// 别的对话的信是回合输入，不是状态行：实时和重放都报成来信事件，带上剩的跳数。
+    #[test]
+    fn peer_messages_are_reported_as_letters_live_and_on_replay() {
+        let launch = test_launch(SMELT_PI_AGENT_COMMAND);
+        let (event_tx, event_rx) = smol::channel::unbounded();
+        let (outbound_tx, _) = smol::channel::unbounded();
+        let mut state = PiState::new();
+        let message = serde_json::json!({
+            "role": "custom",
+            "customType": crate::acp_chat::SMELT_PEER_MESSAGE_CUSTOM_TYPE,
+            "display": false,
+            "content": [{"type": "text", "text": "<peer-message …>框架句</peer-message>"}],
+            "details": {
+                "id": "pm-1a2b3c4d5e6f",
+                "sourceSessionId": "acp-a",
+                "sourceTitle": "修登录",
+                "kind": "task",
+                "hops": 5,
+                "replyTo": null,
+                "text": "重跑 flaky e2e",
+            },
+        });
+        handle_event(
+            serde_json::json!({"type": "message_end", "message": message.clone()}),
+            &event_tx,
+            &outbound_tx,
+            &mut state,
+            &launch,
+        );
+        replay_messages(&[message], &event_tx, &mut state);
+
+        let letters: Vec<_> = std::iter::from_fn(|| event_rx.try_recv().ok())
+            .map(|event| match event {
+                ConversationEvent::PeerMessage(delivery) => delivery,
+                _ => panic!("来信只报成来信事件，不是状态行或助手文本"),
+            })
+            .collect();
+        assert_eq!(letters.len(), 2);
+        for letter in letters {
+            assert_eq!(letter.id, "pm-1a2b3c4d5e6f");
+            assert_eq!(letter.hops, 5);
+            assert_eq!(letter.kind, crate::acp_session::PeerMessageKind::Task);
+            assert_eq!(letter.text, "重跑 flaky e2e");
+        }
     }
 
     #[test]

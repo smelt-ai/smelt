@@ -350,6 +350,11 @@ pub fn apply_event(state: &mut AcpSessionState, ev: ConversationEvent) -> ApplyO
                 settle_dispatched_subagents(state, &note).or(Some(state.entries.len()));
             state.entries.push(AcpEntry::TaskNote(note));
         }
+        ConversationEvent::PeerMessage(delivery) => {
+            // 进的是正在跑（或 Pi 刚为它起）的这一轮。
+            outcome.entries_offset = Some(state.entries.len());
+            super::take_input(state, super::TurnInput::Peer(delivery));
+        }
         ConversationEvent::ProviderTurnStarted => apply_provider_turn_started(state, &mut outcome),
         ConversationEvent::PromptAccepted
         | ConversationEvent::PromptNotAccepted
@@ -395,21 +400,30 @@ fn apply_prompt_queue(
 ) -> bool {
     let old = std::mem::take(&mut state.queued_steering);
     let old_images = std::mem::take(&mut state.queued_steering_images);
-    let consumed = consumed_steering_count(&old, &steering);
+    let consumed = consumed_from_front(&old, &steering);
     let first_new = state.entries.len();
-    for (i, text) in old.iter().enumerate().take(consumed) {
-        super::note_mid_turn_input(
-            state,
-            text.clone(),
-            old_images.get(i).cloned().unwrap_or_default(),
-        );
+    let mut old_images = old_images.into_iter();
+    for text in old.into_iter().take(consumed) {
+        let images = old_images.next().unwrap_or_default();
+        super::take_input(state, super::TurnInput::User { text, images });
     }
-    let mut remain_images: Vec<_> = old_images.into_iter().skip(consumed).collect();
+    let mut remain_images: Vec<_> = old_images.collect();
     remain_images.resize(steering.len(), Vec::new());
     state.queued_steering = steering;
     state.queued_steering_images = remain_images;
-    state.queued_follow_up = follow_up;
-    if consumed == 0 {
+    // 排队的后续消息没有附图。
+    let old_follow_up = std::mem::replace(&mut state.queued_follow_up, follow_up);
+    let follow_up_consumed = consumed_from_front(&old_follow_up, &state.queued_follow_up);
+    for text in old_follow_up.into_iter().take(follow_up_consumed) {
+        super::take_input(
+            state,
+            super::TurnInput::User {
+                text,
+                images: Vec::new(),
+            },
+        );
+    }
+    if consumed == 0 && follow_up_consumed == 0 {
         return false;
     }
     outcome.entries_offset = Some(first_new);
@@ -464,7 +478,8 @@ fn apply_queued_input_settled(
     }
 }
 
-fn consumed_steering_count(old: &[String], new: &[String]) -> usize {
+/// Pi 的两条队列都先进先出：新列表是旧列表的后缀时，前面少掉的那几条进了模型。
+fn consumed_from_front(old: &[String], new: &[String]) -> usize {
     if new.len() <= old.len() && old.ends_with(new) {
         old.len() - new.len()
     } else {
@@ -490,6 +505,7 @@ fn is_transcript_delta(ev: &ConversationEvent) -> bool {
             | ConversationEvent::UserChunk(_)
             | ConversationEvent::UserImage(_)
             | ConversationEvent::BackgroundNotice(_)
+            | ConversationEvent::PeerMessage(_)
     )
 }
 
@@ -543,6 +559,7 @@ fn clears_user_echo(ev: &ConversationEvent) -> bool {
             | ConversationEvent::Subagents(_)
             | ConversationEvent::PeerInbox(_)
             | ConversationEvent::BackgroundNotice(_)
+            | ConversationEvent::PeerMessage(_)
             | ConversationEvent::PromptAccepted
             | ConversationEvent::PromptNotAccepted
             | ConversationEvent::ProviderIdle
@@ -779,6 +796,7 @@ fn apply_provider_turn_started(state: &mut AcpSessionState, outcome: &mut ApplyO
     }
     outcome.entries_offset = finalize_dangling_tool_calls(state);
     state.turn_seq = state.turn_seq.saturating_add(1);
+    state.peer_hops.turn_started();
     state.cancel_requested = false;
     state.turn_started_at_ms = Some(super::unix_time_ms());
     resume_running(state);
