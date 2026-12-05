@@ -2859,7 +2859,9 @@ mod tests {
         }
     }
 
-    /// 等发出去的信真正进了对方的回合（驱动收到这条 prompt），再把对方放回空闲，好接下一封。
+    /// 等发出去的信真正进了对方的回合，再把对方放回空闲，好接下一封。驱动收到 prompt 时派发
+    /// 还没做完：交给驱动成功之后才把这一轮记进会话，整段在 `turn_completion` 锁里，等这把锁
+    /// 放开才算记完。
     fn await_turn_input(
         slot: &AcpSlot<AcpSession>,
         rx: &smol::channel::Receiver<smelt_core::acp_conn::ConversationCommand>,
@@ -2879,6 +2881,7 @@ mod tests {
             },
         ))
         .expect("对方的驱动应该收到这一轮的输入");
+        drop(slot.value.turn_completion.lock());
         slot.value.prompt_in_flight.store(false, Ordering::SeqCst);
         slot.value.reduced.lock().phase = smelt_core::daemon_state::DaemonPhase::Idle;
         text

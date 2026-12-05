@@ -5732,7 +5732,9 @@ fn eventually(mut done: impl FnMut() -> bool) -> bool {
     done()
 }
 
-fn next_prompt(cmd_rx: &PiCommands) -> Option<String> {
+/// 驱动收到 prompt 时派发还没做完：交给驱动之后才记进会话（开回合、重开回合），整段在
+/// `turn_completion` 锁里。等这把锁放开再返回，后面读到的才是派发做完的状态。
+fn next_prompt(slot: &PiSlot, cmd_rx: &PiCommands) -> Option<String> {
     let mut found = None;
     eventually(|| {
         while let Ok(command) = cmd_rx.try_recv() {
@@ -5743,6 +5745,7 @@ fn next_prompt(cmd_rx: &PiCommands) -> Option<String> {
         }
         false
     });
+    drop(slot.value.turn_completion.lock());
     found
 }
 
@@ -5771,7 +5774,7 @@ fn pi_prompt_refused_during_compaction_is_resent_when_pi_is_idle() {
     use smelt_core::acp_conn::ConversationEvent as E;
     let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-compact-refuse");
     pi_user_sends(&slot, "压缩时问一句", None, &hub);
-    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("压缩时问一句"));
+    assert_eq!(next_prompt(&slot, &cmd_rx).as_deref(), Some("压缩时问一句"));
 
     pi_batch(&slot, &tx, vec![E::PromptNotAccepted]);
     assert!(eventually(|| slot.value.pending_prompts.lock().len() == 1));
@@ -5788,7 +5791,7 @@ fn pi_prompt_refused_during_compaction_is_resent_when_pi_is_idle() {
         ],
     );
     assert_eq!(
-        next_prompt(&cmd_rx).as_deref(),
+        next_prompt(&slot, &cmd_rx).as_deref(),
         Some("压缩时问一句"),
         "Pi 空了，被拒的那一句要重发；{}",
         pi_gate(&slot)
@@ -5804,11 +5807,11 @@ fn pi_refusal_and_idle_in_one_batch_resend_the_refused_prompt() {
     use smelt_core::acp_conn::ConversationEvent as E;
     let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-refuse-idle-batch");
     pi_user_sends(&slot, "再问一句", None, &hub);
-    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("再问一句"));
+    assert_eq!(next_prompt(&slot, &cmd_rx).as_deref(), Some("再问一句"));
 
     pi_batch(&slot, &tx, vec![E::PromptNotAccepted, E::ProviderIdle]);
     assert_eq!(
-        next_prompt(&cmd_rx).as_deref(),
+        next_prompt(&slot, &cmd_rx).as_deref(),
         Some("再问一句"),
         "{}",
         pi_gate(&slot)
@@ -5816,7 +5819,7 @@ fn pi_refusal_and_idle_in_one_batch_resend_the_refused_prompt() {
     assert!(shows_running(&slot), "{}", pi_gate(&slot));
     // 还没被收下的这一条，不能被下一次空闲信号再发一遍。
     pi_batch(&slot, &tx, vec![E::ProviderIdle]);
-    assert!(next_prompt(&cmd_rx).is_none(), "{}", pi_gate(&slot));
+    assert!(next_prompt(&slot, &cmd_rx).is_none(), "{}", pi_gate(&slot));
     assert_eq!(user_bubbles(&slot.value, "再问一句"), 1);
 }
 
@@ -5827,7 +5830,10 @@ fn a_resent_pi_prompt_runs_inside_an_open_turn() {
     use smelt_core::acp_conn::ConversationEvent as E;
     let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-resend-turn");
     pi_user_sends(&slot, "后台跑着时问一句", None, &hub);
-    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("后台跑着时问一句"));
+    assert_eq!(
+        next_prompt(&slot, &cmd_rx).as_deref(),
+        Some("后台跑着时问一句")
+    );
 
     pi_batch(
         &slot,
@@ -5844,7 +5850,7 @@ fn a_resent_pi_prompt_runs_inside_an_open_turn() {
         ],
     );
     assert_eq!(
-        next_prompt(&cmd_rx).as_deref(),
+        next_prompt(&slot, &cmd_rx).as_deref(),
         Some("后台跑着时问一句"),
         "{}",
         pi_gate(&slot)
@@ -5893,7 +5899,10 @@ fn a_stale_pi_turn_end_does_not_close_the_new_prompts_turn() {
         .unwrap();
         tx.send_blocking(E::PromptAccepted).unwrap();
     }
-    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("刚好这时问一句"));
+    assert_eq!(
+        next_prompt(&slot, &cmd_rx).as_deref(),
+        Some("刚好这时问一句")
+    );
     assert!(eventually(|| slot.value.unaccepted_prompt.lock().is_none()));
     assert!(shows_running(&slot), "{}", pi_gate(&slot));
     assert!(
@@ -5928,7 +5937,7 @@ fn a_refused_delivery_is_not_completed_by_the_run_that_blocked_it() {
     use smelt_core::acp_conn::ConversationEvent as E;
     let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-refused-delivery");
     pi_user_sends(&slot, "自动化：日报", Some("run-1"), &hub);
-    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("自动化：日报"));
+    assert_eq!(next_prompt(&slot, &cmd_rx).as_deref(), Some("自动化：日报"));
 
     pi_batch(
         &slot,
@@ -5949,7 +5958,7 @@ fn a_refused_delivery_is_not_completed_by_the_run_that_blocked_it() {
         ],
     );
     assert_eq!(
-        next_prompt(&cmd_rx).as_deref(),
+        next_prompt(&slot, &cmd_rx).as_deref(),
         Some("自动化：日报"),
         "{}",
         pi_gate(&slot)
