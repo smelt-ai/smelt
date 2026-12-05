@@ -251,18 +251,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # 版本要求和 Gradle 缓存的说明同 ci.yml 的 android-build：缓存键只看下面这几个文件，
-      # 读的是 main 上 CI 存的那份。
+      # 版本要求同 ci.yml 的 android-build。
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            mise.toml
-            mobile/**/*.gradle*
-            mobile/**/gradle-wrapper.properties
+
+      # 只读 main 上 ci.yml 的 android-build 存的那份，说明见那边。路径和键要和那边一字不差：
+      # 路径也算进缓存的版本，差一点就读不到。tag 上不存：存了别处读不到，白占配额。
+      - name: Restore Gradle cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('mise.toml', 'mobile/**/*.gradle*', 'mobile/**/gradle-wrapper.properties') }}
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
