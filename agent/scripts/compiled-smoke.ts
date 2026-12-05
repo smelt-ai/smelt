@@ -54,6 +54,15 @@ copyFileSync(join(dirname(source), "photon_rs_bg.wasm"), join(dir, "photon_rs_bg
 const { chmodSync } = await import("node:fs");
 chmodSync(binary, 0o755);
 
+// Apple 芯片上编 Intel 版时，冒烟由 x86_64 的 Bun 跑、起的也是 x86_64 程序，都在 Rosetta 下。Rosetta 第一次
+// 运行一个文件要先整体翻译，按文件缓存，上面刚复制出来的这份就得重来：本机 22 到 25 秒，GitHub 的机器上
+// 30 秒还不够（2026-12-05）。先不限时起一次让它翻译完，后面各项的超时只算程序自己。
+if (process.platform === "darwin" && process.arch === "x64") {
+	const started = performance.now();
+	Bun.spawnSync([binary, "acp-claude", "--version"], { cwd: dir });
+	console.log(`x86_64 程序第一次运行 ${((performance.now() - started) / 1000).toFixed(1)}s`);
+}
+
 // 编进来的适配器要真的能从 bunfs 里加载。`--version` 在两个适配器里都先于拉起 CLI 返回，
 // 不需要本机装 claude / codex。
 for (const [subcommand, name] of [

@@ -4,7 +4,7 @@
 # 所以缓存只在 main 上写（save-if），PR 只读——否则每个 PR 各存一份 2GB+，很快顶到
 # 仓库 10GB 的上限，把 main 那份挤掉，后面的 PR 全变冷启动。main 存新一代之前先瘦身、
 # 删掉同一家的旧代（scripts/ci-cache-trim.sh、ci-cache-drop-old.sh），每家只留一代，
-# release 缓存才不会被挤掉。
+# 两代并存才不会超出配额、把别家挤掉。
 name: ci
 
 on:

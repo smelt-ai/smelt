@@ -2,13 +2,13 @@
 # "The job was not acquired by Runner of type hosted even after multiple attempts"）。
 # 这跟代码无关，重跑就好：2026-11-25～12-03 九天里出现 7 次，2026-12-03 发版时 arm64 连着两次排不到。
 #
-# ci / release / release-cache 跑完失败时，看有没有 job 是因为没分到机器被放弃的；有就把这次运行里
+# ci / release 跑完失败时，看有没有 job 是因为没分到机器被放弃的；有就把这次运行里
 # 失败的 job 重跑一遍。同一次运行最多重跑两次，别的失败照常留给人看。
 name: rerun-unacquired
 
 on:
   workflow_run:
-    workflows: [ci, release, release-cache]
+    workflows: [ci, release]
     types: [completed]
 
 permissions:

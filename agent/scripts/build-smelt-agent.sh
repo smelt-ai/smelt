@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
-# 把 agent/ 编成单个 smelt-agent，只编本机平台（不交叉编译）。
-# 用法：agent/scripts/build-smelt-agent.sh [--out dir]
+# 把 agent/ 编成单个 smelt-agent。默认编本机平台。
+# Apple 芯片上加 --target darwin-x64 编 Intel 版：装依赖、编译、冒烟都用 x86_64 的 Bun（只有这一种
+# 架构，系统自动交给 Rosetta 跑），底座、装上的原生模块也就都是 x86_64 的。显式传而不靠
+# arch -x86_64 改 uname：PATH 里排前面的 bash 只有 arm64 时（比如 Homebrew 装的），uname 照样报 arm64。
+# 别的平台在这台机器上跑不起来，不支持。
+# 用法：agent/scripts/build-smelt-agent.sh [--out dir] [--target darwin-x64]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/target/smelt-agent"
+TARGET=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
-    *) echo "用法：$0 [--out dir]" >&2; exit 2 ;;
+    --target) TARGET="$2"; shift 2 ;;
+    *) echo "用法：$0 [--out dir] [--target darwin-x64]" >&2; exit 2 ;;
   esac
 done
+if [[ -n "$TARGET" && "$TARGET" != darwin-x64 ]]; then
+  echo "✗ --target 只支持 darwin-x64（Apple 芯片上借 Rosetta 编 Intel 版）" >&2
+  exit 2
+fi
 
 is_windows_host() {
   case "$(uname -s)" in
@@ -21,6 +31,10 @@ is_windows_host() {
 }
 # pi-tui 原生模块的目录布局：平台、架构、文件名后缀。
 native_layout() {
+  if [[ "$TARGET" == darwin-x64 ]]; then
+    echo darwin x64 ""
+    return
+  fi
   if is_windows_host; then
     echo win32 x64 ""
     return
@@ -34,7 +48,7 @@ native_layout() {
   esac
 }
 
-BUN="$("$ROOT/scripts/fetch-bun.sh")"
+BUN="$("$ROOT/scripts/fetch-bun.sh" ${TARGET:+"$TARGET"})"
 mkdir -p "$OUT"
 OUT_BIN="$OUT/smelt-agent"
 if is_windows_host; then
