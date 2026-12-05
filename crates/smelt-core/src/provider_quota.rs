@@ -892,7 +892,6 @@ fn cursor_state_db_paths() -> Vec<PathBuf> {
 }
 
 /// 只读打开 Cursor 的 VS Code 状态库，取出登录 accessToken。
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn read_cursor_token_from_db(path: &Path) -> Option<String> {
     if !path.is_file() {
         return None;
@@ -919,11 +918,6 @@ fn read_cursor_token_from_db(path: &Path) -> Option<String> {
         .flatten()?;
     let token = raw.trim();
     (!token.is_empty()).then(|| token.to_string())
-}
-
-#[cfg(any(target_os = "ios", target_os = "android"))]
-fn read_cursor_token_from_db(_path: &Path) -> Option<String> {
-    None
 }
 
 /// 从 Grok CLI 的 `auth.json` 里挑出 grok.com 会话 bearer。
@@ -1485,7 +1479,6 @@ mod tests {
         assert_eq!(parse_cursor_quota(r#"{"planUsage":{}}"#).unwrap(), None);
     }
 
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[test]
     fn reads_cursor_token_from_db_even_with_query_char_in_path() {
         // Windows 文件名不许有 `?`，换成同样会被当成 URI 分隔的 `#`。

@@ -72,7 +72,6 @@ pub struct ConversationRow {
 ///
 /// **必须只读**：`agy` 可能正开着同一个库，我们是来旁观的，不能因为读历史就给
 /// 别人的库加写锁、建 `-wal`/`-shm`，更不能在崩溃时留下半截事务。
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn open_readonly(path: &Path) -> Option<rusqlite::Connection> {
     if !path.exists() {
         return None;
@@ -88,7 +87,6 @@ fn open_readonly(path: &Path) -> Option<rusqlite::Connection> {
 ///
 /// 过滤按 `workspace_uris` 做：它是一段 JSON 数组文本，形如
 /// `["file:///Users/x/proj"]`。解析后比对本机路径集合。
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn list_conversations(override_dir: Option<&str>, want_cwd: &str) -> Vec<ConversationRow> {
     let Some(conn) = open_readonly(&summaries_db(override_dir)) else {
         return Vec::new();
@@ -126,7 +124,6 @@ pub fn list_conversations(override_dir: Option<&str>, want_cwd: &str) -> Vec<Con
 ///
 /// 在 hook 里同步调用：agy 正写着库时最多等 250ms 就放弃（rusqlite 默认要等 5 秒，比
 /// hook 的超时还长），下一次 hook 再问。
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn conversation_title(override_dir: Option<&str>, conversation_id: &str) -> Option<String> {
     let conn = open_readonly(&summaries_db(override_dir))?;
     conn.busy_timeout(std::time::Duration::from_millis(250)).ok()?;
@@ -139,18 +136,6 @@ pub fn conversation_title(override_dir: Option<&str>, conversation_id: &str) -> 
         .ok()?;
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_string())
-}
-
-/// 移动端不编译原生 SQLite，见 [`list_conversations`]。
-#[cfg(any(target_os = "ios", target_os = "android"))]
-pub fn conversation_title(_override_dir: Option<&str>, _conversation_id: &str) -> Option<String> {
-    None
-}
-
-/// 移动端不编译原生 SQLite（见 Cargo.toml 的目标门），历史页在那边本来就不存在。
-#[cfg(any(target_os = "ios", target_os = "android"))]
-pub fn list_conversations(_override_dir: Option<&str>, _want_cwd: &str) -> Vec<ConversationRow> {
-    Vec::new()
 }
 
 /// `workspace_uris` 是否覆盖了目标项目目录。
@@ -209,7 +194,6 @@ pub struct AntigravityTurn {
 }
 
 /// 读取单个会话正文库里的所有对话轮次，按 `idx` 升序。
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn read_turns(db_path: &Path) -> Option<Vec<AntigravityTurn>> {
     let conn = open_readonly(db_path)?;
     let mut stmt = conn
@@ -233,12 +217,6 @@ pub fn read_turns(db_path: &Path) -> Option<Vec<AntigravityTurn>> {
         }
     }
     Some(turns)
-}
-
-/// 移动端不编译原生 SQLite，见 [`list_conversations`]。
-#[cfg(any(target_os = "ios", target_os = "android"))]
-pub fn read_turns(_db_path: &Path) -> Option<Vec<AntigravityTurn>> {
-    None
 }
 
 /// 把一条 step 解成对话轮次。返回 `None` 表示「这条不是对话轮」或「解不出来」，
@@ -606,7 +584,6 @@ mod tests {
         ));
     }
 
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[test]
     fn 按会话_id_取标题_空标题当没有() {
         let root = std::env::temp_dir().join(format!("smelt-agy-title-{}", std::process::id()));
