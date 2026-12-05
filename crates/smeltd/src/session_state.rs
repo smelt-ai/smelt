@@ -165,6 +165,10 @@ pub(crate) struct SessionState {
     /// 等待状态的来源身份，仅供 reducer 防止无关子任务/工具完成误清等待。
     #[serde(skip)]
     pub(crate) active_blocker: Option<AgentBlocker>,
+    /// hook 报过开始、还没报完的工具。审批不带 `tool_use_id` 时（Claude 的 PermissionRequest），
+    /// 按同一智能体、同名同参数从这里找回它是哪一次调用。回合开始、结束时清空。
+    #[serde(skip)]
+    pub(crate) hook_tools_running: Vec<RunningHookTool>,
     /// 终端里的程序用 OSC 7501 报出的根记录。活跃时相位以它为准：它自己把后台子智能体、
     /// 自动重试都算进去了，hook 这时只在 `working` 下细分工具名，以及报进程退出。
     /// 根记录被 `clear`、终端 `RIS`、进程退出时清掉；`done` / `error` 跨过新提示符后
@@ -251,6 +255,7 @@ impl Default for SessionState {
             turn_events: false,
             agent_event_version: None,
             active_blocker: None,
+            hook_tools_running: Vec::new(),
             program_status: None,
             hook_structured: false,
             hook_turn: false,
@@ -276,6 +281,14 @@ pub(crate) struct AgentBlocker {
     pub(crate) tool_use_id: Option<String>,
     pub(crate) agent_id: Option<String>,
     pub(crate) tool_name: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RunningHookTool {
+    tool_use_id: String,
+    agent_id: Option<String>,
+    tool_name: Option<String>,
+    input_digest: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -357,13 +370,82 @@ fn event_matches_blocker(blocker: &AgentBlocker, event: &AgentEvent) -> bool {
     if let Some(expected) = blocker.tool_use_id.as_deref() {
         return event.tool_use_id.as_deref() == Some(expected);
     }
-    if let Some(expected) = blocker.agent_id.as_deref() {
-        return event.agent_id.as_deref() == Some(expected);
+    // 认不出具体调用时，带了的身份都要对上。只比智能体不够：smelt-notify 在主智能体上
+    // 拿会话 id 当 agent_id，同一回合里任何别的工具都会清掉等待。
+    blocker
+        .agent_id
+        .as_ref()
+        .is_none_or(|expected| event.agent_id.as_ref() == Some(expected))
+        && blocker
+            .tool_name
+            .as_ref()
+            .is_none_or(|expected| event.tool_name.as_ref() == Some(expected))
+}
+
+/// 记下在跑的工具，给只带工具名的审批认身份用。
+fn note_running_hook_tool(state: &mut SessionState, event: &AgentEvent, occupancy: Occupancy) {
+    match occupancy {
+        Occupancy::OpenTurn | Occupancy::Finish { .. } | Occupancy::EndProcess => {
+            state.hook_tools_running.clear();
+        }
+        _ => {}
     }
-    if let Some(expected) = blocker.tool_name.as_deref() {
-        return event.tool_name.as_deref() == Some(expected);
+    let Some(id) = event.tool_use_id.as_deref() else {
+        return;
+    };
+    match event.kind {
+        AgentEventKind::ToolStarted => {
+            state
+                .hook_tools_running
+                .retain(|tool| tool.tool_use_id != id);
+            state.hook_tools_running.push(RunningHookTool {
+                tool_use_id: id.to_string(),
+                agent_id: event.agent_id.clone(),
+                tool_name: event.tool_name.clone(),
+                input_digest: event.tool_input_digest.clone(),
+            });
+        }
+        AgentEventKind::ToolFinished | AgentEventKind::ToolFailed => {
+            state
+                .hook_tools_running
+                .retain(|tool| tool.tool_use_id != id);
+        }
+        _ => {}
     }
-    true
+}
+
+/// 这次等待认哪一次工具调用。
+///
+/// - 带 `tool_use_id` 的直接认。
+/// - 只带工具名的（Claude 的 PermissionRequest），按同一智能体、同名同参数从在跑的工具里
+///   找回它的 id。审批紧跟在它自己的 PreToolUse 后面，同样的调用有几次时取最近开始的那次。
+/// - 什么工具身份都不带的（同一个审批框随后的 Notification(permission_prompt)）沿用已有的
+///   等待项，不能把它放宽成同一智能体上的任何事件都算数。
+fn wait_blocker(state: &SessionState, event: &AgentEvent) -> AgentBlocker {
+    if event.tool_use_id.is_none()
+        && event.tool_name.is_none()
+        && let Some(blocker) = &state.active_blocker
+    {
+        return blocker.clone();
+    }
+    let tool_use_id = event.tool_use_id.clone().or_else(|| {
+        let name = event.tool_name.as_deref()?;
+        state
+            .hook_tools_running
+            .iter()
+            .rev()
+            .find(|tool| {
+                tool.agent_id == event.agent_id
+                    && tool.tool_name.as_deref() == Some(name)
+                    && tool.input_digest == event.tool_input_digest
+            })
+            .map(|tool| tool.tool_use_id.clone())
+    });
+    AgentBlocker {
+        tool_use_id,
+        agent_id: event.agent_id.clone(),
+        tool_name: event.tool_name.clone(),
+    }
 }
 
 /// 对话绑定的切换结果。标题清空只发生在 `Switched` 一处。
@@ -555,6 +637,7 @@ pub(crate) fn apply_agent_event(state: &mut SessionState, event: &AgentEvent) ->
         state.hook_tool = None;
     }
 
+    note_running_hook_tool(state, event, occupancy);
     if state.program_status.is_some() {
         apply_hook_under_program_status(state, event, occupancy);
     } else {
@@ -630,15 +713,12 @@ pub(crate) fn apply_agent_event(state: &mut SessionState, event: &AgentEvent) ->
                     } else {
                         Phase::WaitingForUser
                     };
+                    let blocker = wait_blocker(state, event);
                     let _ = commit_session_phase(state, PhaseSource::Hook, next);
                     state.pending = PendingLine::said(
                         event.message.clone().or_else(|| event.tool_name.clone()),
                     );
-                    state.active_blocker = Some(AgentBlocker {
-                        tool_use_id: event.tool_use_id.clone(),
-                        agent_id: event.agent_id.clone(),
-                        tool_name: event.tool_name.clone(),
-                    });
+                    state.active_blocker = Some(blocker);
                 }
             }
             Occupancy::Finish { failed } => {
@@ -1385,6 +1465,122 @@ mod agent_event_reducer_tests {
         );
         assert_eq!(state.conversation_id.as_deref(), Some("conv-2"));
         assert_eq!(state.title, None);
+    }
+
+    // ---- 等待认的是哪一次工具调用。Claude 的 PermissionRequest 不带 tool_use_id，只带工具名
+    // 和参数；主智能体上每条 hook 都带会话 id，smelt-notify 把它当 agent_id。 ----
+
+    fn claude_hook(kind: AgentEventKind) -> AgentEvent {
+        let mut event = AgentEvent::new("claude", kind);
+        event.agent_id = Some("session-1".into());
+        event
+    }
+
+    fn claude_tool(kind: AgentEventKind, id: &str, name: &str, input: &str) -> AgentEvent {
+        let mut event = claude_hook(kind);
+        event.tool_use_id = Some(id.into());
+        event.tool_name = Some(name.into());
+        event.tool_input_digest = Some(input.into());
+        event
+    }
+
+    fn started(id: &str, name: &str, input: &str) -> AgentEvent {
+        claude_tool(AgentEventKind::ToolStarted, id, name, input)
+    }
+
+    fn finished(id: &str, name: &str, input: &str) -> AgentEvent {
+        claude_tool(AgentEventKind::ToolFinished, id, name, input)
+    }
+
+    /// PermissionRequest：只带工具名和参数。
+    fn asks(name: &str, input: &str) -> AgentEvent {
+        let mut event = claude_hook(AgentEventKind::ApprovalRequested);
+        event.tool_name = Some(name.into());
+        event.tool_input_digest = Some(input.into());
+        event
+    }
+
+    fn feed(state: &mut SessionState, events: impl IntoIterator<Item = AgentEvent>) {
+        for event in events {
+            apply_agent_event(state, &event);
+        }
+    }
+
+    #[test]
+    fn a_parallel_call_of_the_same_tool_does_not_clear_an_approval() {
+        use AgentEventKind::PromptSubmitted;
+        let mut state = SessionState::default();
+        feed(&mut state, [claude_hook(PromptSubmitted)]);
+        feed(&mut state, [started("toolu_A", "WebFetch", "a")]);
+        feed(&mut state, [started("toolu_B", "WebFetch", "b")]);
+        feed(&mut state, [asks("WebFetch", "a")]);
+        assert_eq!(state.phase, Phase::AwaitingApproval);
+
+        feed(&mut state, [finished("toolu_B", "WebFetch", "b")]);
+        assert_eq!(
+            state.phase,
+            Phase::AwaitingApproval,
+            "toolu_A 的审批框还开着"
+        );
+
+        feed(&mut state, [finished("toolu_A", "WebFetch", "a")]);
+        assert_eq!(state.phase, Phase::Thinking);
+    }
+
+    /// 同一个审批框随后还会来一条 Notification(permission_prompt)，什么工具身份都不带。
+    #[test]
+    fn the_permission_notification_keeps_the_approval_on_its_tool() {
+        use AgentEventKind::{ApprovalRequested, PromptSubmitted};
+        let mut state = SessionState::default();
+        feed(&mut state, [claude_hook(PromptSubmitted)]);
+        feed(&mut state, [started("toolu_A", "Bash", "rm")]);
+        feed(&mut state, [asks("Bash", "rm")]);
+        feed(&mut state, [claude_hook(ApprovalRequested)]);
+        assert_eq!(state.phase, Phase::AwaitingApproval);
+
+        feed(&mut state, [started("toolu_C", "Read", "x")]);
+        feed(&mut state, [finished("toolu_C", "Read", "x")]);
+        assert_eq!(
+            state.phase,
+            Phase::AwaitingApproval,
+            "Read 跟这个 Bash 审批无关"
+        );
+
+        feed(&mut state, [finished("toolu_A", "Bash", "rm")]);
+        assert_eq!(state.phase, Phase::Thinking);
+    }
+
+    /// 同一条命令先「允许一次」、正在跑，又来一次一样的调用要审批：审批是后开始的那次的。
+    #[test]
+    fn an_approval_belongs_to_the_latest_matching_call() {
+        use AgentEventKind::PromptSubmitted;
+        let mut state = SessionState::default();
+        feed(&mut state, [claude_hook(PromptSubmitted)]);
+        feed(&mut state, [started("toolu_A", "Bash", "make")]);
+        feed(&mut state, [started("toolu_B", "Bash", "make")]);
+        feed(&mut state, [asks("Bash", "make")]);
+
+        feed(&mut state, [finished("toolu_A", "Bash", "make")]);
+        assert_eq!(state.phase, Phase::AwaitingApproval);
+        feed(&mut state, [finished("toolu_B", "Bash", "make")]);
+        assert_eq!(state.phase, Phase::Thinking);
+    }
+
+    /// 认不出具体调用（没见过它开始）时，同一智能体上别的工具也不能清掉等待：工具名要对上。
+    #[test]
+    fn without_the_call_id_a_wait_still_needs_the_same_tool_name() {
+        use AgentEventKind::PromptSubmitted;
+        let mut state = SessionState::default();
+        feed(&mut state, [claude_hook(PromptSubmitted)]);
+        feed(&mut state, [asks("Bash", "rm")]);
+        assert_eq!(state.phase, Phase::AwaitingApproval);
+
+        feed(&mut state, [started("toolu_C", "Read", "x")]);
+        feed(&mut state, [finished("toolu_C", "Read", "x")]);
+        assert_eq!(state.phase, Phase::AwaitingApproval);
+
+        feed(&mut state, [finished("toolu_A", "Bash", "rm")]);
+        assert_eq!(state.phase, Phase::Thinking);
     }
 }
 

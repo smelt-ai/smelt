@@ -48,6 +48,11 @@ pub struct AgentEvent {
     pub tool_use_id: Option<String>,
     #[serde(default)]
     pub agent_id: Option<String>,
+    /// 工具参数的摘要，由 smelt-notify 算出，只拿来比相等。Claude 的 PermissionRequest
+    /// 不带 `tool_use_id`，同名工具并行时只能靠参数认出审批的是哪一次调用。
+    /// 纯附加，不抬事件版本。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_input_digest: Option<String>,
 }
 
 impl AgentEvent {
@@ -66,6 +71,7 @@ impl AgentEvent {
             tool_name: None,
             tool_use_id: None,
             agent_id: None,
+            tool_input_digest: None,
         }
     }
 }

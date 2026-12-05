@@ -55,6 +55,7 @@ fn recovered_state(id: &str) -> SessionState {
             agent_id: None,
             tool_name: None,
         }),
+        hook_tools_running: Vec::new(),
         program_status: None,
         hook_structured: true,
         hook_turn: true,
