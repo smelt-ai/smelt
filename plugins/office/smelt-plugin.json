@@ -1,0 +1,6 @@
+{
+  "id": "smelt.office",
+  "name": "Pixel Office",
+  "version": "0.1.0",
+  "entry": "nsh.tsx"
+}
