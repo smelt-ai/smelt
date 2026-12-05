@@ -1,4 +1,5 @@
-//! GUI（workspace）与守护（smeltd）共用的无 UI 逻辑。
+//! 守护（smeltd）的无 UI 逻辑。桌面和手机不链本 crate，只经 `smelt-runtime-client` 的协议
+//! （`scripts/lint-crate-deps.sh` 守着）。
 //!
 //! 历史上这些模块散在根 crate 的 src/ 下、靠 `#[path]` 编进各二进制，代价是每个
 //! bin 重复编译一遍、dead_code 误报、依赖边界全靠自觉。收进 lib 后由编译器守边界：

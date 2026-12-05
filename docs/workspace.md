@@ -26,8 +26,8 @@ cargo run --bin smelt
 
 | 层 | 选型 | 说明 |
 |----|------|------|
-| GUI 框架 | **GPUI**（`gpui-fast` 0.1.17）+ `longbridge/gpui-kit` + **NSH**（`crates/smelt-nsh`） | GPU 加速、Metal 渲染；JS/TSX 插件走 NSH A2 运行时 |
-| 组件库 | **smelt-ui**（`crates/smelt-ui`，建在 gpui-base 的原语上） | 按钮、菜单、对话框、输入框、差异视图、代码编辑器、语法高亮、主题等全是自己的，不依赖 gpui-component，见 `docs/ui-design-language.md` |
+| GUI 框架 | **GPUI**（保留模式的 `gpui-fast`）+ **NSH**（`crates/smelt-nsh`）；两者都用我们的 fork，版本钉在根 `Cargo.toml` | GPU 加速、Metal 渲染；JS/TSX 插件走 NSH A2 运行时 |
+| 界面基建与控件 | **smelt-ui**（`crates/smelt-ui`）+ NSH 自带控件 | smelt-ui 只放宿主和 NSH 外壳共用的基建：主题与色板、图标与字体、按钮、键帽、Mermaid、图片解码、窗口标题栏，不依赖 gpui-base；编辑器和语法高亮来自 NSH（`nsh-base` 的 `editor`、`highlight` 特性）。见 `docs/ui-design-language.md` |
 | 终端后端 | **portable-pty** `0.9`（在 `smeltd`） | Unix 起 `$SHELL`；Windows 起 `COMSPEC` 或 `cmd.exe`（ConPTY）并拿到 PTY |
 | 终端状态机 | **alacritty_terminal** `0.26` | ANSI 解析 + 网格模型 + 滚动缓冲；事件驱动重绘（`RedrawReceiver`） |
 
@@ -49,13 +49,13 @@ cargo run --bin smelt
   （渲染/输入/IME/选区/滚动/resize）。PTY 与 shell 在 `smeltd`。
 - **`crates/smelt-model`** —— 桌面、守护、手机共用的类型：Control API、会话状态、事件订阅解码。
   不许引 GPUI，要能编进 iOS / Android。
-- **`crates/smelt-core`** —— GUI 与守护共用的无 UI 逻辑（不许引 GPUI）：
+- **`crates/smelt-core`** —— 守护的无 UI 逻辑（不许引 GPUI；桌面和手机不链它，只经 `smelt-runtime-client` 的协议，`scripts/lint-crate-deps.sh` 守着）：
   ACP 连接层（`acp_conn.rs`）、agent 注册/身份（`agent_kind/`）、
   主库入口（`sqlite_state.rs`，关系表在 `smelt-store`）。`daemon_state` 和 `agent_status`
   的定义在 `smelt-model`，这里只再导出。
 - **`crates/smelt-client`** / **`crates/smelt-client-store`** —— 桌面客户端。后者是
   `~/.smelt/client.sqlite3`（外观、快捷键、各页布局和首页出口、连过哪些运行时、更新状态）。
-  功能的界面状态（置顶、排序等）归各插件自己的存储。`SCHEMA_VERSION = 16`。
+  功能的界面状态（置顶、排序等）归各插件自己的存储。表结构版本是 `crates/smelt-client-store/src/schema.rs` 的 `SCHEMA_VERSION`。
 - **`crates/smelt-runtime-client`** —— 桌面和手机共用的运行时协议客户端（本机 socket 与 iroh）。Windows 上本机连接走当前用户的命名管道，Rust 客户端和 Bun / Pi 连同一条；`pair()` 是进程内的内存流（`stream/windows.rs`、`stream/memory.rs`）。不用 AF_UNIX。
 - **`crates/smeltd`** —— 守护侧二进制（`smeltd` / `smelt-notify`）：
   终端持久化、ACP 会话托管（`acp_registry.rs`/`acp_host.rs`）、设备配对。远程不再经过网关进程。
@@ -64,8 +64,8 @@ cargo run --bin smelt
 - **`crates/smelt-git`** —— 独立的 Git 领域层（多仓库发现/状态解析/diff/写操作、项目仓库接入与多仓库 worktree 生命周期，不含 UI）。
 - **`crates/smelt-event-bus`** —— 系统内部进程间事件总线（EventHub）。
 - **`crates/smelt-event-protocol`** —— 事件总线的 wire 协议（话题、事件信封、订阅与投递确认）。
-- **`crates/smelt-ui`** —— 宿主和插件共用的界面组件（`ui_theme`/`markdown_mermaid`/按钮、列表行等），不碰客户端库和运行时。
-- **`crates/smelt-store`** —— 运行时库 `~/.smelt/smelt.sqlite3`（schema 41，按字段建表，没有通用 kv）。工作区目录（项目、项目仓库、工作集、对话）只由运行时写：客户端发 `workspace.conversation.*` / `workspace.project.*` / `workspace.workset.*` 单条命令，经 `workspace.changed` 收整份目录。
+- **`crates/smelt-ui`** —— 宿主和 NSH 外壳共用的界面基建（`ui_theme`、`markdown_mermaid`、图标、按钮、键帽、窗口标题栏等），不碰客户端库和运行时。
+- **`crates/smelt-store`** —— 运行时库 `~/.smelt/smelt.sqlite3`（按字段建表，表结构版本是 `crates/smelt-store/src/lib.rs` 的 `STORE_SCHEMA_VERSION`）。工作区目录（项目、项目仓库、工作集、对话）只由运行时写：客户端发 `workspace.conversation.*` / `workspace.project.*` / `workspace.workset.*` 单条命令，经 `workspace.changed` 收整份目录。
 - **`crates/smelt-pairing`** —— 桌面/移动共用的一次性配对串格式。
 - **`crates/smelt-iroh`** —— 运行时协议的 iroh 传输，另有调试二进制 `smelt-iroh-connect`。
 - **`crates/smelt-mobile`** —— 手机 Rust 内核（身份、连接、目录、对话、终端、离线缓存），经 flutter_rust_bridge 给 Flutter。

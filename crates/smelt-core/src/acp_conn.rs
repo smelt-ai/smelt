@@ -329,7 +329,7 @@ pub enum ConversationEvent {
     },
     /// 受管运行时明确上报的本轮 system prompt 与可用工具定义。
     RuntimeDebug(Box<crate::acp_session::RuntimeDebug>),
-    /// Provider-neutral tool lifecycle used by native drivers such as Codex app-server.
+    /// 不走 ACP 的原生驱动（Pi RPC）上报的工具生命周期，跟提供方无关。
     ToolStarted {
         id: String,
         title: String,
