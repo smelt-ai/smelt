@@ -48,7 +48,7 @@ resolver = "3"
 version = "0.0.0"
 edition = "2024"
 # 与 rust-toolchain.toml 一致。成员 crate 未一律 inherit，钉编译器靠 toolchain 文件。
-# gpui-pre-macos 0.3.10 起用了 1.98 才稳定的 `Option::map_or_default`。
+# gpui-fast-macos 用了 1.98 才稳定的 `Option::map_or_default`。
 rust-version = "1.98.0"
 # 本仓库全部 crate 以 Apache-2.0 开源，只随 app 分发，不发 crates.io。
 # 商业版私有仓里的闭源 crate 自己声明许可，不继承这里。
@@ -66,9 +66,6 @@ thiserror = "2"
 rust-i18n = "4.2"
 
 [patch.crates-io]
-# gpui-kit 0.8.1（611b55e331170ca375214d580b6c5409db858f83）起，gpui-shell 直接依赖
-# crates.io 的 `quickjs-jit` / `quickjs-jit-stdlib` =0.14.1，工作区里不再有
-# `rquickjs` 兼容门面。旧 patch 指向的包已从该修订删除。
 # netdev 0.46.x（iroh → netwatch 引入）在 iOS 上调用了 iOS 不开放的 SystemConfiguration API
 # （API_UNAVAILABLE(ios)，上架审核会拒），还用了 macOS 才有的 `in6_ifreq`。上游在 0.47.0 修了，
 # 但 netwatch 还要求 ^0.46.3，所以钉修复所在的提交：它的版本号仍是 0.46.3，之后的 0.47.0 只改了版本号。

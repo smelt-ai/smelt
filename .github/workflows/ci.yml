@@ -100,6 +100,17 @@ jobs:
               - 'scripts/fetch-bun.sh'
               - 'plugins/**'
 
+  # 文档里不写死会变的版本号（见脚本文件头）。只读 *.md，一秒内。只改文档也要查，所以不等
+  # changes；也不塞进 changes 作业，免得文档写错连带跳过所有测试。
+  doc-versions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: 文档版本号
+        run: ./scripts/lint-doc-versions.sh
+
   # 依赖许可证白名单（见 deny.toml）；bans / sources 不跑。结果只由依赖图决定，同一个提交
   # 哪天跑都一样，所以拦合并。RustSec 安全通告每天在变，不放这里，见 advisories.yml。
   # ubuntu 上跑：不编代码，只要 cargo metadata，通常几十秒内结束。
@@ -481,7 +492,7 @@ jobs:
   # 取消，以及排不到机器被放弃的 abandoned）。这样按路径跳过的 job 不会把 PR 卡在「等待检查」。
   ci-ok:
     if: always()
-    needs: [changes, cargo-deny, macos, mobile, android-build, ios-check, windows, pi-agent, plugins, smelt-agent]
+    needs: [changes, doc-versions, cargo-deny, macos, mobile, android-build, ios-check, windows, pi-agent, plugins, smelt-agent]
     runs-on: ubuntu-latest
     steps:
       - name: Summarize

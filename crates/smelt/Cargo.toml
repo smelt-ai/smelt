@@ -92,6 +92,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 # 构建脚本编给主机。图标只在 Windows 目标上嵌（见 build.rs），清单不在这里，
-# gpui-pre 的 windows-manifest 已经嵌了一份。
+# gpui-fast 默认开的 windows-manifest 特性已经嵌了一份。
 [build-dependencies]
 embed-resource = "=3.0.12"

@@ -296,7 +296,7 @@ plugins/files/
 ## 已知缺口
 
 - 绕过 smeltd 的修改（手改 Pi 配置文件、直接用 `pi` 命令行）现在收不到，要 smeltd 去监视文件才能补上。
-- 手机端是 Flutter，跑不了 NSH。插件只影响桌面，手机直接用 smeltd 协议。
+- 手机端是 Flutter，没接 NSH，插件只影响桌面，手机直接用 smeltd 协议。NSH 本身有 iOS、Android 后端，手机改用 NSH 还没评估过。
 
 ## 参考
 

@@ -39,7 +39,7 @@ flowchart TB
 
 **不是四家都「CLI 本体原生讲 ACP」。** smelt 对 Claude、Copilot、Grok 做 ACP
 客户端；Codex 出厂默认走 `@agentclientprotocol/codex-acp` 标准 ACP 通道（`default_acp_codex_cmd()`），
-旧的 `codex app-server` 仅兼容手填旧存档。各家再归一化到同一套会话事件。
+旧的 `codex app-server` 驱动已删，存档里逐字等于早年出厂默认的 `codex app-server` 命令会换成当前默认；`codex app-server` 只剩一段询问、授予 hooks 信任的一次性调用（`codex_app_server.rs`）。各家再归一化到同一套会话事件。
 
 | Provider | 协议形态 | smelt 怎么交付 | 启动（出厂默认） |
 |----------|----------|----------------|------------------|
@@ -57,7 +57,6 @@ Smelt 只把自己曾发布过的逐字默认命令迁到当前默认；带环�
 原生   = agent 进程自己实现 ACP
 适配器 = 另起进程，把 Claude 私有协议翻译成 ACP
 原生 RPC = smelt 直接消费 provider 公开的进程协议，不先翻译成 ACP
-app-server = smelt 直接消费 Codex 的原生 JSONL 协议
 ```
 
 ### 适配器：编在 smelt-agent 里
@@ -269,7 +268,7 @@ flowchart TB
 
 | 线 | 待推进内容 |
 |----|------------|
-| **桌面插件化** | 剩余 16 个 Rust 内置插件迁入 NSH JS/TSX 插件（见 [`app-plugins.md`](app-plugins.md)） |
+| **桌面插件化** | 内置插件已全是 NSH TSX 插件；还没定的见 [`app-plugins.md`](app-plugins.md)「待定，要确认后再动」 |
 | **ACP & App** | 逐家能力矩阵 · 引号参数与错误可读 · 文件/diff content block · 会话内搜索 · `terminal/*` 会话内终端面板 |
 | **Review** | AI commit message · 评论挂 sha · 跳文件 / 分支 / stash · 联机 review（后置） |
 | **体验** | §5 体验债清单按痛感滚动打磨 |
