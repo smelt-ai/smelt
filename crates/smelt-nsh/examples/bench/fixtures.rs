@@ -70,19 +70,26 @@ pub enum RealConvMode {
     Stream60,
     Grow,
     Scroll,
+    /// 两段对话来回切，只挂当前这段：每次切换都是一次重挂。
+    Switch,
+    /// 两段对话都挂着，只切显示：重挂的对照组。
+    SwitchKept,
 }
 
 impl RealConvMode {
     pub fn stream_interval(self) -> Option<Duration> {
         match self {
-            Self::Idle | Self::Sweep | Self::Scroll => None,
+            Self::Idle | Self::Sweep | Self::Scroll | Self::Switch | Self::SwitchKept => None,
             Self::Stream30 | Self::Grow => Some(Duration::from_millis(33)),
             Self::Stream60 => Some(Duration::from_millis(16)),
         }
     }
 
     pub fn active(self) -> bool {
-        !matches!(self, Self::Idle | Self::Scroll)
+        !matches!(
+            self,
+            Self::Idle | Self::Scroll | Self::Switch | Self::SwitchKept
+        )
     }
 
     pub fn grows(self) -> bool {
@@ -107,6 +114,7 @@ pub struct ConvStreamDriver {
 
 pub struct RealConvSetup {
     pub app: Entity<AppView>,
+    pub host: PluginHost,
     pub stage: PathBuf,
     pub errors: Arc<AtomicUsize>,
     pub ready_rx: oneshot::Receiver<()>,
@@ -153,6 +161,79 @@ export default function Probe() {
         embedded={false}
         title="对话性能测试"
       />
+    </View>
+  );
+}
+"##;
+
+/// 两段对话来回切（`bench.switch`）。`__KEPT__` 为 true 时两段都挂着、只切显示。
+const CONV_SWITCH_PLUGIN: &str = r##"
+import { host, signal, View } from "nsh";
+import { SmeltConversation } from "smelt/conversation";
+
+const KEPT = __KEPT__;
+const SESSIONS = ["acp-bench-1", "acp-bench-2"];
+const current = signal(0);
+host.on("bench.switch", () => current.set(1 - current()));
+
+const DIRS = SESSIONS.map((sid) => ({
+  sid,
+  agent: "pi",
+  cwd: "/repo",
+  launch: { command: "pi", env: {} },
+  history_session_id: null,
+  config_values: [],
+  pending_prompt: null,
+  pending_agent_preset: null,
+  agent_definition_id: null,
+  session_title: sid,
+}));
+
+function Kept() {
+  return (
+    <View style={{ flex: 1 }}>
+      {SESSIONS.map((sid, i) => (
+    <View
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        display: current() === i ? "flex" : "none",
+      }}
+    >
+      <SmeltConversation
+        machine={null}
+        sessionId={sid}
+        directoryAcp={DIRS[i]}
+        active={current() === i}
+        embedded={false}
+        title="对话性能测试"
+      />
+    </View>
+      ))}
+    </View>
+  );
+}
+
+export default function Probe() {
+  return (
+    <View style={{ flex: 1, width: "100%", height: "100%", backgroundColor: "#161616" }}>
+      <If
+        when={KEPT}
+        else={
+          <SmeltConversation
+            machine={null}
+            sessionId={SESSIONS[current()]}
+            directoryAcp={DIRS[current()]}
+            embedded={false}
+            title="对话性能测试"
+          />
+        }
+      >
+        <Kept />
+      </If>
     </View>
   );
 }
@@ -421,7 +502,12 @@ pub fn setup_real_conv(
     }]));
     let plugin_dir = root.join("sources/probe");
     fs::create_dir_all(&plugin_dir).unwrap();
-    fs::write(plugin_dir.join("main.tsx"), CONV_PLUGIN).unwrap();
+    let plugin_src = match mode {
+        RealConvMode::Switch => CONV_SWITCH_PLUGIN.replace("__KEPT__", "false"),
+        RealConvMode::SwitchKept => CONV_SWITCH_PLUGIN.replace("__KEPT__", "true"),
+        _ => CONV_PLUGIN.to_owned(),
+    };
+    fs::write(plugin_dir.join("main.tsx"), plugin_src).unwrap();
     plugins
         .install_entry(
             "probe",
@@ -435,7 +521,7 @@ pub fn setup_real_conv(
     app.update(cx, |view, _| host.apply(view, start));
 
     let stream = mode.stream_interval().map(|interval| ConvStreamDriver {
-        host,
+        host: host.clone(),
         sub_id: shared_sub_id,
         interval,
         grows: mode.grows(),
@@ -444,6 +530,7 @@ pub fn setup_real_conv(
 
     RealConvSetup {
         app,
+        host,
         stage: root,
         errors,
         ready_rx,

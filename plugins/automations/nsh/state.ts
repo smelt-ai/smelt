@@ -123,7 +123,7 @@ export interface DeletePromptState {
 }
 
 export type LiveRunStatus =
-  | { kind: "live"; reuseKey: string; args: Record<string, unknown> }
+  | { kind: "live"; args: Record<string, unknown> }
   | { kind: "unknown_engine" }
   | { kind: "archived" };
 
@@ -328,7 +328,6 @@ export function liveRunStatusFor(machine: string | null, runObj: any): LiveRunSt
   }
   return {
     kind: "live",
-    reuseKey: `${machineKey(machine)}:${sessionId}`,
     args: {
       machine: machine ?? null,
       session_id: sessionId,

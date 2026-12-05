@@ -1,8 +1,9 @@
 // 会话插件（smelt.sessions）：中间主区的对话 + 终端二元分屏容器、选中态、活动上下文与 16 条命令。
 // 重设计要点：
 // - 用 NSH 一等 Rust `<ResizablePanelGroup>` + 纯二元切分树替代旧版嵌套 `gpui-base::DockArea`（砍掉双层子标签）；
-// - 活体会话按 `display: none/flex` 常驻，切会话零重连、终端不丢屏；
-// - 分屏重构时通过 `smelt.view` 的 `reuseKey` 同帧接管活体 `ViewInstance`，分屏/关格不丢输入草稿与滚动位置；
+// - 只挂选中的那段会话：切走的整块卸下。分屏树、焦点格存在 `liveSessions`（和 SQLite），对话的草稿、
+//   读到哪存在对话模块的会话模型里，终端画面在 smeltd，重挂都接得回来；会话从目录里没了才丢；
+// - 分屏重构时终端格靠 `reuseKey` 同帧接管原生终端画布（原生对象没法换父节点）；对话格不用，状态在模型里；
 // - 等待一律事件驱动（目录版本号比对 + 宿主状态推送），无轮询定时器。
 import { computed, type Signal, signal, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
@@ -111,6 +112,7 @@ import {
   restoreTree,
   updateSplitSizes,
 } from "./split_tree.js";
+import { forgetConversation } from "smelt/conversation";
 import { createSessionsStore } from "./store.js";
 import {
   applyAgentSettingsChanged,
@@ -183,45 +185,18 @@ interface CloseConfirmState {
 
 // ---- 全局状态（跨 root 与 session 视图共享） ----
 
-// 后台常驻的活体会话上限（含当前选中）：防止长时切换会话导致 DOM、订阅与消息数组无限增长。
-const MAX_LIVE_SESSIONS = 4;
-
 const sessionsStore = createSessionsStore(store);
 const selection = signal<SelectionState>({ kind: "none" });
 const liveKeys = signal<string[]>([]);
+/** 打开过的会话的分屏状态：会话从目录里没了才丢（只是数据，界面只挂选中的那段）。 */
 const liveSessions = new Map<string, LiveSession>();
-const liveLastUsed = new Map<string, number>();
-let liveUseSeq = 0;
 
-function touchLiveSession(ks: string) {
-  if (liveSessions.has(ks)) {
-    liveLastUsed.set(ks, ++liveUseSeq);
+/** 会话没了：丢掉它的分屏状态，连同对话格里会话的草稿与界面状态。 */
+function dropLiveSession(ks: string, live: LiveSession) {
+  liveSessions.delete(ks);
+  for (const spec of live.specs()?.values() ?? []) {
+    if (spec.kind === "conversation") forgetConversation(live.key.machine, spec.session_id);
   }
-}
-
-function evictOverflowLiveSessions(keepKeyStr: string | null) {
-  if (liveSessions.size <= MAX_LIVE_SESSIONS) return false;
-  const sel = selection();
-  const selectedKey =
-    sel.kind === "conversation" ? convKeyStr(sel.machine, sel.conversation_id) : null;
-  let evicted = false;
-  while (liveSessions.size > MAX_LIVE_SESSIONS) {
-    let victim: string | null = null;
-    let oldest = Infinity;
-    for (const ks of liveSessions.keys()) {
-      if (ks === keepKeyStr || ks === selectedKey) continue;
-      const used = liveLastUsed.get(ks) ?? 0;
-      if (used < oldest) {
-        oldest = used;
-        victim = ks;
-      }
-    }
-    if (!victim) break;
-    liveSessions.delete(victim);
-    liveLastUsed.delete(victim);
-    evicted = true;
-  }
-  return evicted;
 }
 const focusPulse = signal<{ keyStr: string; paneId: string; seq: number }>({
   keyStr: "",
@@ -388,11 +363,6 @@ function selectConversation(key: ConversationKey) {
     });
     void sessionsStore.saveSelection(key);
   }
-  const ks = convKeyStr(key.machine, key.id);
-  touchLiveSession(ks);
-  if (evictOverflowLiveSessions(ks)) {
-    liveKeys.set([...liveSessions.keys()]);
-  }
   // 即使选中的是同一段会话，也发一次通知（可能项目被折起，列表需展开露出）。
   announceSelection();
   publishContext();
@@ -469,10 +439,7 @@ function setLiveActivePane(live: LiveSession, paneId: string, shouldFocus = fals
 function ensureLiveSession(key: ConversationKey, conv: any): LiveSession {
   const ks = convKeyStr(key.machine, key.id);
   const existing = liveSessions.get(ks);
-  if (existing) {
-    touchLiveSession(ks);
-    return existing;
-  }
+  if (existing) return existing;
 
   const start = pendingStarts.get(ks) ?? null;
   pendingStarts.delete(ks);
@@ -502,8 +469,6 @@ function ensureLiveSession(key: ConversationKey, conv: any): LiveSession {
     },
   };
   liveSessions.set(ks, live);
-  liveLastUsed.set(ks, ++liveUseSeq);
-  evictOverflowLiveSessions(ks);
   liveKeys.set([...liveSessions.keys()]);
 
   // 异步回读 SQLite 存档分屏（若用户还没在内存里手动改过分屏，则恢复上次布局与焦点格）。
@@ -536,12 +501,18 @@ function syncLiveSession(live: LiveSession, conv: any) {
   const ids: string[] = [];
   let arrivedId: string | null = null;
   let specsChanged = freshSpecs.length !== oldSpecs.size;
+  const freshIds = new Set(freshSpecs.map((spec: PaneSpec) => spec.session_id));
+  for (const old of oldSpecs?.values() ?? []) {
+    if (old.kind === "conversation" && !freshIds.has(old.session_id)) {
+      forgetConversation(live.key.machine, old.session_id);
+    }
+  }
 
   for (const spec of freshSpecs) {
     ids.push(spec.session_id);
     const existing = oldSpecs.get(spec.session_id);
     if (existing) {
-      // 保留首次建实例时的冻结 args，避免切标题或目录刷新重建底层 ViewInstance。
+      // 保留首次建格时的冻结 args，避免切标题或目录刷新时重建格里的对话或终端。
       nextSpecs.set(spec.session_id, existing);
     } else {
       specsChanged = true;
@@ -744,8 +715,7 @@ function syncFromHost() {
   for (const [ks, live] of [...liveSessions.entries()]) {
     const mk = machineKey(live.key.machine);
     if (!currentMachines.has(mk)) {
-      liveSessions.delete(ks);
-      liveLastUsed.delete(ks);
+      dropLiveSession(ks, live);
       liveListChanged = true;
       continue;
     }
@@ -754,8 +724,7 @@ function syncFromHost() {
     const facts = conversationFacts(live.key.machine);
     const conv = shownConversation(dir, facts, live.key.id);
     if (!conv) {
-      liveSessions.delete(ks);
-      liveLastUsed.delete(ks);
+      dropLiveSession(ks, live);
       liveListChanged = true;
     } else {
       syncLiveSession(live, conv);
@@ -1420,7 +1389,6 @@ function SplitLeafPane(props: {
               visible={props.visible()}
               many={props.many()}
               safeArea={contentArea()}
-              reuseKey={reuseKey()}
               focusSeq={paneFocusSeq()}
               onFocusIn={() => setLiveActivePane(props.live, props.paneId, false)}
               onAtLatestChange={updateConversationAtLatest}
@@ -1570,13 +1538,7 @@ function LiveSessionView(props: { keyStr: string }) {
   const live = liveSessions.get(props.keyStr);
   if (!live) return null;
 
-  const isSelected = computed(() => {
-    const sel = selection();
-    return (
-      sel.kind === "conversation" && convKeyStr(sel.machine, sel.conversation_id) === props.keyStr
-    );
-  });
-  const isVisible = computed(() => isSelected() && viewShown(SESSION_VIEW));
+  const isVisible = computed(() => viewShown(SESSION_VIEW));
   const conv = computed(() => {
     const dir = workspaceDirectory(live.key.machine);
     return (dir?.conversations ?? []).find((c: any) => c.id === live.key.id) ?? null;
@@ -1619,7 +1581,6 @@ function LiveSessionView(props: { keyStr: string }) {
         left: 0,
         right: 0,
         bottom: 0,
-        display: isSelected() ? "flex" : "none",
         flexDirection: "column",
         minWidth: 0,
         minHeight: 0,
@@ -1773,12 +1734,12 @@ function EmptyState() {
 
 export function session() {
   const look = currentTheme;
-  const hasSelectedLive = computed(() => {
+  /** 只挂选中的那段会话；换会话就卸下旧的、挂上新的。 */
+  const selectedLiveKey = computed(() => {
     const sel = selection();
-    return (
-      sel.kind === "conversation" &&
-      liveKeys().includes(convKeyStr(sel.machine, sel.conversation_id))
-    );
+    if (sel.kind !== "conversation") return null;
+    const ks = convKeyStr(sel.machine, sel.conversation_id);
+    return liveKeys().includes(ks) ? ks : null;
   });
 
   return (
@@ -1792,11 +1753,11 @@ export function session() {
         minHeight: 0,
       }}
     >
-      <If when={!hasSelectedLive()}>
+      <If when={selectedLiveKey() == null}>
         <EmptyState />
       </If>
 
-      <Each of={liveKeys()} key={(k: string) => k}>
+      <Each of={selectedLiveKey() ? [selectedLiveKey()!] : []} key={(k: string) => k}>
         {(k: () => string) => <LiveSessionView keyStr={k()} />}
       </Each>
 

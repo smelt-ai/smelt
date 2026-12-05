@@ -164,7 +164,6 @@ pub(crate) enum Action {
         plugin: String,
         sub_id: String,
         machine: RuntimeKey,
-        reuse_key: Option<String>,
         launch: smelt_acp::ConversationClientLaunch,
         call: HostCall,
     },
@@ -410,11 +409,6 @@ impl Bridge {
                 let Some(machine) = parse_machine(data.get("machine")) else {
                     return call.reject("acp.subscribe：machine 要是 null 或字符串");
                 };
-                let reuse_key = data
-                    .get("reuse_key")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
                 let launch: smelt_acp::ConversationClientLaunch =
                     match serde_json::from_value(data["launch"].take()) {
                         Ok(launch) => launch,
@@ -423,15 +417,13 @@ impl Bridge {
                         }
                     };
                 // 缓存命中时直接在引擎线程挂载（内部仅 spawn IO 线程，不阻塞），
-                // 免去切 GPUI 主线程一跳并保持与 acp.unsubscribe 严格 FIFO（分屏复用不丢 reuse_key）。
+                // 免去切 GPUI 主线程一跳并保持与 acp.unsubscribe 严格 FIFO。
                 if let Some(client) = bridge.cached_client(&machine) {
                     hub.subscribe(
                         client,
                         smelt_acp::SubscribeRequest {
                             sub_id,
                             owner: plugin.to_owned(),
-                            machine,
-                            reuse_key,
                             launch,
                         },
                     );
@@ -443,7 +435,6 @@ impl Bridge {
                             plugin: plugin.to_owned(),
                             sub_id,
                             machine,
-                            reuse_key,
                             launch,
                             call,
                         },
@@ -459,12 +450,7 @@ impl Bridge {
                 let Some(sub_id) = data["sub_id"].as_str() else {
                     return call.reject("acp.unsubscribe：缺 sub_id 字符串");
                 };
-                let reuse_key = data
-                    .get("reuse_key")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                hub.unsubscribe(plugin, sub_id, reuse_key);
+                hub.unsubscribe(plugin, sub_id);
                 call.resolve(Value::Null);
             });
         }
@@ -2610,7 +2596,6 @@ pub(crate) fn handle_action(action: Action, bridge: &Bridge, plugins: &PluginHos
             plugin,
             sub_id,
             machine,
-            reuse_key,
             launch,
             call,
         } => {
@@ -2627,8 +2612,6 @@ pub(crate) fn handle_action(action: Action, bridge: &Bridge, plugins: &PluginHos
                 smelt_acp::SubscribeRequest {
                     sub_id,
                     owner: plugin,
-                    machine,
-                    reuse_key,
                     launch,
                 },
             );

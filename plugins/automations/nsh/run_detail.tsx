@@ -824,10 +824,6 @@ export function RunPane(props: { machine: string | null; run: any }) {
     const s = liveStatus();
     return s.kind === "live" ? ((s.args as any).placeholder ?? null) : null;
   });
-  const liveReuseKey = computed(() => {
-    const s = liveStatus();
-    return s.kind === "live" ? s.reuseKey : undefined;
-  });
 
   return (
     <View
@@ -914,7 +910,6 @@ export function RunPane(props: { machine: string | null; run: any }) {
           spec={liveSpec()}
           placeholder={livePlaceholder()}
           embedded={true}
-          reuseKey={liveReuseKey()}
           style={{ flex: 1, width: "100%", height: "100%", minWidth: 0, minHeight: 0 }}
         />
       </If>

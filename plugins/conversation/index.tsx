@@ -1,7 +1,7 @@
 // 通用 `<SmeltConversation>` 能力组件（通过 `import { SmeltConversation } from "smelt/sdk"` 供所有插件直接嵌入）。
 // 零跨 VM 插槽跳转，零 Rust UI 视图；直接对接宿主纯非 UI ACP 订阅中心 `acp.*` 与 `mermaid.render`。
+// 状态都在按会话的模型里（`conversation_model.ts`），组件只是它的投影：卸下、重挂、换会话都不丢东西。
 import {
-  batch,
   cleanup,
   computed,
   effect,
@@ -14,21 +14,12 @@ import {
   View,
 } from "nsh";
 import {
-  acpAction,
-  acpHistory,
   acpImageUri,
-  acpRestart,
-  acpSubscribe,
-  acpUnsubscribe,
   agentCatalog,
   call,
   clipboardWriteImage,
   DIALOG_SURFACE_CLASS,
-  type EntryWindow,
   isInterruptMarker,
-  mergeEntryWindow,
-  newSessionId,
-  onAcpEvent,
   pathFileName,
   pathStartsWith,
   pathStyle,
@@ -37,59 +28,41 @@ import {
   SmeltIcon,
   SmeltNativeWindowDrag,
   theme,
-  waitOnline,
   workspaceDirectory,
 } from "smelt/sdk";
 import { MemoryChangesCard } from "./cards.tsx";
-import { type AttachedImage, Composer, type ComposerApi } from "./composer.tsx";
+import { Composer } from "./composer.tsx";
+import {
+  type ConversationModel,
+  conversationModel,
+  type SmeltConversationSpec,
+  type SmeltConversationStart,
+} from "./conversation_model.ts";
 import { EditDiffDialog, type EditDiffDialogState } from "./edit_diff_dialog.tsx";
 import { ct } from "./i18n.ts";
 import {
   applyPendingConfigSelection,
-  buildAcpLaunchPayload,
   buildConversationLayout,
   buildDisplayRows,
-  cacheConversationTail,
   confirmedConfigValue,
-  consumeComposerRestore,
   createBottomStickController,
-  EMPTY_ENTRY_WINDOW,
   entryUserText,
-  entryWindowOf,
   extractTurnAnswerPreview,
-  isStreamingMetaUnchanged,
   isTransportEnd,
   isTurnActive,
   isUserEntry,
   launchBringsContent,
-  mergeEnvelope,
   overlayModelState,
   overlaySessionConfigs,
-  reconcilePendingConfigValues,
-  reconnectAttempt,
   sessionSkills,
   showsEmptyWelcome,
-  spliceEntries,
-  takeCachedConversation,
-  turnTimingsEqual,
 } from "./model.js";
 import { diffPartStats, MessageList } from "./message_list.tsx";
 import { PromptRail, type PromptRailItem } from "./prompt_rail.tsx";
 import { SubagentDrawer } from "./subagents.tsx";
 
-export interface SmeltConversationStart {
-  fork?: {
-    provider_session_id: string;
-    cut?: any;
-  } | null;
-  prefill?: string | null;
-}
-
-export interface SmeltConversationSpec {
-  agent: string;
-  cwd: string;
-  binding?: any;
-}
+export { forgetConversation } from "./conversation_model.ts";
+export type { SmeltConversationSpec, SmeltConversationStart } from "./conversation_model.ts";
 
 /** `<SmeltConversation>` 的命令式接口（`conversationRef` 给出）。 */
 export interface SmeltConversationApi {
@@ -104,7 +77,7 @@ export interface SmeltConversationProps {
   directoryAcp?: any | null;
   /** 嵌入式场景直传规格（自动化运行现场 / 第三方插件用）。 */
   spec?: SmeltConversationSpec | null;
-  /** 首次新起会话的参数（fork / prefill）。 */
+  /** 新起会话的参数（fork / prefill）：只在建会话时用，会话起来以后再连不带它。 */
   start?: SmeltConversationStart | null;
   /** 按 agent 记住的初始配置项（会话自身配置优先覆盖）。 */
   initialConfig?: Array<[string, string]>;
@@ -112,7 +85,7 @@ export interface SmeltConversationProps {
   placeholder?: string | null;
   /** 嵌入模式（如自动化运行页）：隐藏浮动标题胶囊。 */
   embedded?: boolean;
-  /** 是否可见（在 `display: none` 隐藏会话或非活动页时传 false，暂停所有旋转动画）。 */
+  /** 是否可见（非活动页时传 false，暂停所有旋转动画）。 */
   active?: boolean;
   /** 浮动标题胶囊显示的会话名（非嵌入模式使用）。 */
   title?: string | null;
@@ -122,8 +95,6 @@ export interface SmeltConversationProps {
     top_left?: number;
     top_right?: number;
   } | null;
-  /** 分屏重构同帧零断连复接键。 */
-  reuseKey?: string;
   /** 递增触发输入框聚焦。 */
   focusSeq?: number;
   /** 挂上时给出命令式接口，卸下时给 `null`。 */
@@ -141,23 +112,6 @@ export interface SmeltConversationProps {
   onOpenAgentMemory?: (agentId: string) => void;
   onConfigSelected?: (agentId: string, configId: string, valueId: string) => void;
   onRevealInList?: () => void;
-}
-
-function defaultLaunchCommandFor(agentId: string): string {
-  switch (agentId) {
-    case "claude":
-      return "claude";
-    case "codex":
-      return "codex";
-    case "copilot":
-      return "copilot";
-    case "antigravity":
-      return "antigravity";
-    case "pi":
-      return "pi";
-    default:
-      return agentId || "claude";
-  }
 }
 
 function agentMeta(agentId: string): { label: string; icon: string | null } {
@@ -187,30 +141,55 @@ const WELCOME_LAYOUT_TRANSITION: LayoutAnimationConfig = {
   create: { type: "easeOut", property: "opacity", delay: 80, duration: 220 },
 };
 
-/** 缓存里的一段对话：最后几条条目、第一条的全局下标、各轮用时。 */
-type CachedConversation = { entries: any[]; offset: number; turnTimings: any[] };
-
-/** 打开过的对话最后一段（键是 `机器\0会话`）：再打开时连上之前先显示它，不等远端。 */
-const conversationCache = new Map<string, CachedConversation>();
-
 export function SmeltConversation(props: SmeltConversationProps) {
+  // 换了会话就换一份界面：状态在各自的模型里，界面里只剩这次挂载的临时东西（弹窗、贴底）。
+  const sessionKey = computed(() => `${props.machine ?? ""}\0${props.sessionId}`);
+  return (
+    <Each of={[sessionKey()]} key={(k: string) => k}>
+      {() => (
+        <ConversationView
+          props={props}
+          model={untracked(() => conversationModel(props.machine ?? null, props.sessionId))}
+        />
+      )}
+    </Each>
+  );
+}
+
+function ConversationView(view: { props: SmeltConversationProps; model: ConversationModel }) {
+  // 一份界面只对应一段会话：模型和嵌入方的 props 对象在这次挂载里都不会换（换会话是换一份界面）。
+  const { props, model } = view;
   const look = theme;
   const visible = computed(() => props.active !== false);
 
-  const subId = signal<string | null>(null);
-  const connectError = signal<string | null>(null);
-  const snapshot = signal<any | null>(null);
-  const turnTimings = signal<any[]>([]);
-  let latestSnapshot: any | null = null;
-  /** 手里连续的一段条目和它的窗口（`window.offset` 是第一条的全局下标）。 */
-  const entriesState = signal<{ entries: any[]; window: EntryWindow }>({
-    entries: [],
-    window: EMPTY_ENTRY_WINDOW,
+  cleanup(model.attach());
+  // 连接参数跟着嵌入方走；对象引用刷新（标题、状态推送）不会重连，模型只在没连上时用它。
+  effect(() => {
+    model.setLaunch({
+      directoryAcp: props.directoryAcp ?? null,
+      spec: props.spec ?? null,
+      start: props.start ?? null,
+      initialConfig: props.initialConfig ?? [],
+    });
   });
-  /** 还在流式的那条正文：快路径只写它，不重算行。哪条在流式由 `streamingGlobalIndex` 定。 */
-  const streamingText = signal("");
-  /** 上次打开时缓存的最后一段：实时条目到手之前先显示它，到手就丢掉。 */
-  const cachedView = signal<CachedConversation | null>(null);
+
+  const {
+    connectError,
+    snapshot,
+    turnTimings,
+    entriesState,
+    streamingText,
+    cachedView,
+    pendingConfigs,
+    permissionSubmitting,
+    loadingOlder,
+    reconnecting,
+    streamClosed,
+    expandedTurnFolds,
+    expandedProcessGroups,
+    dismissedNoticeId,
+  } = model;
+
   /** 界面显示的条目：实时的，还没有时用缓存。 */
   const viewEntries = computed(() => {
     const es = entriesState();
@@ -218,17 +197,10 @@ export function SmeltConversation(props: SmeltConversationProps) {
     if (cached && es.entries.length === 0) return cached;
     return { entries: es.entries, offset: es.window.offset, turnTimings: turnTimings() };
   });
-  effect(() => {
-    if (cachedView() && entriesState().entries.length > 0) cachedView.set(null);
-  });
 
-  const expandedTurnFolds = signal<Set<string>>(new Set());
-  const expandedProcessGroups = signal<Set<string>>(new Set());
-  const pendingConfigs = signal<Array<[string, string]>>([]);
-  const permissionSubmitting = signal(false);
-  const dismissedNoticeId = signal<number | null>(null);
-  const loadingOlder = signal(false);
-  const atLatest = signal(true);
+  // 挂上时回到上次读到的地方：上次翻上去了，就从那一行开始；在最新处就贴底。
+  const restoreAnchor = model.reading.atLatest ? null : model.reading.anchorKey;
+  const atLatest = signal(restoreAnchor == null);
   const readingGlobalIndex = signal<number | null>(null);
   const pinnedPrompt = signal<string | null>(null);
 
@@ -240,26 +212,15 @@ export function SmeltConversation(props: SmeltConversationProps) {
   const imagePreview = signal<{ uri: string; loading: boolean; img: any } | null>(null);
   const imagePreviewCopied = signal(false);
   let imagePreviewCopyTimer: ReturnType<typeof setTimeout> | null = null;
-  const reconnectSeq = signal(0);
-  /** 对话流断了，正在等机器上线后自动重新订阅。 */
-  const reconnecting = signal(false);
-  /** 当前这条对话流已经关了：要再连上得重新订阅。 */
-  const streamClosed = signal(false);
 
   let listApi: any = null;
-  /** 输入框跟对话同生同灭，挂上就有。 */
-  let composerApi: ComposerApi | null = null;
-  let lastRestoreRev = 0;
   cleanup(() => props.conversationRef?.(null));
 
   let lastRefreshModelsSeq = props.refreshModelsSeq ?? 0;
-  let lastNotifiedAtLatest = true;
-  let backfilledAt: number | null = null;
-  let lastRejectedNoticeId: number | null = null;
-  let lastInitialPromptText: string | null = null;
-  /** 自动重连连续失败的次数，和这条流第一次收到活帧的时间（判断撑没撑过稳定期）。 */
-  let reconnectFailures = 0;
-  let usableSince: number | null = null;
+  let lastNotifiedAtLatest = atLatest();
+  // 开始显示（刚挂上或换了会话）：报给外面现在是不是在最新处。外面按会话记着谁翻上去了，
+  // 不报的话上一次挂载留下的那条没人纠正。
+  untracked(() => props.onAtLatestChange?.(lastNotifiedAtLatest));
 
   const agentId = computed(() => {
     const dir = props.directoryAcp;
@@ -347,412 +308,16 @@ export function SmeltConversation(props: SmeltConversationProps) {
     Boolean(props.onFork && snapshot()?.acp_session_id && !props.embedded),
   );
 
-  const applyIncomingSnapshot = (rawSnap: any, initial: boolean) => {
-    const prevSnap = latestSnapshot;
-    const merged = mergeEnvelope(prevSnap, rawSnap);
-    latestSnapshot = merged;
-    if (permissionSubmitting()) permissionSubmitting.set(false);
-
-    // 热路径快判：流式阶段绝大多数帧只更新最后一条活跃 Assistant 正文；
-    // 先在 JS 侧确认单条尾部补丁，直接跳过 `mergeEntryWindow` 同步 FFI 与 `spliceEntries` 整表拷贝。
-    const prevEs = entriesState();
-    const prevLen = prevEs.entries.length;
-    const prevWin = prevEs.window;
-    const incomingEntries = merged.entries ?? [];
-    const incWin = entryWindowOf(merged);
-    const active = isTurnActive(String(merged.phase ?? ""));
-    const prevLast = prevLen > 0 ? prevEs.entries[prevLen - 1] : null;
-    const incLast = incomingEntries.length > 0 ? incomingEntries[incomingEntries.length - 1] : null;
-    const tailGlobalIndex = prevWin.offset + prevLen - 1;
-    const fastTailOnly =
-      !initial &&
-      !incWin.reset &&
-      active &&
-      prevLen > 0 &&
-      incWin.history_session_id === prevWin.history_session_id &&
-      incWin.acp_session_id === prevWin.acp_session_id &&
-      incWin.revision >= prevWin.revision &&
-      incomingEntries.length === 1 &&
-      incWin.offset === tailGlobalIndex &&
-      incWin.total === prevWin.offset + prevLen &&
-      Boolean(prevLast?.Assistant) &&
-      Boolean(incLast?.Assistant) &&
-      Boolean(prevLast.Assistant.thought) === Boolean(incLast.Assistant.thought);
-
-    let nextEs: { entries: any[]; window: any; dirtyFrom: number | null };
-    if (fastTailOnly) {
-      prevEs.entries[prevLen - 1] = incLast;
-      prevEs.window = {
-        ...prevWin,
-        total: incWin.total,
-        revision: incWin.revision,
-      };
-      nextEs = { entries: prevEs.entries, window: prevEs.window, dirtyFrom: prevLen - 1 };
-      streamingText.set(String(incLast.Assistant.text ?? ""));
-      if (!(rawSnap?.envelope_omitted && isStreamingMetaUnchanged(prevSnap, merged))) {
-        snapshot.set(merged);
-      }
-    } else {
-      // 合并条目窗口（规则和手机端同一份，见 SDK `mergeEntryWindow`）
-      const plan = mergeEntryWindow(prevEs.window, incWin);
-      nextEs = {
-        entries: spliceEntries(prevEs.entries, plan, incomingEntries),
-        window: plan.window,
-        dirtyFrom: plan.changed_from,
-      };
-
-      // 兜底热路径：整窗重推但仅最后一条活跃 Assistant 正文增长时同样只写 `streamingText`。
-      const nextLast = nextEs.entries[nextEs.entries.length - 1];
-      const sameShapeTailOnly =
-        !initial &&
-        active &&
-        nextEs.window.offset === prevEs.window.offset &&
-        nextEs.entries.length === prevEs.entries.length &&
-        nextEs.entries.length > 0 &&
-        nextEs.dirtyFrom === nextEs.entries.length - 1 &&
-        Boolean(prevLast?.Assistant) &&
-        Boolean(nextLast?.Assistant) &&
-        Boolean(prevLast.Assistant.thought) === Boolean(nextLast.Assistant.thought);
-
-      if (sameShapeTailOnly) {
-        prevEs.entries[prevEs.entries.length - 1] = nextLast;
-        prevEs.window = nextEs.window;
-        streamingText.set(String(nextLast.Assistant.text ?? ""));
-        if (!(rawSnap?.envelope_omitted && isStreamingMetaUnchanged(prevSnap, merged))) {
-          snapshot.set(merged);
-        }
-      } else {
-        snapshot.set(merged);
-        const nextTimings = merged.turn_timings ?? [];
-        if (!turnTimingsEqual(turnTimings(), nextTimings)) {
-          turnTimings.set(nextTimings);
-        }
-        if (nextEs.dirtyFrom !== null || initial) {
-          entriesState.set({ entries: nextEs.entries, window: nextEs.window });
-          if (active && nextLast?.Assistant) {
-            streamingText.set(String(nextLast.Assistant.text ?? ""));
-          }
-        } else {
-          // 条目没变：总数、修订号照样要记，下一帧和翻页按它合并；不触发重画。
-          prevEs.window = nextEs.window;
-        }
-      }
-    }
-
-    // 窗口停在末尾却是空的（`acp_open` 默认 `omit_history: true` 的首帧、对面回退到窗口之前、
-    // 整份正文换过后的整窗替换），自动向守护拉一页历史，避免空白。每个起点只补一次，拉不到也不
-    // 反复拉；整窗替换后手里的都作废了，同一起点也要重新补。
-    if (incWin.reset) backfilledAt = null;
-    if (
-      !merged.replaying_history &&
-      nextEs.window.offset > 0 &&
-      nextEs.entries.length === 0 &&
-      backfilledAt !== nextEs.window.offset
-    ) {
-      backfilledAt = nextEs.window.offset;
-      void handleLoadOlder();
-    }
-
-    // 协调待生效配置覆盖层（同一条 config_rejected notice 只触发一次，避免 envelope_omitted 帧反复清空）
-    if (
-      !rawSnap?.envelope_omitted &&
-      merged.notice?.kind === "config_rejected" &&
-      merged.notice?.id !== lastRejectedNoticeId
-    ) {
-      lastRejectedNoticeId = merged.notice?.id ?? null;
-      pendingConfigs.set([]);
-    } else if (pendingConfigs().length > 0) {
-      const reconciled = reconcilePendingConfigValues(
-        pendingConfigs(),
-        merged.config_options ?? [],
-        merged.model ?? null,
-      );
-      if (reconciled.length !== pendingConfigs().length) {
-        pendingConfigs.set(reconciled);
-      }
-    }
-
-    // 处理 clear_queue 还回输入框的草稿
-    const restored = consumeComposerRestore(
-      lastRestoreRev,
-      merged.composer_restore_revision ?? 0,
-      merged.composer_restore_texts,
-      merged.composer_restore_images,
-    );
-    if (restored.lastRevision !== lastRestoreRev) {
-      lastRestoreRev = restored.lastRevision;
-      const texts = restored.restoreTexts ?? [];
-      const imgs: AttachedImage[] = (restored.restoreImages ?? [])
-        .map((img: any) =>
-          img?.ref_id && img?.preview_uri
-            ? {
-                ref_id: img.ref_id,
-                mime: img.mime || "image/png",
-                preview_uri: img.preview_uri,
-                width: img.width ?? 0,
-                height: img.height ?? 0,
-              }
-            : null,
-        )
-        .filter(Boolean) as AttachedImage[];
-      if (texts.length > 0 || imgs.length > 0) {
-        composerApi?.restore(texts.join("\n"), imgs);
-      }
-      const sid = subId();
-      if (sid) {
-        void acpAction(sid, { AcknowledgeComposerRestore: { revision: lastRestoreRev } }).catch(
-          () => {},
-        );
-      }
-    }
-  };
-
-  // 同步最新启动上下文，不让 `directoryAcp` 对象引用刷新（如标题/状态推送）触发下方订阅重连。
-  let latestDirAcp: any = null;
-  let latestSpec: SmeltConversationSpec | null = null;
-  let latestStart: SmeltConversationStart | null = null;
-  let latestInitialConfig: Array<[string, string]> = [];
-  let latestReuseKey: string | undefined = undefined;
-  let activeSessionKey: string | null = null;
-
-  effect(() => {
-    latestDirAcp = props.directoryAcp ?? null;
-    latestSpec = props.spec ?? null;
-    latestStart = props.start ?? null;
-    latestInitialConfig = props.initialConfig ?? [];
-    latestReuseKey = props.reuseKey;
-  });
-
-  const launchTargetKey = computed(() => {
-    const sid = props.sessionId;
-    const hasSource = props.directoryAcp != null || props.spec != null;
-    if (!sid || !hasSource) return null;
-    return `${props.machine ?? ""}\0${sid}\0${reconnectSeq()}`;
-  });
-
-  // 建立与维护 ACP 订阅生命周期
-  effect(() => {
-    const targetKey = launchTargetKey();
-    if (!targetKey) return;
-    const machine = props.machine ?? null;
-    const sessionId = props.sessionId;
-    const dirAcp = latestDirAcp;
-    const directSpec = latestSpec;
-    const start = latestStart;
-    const initialConfig = latestInitialConfig;
-    const reuseKey = latestReuseKey;
-    if (!dirAcp && !directSpec) return;
-
-    const sessionKey = `${machine ?? ""}\0${sessionId}`;
-    if (activeSessionKey !== null && activeSessionKey !== sessionKey) {
-      latestSnapshot = null;
-      snapshot.set(null);
-      turnTimings.set([]);
-      entriesState.set({ entries: [], window: EMPTY_ENTRY_WINDOW });
-      streamingText.set("");
-      pendingConfigs.set([]);
-      expandedTurnFolds.set(new Set());
-      expandedProcessGroups.set(new Set());
-      dismissedNoticeId.set(null);
-      inspectedSubagent.set(null);
-      diffDialog.set(null);
-      imagePreview.set(null);
-      imagePreviewCopied.set(false);
-      pinnedPrompt.set(null);
-      readingGlobalIndex.set(null);
-      bottomStick.cancel();
-      loadingOlder.set(false);
-      lastRestoreRev = 0;
-      backfilledAt = null;
-      lastRejectedNoticeId = null;
-      lastInitialPromptText = null;
-      reconnecting.set(false);
-      reconnectFailures = 0;
-      cachedView.set(null);
-    }
-    if (activeSessionKey !== sessionKey && untracked(entriesState).entries.length === 0) {
-      cachedView.set(takeCachedConversation(conversationCache, sessionKey));
-    }
-    if (activeSessionKey !== sessionKey) {
-      // 开始显示一段会话（刚挂上或换了会话）：从最新处算起，并报给外面。外面按会话记着谁翻上去了，
-      // 翻上去以后组件卸了或换了会话，那条没人纠正，再打开时停在最新处也一直算没看过、标不了已读。
-      atLatest.set(true);
-      lastNotifiedAtLatest = true;
-      untracked(() => props.onAtLatestChange?.(true));
-    }
-    activeSessionKey = sessionKey;
-
-    let cancelled = false;
-    let firstFrame = true;
-    const currentSubId = `sub-${newSessionId()}`;
-    subId.set(currentSubId);
-    connectError.set(null);
-    streamClosed.set(false);
-    usableSince = null;
-
-    const unsubEvent = onAcpEvent((ev: any) => {
-      if (cancelled || !ev || ev.sub_id !== currentSubId) return;
-      if (ev.kind === "snapshot" && ev.snapshot) {
-        // 一帧一次生效：阶段已新、条目还旧这种半截状态不渲染出去。
-        batch(() => {
-          applyIncomingSnapshot(ev.snapshot, firstFrame);
-          if (latestSnapshot?.phase !== "dead") {
-            usableSince ??= Date.now();
-            reconnecting.set(false);
-          } else if (!isTransportEnd(latestSnapshot)) {
-            reconnecting.set(false);
-          }
-        });
-        firstFrame = false;
-      } else if (ev.kind === "closed") {
-        streamClosed.set(true);
-        const attempt = reconnectAttempt(
-          latestSnapshot,
-          reconnectFailures,
-          usableSince,
-          Date.now(),
-        );
-        if (attempt == null) {
-          reconnecting.set(false);
-          return;
-        }
-        reconnectFailures = attempt + 1;
-        reconnecting.set(true);
-        void waitOnline(machine, attempt).then((online) => {
-          if (cancelled) return;
-          if (online) reconnectSeq.set(reconnectSeq() + 1);
-          else reconnecting.set(false);
-        });
-      } else if (ev.kind === "initial_prompt_unsupported" && lastInitialPromptText) {
-        const text = lastInitialPromptText;
-        lastInitialPromptText = null;
-        composerApi?.restore(text, []);
-      }
-    });
-
-    const resolvedAgent = dirAcp?.agent
-      ? String(dirAcp.agent)
-      : directSpec?.agent
-        ? String(directSpec.agent)
-        : "claude";
-    const resolvedCwd =
-      typeof dirAcp?.cwd === "string" && dirAcp.cwd.length > 0
-        ? dirAcp.cwd
-        : typeof directSpec?.cwd === "string" && directSpec.cwd.length > 0
-          ? directSpec.cwd
-          : null;
-
-    const startLaunch = async () => {
-      try {
-        let launchSpec = dirAcp?.launch
-          ? { command: String(dirAcp.launch.command ?? ""), env: dirAcp.launch.env ?? {} }
-          : { command: defaultLaunchCommandFor(resolvedAgent), env: {} };
-
-        if (dirAcp) {
-          try {
-            const prepared = await call(machine, "session.launch.prepare", {
-              launch: launchSpec,
-              prep: {
-                agent_definition_id: dirAcp.agent_definition_id ?? null,
-                restore: !start,
-                restart: null,
-              },
-            });
-            if (cancelled) return;
-            if (prepared?.launch) launchSpec = prepared.launch;
-          } catch {
-            // 旧运行时或离线时直接沿用原始 launchSpec
-          }
-        }
-
-        if (cancelled) return;
-
-        if (start?.prefill) {
-          composerApi?.restore(start.prefill, []);
-        }
-
-        const launchPayload = buildAcpLaunchPayload({
-          sessionId,
-          cwd: resolvedCwd,
-          launchSpec,
-          agentId: resolvedAgent,
-          dirAcp,
-          directSpec,
-          start,
-          initialConfig,
-        });
-        lastInitialPromptText = launchPayload.initial_prompt?.text ?? null;
-
-        await acpSubscribe({
-          subId: currentSubId,
-          machine,
-          reuseKey,
-          launch: launchPayload,
-        });
-      } catch (err: any) {
-        if (!cancelled) {
-          connectError.set(err?.message ?? String(err));
-        }
-      }
-    };
-
-    void startLaunch();
-
-    cleanup(() => {
-      cancelled = true;
-      untracked(() => {
-        const es = entriesState();
-        cacheConversationTail(conversationCache, sessionKey, es.entries, es.window, turnTimings());
-      });
-      unsubEvent();
-      if (subId() === currentSubId) subId.set(null);
-      void acpUnsubscribe(currentSubId, reuseKey).catch(() => {});
-    });
-  });
-
   // 响应外部模型刷新信号（如 Pi 配置变化）
   effect(() => {
     const seq = props.refreshModelsSeq ?? 0;
     if (seq > 0 && seq !== lastRefreshModelsSeq) {
       lastRefreshModelsSeq = seq;
-      const sid = subId();
-      if (sid) void acpAction(sid, "RefreshModels").catch(() => {});
+      model.sendAction("RefreshModels");
     }
   });
 
-  const sendAction = (action: unknown, imageRefs?: string[]) => {
-    const sid = subId();
-    if (!sid) return;
-    void acpAction(sid, action, imageRefs).catch((err) => {
-      console.error("[SmeltConversation] acpAction failed:", err);
-    });
-  };
-
-  const handleLoadOlder = async () => {
-    const es = entriesState();
-    if (loadingOlder() || es.window.offset <= 0) return;
-    loadingOlder.set(true);
-    try {
-      const older = await acpHistory(props.machine ?? null, props.sessionId, es.window.offset, 100);
-      if (older && Array.isArray(older.entries)) {
-        const current = entriesState();
-        const plan = mergeEntryWindow(current.window, entryWindowOf(older));
-        // 拉页期间对话重新开始了（`conversation_changed`）：这页属于旧对话，丢掉。
-        if (plan.changed_from !== null && !plan.conversation_changed) {
-          entriesState.set({
-            entries: spliceEntries(current.entries, plan, older.entries),
-            window: plan.window,
-          });
-        } else if (!plan.conversation_changed) {
-          current.window = plan.window;
-        }
-      }
-    } catch (err) {
-      console.error("[SmeltConversation] loadOlder failed:", err);
-    } finally {
-      loadingOlder.set(false);
-    }
-  };
+  const sendAction = (action: unknown, imageRefs?: string[]) => model.sendAction(action, imageRefs);
 
   const clearImagePreviewCopyTimer = () => {
     if (imagePreviewCopyTimer != null) {
@@ -839,6 +404,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
 
   const updateAtLatest = (next: boolean) => {
     if (atLatest() !== next) atLatest.set(next);
+    model.reading.atLatest = next;
     if (lastNotifiedAtLatest !== next) {
       lastNotifiedAtLatest = next;
       props.onAtLatestChange?.(next);
@@ -866,6 +432,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
   const handleViewableRange = (firstRowIdx: number, _lastRowIdx: number) => {
     const rows = displayRows();
     const firstRow = rows[firstRowIdx];
+    model.reading.anchorKey = firstRow?.key ?? null;
     const firstGlobal = firstRow?.globalIndex ?? 0;
     const prompts = promptItems();
     let currentPrompt: PromptRailItem | null = null;
@@ -927,16 +494,14 @@ export function SmeltConversation(props: SmeltConversationProps) {
     }),
   );
   // 居中和消息流之间切换（发出第一条、续接回来是空的、连接失败）不跳：输入框滑到新位置、
-  // 收成一行。换会话是直接切，不过渡；减弱动态时 NSH 直接落位。
-  let lastWelcome: { key: string; shown: boolean } | null = null;
+  // 收成一行。换会话是新挂一份界面，不过渡；减弱动态时 NSH 直接落位。
+  let lastWelcome: boolean | null = null;
   effect(() => {
     const shown = showEmptyWelcome();
-    const key = `${props.machine ?? ""}\0${props.sessionId}`;
-    const prev = lastWelcome;
-    lastWelcome = { key, shown };
-    if (prev?.key === key && prev.shown !== shown) {
+    if (lastWelcome != null && lastWelcome !== shown) {
       LayoutAnimation.configureNext(WELCOME_LAYOUT_TRANSITION);
     }
+    lastWelcome = shown;
   });
   const noEntries = computed(
     () => entriesState().entries.length === 0 && entriesState().window.offset === 0,
@@ -945,14 +510,8 @@ export function SmeltConversation(props: SmeltConversationProps) {
   /** 结束态的按钮只需重新订阅：流关了且只是连接断了，会话可能还活着，不能杀进程重启。 */
   const reconnectOnly = computed(() => streamClosed() && isTransportEnd(snapshot()));
   const restartOrReconnect = () => {
-    if (reconnectOnly()) {
-      reconnectFailures = 0;
-      reconnectSeq.set(reconnectSeq() + 1);
-      return;
-    }
-    acpRestart(props.machine ?? null, props.sessionId)
-      .catch(() => {})
-      .finally(() => reconnectSeq.set(reconnectSeq() + 1));
+    if (reconnectOnly()) model.reconnect(true);
+    else model.restart();
   };
 
   return (
@@ -1092,7 +651,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
                             variant="primary"
                             size="sm"
                             label={ct("action.retry")}
-                            onPress={() => reconnectSeq.set(reconnectSeq() + 1)}
+                            onPress={() => model.reconnect()}
                           />
                         </View>
                       }
@@ -1164,21 +723,17 @@ export function SmeltConversation(props: SmeltConversationProps) {
               listRef={(api) => {
                 listApi = api;
               }}
-              onLoadOlder={() => void handleLoadOlder()}
+              onLoadOlder={() => void model.loadOlder()}
               onViewableRange={handleViewableRange}
               onScrollAtLatestChange={(nearEnd) => bottomStick.onViewableAtLatest(nearEnd)}
               onUserScroll={() => bottomStick.cancel()}
               onJumpToLatest={() => bottomStick.trigger({ animated: !turnActive() })}
-              onToggleTurnFold={(key) => {
-                const next = new Set(expandedTurnFolds());
-                if (!next.delete(key)) next.add(key);
-                expandedTurnFolds.set(next);
-              }}
-              onToggleProcessGroup={(key) => {
-                const next = new Set(expandedProcessGroups());
-                if (!next.delete(key)) next.add(key);
-                expandedProcessGroups.set(next);
-              }}
+              expandedTools={model.expandedTools}
+              expandedThoughts={model.expandedThoughts}
+              expandedTaskNotes={model.expandedTaskNotes}
+              initialScrollKey={restoreAnchor}
+              onToggleTurnFold={(key) => model.toggleTurnFold(key)}
+              onToggleProcessGroup={(key) => model.toggleProcessGroup(key)}
               onOpenDiff={(d) => diffDialog.set(d)}
               onPreviewImage={handlePreviewImage}
               onForkAt={(globalIndex, role) => {
@@ -1363,8 +918,8 @@ export function SmeltConversation(props: SmeltConversationProps) {
           usageBreakdown={() => snapshot()?.usage_breakdown ?? null}
           focusSeq={() => props.focusSeq ?? 0}
           roomy={showEmptyWelcome}
+          conversation={model}
           composerRef={(api) => {
-            composerApi = api;
             props.conversationRef?.({ insertText: (text) => api.insert(text) });
           }}
           onSend={(text, imageRefs, followUp) => {
@@ -1375,11 +930,7 @@ export function SmeltConversation(props: SmeltConversationProps) {
             scrollToBottomAfterSend();
           }}
           onCancel={() => sendAction("Cancel")}
-          onForceRestart={() => {
-            void acpRestart(props.machine ?? null, props.sessionId)
-              .catch(() => {})
-              .finally(() => reconnectSeq.set(reconnectSeq() + 1));
-          }}
+          onForceRestart={() => model.restart()}
           onSelectConfig={handleSelectConfig}
           onCompact={() => sendAction("Compact")}
           onNewSession={props.onNewSession}

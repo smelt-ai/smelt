@@ -3,18 +3,15 @@
 //! - 每个活跃订阅归属唯一 `owner`（插件 id），按 `sub_id` 索引，事件只定向推送给该 `owner`；
 //! - 活跃回合吐字期间用事件驱动 12ms 节流合并增量帧（空闲时阻塞在 `event_rx.recv()`，0 周期唤醒），
 //!   相位/审批/提问/配置/模型/记忆/结束态等关键变化零延迟直推；
-//! - 支持同帧分屏重构复用（`reuse_key`）：`unsubscribe` 时将活体连接暂存 [`PARK_GRACE`]，
-//!   同 `owner` 在窗口内带相同 `reuse_key` 重新 `subscribe` 时零断连接管并立即重放最新快照；
-//! - 连接线程退出（流断、打开失败）时给当前订阅推一条 `closed`；已关闭的连接不暂存、不认领；
+//! - 一个订阅一条连接，退订就断：界面卸下又挂上（分屏重排）不断流靠插件侧的会话模型持有订阅；
+//! - 连接线程退出（流断、打开失败）时给当前订阅推一条 `closed`；
 //! - 插件热重载/卸载/崩溃时调用 [`AcpHub::remove_owner`]，一次性释放该插件的全部连接。
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use smelt_plugin_api::RuntimeKey;
 use smelt_plugin_api::client::RuntimeClient;
 use smelt_plugin_api::model::acp_session::{AcpUserAction, ConversationSnapshot};
 use smelt_plugin_api::model::daemon_state::DaemonPhase;
@@ -26,8 +23,6 @@ use crate::images::ImageStore;
 
 /// 流式文本增量的防抖合并窗口（12ms，对齐 `smeltd` 16ms 节流边界避免拍频，同时保护突发帧）。
 const STREAM_COALESCE: Duration = Duration::from_millis(12);
-/// 分屏重构同帧短暂 unmount→mount 的连接暂存宽限期。
-const PARK_GRACE: Duration = Duration::from_millis(300);
 
 /// 定向事件回调：`(owner_plugin_id, event_payload)`。
 pub type AcpEventSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -36,8 +31,6 @@ pub type AcpEventSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
 pub struct SubscribeRequest {
     pub sub_id: String,
     pub owner: String,
-    pub machine: RuntimeKey,
-    pub reuse_key: Option<String>,
     pub launch: ConversationClientLaunch,
 }
 
@@ -91,46 +84,29 @@ impl UrgentDigest {
     }
 }
 
-/// 路由状态：在活体连接被暂存（`parked`）与重新认领（`reclaimed`）之间原位切换目标 `sub_id`。
+/// 路由状态：事件发给谁。退订、插件卸载后 `active_sub_id` 为空，转发器不再推。
 struct RouteState {
     owner: String,
     active_sub_id: Option<String>,
-    latest_snapshot: Option<Value>,
-    /// 已经收到过完整信封的订阅：只有它收省略帧时才去掉信封键（它手里有上一份可沿用）。
-    envelope_sub_id: Option<String>,
-    /// 连接线程已退出（流断了或打开失败）：不再暂存、不再认领。
-    closed: bool,
+    /// 订阅方已经收到过完整信封：之后的省略帧才去掉信封键（它手里有上一份可沿用）。
+    envelope_sent: bool,
 }
 
 struct LiveSession {
     owner: String,
-    machine: RuntimeKey,
-    session_id: String,
     action_tx: smol::channel::Sender<AcpUserAction>,
     /// 持有底层连接句柄；Drop 时后台关闭 socket，读线程随之自然退出。
     _handle_guard: Arc<HandleGuard>,
     route: Arc<Mutex<RouteState>>,
 }
 
-impl LiveSession {
-    fn closed(&self) -> bool {
-        self.route.lock().unwrap_or_else(|e| e.into_inner()).closed
-    }
-}
-
 struct HandleGuard {
     _conn: Mutex<Option<ConversationClientHandle>>,
-}
-
-struct ParkedEntry {
-    token: u64,
-    session: LiveSession,
 }
 
 #[derive(Default)]
 struct HubState {
     active: HashMap<String, LiveSession>,
-    parked: HashMap<String, ParkedEntry>,
 }
 
 /// 进程内 ACP 对话订阅中心。
@@ -139,7 +115,6 @@ pub struct AcpHub {
     state: Arc<Mutex<HubState>>,
     images: ImageStore,
     sink: AcpEventSink,
-    park_seq: Arc<AtomicU64>,
 }
 
 impl AcpHub {
@@ -148,7 +123,6 @@ impl AcpHub {
             state: Arc::new(Mutex::new(HubState::default())),
             images,
             sink,
-            park_seq: Arc::new(AtomicU64::new(1)),
         }
     }
 
@@ -156,33 +130,10 @@ impl AcpHub {
         &self.images
     }
 
-    /// 建立或复接一段 ACP 订阅。
+    /// 建立一段 ACP 订阅。
     pub fn subscribe(&self, runtime: RuntimeClient, req: SubscribeRequest) {
-        let session_id = req.launch.id.clone();
-        if let Some(reuse_key) = req.reuse_key.as_deref()
-            && let Some(reclaimed) = self.try_reclaim(
-                reuse_key,
-                &req.owner,
-                &req.machine,
-                &session_id,
-                &req.sub_id,
-            )
-        {
-            if let Some(snapshot) = reclaimed {
-                (self.sink)(
-                    &req.owner,
-                    json!({
-                        "sub_id": req.sub_id,
-                        "kind": "snapshot",
-                        "snapshot": snapshot,
-                    }),
-                );
-            }
-            return;
-        }
-
         let handle = spawn_acp_client(runtime, req.launch);
-        self.attach_handle(req.sub_id, req.owner, req.machine, session_id, handle);
+        self.attach_handle(req.sub_id, req.owner, handle);
     }
 
     /// 将已创建的 `ConversationClientHandle` 挂入订阅表并启动事件驱动转发器（也供单测直接注入）。
@@ -190,8 +141,6 @@ impl AcpHub {
         &self,
         sub_id: String,
         owner: String,
-        machine: RuntimeKey,
-        session_id: String,
         mut handle: ConversationClientHandle,
     ) {
         let action_tx = handle.action_tx.clone();
@@ -203,9 +152,7 @@ impl AcpHub {
         let route = Arc::new(Mutex::new(RouteState {
             owner: owner.clone(),
             active_sub_id: Some(sub_id.clone()),
-            latest_snapshot: None,
-            envelope_sub_id: None,
-            closed: false,
+            envelope_sent: false,
         }));
         let guard = Arc::new(HandleGuard {
             _conn: Mutex::new(Some(handle)),
@@ -213,8 +160,6 @@ impl AcpHub {
 
         let session = LiveSession {
             owner: owner.clone(),
-            machine,
-            session_id,
             action_tx,
             _handle_guard: guard,
             route: Arc::clone(&route),
@@ -245,65 +190,8 @@ impl AcpHub {
             });
     }
 
-    fn try_reclaim(
-        &self,
-        reuse_key: &str,
-        owner: &str,
-        machine: &RuntimeKey,
-        session_id: &str,
-        new_sub_id: &str,
-    ) -> Option<Option<Value>> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let matches = state.parked.get(reuse_key).is_some_and(|p| {
-            p.session.owner == owner
-                && p.session.machine == *machine
-                && p.session.session_id == session_id
-        });
-        if !matches {
-            return None;
-        }
-        let parked = state.parked.remove(reuse_key)?;
-        if parked.session.closed() {
-            // 暂存期间断了：丢掉，调用方另开新连接。
-            return None;
-        }
-        let latest = {
-            let mut route = parked
-                .session
-                .route
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            route.active_sub_id = Some(new_sub_id.to_owned());
-            route.envelope_sub_id = None;
-            route.latest_snapshot.clone()
-        };
-        let replayable = latest.filter(|snap| {
-            !snap
-                .get("envelope_omitted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-                && snap
-                    .get("entries_offset")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-                    == 0
-        });
-        if replayable.is_none() {
-            // 缓存帧是增量尾片或省略了信封时不能直接灌给新挂载组件，向守护请求完整权威快照。
-            let _ = parked.session.action_tx.try_send(AcpUserAction::Refresh);
-        } else if let Ok(mut route) = parked.session.route.lock() {
-            route.envelope_sub_id = Some(new_sub_id.to_owned());
-        }
-        if let Some(old) = state.active.insert(new_sub_id.to_owned(), parked.session)
-            && let Ok(mut r) = old.route.lock()
-        {
-            r.active_sub_id = None;
-        }
-        Some(replayable)
-    }
-
-    /// 取消订阅。带 `reuse_key` 时暂存 [`PARK_GRACE`] 供分屏重构同帧认领，超时自动断开。
-    pub fn unsubscribe(&self, owner: &str, sub_id: &str, reuse_key: Option<String>) {
+    /// 取消订阅：断开连接。
+    pub fn unsubscribe(&self, owner: &str, sub_id: &str) {
         let removed = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let owned = state.active.get(sub_id).is_some_and(|s| s.owner == owner);
@@ -312,48 +200,16 @@ impl AcpHub {
             }
             state.active.remove(sub_id)
         };
-        let Some(session) = removed else {
-            return;
-        };
-        let closed = {
-            let mut route = session.route.lock().unwrap_or_else(|e| e.into_inner());
-            route.active_sub_id = None;
-            route.closed
-        };
-        let Some(reuse_key) = reuse_key.filter(|k| !k.is_empty() && !closed) else {
-            drop(session);
-            return;
-        };
-
-        let token = self.park_seq.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state
-                .parked
-                .insert(reuse_key.clone(), ParkedEntry { token, session });
+        if let Some(session) = removed {
+            session
+                .route
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .active_sub_id = None;
         }
-        let state_ref = Arc::clone(&self.state);
-        let _ = std::thread::Builder::new()
-            .name("smelt-acp-park-gc".into())
-            .spawn(move || {
-                std::thread::sleep(PARK_GRACE);
-                let dropped = {
-                    let mut state = state_ref.lock().unwrap_or_else(|e| e.into_inner());
-                    if state
-                        .parked
-                        .get(&reuse_key)
-                        .is_some_and(|p| p.token == token)
-                    {
-                        state.parked.remove(&reuse_key)
-                    } else {
-                        None
-                    }
-                };
-                drop(dropped);
-            });
     }
 
-    /// 插件热重载 / 卸载 / 崩溃时，立即释放该插件拥有的全部活跃与暂存连接。
+    /// 插件热重载 / 卸载 / 崩溃时，立即释放该插件拥有的全部连接。
     pub fn remove_owner(&self, owner: &str) {
         let mut dropped = Vec::new();
         {
@@ -369,16 +225,6 @@ impl AcpHub {
                         r.active_sub_id = None;
                     }
                     dropped.push(session);
-                }
-            }
-            let parked_keys: Vec<String> = state
-                .parked
-                .iter()
-                .filter_map(|(k, p)| (p.session.owner == owner).then_some(k.clone()))
-                .collect();
-            for key in parked_keys {
-                if let Some(entry) = state.parked.remove(&key) {
-                    dropped.push(entry.session);
                 }
             }
         }
@@ -533,11 +379,10 @@ async fn run_forwarder(
     }
 }
 
-/// 连接线程退出、事件通道关了：记下，并告诉当前订阅方，由它决定要不要重新订阅。
+/// 连接线程退出、事件通道关了：告诉当前订阅方，由它决定要不要重新订阅。
 fn emit_closed(route: &Arc<Mutex<RouteState>>, sink: &AcpEventSink) {
     let target = {
-        let mut guard = route.lock().unwrap_or_else(|e| e.into_inner());
-        guard.closed = true;
+        let guard = route.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .active_sub_id
             .clone()
@@ -560,12 +405,11 @@ fn emit_snapshot(
     images.compact_snapshot_json(&mut value);
     let (target, strip_envelope) = {
         let mut guard = route.lock().unwrap_or_else(|e| e.into_inner());
-        guard.latest_snapshot = Some(value.clone());
         let sub_id = guard.active_sub_id.clone();
         let strip = if snap.envelope_omitted {
-            sub_id.is_some() && guard.envelope_sub_id == sub_id
+            guard.envelope_sent
         } else {
-            guard.envelope_sub_id.clone_from(&sub_id);
+            guard.envelope_sent = sub_id.is_some();
             false
         };
         (sub_id.map(|sub_id| (guard.owner.clone(), sub_id)), strip)
@@ -614,13 +458,7 @@ mod tests {
         let hub = AcpHub::new(ImageStore::new(), sink);
         let (handle, _action_rx, event_tx) = ConversationClientHandle::detached();
 
-        hub.attach_handle(
-            "sub-1".into(),
-            "smelt.sessions".into(),
-            RuntimeKey::Local,
-            "s-1".into(),
-            handle,
-        );
+        hub.attach_handle("sub-1".into(), "smelt.sessions".into(), handle);
 
         let mut s1 = fallback_snapshot("", 0);
         s1.phase = DaemonPhase::Thinking;
@@ -686,13 +524,7 @@ mod tests {
         });
         let hub = AcpHub::new(ImageStore::new(), sink);
         let (handle, _action_rx, event_tx) = ConversationClientHandle::detached();
-        hub.attach_handle(
-            "sub-1".into(),
-            "smelt.sessions".into(),
-            RuntimeKey::Local,
-            "s-1".into(),
-            handle,
-        );
+        hub.attach_handle("sub-1".into(), "smelt.sessions".into(), handle);
         let send = |snap: ConversationSnapshot| {
             event_tx
                 .try_send(ConversationClientEvent::Snapshot(Box::new(snap)))
@@ -737,54 +569,9 @@ mod tests {
         assert_eq!(last["phase"], "thinking");
     }
 
+    /// 流断了（读线程 EOF 后事件通道关闭）：订阅方收到 `closed`，由它决定要不要重新订阅。
     #[test]
-    fn park_and_reclaim_reuses_live_session_without_disconnect() {
-        let received = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
-        let recv_clone = Arc::clone(&received);
-        let sink: AcpEventSink = Arc::new(move |owner, val| {
-            recv_clone.lock().unwrap().push((owner.to_owned(), val));
-        });
-        let hub = AcpHub::new(ImageStore::new(), sink);
-        let (handle, action_rx, event_tx) = ConversationClientHandle::detached();
-
-        hub.attach_handle(
-            "sub-old".into(),
-            "smelt.sessions".into(),
-            RuntimeKey::Local,
-            "s-1".into(),
-            handle,
-        );
-        let mut snap = fallback_snapshot("", 0);
-        snap.phase = DaemonPhase::Idle;
-        snap.session_title = Some("demo".into());
-        event_tx
-            .try_send(ConversationClientEvent::Snapshot(Box::new(snap)))
-            .unwrap();
-        std::thread::sleep(Duration::from_millis(30));
-
-        hub.unsubscribe("smelt.sessions", "sub-old", Some("pane-1".into()));
-        let reclaimed = hub.try_reclaim(
-            "pane-1",
-            "smelt.sessions",
-            &RuntimeKey::Local,
-            "s-1",
-            "sub-new",
-        );
-        let cached = reclaimed
-            .expect("should reclaim parked session")
-            .expect("should have cached snapshot");
-        assert_eq!(cached["session_title"], "demo");
-
-        // 用新 sub_id 仍能向同一条 action_rx 发动作
-        hub.send_action("smelt.sessions", "sub-new", json!("Cancel"), &[])
-            .unwrap();
-        assert!(matches!(action_rx.try_recv(), Ok(AcpUserAction::Cancel)));
-    }
-
-    /// 流断了（读线程 EOF 后事件通道关闭）：订阅方收到 `closed`；带同一 `reuse_key`
-    /// 退订再订阅时不认领这条死连接，否则「重新连接」永远接回同一个断流。
-    #[test]
-    fn closed_stream_notifies_subscriber_and_is_never_reclaimed() {
+    fn closed_stream_notifies_subscriber() {
         let (tx, rx) = std::sync::mpsc::channel::<Value>();
         let tx = Mutex::new(tx);
         let sink: AcpEventSink = Arc::new(move |_, val| {
@@ -792,13 +579,7 @@ mod tests {
         });
         let hub = AcpHub::new(ImageStore::new(), sink);
         let (handle, _action_rx, event_tx) = ConversationClientHandle::detached();
-        hub.attach_handle(
-            "sub-old".into(),
-            "smelt.sessions".into(),
-            RuntimeKey::Local,
-            "s-1".into(),
-            handle,
-        );
+        hub.attach_handle("sub-old".into(), "smelt.sessions".into(), handle);
         event_tx
             .try_send(ConversationClientEvent::Snapshot(Box::new(
                 fallback_snapshot("disconnected", 0),
@@ -815,57 +596,6 @@ mod tests {
             }
         };
         assert_eq!(closed["sub_id"], "sub-old");
-
-        hub.unsubscribe("smelt.sessions", "sub-old", Some("pane-1".into()));
-        assert!(
-            hub.try_reclaim(
-                "pane-1",
-                "smelt.sessions",
-                &RuntimeKey::Local,
-                "s-1",
-                "sub-new"
-            )
-            .is_none(),
-            "已断的连接不能被认领"
-        );
-    }
-
-    #[test]
-    fn reclaim_requests_full_refresh_instead_of_replaying_envelope_omitted_delta() {
-        let sink: AcpEventSink = Arc::new(|_, _| {});
-        let hub = AcpHub::new(ImageStore::new(), sink);
-        let (handle, action_rx, event_tx) = ConversationClientHandle::detached();
-
-        hub.attach_handle(
-            "sub-old".into(),
-            "smelt.sessions".into(),
-            RuntimeKey::Local,
-            "s-delta".into(),
-            handle,
-        );
-        let mut snap = fallback_snapshot("", 5);
-        snap.phase = DaemonPhase::Thinking;
-        snap.envelope_omitted = true;
-        event_tx
-            .try_send(ConversationClientEvent::Snapshot(Box::new(snap)))
-            .unwrap();
-        std::thread::sleep(Duration::from_millis(30));
-
-        hub.unsubscribe("smelt.sessions", "sub-old", Some("pane-delta".into()));
-        let reclaimed = hub
-            .try_reclaim(
-                "pane-delta",
-                "smelt.sessions",
-                &RuntimeKey::Local,
-                "s-delta",
-                "sub-new",
-            )
-            .expect("should reclaim parked session");
-        assert!(
-            reclaimed.is_none(),
-            "不应把 envelope_omitted/offset>0 的增量帧直接回放给新挂载组件"
-        );
-        assert!(matches!(action_rx.try_recv(), Ok(AcpUserAction::Refresh)));
     }
 
     #[test]
@@ -876,13 +606,7 @@ mod tests {
         let hub = AcpHub::new(images, sink);
         let (handle, action_rx, _event_tx) = ConversationClientHandle::detached();
 
-        hub.attach_handle(
-            "sub-1".into(),
-            "smelt.sessions".into(),
-            RuntimeKey::Local,
-            "s-1".into(),
-            handle,
-        );
+        hub.attach_handle("sub-1".into(), "smelt.sessions".into(), handle);
 
         // 别的插件无权向该订阅发动作
         assert!(
