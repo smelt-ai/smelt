@@ -228,7 +228,8 @@ pub const PEER_INITIAL_HOPS: u32 = 8;
 /// - 来信开的一轮就是那封信剩的跳数，上一条链剩多少不管；
 /// - 一轮里后来插进来的信只能往下压：一轮的输出分不清是答哪封信的，取大的话两个对话能在
 ///   一轮里互相把预算刷回去，永远转不完；
-/// - 别的原因开的一轮（后台任务、子智能体交回结果、退信）没有新的因果来源，沿用上一轮。
+/// - 退信也是信，带的是原信剩的跳数：因为它再发照样少一跳；
+/// - 别的原因开的一轮（后台任务、子智能体交回结果）没有新的因果来源，沿用上一轮。
 ///
 /// 只在回合输入真正进了会话时改（归约时按事件先后），不在发件时改：还没被读到的信不该
 /// 影响对方手上这一轮。
@@ -1296,8 +1297,7 @@ fn take_input(state: &mut AcpSessionState, input: TurnInput) {
             }
         }
         TurnInput::Peer(delivery) => {
-            // 退信不是新的来源：这一轮沿用原来的。
-            if !state.replaying_history && delivery.kind != PeerMessageKind::Bounce {
+            if !state.replaying_history {
                 state.peer_hops.letter_arrived(delivery.hops);
             }
             AcpEntry::TaskNote(crate::acp_chat::task_note_from_peer_delivery(&delivery))

@@ -257,7 +257,8 @@ impl Outbox {
     }
 }
 
-/// 失败的信退给发送方。退信自己失败了不再退。
+/// 失败的信退给发送方。退信自己失败了不再退。退信带原信剩的跳数：发送方因为它再发，
+/// 照样少一跳，「发 → 退信 → 再发」转不了几圈。
 fn bounce_of(letter: &Letter) -> Option<Letter> {
     let LetterState::Failed(reason) = &letter.state else {
         return None;
@@ -291,7 +292,7 @@ fn bounce_of(letter: &Letter) -> Option<Letter> {
             source_session_id: letter.to.clone(),
             source_title: letter.to_title.clone(),
             kind: PeerMessageKind::Bounce,
-            hops: 0,
+            hops: letter.delivery.hops,
             reply_to: Some(letter.delivery.id.clone()),
             text: format!(
                 "{head}\n\nIt began: {}",
@@ -2161,6 +2162,7 @@ mod tests {
         assert_eq!(bounce.delivery.source_session_id, "acp-b");
         assert_eq!(bounce.delivery.kind, PeerMessageKind::Bounce);
         assert_eq!(bounce.delivery.reply_to.as_deref(), Some("pm-1"));
+        assert_eq!(bounce.delivery.hops, 7, "退信带回原信剩的跳数");
         assert!(bounce.delivery.text.contains("Smelt 桌面没开"));
         assert!(bounce.delivery.text.contains("重跑 flaky e2e"));
 
@@ -2960,6 +2962,49 @@ mod tests {
         assert_eq!(pong["hops"], 6, "{pong}");
         let ping = a_to_b("tc-hops-fresh-ping-1");
         assert_eq!(ping["hops"], 5, "{ping}");
+    }
+
+    /// 一直往投不进去的对话发：退信带回原信剩的跳数，收到退信再发就少一跳，重试到头会停，
+    /// 不会「发 → 退信 → 再发」一直转下去。
+    #[test]
+    fn retrying_after_bounces_runs_out_of_hops() {
+        let acp_sessions = crate::acp_host::new_test_acp_sessions();
+        let (a, a_rx) = live_agent(
+            &acp_sessions,
+            "acp-bounce-a",
+            ConversationAgentKind::Codex,
+            Some("agent-full-access"),
+        );
+        // 对方还在、过得了门卫，但驱动已经收不了命令：每封都投不进去。
+        let (_dead, dead_rx) = live_agent(
+            &acp_sessions,
+            "acp-bounce-dead",
+            ConversationAgentKind::Pi,
+            Some("default"),
+        );
+        drop(dead_rx);
+        let hub = crate::new_event_hub();
+        let a_send = bind_peer_handler(
+            "acp-bounce-a".into(),
+            Arc::downgrade(&a),
+            Arc::clone(&acp_sessions),
+            hub,
+        );
+        let send = |call: String| {
+            a_send(
+                "session_send",
+                &serde_json::json!({"to": "acp-bounce-dead", "text": "在吗", "toolCallId": call}),
+            )
+        };
+
+        for attempt in 0..smelt_core::acp_session::PEER_INITIAL_HOPS {
+            let reply = send(format!("tc-retry-{attempt}"));
+            assert_eq!(reply["ok"], true, "第 {attempt} 次：{reply}");
+            let bounce = await_turn_input(&a, &a_rx);
+            assert!(bounce.contains("wasn't delivered"), "{bounce}");
+        }
+        let exhausted = send("tc-retry-last".into());
+        assert_eq!(exhausted["reason"], "hops_exhausted", "{exhausted}");
     }
 
     #[test]
