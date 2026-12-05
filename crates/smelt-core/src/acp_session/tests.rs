@@ -1654,7 +1654,8 @@ fn late_permission_event(tool_call_id: &str) -> ConversationEvent {
 #[test]
 fn cancelled_turn_does_not_accept_another_steer() {
     let mut running = fresh_state();
-    running.phase = DaemonPhase::Thinking;
+    note_prompt_sent(&mut running, "问一句".into(), Vec::new());
+    assert_eq!(running.phase, DaemonPhase::Thinking);
     assert!(accepts_mid_turn_steer(&running));
 
     note_cancel_requested(&mut running);
@@ -4553,4 +4554,102 @@ fn a_rejected_steer_returns_to_the_composer_without_a_bubble() {
     assert!(state.queued_steering.is_empty());
     assert_eq!(state.composer_restore_texts, ["没登录"]);
     assert!(state.entries().is_empty());
+}
+
+// ---- 回合外的卡片：会话恢复出来的提问、后台来的审批。不会有 TurnEnded 来收尾。 ----
+
+fn restored_question_state() -> AcpSessionState {
+    let raw_input = serde_json::json!({
+        "questions": [{"question": "Choose", "options": [{"label": "A"}, {"label": "B"}]}]
+    });
+    let mut state = fresh_state();
+    state.replaying_history = true;
+    state.entries.push(AcpEntry::User("问我".into()));
+    state.entries.push(AcpEntry::ToolCall {
+        id: "ask-1".into(),
+        title: "AskUserQuestion".into(),
+        kind: ToolKind::Other,
+        status: ToolCallStatus::Pending,
+        output: Vec::new(),
+        children: Vec::new(),
+        subagents: Vec::new(),
+        peer: None,
+        asked: None,
+    });
+    state.elicitation = recovered_elicitation("Choose", Some(&raw_input), "ask-1");
+    state.phase = DaemonPhase::WaitingForUser;
+    state.commit_replay();
+    assert!(state.elicitation.is_some());
+    assert_eq!(state.phase, DaemonPhase::WaitingForUser);
+    assert_eq!(state.turn_started_at_ms, None);
+    state
+}
+
+fn idle_state() -> AcpSessionState {
+    let mut state = fresh_state();
+    state.phase = DaemonPhase::Idle;
+    state
+}
+
+/// 恢复出来的提问什么都没选就点「提交」：没有答案可发，卡片留着让用户接着答。
+#[test]
+fn submitting_an_unanswered_restored_question_keeps_the_card() {
+    let mut state = restored_question_state();
+    assert_eq!(recovered_elicitation_answer(&state), None);
+    submit_elicitation(&mut state);
+    assert!(state.elicitation.is_some());
+    assert_eq!(state.phase, DaemonPhase::WaitingForUser);
+}
+
+#[test]
+fn stopping_with_a_restored_question_returns_to_idle() {
+    let mut state = restored_question_state();
+    note_cancel_requested(&mut state);
+    assert!(state.elicitation.is_none());
+    assert_eq!(state.phase, DaemonPhase::Idle);
+}
+
+#[test]
+fn answering_an_out_of_turn_approval_returns_to_idle() {
+    let mut state = idle_state();
+    apply_event(&mut state, late_permission_event("bg-1"));
+    assert_eq!(state.phase, DaemonPhase::AwaitingApproval);
+    select_permission(&mut state, "bg-1", "allow");
+    assert!(state.permissions.is_empty());
+    assert_eq!(state.phase, DaemonPhase::Idle);
+}
+
+#[test]
+fn skipping_an_out_of_turn_question_returns_to_idle() {
+    let mut state = idle_state();
+    apply_event(
+        &mut state,
+        ConversationEvent::Elicitation {
+            message: "后台的提问".into(),
+            fields: Vec::new(),
+            responder: ElicitationResponder::external(|_| {}),
+            raw_request_line: None,
+        },
+    );
+    assert_eq!(state.phase, DaemonPhase::WaitingForUser);
+    dismiss_elicitation(&mut state);
+    assert_eq!(state.phase, DaemonPhase::Idle);
+}
+
+/// 停掉回合外的审批只是收卡片。之后再来一张回合外的审批，照样要显示出来。
+#[test]
+fn stopping_an_out_of_turn_approval_returns_to_idle_and_keeps_later_ones() {
+    let mut state = idle_state();
+    apply_event(&mut state, late_permission_event("bg-1"));
+    note_cancel_requested(&mut state);
+    assert!(state.permissions.is_empty());
+    assert_eq!(state.phase, DaemonPhase::Idle);
+
+    apply_event(&mut state, late_permission_event("bg-2"));
+    assert_eq!(
+        state.permissions.len(),
+        1,
+        "下一张审批被当成取消后的迟到请求丢掉了"
+    );
+    assert_eq!(state.phase, DaemonPhase::AwaitingApproval);
 }

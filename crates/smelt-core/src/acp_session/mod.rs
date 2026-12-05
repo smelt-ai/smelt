@@ -1495,15 +1495,25 @@ fn apply_compaction(
 ///
 /// 待批卡片立刻丢掉：responder Drop 会回 Cancelled，agent 不会继续卡在审批上。
 /// 「立即发送」尤其依赖这一点——旧审批若留到下一回合，用户一点就把新对话带偏。
+///
+/// 没有开着的回合时，停的只是挂在外面的卡片（回合外来的审批、会话恢复出来的提问）：
+/// 不会有 `TurnEnded` 来收尾，卡片收掉就回 `Idle`；也不留取消标记，否则下一张回合外的
+/// 审批会被当成取消窗口里的迟到请求直接拒掉。
 pub fn note_cancel_requested(state: &mut AcpSessionState) {
-    state.cancel_requested = true;
     state.permissions.clear();
     state.elicitation = None;
-    if matches!(
+    let waiting = matches!(
         state.phase,
         DaemonPhase::AwaitingApproval | DaemonPhase::WaitingForUser
-    ) && state.turn_started_at_ms.is_some()
-    {
+    );
+    if state.turn_started_at_ms.is_none() {
+        if waiting {
+            state.phase = DaemonPhase::Idle;
+        }
+        return;
+    }
+    state.cancel_requested = true;
+    if waiting {
         state.phase = DaemonPhase::Thinking;
     }
 }
@@ -1591,11 +1601,18 @@ pub fn set_elicitation_text(state: &mut AcpSessionState, field_ix: usize, value:
 /// 提交选择题：把 `chosen` 翻译回 `ElicitationContentValue` 传给 responder。
 /// 跟旧版 `submit_elicitation` 一致；字段没有选择就跳过（agent 那边按 schema
 /// 自己决定必填与否，这里不做客户端校验）。
+///
+/// 会话恢复出来的提问没有 responder，只能经 [`recovered_elicitation_answer`] 转成一句话
+/// 发出；这里不碰它，答不全时卡片留着让用户接着答。
 pub fn submit_elicitation(state: &mut AcpSessionState) {
-    let Some(mut card) = state.elicitation.take() else {
+    let Some(responder) = state
+        .elicitation
+        .as_mut()
+        .and_then(|card| card.responder.take())
+    else {
         return;
     };
-    let Some(responder) = card.responder.take() else {
+    let Some(card) = state.elicitation.take() else {
         return;
     };
     let mut content = BTreeMap::new();
@@ -1664,16 +1681,8 @@ pub fn submit_elicitation(state: &mut AcpSessionState) {
 /// 「跳过」：丢卡片，responder Drop 自动回 Cancel（见 `ElicitationResponder`
 /// 的 Drop 实现）。
 pub fn dismiss_elicitation(state: &mut AcpSessionState) {
-    let recovered = state
-        .elicitation
-        .as_ref()
-        .is_some_and(|card| card.responder.is_none());
     state.elicitation = None;
-    if recovered {
-        state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Idle);
-    } else {
-        resume_running(state);
-    }
+    resume_running(state);
 }
 
 /// 活状态头。`history_len == None`，正文仍由快照 `entries` 携带。

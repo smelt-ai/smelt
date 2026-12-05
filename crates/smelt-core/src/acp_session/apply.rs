@@ -129,8 +129,15 @@ pub(super) fn pending_action_phase(state: &AcpSessionState) -> Option<DaemonPhas
 /// `Running`，smeltd 的四色相位跟着变成 Thinking/ExecutingTool，
 /// `attention::apply_daemon_transition` 便把这条会话的行动项判成"已解决"，
 /// 移动端的提醒闪一下就消失——可请求其实还挂着，重新进入会话又能看到。
+///
+/// 卡片都处理完、又没有开着的回合（回合外来的审批、会话恢复出来的提问），回 `Idle`：
+/// `Thinking` 必须有回合，否则界面一直转圈、停不下，排队的消息也没有回合结束来放。
 pub(super) fn resume_running(state: &mut AcpSessionState) {
-    state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Thinking);
+    state.phase = pending_action_phase(state).unwrap_or(if state.turn_started_at_ms.is_some() {
+        DaemonPhase::Thinking
+    } else {
+        DaemonPhase::Idle
+    });
 }
 
 /// 事件归约：entries 合并 + phase 机。跟旧版 `AcpView::apply_event` 逐行对应，
@@ -773,6 +780,7 @@ fn apply_provider_turn_started(state: &mut AcpSessionState, outcome: &mut ApplyO
     outcome.entries_offset = finalize_dangling_tool_calls(state);
     state.turn_seq = state.turn_seq.saturating_add(1);
     state.cancel_requested = false;
+    state.turn_started_at_ms = Some(super::unix_time_ms());
     resume_running(state);
     state.end_reason.clear();
     state.end_code = None;
@@ -780,7 +788,6 @@ fn apply_provider_turn_started(state: &mut AcpSessionState, outcome: &mut ApplyO
     state.completed_unread = false;
     state.turn_outcome = None;
     state.provider_retry = None;
-    state.turn_started_at_ms = Some(super::unix_time_ms());
 }
 
 fn apply_terminal_output(

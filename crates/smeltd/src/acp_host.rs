@@ -3053,6 +3053,8 @@ fn send_acp_compact(sess: &AcpSession) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// 调用方必须持有 `turn_completion`：发出 Cancel 和记下取消要在同一段里做完，否则 drain
+/// 可能在两步之间收掉这一轮、放出下一条，取消标记就落在下一轮头上。
 fn request_acp_cancel(sess: &AcpSession, subscribers: &EventHubHandle) -> Result<(), &'static str> {
     let result = {
         let handle = sess.handle.lock();
@@ -3762,7 +3764,12 @@ fn apply_acp_user_action_inner(
             send_acp_rewind(sess, Some(entry_index), false)
         }
         AcpUserAction::RetryLastTurn => send_acp_rewind(sess, None, true),
-        AcpUserAction::Cancel => request_acp_cancel(sess, subscribers),
+        AcpUserAction::Cancel => {
+            let _turn = sess.turn_completion.lock();
+            request_acp_cancel(sess, subscribers)?;
+            flush_after_cards_cleared_locked(sess, subscribers);
+            Ok(())
+        }
         AcpUserAction::SetConfigOption {
             config_id,
             value_id,
@@ -3811,6 +3818,7 @@ fn apply_acp_user_action_inner(
             tool_call_id,
             option_id,
         } => {
+            let _turn = sess.turn_completion.lock();
             let mut reduced = sess.reduced.lock();
             let exists = reduced.permissions.iter().any(|card| {
                 card.tool_call_id == tool_call_id
@@ -3826,6 +3834,7 @@ fn apply_acp_user_action_inner(
             drop(reduced);
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
+            flush_after_cards_cleared_locked(sess, subscribers);
             Ok(())
         }
         AcpUserAction::ElicitationChoose { field_ix, opt_ix } => {
@@ -3852,9 +3861,11 @@ fn apply_acp_user_action_inner(
         }
         AcpUserAction::ElicitationSubmit => submit_acp_elicitation(sess, subscribers),
         AcpUserAction::ElicitationDismiss => {
+            let _turn = sess.turn_completion.lock();
             smelt_core::acp_session::dismiss_elicitation(&mut sess.reduced.lock());
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
+            flush_after_cards_cleared_locked(sess, subscribers);
             Ok(())
         }
     }
@@ -3864,11 +3875,19 @@ pub(crate) fn submit_acp_elicitation(
     sess: &AcpSession,
     subscribers: &EventHubHandle,
 ) -> Result<(), &'static str> {
+    // 会话恢复出来的提问没有回执，答案只能当一句话发出去；答不全就不发、卡片留着。
     let recovered_answer = {
         let reduced = sess.reduced.lock();
-        smelt_core::acp_session::recovered_elicitation_answer(&reduced)
+        reduced
+            .elicitation
+            .as_ref()
+            .filter(|card| card.responder.is_none())
+            .map(|_| smelt_core::acp_session::recovered_elicitation_answer(&reduced))
     };
-    if let Some(text) = recovered_answer {
+    if let Some(answer) = recovered_answer {
+        let Some(text) = answer else {
+            return Err("the restored question is not fully answered");
+        };
         smelt_core::acp_session::dismiss_elicitation(&mut sess.reduced.lock());
         // 卡片撤掉了就同步会话状态：答案转成的提示可能只是排队，那条路不同步，客户端会
         // 一直以为还在等这道题。
@@ -3885,10 +3904,26 @@ pub(crate) fn submit_acp_elicitation(
         );
     }
 
+    let _turn = sess.turn_completion.lock();
     smelt_core::acp_session::submit_elicitation(&mut sess.reduced.lock());
     push_acp_snapshot(sess, false);
     update_acp_daemon_state(sess, subscribers);
+    flush_after_cards_cleared_locked(sess, subscribers);
     Ok(())
+}
+
+/// 回合外的卡片（后台来的审批、会话恢复出来的提问）挂着时，界面不是空闲，用户发的消息
+/// 进了队列；这种卡片收掉后没有 `TurnEnded` 来放闸，队列就一直不动。卡片收掉、界面回到
+/// 空闲时在这里放一条，之后照常由那一轮的结束接着放。调用方必须持有 `turn_completion`。
+fn flush_after_cards_cleared_locked(sess: &AcpSession, subscribers: &EventHubHandle) {
+    let idle = {
+        let reduced = sess.reduced.lock();
+        matches!(reduced.phase, smelt_core::daemon_state::DaemonPhase::Idle)
+            && reduced.turn_started_at_ms.is_none()
+    };
+    if idle {
+        flush_pending_acp_prompt_locked(sess, subscribers);
+    }
 }
 
 /// 用户输入与 Task/Peer/Automation delivery 的分界。Direct 绑定进入 ACP；
