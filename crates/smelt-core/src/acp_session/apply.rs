@@ -346,6 +346,14 @@ pub fn apply_event(state: &mut AcpSessionState, ev: ConversationEvent) -> ApplyO
         } => apply_elicitation(state, message, fields, responder, raw_request_line),
         ConversationEvent::BackgroundNotice(note) => {
             // 状态行不是一轮对话。相位、回合序号和用户回显都保持原样。
+            // 别的对话的信（Pi 在这里才看得到它进了会话）定这一轮的跳数；退信不是新的来源。
+            if !state.replaying_history
+                && let Some(peer) = &note.peer
+                && peer.kind != crate::acp_session::PeerMessageKind::Bounce
+                && let Some(hops) = peer.hops
+            {
+                state.peer_hops.letter_arrived(hops);
+            }
             outcome.entries_offset =
                 settle_dispatched_subagents(state, &note).or(Some(state.entries.len()));
             state.entries.push(AcpEntry::TaskNote(note));
@@ -395,7 +403,7 @@ fn apply_prompt_queue(
 ) -> bool {
     let old = std::mem::take(&mut state.queued_steering);
     let old_images = std::mem::take(&mut state.queued_steering_images);
-    let consumed = consumed_steering_count(&old, &steering);
+    let consumed = consumed_from_front(&old, &steering);
     let first_new = state.entries.len();
     for (i, text) in old.iter().enumerate().take(consumed) {
         super::note_mid_turn_input(
@@ -408,6 +416,10 @@ fn apply_prompt_queue(
     remain_images.resize(steering.len(), Vec::new());
     state.queued_steering = steering;
     state.queued_steering_images = remain_images;
+    if consumed_from_front(&state.queued_follow_up, &follow_up) > 0 {
+        // Pi 自己排着的后续消息进了模型：用户说话了。
+        state.peer_hops.user_spoke();
+    }
     state.queued_follow_up = follow_up;
     if consumed == 0 {
         return false;
@@ -464,7 +476,8 @@ fn apply_queued_input_settled(
     }
 }
 
-fn consumed_steering_count(old: &[String], new: &[String]) -> usize {
+/// Pi 的两条队列都先进先出：新列表是旧列表的后缀时，前面少掉的那几条进了模型。
+fn consumed_from_front(old: &[String], new: &[String]) -> usize {
     if new.len() <= old.len() && old.ends_with(new) {
         old.len() - new.len()
     } else {
@@ -779,6 +792,7 @@ fn apply_provider_turn_started(state: &mut AcpSessionState, outcome: &mut ApplyO
     }
     outcome.entries_offset = finalize_dangling_tool_calls(state);
     state.turn_seq = state.turn_seq.saturating_add(1);
+    state.peer_hops.turn_started();
     state.cancel_requested = false;
     state.turn_started_at_ms = Some(super::unix_time_ms());
     resume_running(state);

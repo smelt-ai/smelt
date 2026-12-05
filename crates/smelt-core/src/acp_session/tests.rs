@@ -4437,6 +4437,153 @@ fn note_peer_message_sent_records_task_note_instead_of_user_bubble() {
     assert_eq!(state.phase, DaemonPhase::Thinking);
 }
 
+/// Pi 把别的对话的信写成自定义消息，`message_end` 时到这里。
+fn pi_letter(id: &str, kind: crate::acp_session::PeerMessageKind, hops: u32) -> ConversationEvent {
+    let note = crate::acp_chat::task_note_from_pi_custom(&serde_json::json!({
+        "role": "custom",
+        "customType": crate::acp_chat::SMELT_PEER_MESSAGE_CUSTOM_TYPE,
+        "details": {
+            "id": id,
+            "sourceSessionId": "acp-peer",
+            "sourceTitle": "对方",
+            "kind": kind.as_str(),
+            "hops": hops,
+            "text": "正文",
+        },
+    }))
+    .expect("Pi 的来信应该认得出来");
+    ConversationEvent::BackgroundNotice(note)
+}
+
+/// 跳数跟着回合的输入走：来信开的一轮取信上的数，上一条链剩多少不管；一轮里后来插进来的
+/// 信只往下压；用户说话给满。
+#[test]
+fn peer_hops_follow_the_input_of_each_turn() {
+    use crate::acp_session::PeerMessageKind;
+    let mut s = fresh_state();
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+
+    // 上一条链快用完时来的信开了一轮。
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    apply_event(&mut s, pi_letter("pm-old", PeerMessageKind::Message, 1));
+    assert_eq!(s.peer_hops(), 1);
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 新链的信开的一轮不被旧链卡住。
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    apply_event(&mut s, pi_letter("pm-new", PeerMessageKind::Task, 6));
+    assert_eq!(s.peer_hops(), 6);
+    // 同一轮里插进来的信只能往下压，剩得多的也不能把预算刷回去。
+    apply_event(&mut s, pi_letter("pm-more", PeerMessageKind::Message, 7));
+    assert_eq!(s.peer_hops(), 6);
+    apply_event(&mut s, pi_letter("pm-less", PeerMessageKind::Message, 3));
+    assert_eq!(s.peer_hops(), 3);
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 用户说话给满；之后插进来的信照样往下压。
+    note_prompt_sent(&mut s, "继续".into(), Vec::new());
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+    apply_event(&mut s, pi_letter("pm-mid", PeerMessageKind::Message, 4));
+    assert_eq!(s.peer_hops(), 4);
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 非 Pi：来信直接开一轮。
+    let delivery = |kind, hops| crate::acp_session::PeerDelivery {
+        id: format!("pm-non-pi-{hops}"),
+        source_session_id: "acp-peer".into(),
+        source_title: "对方".into(),
+        kind,
+        hops,
+        reply_to: None,
+        text: "正文".into(),
+    };
+    note_peer_message_sent(&mut s, &delivery(PeerMessageKind::Message, 5));
+    assert_eq!(s.peer_hops(), 5);
+}
+
+/// 没有新因果来源的一轮（后台任务交回结果、退信）沿用上一轮剩的；用户插话、Pi 排着的后续
+/// 消息进了模型才算用户说话，还在队列里的不算。
+#[test]
+fn peer_hops_carry_over_without_a_new_source_and_refill_once_the_user_input_is_read() {
+    use crate::acp_session::PeerMessageKind;
+    let mut s = fresh_state();
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    apply_event(&mut s, pi_letter("pm-1", PeerMessageKind::Message, 2));
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 后台任务结束，Pi 自己起了一轮；对方的退信也进来了。
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    assert_eq!(s.peer_hops(), 2);
+    apply_event(&mut s, pi_letter("pm-0-bounce", PeerMessageKind::Bounce, 0));
+    assert_eq!(s.peer_hops(), 2);
+
+    // 用户插话：进了 Pi 的 steering 队列还不算，被模型读到才算。
+    queue_mid_turn_input(&mut s, "先停一下".into(), Vec::new());
+    apply_event(
+        &mut s,
+        ConversationEvent::PromptQueue {
+            steering: vec!["先停一下".into()],
+            follow_up: Vec::new(),
+        },
+    );
+    assert_eq!(s.peer_hops(), 2);
+    apply_event(
+        &mut s,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: Vec::new(),
+        },
+    );
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+
+    // Pi 自己排着的后续消息同理。
+    apply_event(&mut s, pi_letter("pm-2", PeerMessageKind::Message, 1));
+    apply_event(
+        &mut s,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: vec!["然后总结".into()],
+        },
+    );
+    assert_eq!(s.peer_hops(), 1);
+    apply_event(
+        &mut s,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: Vec::new(),
+        },
+    );
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 退信开的一轮也沿用。
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    apply_event(&mut s, pi_letter("pm-3", PeerMessageKind::Message, 3));
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+    let bounce = crate::acp_session::PeerDelivery {
+        id: "pm-4-bounce".into(),
+        source_session_id: "acp-peer".into(),
+        source_title: "对方".into(),
+        kind: PeerMessageKind::Bounce,
+        hops: 0,
+        reply_to: Some("pm-4".into()),
+        text: "没送到".into(),
+    };
+    note_peer_message_sent(&mut s, &bounce);
+    assert_eq!(s.peer_hops(), 3);
+}
+
+/// 重放历史里的信是早就处理过的，不能拿来重算这一轮的跳数。
+#[test]
+fn replayed_peer_messages_leave_the_hops_alone() {
+    use crate::acp_session::PeerMessageKind;
+    let mut s = fresh_state();
+    apply_event(&mut s, ConversationEvent::HistoryReplayStarted);
+    apply_event(&mut s, pi_letter("pm-old", PeerMessageKind::Message, 0));
+    apply_event(&mut s, ConversationEvent::HistoryReplayFinished);
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+}
+
 #[test]
 fn history_replay_converts_peer_message_user_chunks_into_task_note() {
     let mut state = fresh_state();

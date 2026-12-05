@@ -347,6 +347,10 @@ pub struct PeerNote {
     pub source_session_id: String,
     pub source_title: String,
     pub kind: crate::acp_session::PeerMessageKind,
+    /// 这封信再往下转还剩几跳（[`crate::acp_session::PeerDelivery::hops`]）。从会话正文
+    /// 还原的（非 Pi 对话的历史）不知道，为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hops: Option<u32>,
 }
 
 /// 目标会话收到 `<peer-message>` 时，正文引导它用哪种方式回复。
@@ -373,6 +377,7 @@ pub fn task_note_from_peer_delivery(delivery: &crate::acp_session::PeerDelivery)
             source_session_id: delivery.source_session_id.clone(),
             source_title: delivery.source_title.clone(),
             kind: delivery.kind,
+            hops: Some(delivery.hops),
         }),
     }
 }
@@ -503,6 +508,7 @@ pub fn parse_peer_message_envelope(text: &str) -> Option<TaskNote> {
             source_session_id,
             source_title,
             kind,
+            hops: None,
         }),
     })
 }
@@ -676,6 +682,10 @@ pub fn task_note_from_pi_custom(message: &serde_json::Value) -> Option<TaskNote>
                 source_session_id: text("sourceSessionId"),
                 source_title: text("sourceTitle"),
                 kind: crate::acp_session::PeerMessageKind::parse(&text("kind")),
+                hops: details
+                    .get("hops")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|hops| u32::try_from(hops).ok()),
             }),
         });
     }

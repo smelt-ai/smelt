@@ -214,6 +214,60 @@ pub struct AcpSessionState {
     cancel_requested: bool,
     /// `terminal/create` 的输出可能早于引用它的 tool_call 到达。
     terminal_buffers: BTreeMap<String, crate::acp_terminal::TerminalSnapshot>,
+    /// 这一轮发给别的对话的消息还能转几跳。只在内存里，见 [`PeerHops`]。
+    peer_hops: PeerHops,
+}
+
+/// 用户说过话之后，一条跨对话消息链最多转这么多跳。
+pub const PEER_INITIAL_HOPS: u32 = 8;
+
+/// 一个对话这一轮发出去的消息还能转几跳。跳数跟着回合的输入走，和网络包的 TTL 一样
+/// 属于那条因果链，不属于对话：
+///
+/// - 用户说话（开一轮或插进正在跑的一轮）给满 [`PEER_INITIAL_HOPS`]；
+/// - 来信开的一轮就是那封信剩的跳数，上一条链剩多少不管；
+/// - 一轮里后来插进来的信只能往下压：一轮的输出分不清是答哪封信的，取大的话两个对话能在
+///   一轮里互相把预算刷回去，永远转不完；
+/// - 别的原因开的一轮（后台任务、子智能体交回结果、退信）没有新的因果来源，沿用上一轮。
+///
+/// 只在回合输入真正进了会话时改（归约时按事件先后），不在发件时改：还没被读到的信不该
+/// 影响对方手上这一轮。
+#[derive(Clone, Copy, Debug)]
+struct PeerHops {
+    budget: u32,
+    /// 这一轮还没进过来信或用户输入：第一封来信直接定预算。
+    turn_fresh: bool,
+}
+
+impl Default for PeerHops {
+    fn default() -> Self {
+        Self {
+            budget: PEER_INITIAL_HOPS,
+            turn_fresh: true,
+        }
+    }
+}
+
+impl PeerHops {
+    fn user_spoke(&mut self) {
+        *self = Self {
+            budget: PEER_INITIAL_HOPS,
+            turn_fresh: false,
+        };
+    }
+
+    fn turn_started(&mut self) {
+        self.turn_fresh = true;
+    }
+
+    fn letter_arrived(&mut self, hops: u32) {
+        self.budget = if self.turn_fresh {
+            hops
+        } else {
+            self.budget.min(hops)
+        };
+        self.turn_fresh = false;
+    }
 }
 
 impl Default for AcpSessionState {
@@ -279,6 +333,7 @@ impl Default for AcpSessionState {
             tool_turn_seq: BTreeMap::new(),
             cancel_requested: false,
             terminal_buffers: BTreeMap::new(),
+            peer_hops: PeerHops::default(),
         }
     }
 }
@@ -380,6 +435,7 @@ impl AcpSessionState {
             tool_turn_seq: BTreeMap::new(),
             cancel_requested: false,
             terminal_buffers: BTreeMap::new(),
+            peer_hops: PeerHops::default(),
         };
         // 上一段连接已经消失，它欠的工具终态不会再来了。回合已结束却留着
         // 未结束工具时，工具卡会一直停在「执行中」，所以在进程边界上一并收尾。
@@ -664,6 +720,12 @@ impl AcpSessionState {
     /// 绝对历史长度。父镜像即使只留着当前回合，这个数仍是宿主那边的总长度。
     pub fn entries_total(&self) -> usize {
         self.entries_base + self.entries().len()
+    }
+
+    /// 这一轮发给别的对话的消息还能转几跳，见 [`PeerHops`]。发一封，信上带这个数减一；
+    /// 是 0 就不能再发。
+    pub fn peer_hops(&self) -> u32 {
+        self.peer_hops.budget
     }
 
     /// 测试搭场景用：直接改工作缓冲，绕过归约器。正式代码不得启用。
@@ -1168,6 +1230,7 @@ pub fn note_mid_turn_input(
     text: String,
     images: Vec<crate::acp_chat::AcpImage>,
 ) {
+    state.peer_hops.user_spoke();
     if images.is_empty() {
         state.entries.push(AcpEntry::User(text));
     } else {
@@ -1190,6 +1253,7 @@ pub fn note_prompt_sent_with_delivery(
         AcpEntry::UserWithImages { text, images }
     };
     begin_turn_with_entry(state, entry, delivery_id);
+    state.peer_hops.user_spoke();
 }
 
 /// 非 Pi ACP 收到一条跨对话来信并开始新回合：写入 `TaskNote(PeerMessage)` 事件行（而不是
@@ -1200,6 +1264,10 @@ pub fn note_peer_message_sent(state: &mut AcpSessionState, delivery: &PeerDelive
         AcpEntry::TaskNote(crate::acp_chat::task_note_from_peer_delivery(delivery)),
         Some(delivery.id.clone()),
     );
+    state.peer_hops.turn_started();
+    if delivery.kind != PeerMessageKind::Bounce {
+        state.peer_hops.letter_arrived(delivery.hops);
+    }
 }
 
 fn begin_turn_with_entry(
