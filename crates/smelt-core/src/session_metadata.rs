@@ -7,7 +7,7 @@
 
 use crate::agent_kind::HistorySourceKind;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn store_path() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("SMELT_SESSION_METADATA_DIR") {
@@ -160,22 +160,12 @@ pub fn agent_definition_ids(
         .unwrap_or_default()
 }
 
-/// 历史续接要用的智能体 id：space 目录优先，否则查 `resume_id` 绑定。
-pub fn resume_agent_definition_id(
-    cwd: &Path,
-    agent: HistorySourceKind,
-    profile_id: Option<&str>,
-    resume_id: &str,
-) -> Option<String> {
-    crate::agent_definition_store::agent_definition_id_for_space(cwd)
-        .or_else(|| agent_definition_id(agent, profile_id, resume_id))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     /// 测试沿用 ACP 种类书写，这里取它们对应的历史来源身份。
     use crate::agent_kind::ConversationAgentKind as Acp;
+    use std::path::Path;
 
     fn temp_store() -> (tempfile::TempDir, smelt_store::Store) {
         let dir = tempfile::tempdir().unwrap();

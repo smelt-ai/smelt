@@ -159,15 +159,6 @@ pub(crate) fn workspace_matches_in(
         .any(|path| style.same_path(path, want_cwd))
 }
 
-/// 从 `["file:///a/b", ...]` 这段 JSON 数组文本里取出路径。
-///
-/// 解 JSON 数组（路径里的逗号、方括号、引号转义都由 JSON 管），每个 `file://` URI 按 `style`
-/// 还原成那台机器的路径（[`file_uri_to_path`]，和对话里的文件链接同一条规则），本机是 macOS
-/// 也能测 Windows。
-pub fn workspace_uris_paths(workspace_uris: &str) -> Vec<String> {
-    workspace_uris_paths_in(PathStyle::LOCAL, workspace_uris)
-}
-
 pub(crate) fn workspace_uris_paths_in(style: PathStyle, workspace_uris: &str) -> Vec<String> {
     let Ok(uris) = serde_json::from_str::<Vec<String>>(workspace_uris) else {
         return Vec::new();

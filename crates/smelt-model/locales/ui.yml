@@ -158,9 +158,6 @@ turn_hint.rate_limited:
 new_session.section.conversation:
   en: Conversation
   zh-CN: 对话
-new_session.section.favorites:
-  en: Favorites
-  zh-CN: 常用
 new_session.section.terminal:
   en: Terminal
   zh-CN: 终端

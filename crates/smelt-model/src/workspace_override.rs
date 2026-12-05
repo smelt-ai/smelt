@@ -5,8 +5,6 @@
 //!   浏览都要从同一条启动命令里读出「这个会话实际用的是哪个 workspace 目录」，
 //!   不能只看进程当前的全局环境变量——那只反映"默认"那一个。
 
-use crate::agent_kind::ConversationLaunchSpec;
-
 /// 判断 token 是不是 shell 风格的 `VAR=value` 赋值——规则跟
 /// `agent_client_protocol` 自己的 `parse_env_var` 保持一致（变量名以字母/下划线
 /// 开头，后续字符是字母数字下划线），两边判断不一致就会出现"这边当程序名去查
@@ -57,16 +55,6 @@ pub fn env_override_from_cmd(cmd: &str, var_name: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// 从结构化启动规格里取某个环境变量的覆盖值。优先看 `launch.env`（支持包含空格
-/// 的值），没有再回退到 legacy `VAR=value cmd` 前缀，方便旧配置继续工作。
-pub fn env_override_from_launch(launch: &ConversationLaunchSpec, var_name: &str) -> Option<String> {
-    launch
-        .env
-        .get(var_name)
-        .map(|value| expand_tilde(value))
-        .or_else(|| env_override_from_cmd(&launch.command, var_name))
 }
 
 /// 各家 agent 自定义 workspace 目录用的环境变量名（`ConversationAgentKind::id()` →
@@ -149,32 +137,5 @@ mod tests {
             env_override_from_cmd("claude --flag", "CLAUDE_CONFIG_DIR"),
             None
         );
-    }
-
-    #[test]
-    fn structured_override_wins_and_expands_tilde() {
-        let launch = crate::agent_kind::ConversationLaunchSpec::from_command(
-            "CLAUDE_CONFIG_DIR=/legacy/path claude --flag",
-        )
-        .with_env("CLAUDE_CONFIG_DIR", "~/.claude-quant");
-
-        let home = dirs::home_dir().unwrap();
-        assert_eq!(
-            env_override_from_launch(&launch, "CLAUDE_CONFIG_DIR"),
-            Some(format!("{}/.claude-quant", home.display()))
-        );
-    }
-
-    #[test]
-    fn launch_override_falls_back_to_legacy_prefixes() {
-        let launch = crate::agent_kind::ConversationLaunchSpec::from_command(
-            "CODEX_HOME=~/.codex-alt codex --help",
-        );
-        let home = dirs::home_dir().unwrap();
-        assert_eq!(
-            env_override_from_launch(&launch, "CODEX_HOME"),
-            Some(format!("{}/.codex-alt", home.display()))
-        );
-        assert_eq!(env_override_from_launch(&launch, "CLAUDE_CONFIG_DIR"), None);
     }
 }

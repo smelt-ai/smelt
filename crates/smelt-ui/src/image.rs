@@ -238,30 +238,6 @@ pub fn thumb_paint(image: &gpui::Image) -> ThumbPaint {
     }
 }
 
-/// 按 [`thumb_paint`] 画出缩略图。高度和最大宽度由调用方给定。
-pub fn thumb_element(
-    image: &Arc<gpui::Image>,
-    height: Pixels,
-    max_width: Pixels,
-    corner_radius: f32,
-) -> AnyElement {
-    match thumb_paint(image) {
-        ThumbPaint::Preview(render) => {
-            contain_canvas_at_height(render, height, max_width, corner_radius).into_any_element()
-        }
-        ThumbPaint::Placeholder => div()
-            .h(height)
-            .w(height.min(max_width))
-            .rounded(px(corner_radius))
-            .bg(rgb(crate::ui_theme::soft_hover()))
-            .into_any_element(),
-        ThumbPaint::Svg => img(image.clone())
-            .h(height)
-            .max_w(max_width)
-            .into_any_element(),
-    }
-}
-
 /// 文件铺进盒子的方式。和 `object_fit` 的 contain / cover 相同，像素来自降采样预览。
 #[derive(Clone, Copy)]
 pub enum FileFit {
@@ -454,22 +430,6 @@ pub fn file_surface(path: &Path, fit: FileFit) -> AnyElement {
                 FileFit::Cover => image.object_fit(ObjectFit::Cover).into_any_element(),
             }
         }
-    }
-}
-
-/// 把内存里的图片完整放进调用方给的盒子（contain）。栅格图只画降采样预览，
-/// 还没解好或解不开时是空盒子；调用方另行 [`ensure_preview`]。文件查看器用它：
-/// 图片字节由运行时给，不在客户端按路径读盘。
-pub fn image_surface(image: &Arc<gpui::Image>) -> AnyElement {
-    match thumb_paint(image) {
-        ThumbPaint::Preview(render) => contain_canvas(Some(render), 0.)
-            .size_full()
-            .into_any_element(),
-        ThumbPaint::Placeholder => div().size_full().into_any_element(),
-        ThumbPaint::Svg => img(Arc::clone(image))
-            .size_full()
-            .object_fit(ObjectFit::Contain)
-            .into_any_element(),
     }
 }
 

@@ -638,17 +638,17 @@ fn terminal_run_blocks_overlap_until_its_runtime_is_released() {
         .is_ok()
     );
 
-    let history = file.runs_for("automation-1");
+    let history = file
+        .runs
+        .iter()
+        .filter(|run| run.automation_id == "automation-1")
+        .collect::<Vec<_>>();
     assert_eq!(
         history.len(),
         2,
         "完成的 Run 必须留在历史上，不能只保留最近一次"
     );
     assert_ne!(history[0].id, history[1].id);
-    assert_eq!(
-        history[0].id,
-        file.latest_run_for("automation-1").unwrap().id
-    );
 }
 
 #[test]

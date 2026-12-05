@@ -325,25 +325,6 @@ impl ClientStore {
         })
     }
 
-    /// 旧版本留在运行时库里的客户端数据是否已经取回过（只做一次）。
-    #[track_caller]
-    pub fn runtime_migrated(&self) -> Result<bool, ClientStoreError> {
-        self.with(|connection| {
-            connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM runtime_migration WHERE id = 1)",
-                    [],
-                    |row| row.get(0),
-                )
-                .map_err(sql)
-        })
-    }
-
-    #[track_caller]
-    pub fn mark_runtime_migrated(&self) -> Result<(), ClientStoreError> {
-        self.write(write_runtime_migrated)
-    }
-
     /// 用户改过的快捷键，按命令 id 排。
     #[track_caller]
     pub fn key_bindings(&self) -> Result<Vec<KeyBindingRecord>, ClientStoreError> {

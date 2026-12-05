@@ -49,40 +49,6 @@ impl ContextUsageBreakdown {
             + self.summarized
             + self.conversation
     }
-
-    /// 各桶加起来对齐到账单 used：少了补 Conversation，多了按比例缩。
-    pub fn aligned_to_used(mut self, used: u64) -> Self {
-        let occupied = self.occupied();
-        if occupied == 0 {
-            self.conversation = used;
-            return self;
-        }
-        if occupied == used {
-            return self;
-        }
-        if occupied < used {
-            self.conversation += used - occupied;
-            return self;
-        }
-        let scale = used as f64 / occupied as f64;
-        let mut next = Self {
-            system_prompt: (self.system_prompt as f64 * scale).round() as u64,
-            tools_definition: (self.tools_definition as f64 * scale).round() as u64,
-            rules: (self.rules as f64 * scale).round() as u64,
-            skills: (self.skills as f64 * scale).round() as u64,
-            mcp_dynamic: (self.mcp_dynamic as f64 * scale).round() as u64,
-            subagent: (self.subagent as f64 * scale).round() as u64,
-            summarized: (self.summarized as f64 * scale).round() as u64,
-            conversation: (self.conversation as f64 * scale).round() as u64,
-        };
-        let aligned = next.occupied();
-        if aligned < used {
-            next.conversation += used - aligned;
-        } else if aligned > used {
-            next.conversation = next.conversation.saturating_sub(aligned - used);
-        }
-        next
-    }
 }
 
 /// 一组模型候选。ACP 的 `select` 允许按 provider/厂商分组，保留这个边界让
@@ -156,11 +122,6 @@ pub enum SmeltConfig {
 }
 
 impl SessionConfigState {
-    /// 是不是只有开、关两项的开关（ACP 的 boolean 配置，或脚本工具）。
-    pub fn is_switch(&self) -> bool {
-        self.boolean.is_some() || self.smelt == Some(SmeltConfig::ScriptTools)
-    }
-
     /// 协议或运行时是否明确标明这是推理强度档位。
     pub fn is_thought_level(&self) -> bool {
         self.is_thought_level || self.smelt == Some(SmeltConfig::ThinkingLevel)

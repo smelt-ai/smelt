@@ -12,7 +12,6 @@
 //! 各家历史读取器先把私有格式转成 `HandoffTurn`，渲染器只认这份中立 IR；因此裁剪、
 //! 工具摘要和目标能力提示不会散落到各 provider 分支。
 
-use crate::acp_chat::{AcpEntry, ToolCallStatus};
 use crate::agent_kind::ConversationAgentKind;
 
 /// 整份交接 prompt 的字符上限。
@@ -84,66 +83,6 @@ impl HandoffContext<'_> {
     /// 目标与来源不是同一个 agent 身份 = 这是一次迁移，不是原地开新会话。
     pub fn is_migration(&self) -> bool {
         self.source != self.target
-    }
-}
-
-/// 活体最终回答上的分叉目前只开放给 Pi：走官方 `--fork` 复制 session 文件。
-pub fn live_fork_is_available(agent: ConversationAgentKind) -> bool {
-    agent == ConversationAgentKind::Pi
-}
-
-/// 把活体消息流压成交接 IR。思考块和分割线丢掉；子 agent 的嵌套 transcript 摊平。
-pub fn handoff_turns_from_entries(entries: &[AcpEntry]) -> Vec<HandoffTurn> {
-    let mut turns = Vec::new();
-    push_handoff_turns(entries, &mut turns);
-    turns
-}
-
-fn push_handoff_turns(entries: &[AcpEntry], turns: &mut Vec<HandoffTurn>) {
-    for entry in entries {
-        match entry {
-            AcpEntry::User(text) => turns.push(HandoffTurn::User {
-                text: text.clone(),
-                images: 0,
-            }),
-            AcpEntry::UserWithImages { text, images } => turns.push(HandoffTurn::User {
-                text: text.clone(),
-                images: images.len(),
-            }),
-            AcpEntry::Assistant {
-                text,
-                thought: false,
-            } if !text.trim().is_empty() => {
-                turns.push(HandoffTurn::Assistant(text.clone()));
-            }
-            AcpEntry::Assistant { thought: true, .. } => {}
-            AcpEntry::ToolCall {
-                title,
-                status,
-                children,
-                ..
-            } => {
-                turns.push(HandoffTurn::Tool {
-                    title: title.clone(),
-                    detail: tool_status_detail(*status),
-                    paths: Vec::new(),
-                });
-                push_handoff_turns(children, turns);
-            }
-            AcpEntry::Divider(_)
-            | AcpEntry::NewSession { .. }
-            | AcpEntry::TurnFailed { .. }
-            | AcpEntry::TaskNote(_)
-            | AcpEntry::Assistant { thought: false, .. } => {}
-        }
-    }
-}
-
-fn tool_status_detail(status: ToolCallStatus) -> Option<String> {
-    match status {
-        ToolCallStatus::Failed => Some("失败".into()),
-        ToolCallStatus::Completed => None,
-        ToolCallStatus::Pending | ToolCallStatus::InProgress => Some("进行中".into()),
     }
 }
 
@@ -479,57 +418,5 @@ mod tests {
         assert!(prompt.contains("工具：Read；b.rs"));
         // 被 Assistant 隔开的那次 Bash 不该并进前面的计数
         assert_eq!(prompt.matches("工具：Bash").count(), 2);
-    }
-
-    #[test]
-    fn live_fork_is_only_offered_for_pi() {
-        assert!(live_fork_is_available(ConversationAgentKind::Pi));
-        assert!(!live_fork_is_available(ConversationAgentKind::Claude));
-        assert!(!live_fork_is_available(ConversationAgentKind::Codex));
-    }
-
-    #[test]
-    fn live_entries_flatten_subagent_output_and_drop_thoughts() {
-        let turns = handoff_turns_from_entries(&[
-            AcpEntry::User("用子 agent 输出英文的你好".into()),
-            AcpEntry::Assistant {
-                text: "先委派".into(),
-                thought: true,
-            },
-            AcpEntry::ToolCall {
-                id: "t1".into(),
-                title: "subagent".into(),
-                kind: crate::acp_chat::ToolKind::Collaborate,
-                status: ToolCallStatus::Completed,
-                output: Vec::new(),
-                children: vec![AcpEntry::Assistant {
-                    text: "Hello".into(),
-                    thought: false,
-                }],
-                subagents: Vec::new(),
-                peer: None,
-                asked: None,
-            },
-            AcpEntry::Assistant {
-                text: "子 agent 已输出：\n\nHello".into(),
-                thought: false,
-            },
-        ]);
-        assert_eq!(
-            turns,
-            vec![
-                HandoffTurn::User {
-                    text: "用子 agent 输出英文的你好".into(),
-                    images: 0,
-                },
-                HandoffTurn::Tool {
-                    title: "subagent".into(),
-                    detail: None,
-                    paths: Vec::new(),
-                },
-                HandoffTurn::Assistant("Hello".into()),
-                HandoffTurn::Assistant("子 agent 已输出：\n\nHello".into()),
-            ]
-        );
     }
 }

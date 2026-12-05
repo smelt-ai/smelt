@@ -71,10 +71,6 @@ impl Handled {
     pub fn result<T: Serialize>(result: Result<T, String>) -> Self {
         Self::Done(Task::ready(result.and_then(to_json)))
     }
-
-    pub fn is_pass(&self) -> bool {
-        matches!(self, Self::Pass)
-    }
 }
 
 /// 命令的处理函数。`window` 是主窗口，主窗口没开时是 `None`：用不到窗口的命令（发通知、

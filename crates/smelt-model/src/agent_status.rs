@@ -72,14 +72,6 @@ impl AcpStatusEvidence {
     }
 }
 
-/// 将单个 Terminal pane 的守护结构化回合状态压成共享三态。
-/// 终端标题只是展示元数据，不能参与状态推断。
-pub fn terminal_agent_status(daemon: Option<&DaemonSessionState>) -> AgentStatus {
-    daemon
-        .and_then(AgentStatus::from_daemon_state)
-        .unwrap_or(AgentStatus::Idle)
-}
-
 impl AgentStatus {
     /// 将守护相位压成三态。`Idle`/`Dead`/`Succeeded` 没有需要展示的活动，
     /// 返回 `None`。
@@ -125,7 +117,7 @@ impl AgentStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{AcpStatusEvidence, AgentStatus, terminal_agent_status};
+    use super::{AcpStatusEvidence, AgentStatus};
     use crate::acp_session::AcpTurnOutcome;
     use crate::daemon_state::{DaemonPhase, DaemonSessionState};
 
@@ -183,60 +175,6 @@ mod tests {
         assert_eq!(
             AgentStatus::from_daemon_state(&state),
             Some(AgentStatus::NeedsYou)
-        );
-    }
-
-    #[test]
-    fn terminal_status_requires_a_verified_turn_event() {
-        assert_eq!(terminal_agent_status(None), AgentStatus::Idle);
-
-        let title_only = DaemonSessionState {
-            phase: DaemonPhase::Thinking,
-            runtime: true,
-            title: Some("Thinking - TSLA 趋势且入场与 put 判断 - grok".into()),
-            structured_events: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            terminal_agent_status(Some(&title_only)),
-            AgentStatus::Idle,
-            "没有回合级结构化来源时，标题和旧 daemon 的 phase 都不能染色"
-        );
-
-        let authoritative_thinking = DaemonSessionState {
-            phase: DaemonPhase::Thinking,
-            runtime: true,
-            turn_events: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            terminal_agent_status(Some(&authoritative_thinking)),
-            AgentStatus::Running
-        );
-
-        let awaiting_user = DaemonSessionState {
-            phase: DaemonPhase::WaitingForUser,
-            runtime: true,
-            turn_events: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            terminal_agent_status(Some(&awaiting_user)),
-            AgentStatus::NeedsYou
-        );
-
-        // 侧栏蓝点只看权威 phase。标题写着 Thinking 不算；回合还在 Thinking 就必须是蓝。
-        let mid_turn_thinking = DaemonSessionState {
-            phase: DaemonPhase::Thinking,
-            runtime: true,
-            turn_events: true,
-            title: Some("Thinking - Smelt 中途 - grok".into()),
-            ..Default::default()
-        };
-        assert_eq!(
-            terminal_agent_status(Some(&mid_turn_thinking)),
-            AgentStatus::Running,
-            "回合还在进行时，侧栏必须是运行蓝，不能因为又来了一帧 SessionStart 或标题变化而变灰"
         );
     }
 

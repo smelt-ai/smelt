@@ -451,10 +451,6 @@ fn truncate(s: &str, max_chars: usize) -> String {
     out
 }
 
-pub fn truncate_title(title: &str) -> String {
-    truncate(title, 80)
-}
-
 // ===================== Codex =====================
 //
 // `~/.codex/sessions/<年>/<月>/<日>/rollout-*.jsonl`：不像 Claude 按项目分目录，

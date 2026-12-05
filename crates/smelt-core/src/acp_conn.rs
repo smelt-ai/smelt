@@ -1300,52 +1300,6 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "unknown panic".to_string())
 }
 
-/// 一个会话的驱动崩了只结束这一次运行。调用方据此把这个会话标成失败。
-///
-/// 会话自己的锁可以在 unwind 时中毒；别的会话的锁不在这次调用里，不受影响。
-/// 跨会话的锁（spawn 闸门等）中毒后用 `into_inner` 继续用，不把整个守护带走。
-pub fn catch_driver_panic(run: impl FnOnce(), on_panic: impl FnOnce(String)) {
-    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
-        on_panic(panic_message(payload.as_ref()));
-    }
-}
-
-#[cfg(test)]
-mod driver_panic_tests {
-    use super::catch_driver_panic;
-    use std::sync::{Mutex, RwLock};
-
-    #[test]
-    fn a_driver_panic_is_contained_and_another_session_lock_stays_usable() {
-        let other_session = Mutex::new(7);
-        let shared_gate = RwLock::new(());
-        let mut marked = None;
-        catch_driver_panic(
-            || {
-                let _permit = shared_gate
-                    .read()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let _this_session = Mutex::new(1);
-                panic!("boom in one session");
-            },
-            |message| {
-                assert!(message.contains("boom"), "{message}");
-                let _permit = shared_gate
-                    .read()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                assert_eq!(*other_session.lock().unwrap(), 7);
-                marked = Some(message);
-            },
-        );
-        let marked = marked.expect("panic 应该被接住并标成这次失败");
-        assert!(marked.contains("boom"));
-        assert_eq!(*other_session.lock().unwrap(), 7);
-        let _permit = shared_gate
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-    }
-}
-
 /// 根据启动规格选择 provider 原生驱动。Pi 走自己的 JSONL RPC；其余 agent 才
 /// 进入 ACP。返回的统一句柄只承载 Smelt 内部命令/事件，不代表底层 wire 协议。
 pub fn spawn_agent_runtime(

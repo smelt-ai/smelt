@@ -38,11 +38,6 @@ impl AcpEndKind {
     pub fn is_transient(self) -> bool {
         matches!(self, Self::TransportDisconnected)
     }
-
-    /// 会话本体已经不存在：客户端只能拆掉视图，不能重连、也不必再发 kill。
-    pub fn is_terminated(self) -> bool {
-        matches!(self, Self::SessionTerminated)
-    }
 }
 
 /// Provider 正在自动重试这一轮的模型请求（限流、过载这类临时错误）。重试结束
@@ -1914,14 +1909,7 @@ pub struct AcpSnapshotFrame<'a> {
     pub initial_ack: bool,
 }
 
-impl AcpSnapshotFrame<'_> {
-    pub fn to_line_bytes(&self) -> Vec<u8> {
-        let mut bytes =
-            serde_json::to_vec(self).expect("ACP snapshot frame contains only serializable data");
-        bytes.push(b'\n');
-        bytes
-    }
-}
+impl AcpSnapshotFrame<'_> {}
 
 impl serde::Serialize for SessionLive {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

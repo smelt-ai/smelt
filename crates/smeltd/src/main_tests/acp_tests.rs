@@ -4958,36 +4958,6 @@ fn live_memory_then_column_then_unbound_row_selects_resume_id() {
     );
 }
 
-#[test]
-fn durable_history_write_keeps_a_confirmed_id_until_it_is_abandoned() {
-    assert_eq!(
-        durable_history_write(Some("pi-1".into()), false),
-        DurableHistoryWrite::Remember("pi-1".into())
-    );
-    assert_eq!(
-        durable_history_write(Some("pi-next".into()), true),
-        DurableHistoryWrite::Remember("pi-next".into()),
-        "新确认的身份胜出，同一帧上的放弃标志不能把它清掉"
-    );
-    assert_eq!(
-        durable_history_write(None, false),
-        DurableHistoryWrite::Leave
-    );
-    assert_eq!(
-        durable_history_write(Some("  ".into()), false),
-        DurableHistoryWrite::Leave,
-        "重新开始先拿掉内存身份，这一帧不能把库里的旧 id 清掉"
-    );
-    assert_eq!(
-        durable_history_write(None, true),
-        DurableHistoryWrite::Clear
-    );
-    assert_eq!(
-        durable_history_write(Some("  ".into()), true),
-        DurableHistoryWrite::Clear
-    );
-}
-
 /// 直连会话回退动作的完整门控矩阵：能力位、相位、目标类型都要在 daemon
 /// 侧验证，GUI 传来的下标只当参考，不当事实源。
 #[test]

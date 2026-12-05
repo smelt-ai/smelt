@@ -3013,16 +3013,6 @@ mod imp {
             crate::memory::legacy_trust_backfill_done(&connection)
         }
 
-        /// 标记存量记忆信任回填已完成（幂等）。
-        pub fn mark_memory_legacy_trust_backfill_done(
-            &self,
-            now_ms: i64,
-        ) -> Result<(), StoreError> {
-            write(&self.backend, |transaction| {
-                crate::memory::mark_legacy_trust_backfill_done(transaction, now_ms)
-            })
-        }
-
         /// 一条记忆的来源行。文件名按 ASCII 大小写不敏感匹配。
         pub fn get_memory_provenance(
             &self,

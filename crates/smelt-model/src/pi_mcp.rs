@@ -344,8 +344,4 @@ pub struct PiMcpServer {
     pub signed_in: bool,
 }
 
-impl PiMcpServer {
-    pub fn is_http(&self) -> bool {
-        matches!(self.transport, PiMcpTransport::Http { .. })
-    }
-}
+impl PiMcpServer {}
