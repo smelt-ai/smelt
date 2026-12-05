@@ -347,10 +347,6 @@ pub struct PeerNote {
     pub source_session_id: String,
     pub source_title: String,
     pub kind: crate::acp_session::PeerMessageKind,
-    /// 这封信再往下转还剩几跳（[`crate::acp_session::PeerDelivery::hops`]）。从会话正文
-    /// 还原的（非 Pi 对话的历史）不知道，为空。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hops: Option<u32>,
 }
 
 /// 目标会话收到 `<peer-message>` 时，正文引导它用哪种方式回复。
@@ -377,7 +373,6 @@ pub fn task_note_from_peer_delivery(delivery: &crate::acp_session::PeerDelivery)
             source_session_id: delivery.source_session_id.clone(),
             source_title: delivery.source_title.clone(),
             kind: delivery.kind,
-            hops: Some(delivery.hops),
         }),
     }
 }
@@ -508,7 +503,6 @@ pub fn parse_peer_message_envelope(text: &str) -> Option<TaskNote> {
             source_session_id,
             source_title,
             kind,
-            hops: None,
         }),
     })
 }
@@ -653,7 +647,6 @@ pub fn task_note_from_pi_custom(message: &serde_json::Value) -> Option<TaskNote>
     {
         SMELT_BACKGROUND_TASK_CUSTOM_TYPE => TaskNoteKind::BackgroundTask,
         SMELT_SUBAGENT_RESULT_CUSTOM_TYPE => TaskNoteKind::Subagent,
-        SMELT_PEER_MESSAGE_CUSTOM_TYPE => TaskNoteKind::PeerMessage,
         _ => return None,
     };
     let details = message.get("details")?;
@@ -661,34 +654,6 @@ pub fn task_note_from_pi_custom(message: &serde_json::Value) -> Option<TaskNote>
         .get("id")
         .and_then(serde_json::Value::as_str)
         .filter(|id| !id.is_empty())?;
-    let text = |key: &str| {
-        details
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-    if kind == TaskNoteKind::PeerMessage {
-        // 正文是对方写的原文，写给模型的框架句只在 `content` 里。
-        return Some(TaskNote {
-            kind,
-            id: id.to_string(),
-            title: String::new(),
-            status: String::new(),
-            exit_code: None,
-            output_tail: text("text"),
-            runs: Vec::new(),
-            peer: Some(PeerNote {
-                source_session_id: text("sourceSessionId"),
-                source_title: text("sourceTitle"),
-                kind: crate::acp_session::PeerMessageKind::parse(&text("kind")),
-                hops: details
-                    .get("hops")
-                    .and_then(serde_json::Value::as_u64)
-                    .and_then(|hops| u32::try_from(hops).ok()),
-            }),
-        });
-    }
     Some(TaskNote {
         kind,
         id: id.to_string(),
@@ -713,6 +678,46 @@ pub fn task_note_from_pi_custom(message: &serde_json::Value) -> Option<TaskNote>
             .to_string(),
         runs: subagent_runs_from_value(details.get("runs")),
         peer: None,
+    })
+}
+
+/// 从 Pi 会话里别的对话发来的那条自定义消息还原投递。类型不对或没有消息 id 时返回 None。
+/// 正文是对方写的原文，写给模型的框架句只在 `content` 里。
+pub fn peer_delivery_from_pi_custom(
+    message: &serde_json::Value,
+) -> Option<crate::acp_session::PeerDelivery> {
+    if message
+        .get("customType")
+        .and_then(serde_json::Value::as_str)
+        != Some(SMELT_PEER_MESSAGE_CUSTOM_TYPE)
+    {
+        return None;
+    }
+    let details = message.get("details")?;
+    let text = |key: &str| {
+        details
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let id = text("id");
+    if id.is_empty() {
+        return None;
+    }
+    Some(crate::acp_session::PeerDelivery {
+        id,
+        source_session_id: text("sourceSessionId"),
+        source_title: text("sourceTitle"),
+        kind: crate::acp_session::PeerMessageKind::parse(&text("kind")),
+        // 扩展每条都写；缺了只能是坏消息，按用完算。
+        hops: details
+            .get("hops")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|hops| u32::try_from(hops).ok())
+            .unwrap_or(0),
+        reply_to: Some(text("replyTo")).filter(|id| !id.is_empty()),
+        text: text("text"),
     })
 }
 
@@ -1565,21 +1570,29 @@ mod tests {
                 "text": "重跑 flaky e2e",
             },
         });
-        let note = task_note_from_pi_custom(&message).unwrap();
+        let delivery = peer_delivery_from_pi_custom(&message).unwrap();
+        assert_eq!(delivery.id, "pm-1a2b3c4d5e6f");
+        assert_eq!(delivery.text, "重跑 flaky e2e");
+        assert_eq!(delivery.source_session_id, "acp-a");
+        assert_eq!(delivery.kind, crate::acp_session::PeerMessageKind::Task);
+        assert_eq!(delivery.hops, 7);
+        assert!(
+            task_note_from_pi_custom(&message).is_none(),
+            "来信不是状态行"
+        );
+        let note = task_note_from_peer_delivery(&delivery);
         assert_eq!(note.kind, TaskNoteKind::PeerMessage);
-        assert_eq!(note.id, "pm-1a2b3c4d5e6f");
         assert_eq!(note.output_tail, "重跑 flaky e2e");
-        let peer = note.peer.as_ref().unwrap();
-        assert_eq!(peer.source_session_id, "acp-a");
-        assert_eq!(peer.kind, crate::acp_session::PeerMessageKind::Task);
         assert_eq!(note.summary(), "修登录 sent a task");
 
         let untitled = serde_json::json!({
             "customType": SMELT_PEER_MESSAGE_CUSTOM_TYPE,
-            "details": {"id": "pm-2", "sourceSessionId": "acp-b", "kind": "completion", "text": "好了"},
+            "details": {"id": "pm-2", "sourceSessionId": "acp-b", "kind": "completion", "replyTo": "pm-1", "text": "好了"},
         });
+        let delivery = peer_delivery_from_pi_custom(&untitled).unwrap();
+        assert_eq!(delivery.reply_to.as_deref(), Some("pm-1"));
         assert_eq!(
-            task_note_from_pi_custom(&untitled).unwrap().summary(),
+            task_note_from_peer_delivery(&delivery).summary(),
             "acp-b handed back a result"
         );
 
@@ -1587,12 +1600,12 @@ mod tests {
             "customType": SMELT_PEER_MESSAGE_CUSTOM_TYPE,
             "details": {"id": "pm-3-bounce", "sourceSessionId": "acp-c", "sourceTitle": "部署", "kind": "bounce", "text": "桌面没开"},
         });
-        let note = task_note_from_pi_custom(&bounce).unwrap();
+        let delivery = peer_delivery_from_pi_custom(&bounce).unwrap();
+        assert_eq!(delivery.kind, crate::acp_session::PeerMessageKind::Bounce);
         assert_eq!(
-            note.peer.as_ref().unwrap().kind,
-            crate::acp_session::PeerMessageKind::Bounce
+            task_note_from_peer_delivery(&delivery).summary(),
+            "部署 didn't get your message"
         );
-        assert_eq!(note.summary(), "部署 didn't get your message");
     }
 
     /// 退信只由主 daemon 写：工具参数里写 `bounce` 也只是普通消息。

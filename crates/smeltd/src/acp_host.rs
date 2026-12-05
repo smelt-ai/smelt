@@ -2765,15 +2765,19 @@ fn remember_outgoing_prompt(
     }
     match origin {
         AcpPromptOrigin::User => {
-            smelt_core::acp_session::note_prompt_sent_with_delivery(
+            smelt_core::acp_session::begin_turn(
                 &mut sess.reduced.lock(),
-                text,
-                images,
+                smelt_core::acp_session::TurnInput::User { text, images },
                 delivery_id,
             );
         }
         AcpPromptOrigin::Peer { delivery, .. } => {
-            smelt_core::acp_session::note_peer_message_sent(&mut sess.reduced.lock(), &delivery);
+            // 非 Pi 的信写成事件行、自成一轮，不画成用户气泡。
+            smelt_core::acp_session::begin_turn(
+                &mut sess.reduced.lock(),
+                smelt_core::acp_session::TurnInput::Peer(delivery.clone()),
+                Some(delivery.id.clone()),
+            );
             mark_non_pi_peer_delivered(sess, &delivery);
         }
     }
