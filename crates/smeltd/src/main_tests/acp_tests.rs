@@ -1919,7 +1919,7 @@ fn pi_prompt_is_requeued_when_pi_refuses_it_and_is_not_a_failed_turn() {
 }
 
 #[test]
-fn pi_refusal_and_idle_in_the_same_batch_sends_once_without_a_spinner() {
+fn pi_refusal_and_idle_in_the_same_batch_resends_once() {
     let acp_sessions = new_test_acp_sessions();
     let mut reduced = AcpSessionState::default();
     reduced.phase = DaemonPhase::Idle;
@@ -1948,7 +1948,11 @@ fn pi_refusal_and_idle_in_the_same_batch_sends_once_without_a_spinner() {
         }
         _ => panic!("same-batch idle must flush the refused prompt"),
     }
-    assert!(matches!(slot.value.reduced.lock().phase, DaemonPhase::Idle));
+    // 重发出去，这一句已经交给 Pi：界面在回合里，能看见在跑、能停。
+    assert!(matches!(
+        slot.value.reduced.lock().phase,
+        DaemonPhase::Thinking
+    ));
     settle_acp_turn_locked(&slot.value, false, false, true, &subscribers);
     assert!(
         cmd_rx.try_recv().is_err(),
@@ -2169,8 +2173,8 @@ fn pi_queue_hold_clears_when_the_provider_becomes_idle() {
     });
     let subscribers = new_event_hub();
 
-    requeue_unaccepted_prompt(&slot.value);
-    remember_provider_hold(&slot.value);
+    let refused_ours = requeue_unaccepted_prompt(&slot.value);
+    remember_provider_hold(&slot.value, refused_ours);
     assert!(matches!(
         slot.value.reduced.lock().phase,
         DaemonPhase::Thinking
@@ -2186,7 +2190,11 @@ fn pi_queue_hold_clears_when_the_provider_becomes_idle() {
         }
         _ => panic!("占位转圈收回后，空闲信号要放出这条消息"),
     }
-    assert!(matches!(slot.value.reduced.lock().phase, DaemonPhase::Idle));
+    // 重发出去就是这一句自己的回合了：在跑，占位的排队提示收掉。
+    assert!(matches!(
+        slot.value.reduced.lock().phase,
+        DaemonPhase::Thinking
+    ));
     assert!(slot.value.reduced.lock().status_line.is_none());
 }
 
@@ -5655,4 +5663,571 @@ fn a_poisoned_acp_session_does_not_break_cross_session_readers() {
             .iter()
             .any(|state| state.id == "acp-poisoned")
     );
+}
+
+// ---- Pi 进门闸：走真实的事件 drain 线程，驱动事件按 pi_rpc.rs 实际发出的先后喂进去 ----
+
+type PiSlot = crate::acp_registry::AcpSlot<AcpSession>;
+type PiCommands = smol::channel::Receiver<smelt_core::acp_conn::ConversationCommand>;
+type PiEvents = smol::channel::Sender<smelt_core::acp_conn::ConversationEvent>;
+
+fn pi_session_with_drain(id: &str) -> (Arc<PiSlot>, PiCommands, PiEvents, EventHubHandle) {
+    let acp_sessions = new_test_acp_sessions();
+    let mut reduced = AcpSessionState::default();
+    reduced.phase = DaemonPhase::Idle;
+    let (slot, _) = acp_sessions.reserve_with(id, || {
+        let session = make_acp_session_value(id, reduced);
+        *session.launch_spec.lock() = Some(pi_launch());
+        session
+    });
+    let cmd_rx = attach_prompt_handle(&slot.value);
+    let subscribers = new_event_hub();
+    let (event_tx, event_rx) = smol::channel::unbounded();
+    start_acp_event_drain(
+        Arc::clone(&slot),
+        event_rx,
+        subscribers.clone(),
+        None,
+        id.to_string(),
+        Arc::clone(&acp_sessions),
+        0,
+    );
+    (slot, cmd_rx, event_tx, subscribers)
+}
+
+/// 用户真实的发送路径：气泡、回合、`unaccepted_prompt` 都在这里落地。
+fn pi_user_sends(slot: &PiSlot, text: &str, delivery_id: Option<&str>, hub: &EventHubHandle) {
+    let _turn = slot.value.turn_completion.lock();
+    // 发送入口先占闸门再发（见 `AcpUserAction::Prompt`）。
+    assert!(!slot.value.prompt_in_flight.swap(true, Ordering::SeqCst));
+    send_acp_prompt_reserved(
+        &slot.value,
+        text.into(),
+        Vec::new(),
+        delivery_id.map(str::to_string),
+        AcpPromptOrigin::User,
+        false,
+        hub,
+    )
+    .unwrap();
+}
+
+/// 一批：拿着 `turn_completion` 把几条都塞进通道，drain 拿到锁时一次收走。
+fn pi_batch(slot: &PiSlot, tx: &PiEvents, events: Vec<smelt_core::acp_conn::ConversationEvent>) {
+    let _turn = slot.value.turn_completion.lock();
+    for event in events {
+        tx.send_blocking(event).unwrap();
+    }
+}
+
+/// drain 在自己的线程上跑，等它处理完。
+fn eventually(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    done()
+}
+
+fn next_prompt(cmd_rx: &PiCommands) -> Option<String> {
+    let mut found = None;
+    eventually(|| {
+        while let Ok(command) = cmd_rx.try_recv() {
+            if let smelt_core::acp_conn::ConversationCommand::Prompt { text, .. } = command {
+                found = Some(text);
+                return true;
+            }
+        }
+        false
+    });
+    found
+}
+
+fn pi_gate(slot: &PiSlot) -> String {
+    let reduced = slot.value.reduced.lock();
+    format!(
+        "phase={:?} turn_started={:?} status_line={:?} 队列={} 闸门={} hold={}",
+        reduced.phase,
+        reduced.turn_started_at_ms,
+        reduced.status_line,
+        slot.value.pending_prompts.lock().len(),
+        slot.value.prompt_in_flight.load(Ordering::SeqCst),
+        slot.value.provider_hold.load(Ordering::SeqCst),
+    )
+}
+
+fn shows_running(slot: &PiSlot) -> bool {
+    let reduced = slot.value.reduced.lock();
+    !matches!(reduced.phase, DaemonPhase::Idle) && reduced.turn_started_at_ms.is_some()
+}
+
+/// 手动 /compact 不碰闸门和相位，压缩时界面空闲，用户发的一句被 Pi 以「压缩中」拒收。
+/// 压缩结束驱动只发 `ProviderIdle`（`release_unaccepted_admission`），没有 `TurnEnded`。
+#[test]
+fn pi_prompt_refused_during_compaction_is_resent_when_pi_is_idle() {
+    use smelt_core::acp_conn::ConversationEvent as E;
+    let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-compact-refuse");
+    pi_user_sends(&slot, "压缩时问一句", None, &hub);
+    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("压缩时问一句"));
+
+    pi_batch(&slot, &tx, vec![E::PromptNotAccepted]);
+    assert!(eventually(|| slot.value.pending_prompts.lock().len() == 1));
+    pi_batch(
+        &slot,
+        &tx,
+        vec![
+            E::Compaction {
+                running: false,
+                used: None,
+                size: None,
+            },
+            E::ProviderIdle,
+        ],
+    );
+    assert_eq!(
+        next_prompt(&cmd_rx).as_deref(),
+        Some("压缩时问一句"),
+        "Pi 空了，被拒的那一句要重发；{}",
+        pi_gate(&slot)
+    );
+    assert_eq!(user_bubbles(&slot.value, "压缩时问一句"), 1);
+    assert!(shows_running(&slot), "{}", pi_gate(&slot));
+}
+
+/// 拒绝回来时压缩刚好结束：驱动一次发出 `PromptNotAccepted` + `ProviderIdle`
+/// （`resolve_prompt_refusal` 的第二支），两条进同一批。
+#[test]
+fn pi_refusal_and_idle_in_one_batch_resend_the_refused_prompt() {
+    use smelt_core::acp_conn::ConversationEvent as E;
+    let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-refuse-idle-batch");
+    pi_user_sends(&slot, "再问一句", None, &hub);
+    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("再问一句"));
+
+    pi_batch(&slot, &tx, vec![E::PromptNotAccepted, E::ProviderIdle]);
+    assert_eq!(
+        next_prompt(&cmd_rx).as_deref(),
+        Some("再问一句"),
+        "{}",
+        pi_gate(&slot)
+    );
+    assert!(shows_running(&slot), "{}", pi_gate(&slot));
+    // 还没被收下的这一条，不能被下一次空闲信号再发一遍。
+    pi_batch(&slot, &tx, vec![E::ProviderIdle]);
+    assert!(next_prompt(&cmd_rx).is_none(), "{}", pi_gate(&slot));
+    assert_eq!(user_bubbles(&slot.value, "再问一句"), 1);
+}
+
+/// Pi 自己起的一轮（后台结果带 triggerTurn）还没被 drain 收到时用户发了一句，驱动因
+/// `active_turn` 直接拒收。那一轮结束后重发，Pi 收下开始答：界面要在回合里。
+#[test]
+fn a_resent_pi_prompt_runs_inside_an_open_turn() {
+    use smelt_core::acp_conn::ConversationEvent as E;
+    let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-resend-turn");
+    pi_user_sends(&slot, "后台跑着时问一句", None, &hub);
+    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("后台跑着时问一句"));
+
+    pi_batch(
+        &slot,
+        &tx,
+        vec![E::ProviderTurnStarted, E::PromptNotAccepted],
+    );
+    assert!(eventually(|| slot.value.pending_prompts.lock().len() == 1));
+    pi_batch(
+        &slot,
+        &tx,
+        vec![
+            E::TurnEnded(agent_client_protocol::v1::schema::StopReason::EndTurn),
+            E::ProviderIdle,
+        ],
+    );
+    assert_eq!(
+        next_prompt(&cmd_rx).as_deref(),
+        Some("后台跑着时问一句"),
+        "{}",
+        pi_gate(&slot)
+    );
+    pi_batch(
+        &slot,
+        &tx,
+        vec![
+            E::PromptAccepted,
+            E::AgentChunk {
+                thought: false,
+                text: "这是回答".into(),
+                parent_id: None,
+            },
+        ],
+    );
+    assert!(eventually(|| slot.value.unaccepted_prompt.lock().is_none()));
+    assert!(shows_running(&slot), "Pi 正在答这一句；{}", pi_gate(&slot));
+    assert_eq!(user_bubbles(&slot.value, "后台跑着时问一句"), 1);
+}
+
+/// Pi 自己起的一轮很快结束，它的 TurnStarted/TurnEnded/ProviderIdle 还在通道里时用户发了一句，
+/// Pi 收下开始答。迟到的那条 TurnEnded 不能收掉用户刚开的回合、放开闸门。
+#[test]
+fn a_stale_pi_turn_end_does_not_close_the_new_prompts_turn() {
+    use smelt_core::acp_conn::ConversationEvent as E;
+    let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-stale-end");
+    {
+        let _turn = slot.value.turn_completion.lock();
+        tx.send_blocking(E::ProviderTurnStarted).unwrap();
+        tx.send_blocking(E::TurnEnded(
+            agent_client_protocol::v1::schema::StopReason::EndTurn,
+        ))
+        .unwrap();
+        tx.send_blocking(E::ProviderIdle).unwrap();
+        assert!(!slot.value.prompt_in_flight.swap(true, Ordering::SeqCst));
+        send_acp_prompt_reserved(
+            &slot.value,
+            "刚好这时问一句".into(),
+            Vec::new(),
+            None,
+            AcpPromptOrigin::User,
+            false,
+            &hub,
+        )
+        .unwrap();
+        tx.send_blocking(E::PromptAccepted).unwrap();
+    }
+    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("刚好这时问一句"));
+    assert!(eventually(|| slot.value.unaccepted_prompt.lock().is_none()));
+    assert!(shows_running(&slot), "{}", pi_gate(&slot));
+    assert!(
+        slot.value.prompt_in_flight.load(Ordering::SeqCst),
+        "{}",
+        pi_gate(&slot)
+    );
+
+    // 这一句自己的结束照常收尾、放闸。
+    pi_batch(
+        &slot,
+        &tx,
+        vec![
+            E::TurnEnded(agent_client_protocol::v1::schema::StopReason::EndTurn),
+            E::ProviderIdle,
+        ],
+    );
+    assert!(eventually(|| matches!(
+        slot.value.reduced.lock().phase,
+        DaemonPhase::Idle
+    )));
+    assert!(eventually(|| !slot
+        .value
+        .prompt_in_flight
+        .load(Ordering::SeqCst)));
+}
+
+/// 自动化投递被拒收时，挡住它的是 Pi 自己起的一轮。那一轮的回答不能记成这次投递的结果；
+/// 重发后 Pi 真正的回答才是。
+#[test]
+fn a_refused_delivery_is_not_completed_by_the_run_that_blocked_it() {
+    use smelt_core::acp_conn::ConversationEvent as E;
+    let (slot, cmd_rx, tx, hub) = pi_session_with_drain("acp-pi-refused-delivery");
+    pi_user_sends(&slot, "自动化：日报", Some("run-1"), &hub);
+    assert_eq!(next_prompt(&cmd_rx).as_deref(), Some("自动化：日报"));
+
+    pi_batch(
+        &slot,
+        &tx,
+        vec![E::ProviderTurnStarted, E::PromptNotAccepted],
+    );
+    pi_batch(
+        &slot,
+        &tx,
+        vec![
+            E::AgentChunk {
+                thought: false,
+                text: "后台任务的结果".into(),
+                parent_id: None,
+            },
+            E::TurnEnded(agent_client_protocol::v1::schema::StopReason::EndTurn),
+            E::ProviderIdle,
+        ],
+    );
+    assert_eq!(
+        next_prompt(&cmd_rx).as_deref(),
+        Some("自动化：日报"),
+        "{}",
+        pi_gate(&slot)
+    );
+    assert!(
+        !slot
+            .value
+            .delivery_results
+            .lock()
+            .iter()
+            .any(|result| result.delivery_id == "run-1"),
+        "后台那一轮的回答被记成了这次投递的结果"
+    );
+
+    pi_batch(
+        &slot,
+        &tx,
+        vec![
+            E::PromptAccepted,
+            E::AgentChunk {
+                thought: false,
+                text: "今天的日报".into(),
+                parent_id: None,
+            },
+            E::TurnEnded(agent_client_protocol::v1::schema::StopReason::EndTurn),
+            E::ProviderIdle,
+        ],
+    );
+    assert!(eventually(|| slot
+        .value
+        .delivery_results
+        .lock()
+        .iter()
+        .any(|result| result.delivery_id == "run-1")));
+    let results = slot.value.delivery_results.lock();
+    let result = results
+        .iter()
+        .find(|result| result.delivery_id == "run-1")
+        .unwrap();
+    assert_eq!(result.text, "今天的日报");
+    // 消息流跟 Pi 的会话记录同序：后台那一轮在前，这一句和它的回答在后，只有一个气泡。
+    let reduced = slot.value.reduced.lock();
+    let texts: Vec<&str> = reduced
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            AcpEntry::User(text) | AcpEntry::Assistant { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, vec!["后台任务的结果", "自动化：日报", "今天的日报"]);
+}
+
+// ---- 回合外的卡片（后台来的审批、会话恢复出来的提问）：没有 TurnEnded 来收尾放闸 ----
+
+/// 不支持回合中插话的会话（Claude、Codex 一类）：界面不空闲时用户发的消息进 daemon 队列。
+fn plain_acp_session(id: &str) -> (Arc<PiSlot>, PiCommands) {
+    let acp_sessions = new_test_acp_sessions();
+    let mut reduced = AcpSessionState::default();
+    reduced.phase = DaemonPhase::Idle;
+    let (slot, _) = acp_sessions.reserve_with(id, || make_acp_session_value(id, reduced));
+    let cmd_rx = attach_prompt_handle(&slot.value);
+    slot.value
+        .handle
+        .lock()
+        .as_mut()
+        .unwrap()
+        .supports_mid_turn_input = false;
+    (slot, cmd_rx)
+}
+
+fn out_of_turn_approval(slot: &PiSlot) {
+    smelt_core::acp_session::apply_event(
+        &mut slot.value.reduced.lock(),
+        smelt_core::acp_conn::ConversationEvent::Permission {
+            question: "允许后台任务执行？".into(),
+            tool_call_id: agent_client_protocol::v1::schema::ToolCallId::new("bg-1"),
+            pub_options: vec![smelt_core::acp_session::PermissionOptionView {
+                option_id: "allow".into(),
+                name: "Allow".into(),
+                kind: smelt_core::acp_session::PermissionOptionKindView::AllowOnce,
+            }],
+            responder: smelt_core::acp_conn::PermissionResponder::external(|_| {}),
+            details: smelt_core::acp_session::ApprovalDetailsView::Generic,
+            raw_request_line: None,
+        },
+    );
+    assert_eq!(
+        slot.value.reduced.lock().phase,
+        DaemonPhase::AwaitingApproval
+    );
+}
+
+/// 会话恢复时从一条没答完的 AskUserQuestion 还原出来的卡片：没有回执，答案当一句话发。
+fn restored_question(slot: &PiSlot) {
+    let mut reduced = slot.value.reduced.lock();
+    reduced.elicitation = Some(smelt_core::acp_session::LiveElicitation {
+        id: "ask-1".into(),
+        message: "选哪个？".into(),
+        raw_fields: vec![smelt_core::acp_conn::ElicitField {
+            key: "q".into(),
+            title: "选哪个？".into(),
+            required: true,
+            allow_custom_input: false,
+            kind: smelt_core::acp_conn::ElicitFieldKind::Select(vec![
+                smelt_core::acp_conn::ElicitOption {
+                    value: agent_client_protocol::v1::schema::ElicitationContentValue::String(
+                        "A".into(),
+                    ),
+                    label: "A".into(),
+                    description: None,
+                },
+            ]),
+        }],
+        chosen: Default::default(),
+        text_values: Default::default(),
+        responder: None,
+        recovered_tool_call_id: Some("ask-1".into()),
+        raw_request_line: None,
+    });
+    reduced.phase = DaemonPhase::WaitingForUser;
+}
+
+/// 同步路径上已经发出的 prompt，不等后台线程。
+fn sent_prompt_now(cmd_rx: &PiCommands) -> Option<String> {
+    std::iter::from_fn(|| cmd_rx.try_recv().ok()).find_map(|command| match command {
+        smelt_core::acp_conn::ConversationCommand::Prompt { text, .. } => Some(text),
+        _ => None,
+    })
+}
+
+fn user_action(
+    slot: &PiSlot,
+    action: smelt_core::acp_session::AcpUserAction,
+) -> Result<(), &'static str> {
+    apply_acp_user_action(&slot.value, action, &new_event_hub())
+}
+
+fn user_prompt_action(text: &str) -> smelt_core::acp_session::AcpUserAction {
+    smelt_core::acp_session::AcpUserAction::Prompt {
+        text: text.into(),
+        images: Vec::new(),
+        delivery_id: None,
+    }
+}
+
+#[test]
+fn a_prompt_queued_behind_an_out_of_turn_approval_is_sent_once_it_is_answered() {
+    let (slot, cmd_rx) = plain_acp_session("acp-bg-approval-queue");
+    out_of_turn_approval(&slot);
+    user_action(&slot, user_prompt_action("审批完再说")).unwrap();
+    assert!(sent_prompt_now(&cmd_rx).is_none(), "卡片挂着时先排队");
+    assert_eq!(slot.value.pending_prompts.lock().len(), 1);
+
+    user_action(
+        &slot,
+        smelt_core::acp_session::AcpUserAction::PermissionSelect {
+            tool_call_id: "bg-1".into(),
+            option_id: "allow".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sent_prompt_now(&cmd_rx).as_deref(),
+        Some("审批完再说"),
+        "{}",
+        pi_gate(&slot)
+    );
+    assert!(shows_running(&slot), "{}", pi_gate(&slot));
+}
+
+#[test]
+fn a_prompt_queued_behind_a_restored_question_is_sent_once_it_is_skipped() {
+    let (slot, cmd_rx) = plain_acp_session("acp-restored-skip-queue");
+    restored_question(&slot);
+    user_action(&slot, user_prompt_action("不答了，换个问题")).unwrap();
+    assert_eq!(slot.value.pending_prompts.lock().len(), 1);
+
+    user_action(
+        &slot,
+        smelt_core::acp_session::AcpUserAction::ElicitationDismiss,
+    )
+    .unwrap();
+    assert_eq!(
+        sent_prompt_now(&cmd_rx).as_deref(),
+        Some("不答了，换个问题"),
+        "{}",
+        pi_gate(&slot)
+    );
+}
+
+#[test]
+fn stopping_with_a_restored_question_returns_to_idle_and_sends_the_queue() {
+    let (slot, cmd_rx) = plain_acp_session("acp-restored-stop-queue");
+    restored_question(&slot);
+    user_action(&slot, user_prompt_action("停了再问")).unwrap();
+
+    user_action(&slot, smelt_core::acp_session::AcpUserAction::Cancel).unwrap();
+    assert!(slot.value.reduced.lock().elicitation.is_none());
+    assert_eq!(
+        sent_prompt_now(&cmd_rx).as_deref(),
+        Some("停了再问"),
+        "{}",
+        pi_gate(&slot)
+    );
+    assert!(shows_running(&slot), "{}", pi_gate(&slot));
+}
+
+/// 恢复卡什么都没选就点「提交」：没有答案可发，拒绝，卡片留着。
+#[test]
+fn submitting_an_unanswered_restored_question_is_refused_and_keeps_the_card() {
+    let (slot, cmd_rx) = plain_acp_session("acp-restored-empty-submit");
+    restored_question(&slot);
+    assert!(
+        user_action(
+            &slot,
+            smelt_core::acp_session::AcpUserAction::ElicitationSubmit
+        )
+        .is_err()
+    );
+    let reduced = slot.value.reduced.lock();
+    assert!(reduced.elicitation.is_some());
+    assert_eq!(reduced.phase, DaemonPhase::WaitingForUser);
+    drop(reduced);
+    assert!(sent_prompt_now(&cmd_rx).is_none());
+
+    // 选上之后再提交，答案当一句话发出去。
+    user_action(
+        &slot,
+        smelt_core::acp_session::AcpUserAction::ElicitationChoose {
+            field_ix: 0,
+            opt_ix: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(sent_prompt_now(&cmd_rx).as_deref(), Some("A"));
+    assert!(slot.value.reduced.lock().elicitation.is_none());
+}
+
+#[test]
+fn a_prompt_queued_behind_an_out_of_turn_question_is_sent_once_it_is_answered() {
+    let (slot, cmd_rx) = plain_acp_session("acp-bg-question-queue");
+    smelt_core::acp_session::apply_event(
+        &mut slot.value.reduced.lock(),
+        smelt_core::acp_conn::ConversationEvent::Elicitation {
+            message: "后台任务要个名字".into(),
+            fields: vec![smelt_core::acp_conn::ElicitField {
+                key: "name".into(),
+                title: "名字".into(),
+                required: true,
+                allow_custom_input: false,
+                kind: smelt_core::acp_conn::ElicitFieldKind::Text { secret: false },
+            }],
+            responder: smelt_core::acp_conn::ElicitationResponder::external(|_| {}),
+            raw_request_line: None,
+        },
+    );
+    user_action(&slot, user_prompt_action("答完再说")).unwrap();
+    assert_eq!(slot.value.pending_prompts.lock().len(), 1);
+
+    user_action(
+        &slot,
+        smelt_core::acp_session::AcpUserAction::ElicitationText {
+            field_ix: 0,
+            value: "smelt".into(),
+        },
+    )
+    .unwrap();
+    user_action(
+        &slot,
+        smelt_core::acp_session::AcpUserAction::ElicitationSubmit,
+    )
+    .unwrap();
+    assert_eq!(
+        sent_prompt_now(&cmd_rx).as_deref(),
+        Some("答完再说"),
+        "{}",
+        pi_gate(&slot)
+    );
+    assert!(shows_running(&slot), "{}", pi_gate(&slot));
 }

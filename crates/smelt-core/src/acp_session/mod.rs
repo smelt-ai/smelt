@@ -17,7 +17,7 @@
 
 pub use smelt_model::acp_session::*;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use agent_client_protocol::v1::schema::{ElicitationContentValue, Plan};
 
@@ -137,6 +137,9 @@ pub struct AcpSessionState {
     pub completed_delivery_id: Option<String>,
     pub permissions: Vec<LivePermission>,
     pub elicitation: Option<LiveElicitation>,
+    /// 显示中的那张提问卡后面排着的。后台任务随时会问（`background_tasks::ask`），几张同时
+    /// 来时一张张答：后来的顶掉先来的，被顶掉的回执 Drop 回取消，问的那一方当成用户取消了。
+    queued_elicitations: VecDeque<LiveElicitation>,
     pub completed_unread: bool,
     pub turn_outcome: Option<AcpTurnOutcome>,
     pub status_line: Option<String>,
@@ -231,6 +234,7 @@ impl Default for AcpSessionState {
             completed_delivery_id: None,
             permissions: Vec::new(),
             elicitation: None,
+            queued_elicitations: VecDeque::new(),
             completed_unread: false,
             turn_outcome: None,
             status_line: None,
@@ -330,6 +334,7 @@ impl AcpSessionState {
             completed_delivery_id: snap.completed_delivery_id,
             permissions: Vec::new(),
             elicitation: None,
+            queued_elicitations: VecDeque::new(),
             completed_unread: snap.completed_unread,
             turn_outcome: snap.turn_outcome,
             status_line: snap.status_line,
@@ -1091,7 +1096,7 @@ fn end_with(
     detail: String,
 ) {
     state.permissions.clear();
-    state.elicitation = None;
+    drop_elicitations(state);
     state.phase = DaemonPhase::Dead;
     state.end_reason = detail;
     state.end_kind = kind;
@@ -1106,7 +1111,7 @@ pub fn reset_for_restart(state: &mut AcpSessionState) {
     state.abandon_replay_scratch();
     state.permissions.clear();
     state.runtime_debug = RuntimeDebug::default();
-    state.elicitation = None;
+    drop_elicitations(state);
     state.plan = None;
     state.model = None;
     state.usage = None;
@@ -1286,6 +1291,81 @@ pub fn undo_prompt_sent(
     Some(taken)
 }
 
+/// Pi 没收下刚发出的这一句，它退回了守护的队列，等 Pi 空下来重发。气泡留着，但这条投递
+/// 先从回合上摘下：Pi 拒收是因为它还在跑别的（后台结果自己起的一轮、压缩），那一轮的
+/// 结束会收掉现在这个回合，不能把那一轮的回答记成这条投递的结果。重发时再挂回来。
+pub fn note_prompt_refused(state: &mut AcpSessionState) {
+    state.active_delivery_id = None;
+}
+
+/// 被 Pi 拒收、退回队列的那一句重新发出。气泡第一次发出时已经写过，这里只重新开回合：
+/// 拒收后界面收回了占位的转圈（或被 Pi 之前那一轮的结束收掉），不重开的话 Pi 在答这一句，
+/// 界面却是空闲——不转圈、不能停，答完也没有完成提示。
+///
+/// 气泡被挪动过时返回它原来的位置（消息流从这里起变了）。
+pub fn note_prompt_resent(
+    state: &mut AcpSessionState,
+    delivery_id: Option<String>,
+) -> Option<usize> {
+    state.active_delivery_id = delivery_id;
+    let moved = move_resent_bubble_to_end(state);
+    // 计时挂在这条气泡上，从用户第一次发出算起；被之前那一轮的结束收过尾的，重新打开。
+    let last_index = state.entries_total().saturating_sub(1);
+    if let Some(timing) = state.turn_timings.last_mut()
+        && timing.user_index == last_index
+    {
+        timing.ended_at_ms = None;
+    }
+    if state.turn_started_at_ms.is_some() {
+        return moved;
+    }
+    // 与 `begin_turn_with_entry` 相同的回合起点，只是不写条目、不记新的计时。
+    state.cancel_requested = false;
+    let _ = finalize_dangling_tool_calls(state);
+    state.turn_seq = state.turn_seq.saturating_add(1);
+    state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Thinking);
+    state.end_reason.clear();
+    state.end_code = None;
+    state.completed_delivery_id = None;
+    state.completed_unread = false;
+    state.turn_outcome = None;
+    state.provider_retry = None;
+    state.turn_started_at_ms = Some(unix_time_ms());
+    moved
+}
+
+/// 拒收到重发之间，挡住它的那一轮（Pi 自己起的）可能已经把输出接在这条气泡后面。重发时
+/// 把气泡挪到末尾，跟 Pi 自己的会话记录同序：那一轮在前，这一句和它的回答在后。不挪的话，
+/// 这一句的回答会接在那一轮的正文上拼成一段，投递结果取到的也是拼起来的那段。
+fn move_resent_bubble_to_end(state: &mut AcpSessionState) -> Option<usize> {
+    if state.replaying_history || state.replay_baseline.is_some() {
+        return None;
+    }
+    let local = state
+        .turn_timings
+        .last()?
+        .user_index
+        .checked_sub(state.entries_base)?;
+    if local + 1 >= state.entries.len()
+        || !matches!(
+            state.entries[local],
+            AcpEntry::User(_) | AcpEntry::UserWithImages { .. }
+        )
+        || state.entries[local + 1..]
+            .iter()
+            .any(|entry| matches!(entry, AcpEntry::User(_) | AcpEntry::UserWithImages { .. }))
+    {
+        return None;
+    }
+    let bubble = state.entries.remove(local);
+    state.entries.push(bubble);
+    let moved_to = state.entries_base + state.entries.len() - 1;
+    if let Some(timing) = state.turn_timings.last_mut() {
+        timing.user_index = moved_to;
+    }
+    Some(state.entries_base + local)
+}
+
 /// 换上一条新的用户提示。id 取毫秒时间且严格大于上一条：进程重启后也不会撞上
 /// 客户端已经关掉的那条。
 /// `note` 是运行时自己说的提示的种类，`text` 是同一句的英文兜底；智能体的原话没有种类。
@@ -1420,15 +1500,25 @@ fn apply_compaction(
 ///
 /// 待批卡片立刻丢掉：responder Drop 会回 Cancelled，agent 不会继续卡在审批上。
 /// 「立即发送」尤其依赖这一点——旧审批若留到下一回合，用户一点就把新对话带偏。
+///
+/// 没有开着的回合时，停的只是挂在外面的卡片（回合外来的审批、会话恢复出来的提问）：
+/// 不会有 `TurnEnded` 来收尾，卡片收掉就回 `Idle`；也不留取消标记，否则下一张回合外的
+/// 审批会被当成取消窗口里的迟到请求直接拒掉。
 pub fn note_cancel_requested(state: &mut AcpSessionState) {
-    state.cancel_requested = true;
     state.permissions.clear();
-    state.elicitation = None;
-    if matches!(
+    drop_elicitations(state);
+    let waiting = matches!(
         state.phase,
         DaemonPhase::AwaitingApproval | DaemonPhase::WaitingForUser
-    ) && state.turn_started_at_ms.is_some()
-    {
+    );
+    if state.turn_started_at_ms.is_none() {
+        if waiting {
+            state.phase = DaemonPhase::Idle;
+        }
+        return;
+    }
+    state.cancel_requested = true;
+    if waiting {
         state.phase = DaemonPhase::Thinking;
     }
 }
@@ -1516,13 +1606,21 @@ pub fn set_elicitation_text(state: &mut AcpSessionState, field_ix: usize, value:
 /// 提交选择题：把 `chosen` 翻译回 `ElicitationContentValue` 传给 responder。
 /// 跟旧版 `submit_elicitation` 一致；字段没有选择就跳过（agent 那边按 schema
 /// 自己决定必填与否，这里不做客户端校验）。
+///
+/// 会话恢复出来的提问没有 responder，只能经 [`recovered_elicitation_answer`] 转成一句话
+/// 发出；这里不碰它，答不全时卡片留着让用户接着答。
 pub fn submit_elicitation(state: &mut AcpSessionState) {
-    let Some(mut card) = state.elicitation.take() else {
+    let Some(responder) = state
+        .elicitation
+        .as_mut()
+        .and_then(|card| card.responder.take())
+    else {
         return;
     };
-    let Some(responder) = card.responder.take() else {
+    let Some(card) = state.elicitation.take() else {
         return;
     };
+    advance_elicitation(state);
     let mut content = BTreeMap::new();
     for (ix, field) in card.raw_fields.iter().enumerate() {
         // 选项之外自己写的答案：非空即作为该字段的值；多选时追加到末尾。
@@ -1589,16 +1687,19 @@ pub fn submit_elicitation(state: &mut AcpSessionState) {
 /// 「跳过」：丢卡片，responder Drop 自动回 Cancel（见 `ElicitationResponder`
 /// 的 Drop 实现）。
 pub fn dismiss_elicitation(state: &mut AcpSessionState) {
-    let recovered = state
-        .elicitation
-        .as_ref()
-        .is_some_and(|card| card.responder.is_none());
+    advance_elicitation(state);
+    resume_running(state);
+}
+
+/// 显示中的提问卡处理完了，换上排着的下一张。
+fn advance_elicitation(state: &mut AcpSessionState) {
+    state.elicitation = state.queued_elicitations.pop_front();
+}
+
+/// 停止、回合收尾、进程结束、重启：提问一起作废，回执 Drop 回取消。
+fn drop_elicitations(state: &mut AcpSessionState) {
     state.elicitation = None;
-    if recovered {
-        state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Idle);
-    } else {
-        resume_running(state);
-    }
+    state.queued_elicitations.clear();
 }
 
 /// 活状态头。`history_len == None`，正文仍由快照 `entries` 携带。

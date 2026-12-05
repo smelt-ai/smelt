@@ -129,8 +129,15 @@ pub(super) fn pending_action_phase(state: &AcpSessionState) -> Option<DaemonPhas
 /// `Running`，smeltd 的四色相位跟着变成 Thinking/ExecutingTool，
 /// `attention::apply_daemon_transition` 便把这条会话的行动项判成"已解决"，
 /// 移动端的提醒闪一下就消失——可请求其实还挂着，重新进入会话又能看到。
+///
+/// 卡片都处理完、又没有开着的回合（回合外来的审批、会话恢复出来的提问），回 `Idle`：
+/// `Thinking` 必须有回合，否则界面一直转圈、停不下，排队的消息也没有回合结束来放。
 pub(super) fn resume_running(state: &mut AcpSessionState) {
-    state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Thinking);
+    state.phase = pending_action_phase(state).unwrap_or(if state.turn_started_at_ms.is_some() {
+        DaemonPhase::Thinking
+    } else {
+        DaemonPhase::Idle
+    });
 }
 
 /// 事件归约：entries 合并 + phase 机。跟旧版 `AcpView::apply_event` 逐行对应，
@@ -773,6 +780,7 @@ fn apply_provider_turn_started(state: &mut AcpSessionState, outcome: &mut ApplyO
     outcome.entries_offset = finalize_dangling_tool_calls(state);
     state.turn_seq = state.turn_seq.saturating_add(1);
     state.cancel_requested = false;
+    state.turn_started_at_ms = Some(super::unix_time_ms());
     resume_running(state);
     state.end_reason.clear();
     state.end_code = None;
@@ -780,7 +788,6 @@ fn apply_provider_turn_started(state: &mut AcpSessionState, outcome: &mut ApplyO
     state.completed_unread = false;
     state.turn_outcome = None;
     state.provider_retry = None;
-    state.turn_started_at_ms = Some(super::unix_time_ms());
 }
 
 fn apply_terminal_output(
@@ -1318,7 +1325,7 @@ fn apply_elicitation(
         // 同上：取消窗口内的迟到选择题直接回 Cancel。
         return;
     }
-    state.elicitation = Some(LiveElicitation {
+    let card = LiveElicitation {
         id: uuid::Uuid::new_v4().simple().to_string(),
         message,
         raw_fields: fields,
@@ -1327,7 +1334,12 @@ fn apply_elicitation(
         responder: Some(responder),
         recovered_tool_call_id: None,
         raw_request_line,
-    });
+    };
+    if state.elicitation.is_some() {
+        state.queued_elicitations.push_back(card);
+        return;
+    }
+    state.elicitation = Some(card);
     state.phase = DaemonPhase::WaitingForUser;
 }
 
@@ -1498,7 +1510,7 @@ fn finish_interrupted_turn(state: &mut AcpSessionState) {
     let _ = finish_interrupted_turn_tools(state);
     state.cancel_requested = false;
     state.permissions.clear();
-    state.elicitation = None;
+    super::drop_elicitations(state);
     state.phase = DaemonPhase::Idle;
     state.end_reason.clear();
     state.end_code = None;
@@ -1740,7 +1752,7 @@ fn finish_turn_with(state: &mut AcpSessionState, outcome: AcpTurnOutcome) -> Opt
                 | DaemonPhase::ExecutingTool
         );
     state.permissions.clear();
-    state.elicitation = None;
+    super::drop_elicitations(state);
     state.phase = DaemonPhase::Idle;
     state.end_reason.clear();
     state.end_code = None;
@@ -1837,9 +1849,9 @@ fn clear_recovered_elicitation(state: &mut AcpSessionState, tool_call_id: &str) 
     if !matches_completed_tool {
         return;
     }
-    state.elicitation = None;
-    state.phase = if !state.permissions.is_empty() {
-        DaemonPhase::AwaitingApproval
+    super::advance_elicitation(state);
+    state.phase = if let Some(waiting) = pending_action_phase(state) {
+        waiting
     } else if !state.replaying_history && state.turn_started_at_ms.is_some() {
         DaemonPhase::Thinking
     } else {

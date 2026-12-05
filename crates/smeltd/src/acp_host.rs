@@ -1857,6 +1857,7 @@ pub(crate) fn start_acp_event_drain(
                     let mut ready = false;
                     let mut provider_idle = false;
                     let mut prompt_refused = false;
+                    let mut refused_ours = false;
                     let mut applied = false;
                     let mut stop = false;
                     // 重试的回退落地后要原样再发的那条。截断先归约进投影，放闸前再排进队列。
@@ -1889,7 +1890,7 @@ pub(crate) fn start_acp_event_drain(
                             &ev,
                             smelt_core::acp_conn::ConversationEvent::PromptNotAccepted
                         ) {
-                            requeue_unaccepted_prompt(sess);
+                            refused_ours |= requeue_unaccepted_prompt(sess);
                             prompt_refused = true;
                             applied = true;
                             continue;
@@ -1911,6 +1912,16 @@ pub(crate) fn start_acp_event_drain(
                             smelt_core::acp_conn::ConversationEvent::TurnFailed(_)
                         ) {
                             restore_unaccepted_to_composer(sess);
+                        } else if matches!(
+                            &ev,
+                            smelt_core::acp_conn::ConversationEvent::TurnEnded(_)
+                        ) && sess.unaccepted_prompt.lock().is_some()
+                        {
+                            // Pi 还没收下刚发出的这一句，这条结束只能属于它之前的那一轮：后台结果
+                            // 自己起的一轮刚结束，事件还在通道里没轮到，用户就发了这一句。收下它
+                            // 会把这一句的回合收掉、放开闸门，Pi 在答，界面却是空闲。驱动先报
+                            // `PromptAccepted` 才会有这一句自己的结束。
+                            continue;
                         }
                         turn_ended |= ev.ends_turn();
                         ready |=
@@ -2003,9 +2014,11 @@ pub(crate) fn start_acp_event_drain(
                         envelope_changed |= outcome.envelope_changed;
                         applied = true;
                     }
-                    if prompt_refused && !provider_idle {
-                        // 同一批里如果已经空闲，不能先把相位改成思考中，否则这条空闲信号放不出队。
-                        remember_provider_hold(sess);
+                    // 同一批里已经空闲：空闲界面不能先拉成思考中，否则这条空闲信号放不出队。
+                    // 被拒的是自己发的那一句时照样记 hold：它的回合发出时就开了，要靠紧接着的
+                    // release 收回，下面的 settle 才放得了闸。
+                    if prompt_refused && (refused_ours || !provider_idle) {
+                        remember_provider_hold(sess, refused_ours);
                         applied = true;
                     }
                     if provider_idle {
@@ -2498,13 +2511,17 @@ pub(crate) fn make_acp_session(
 }
 
 /// Pi 还在跑。空闲界面拉回转圈，好接住迟到的输出；这不是一条新回合。
-pub(crate) fn remember_provider_hold(sess: &AcpSession) {
+///
+/// `refused_ours`：被拒的是我们刚发的那一句（已退回队列）。它发出时就开了回合，所以这时
+/// 界面不是空闲，但这个回合 Pi 并没有收下，同样只是占位：Pi 空下来时要收回，闸门才放得开、
+/// 那一句才重发得出去。只认空闲时，压缩结束只来一个 `ProviderIdle` 的那条路会永远转圈。
+pub(crate) fn remember_provider_hold(sess: &AcpSession, refused_ours: bool) {
     let mut state = sess.reduced.lock();
     let was_idle = matches!(state.phase, smelt_core::daemon_state::DaemonPhase::Idle)
         && state.turn_started_at_ms.is_none();
     smelt_core::acp_session::note_provider_still_running(&mut state);
     drop(state);
-    if was_idle {
+    if was_idle || refused_ours {
         sess.provider_hold.store(true, Ordering::SeqCst);
     }
 }
@@ -2526,15 +2543,18 @@ fn take_unaccepted_prompt(sess: &AcpSession) -> Option<QueuedAcpPrompt> {
     sess.unaccepted_prompt.lock().take()
 }
 
-pub(crate) fn requeue_unaccepted_prompt(sess: &AcpSession) {
+/// 退回了一条就返回 true。
+pub(crate) fn requeue_unaccepted_prompt(sess: &AcpSession) -> bool {
     let Some(mut prompt) = take_unaccepted_prompt(sess) else {
-        return;
+        return false;
     };
     // 「Pi 还在跑」不是用户没说过这句话，只是还没送进去：气泡留在原地，
     // provider 空下来重发同一条，不能再写第二个气泡。
     prompt.echoed = true;
+    smelt_core::acp_session::note_prompt_refused(&mut sess.reduced.lock());
     sess.prompt_in_flight.store(true, Ordering::SeqCst);
     edit_pending_prompts(sess, |queue| queue.push_front(prompt));
+    true
 }
 
 /// 用户撤回还在 daemon 队列里的一条：从队列拿掉，正文和附图回输入框。
@@ -2661,6 +2681,7 @@ pub(crate) fn send_acp_prompt_reserved(
         }
     };
     let is_peer = matches!(origin, AcpPromptOrigin::Peer { .. });
+    let resent_delivery = echoed.then(|| delivery_id.clone());
     // 用户消息先记下再发：驱动发现回合在跑会立刻报拒收，回执不能抢在 `unaccepted_prompt` 之前。
     // 非 Pi 跨对话来信不走 `unaccepted_prompt`，等真正入队成功后再落盘和结算 `peer_inbox`。
     let mut peer_pending = None;
@@ -2688,7 +2709,17 @@ pub(crate) fn send_acp_prompt_reserved(
         } else {
             wrote_echo
         };
-        if wrote_echo {
+        // 被拒收后重发：气泡上次写过，这次只重开回合。发出去之后才开，发不出去就还在队列里，
+        // 界面保持空闲，下次放闸再发。
+        if let Some(delivery_id) = resent_delivery {
+            let moved_from =
+                smelt_core::acp_session::note_prompt_resent(&mut sess.reduced.lock(), delivery_id);
+            match moved_from {
+                Some(offset) => push_acp_snapshot_since(sess, false, Some(offset)),
+                None => push_acp_snapshot(sess, false),
+            }
+            update_acp_daemon_state(sess, subscribers);
+        } else if wrote_echo {
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
         }
@@ -3022,6 +3053,8 @@ fn send_acp_compact(sess: &AcpSession) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// 调用方必须持有 `turn_completion`：发出 Cancel 和记下取消要在同一段里做完，否则 drain
+/// 可能在两步之间收掉这一轮、放出下一条，取消标记就落在下一轮头上。
 fn request_acp_cancel(sess: &AcpSession, subscribers: &EventHubHandle) -> Result<(), &'static str> {
     let result = {
         let handle = sess.handle.lock();
@@ -3731,7 +3764,12 @@ fn apply_acp_user_action_inner(
             send_acp_rewind(sess, Some(entry_index), false)
         }
         AcpUserAction::RetryLastTurn => send_acp_rewind(sess, None, true),
-        AcpUserAction::Cancel => request_acp_cancel(sess, subscribers),
+        AcpUserAction::Cancel => {
+            let _turn = sess.turn_completion.lock();
+            request_acp_cancel(sess, subscribers)?;
+            flush_after_cards_cleared_locked(sess, subscribers);
+            Ok(())
+        }
         AcpUserAction::SetConfigOption {
             config_id,
             value_id,
@@ -3780,6 +3818,7 @@ fn apply_acp_user_action_inner(
             tool_call_id,
             option_id,
         } => {
+            let _turn = sess.turn_completion.lock();
             let mut reduced = sess.reduced.lock();
             let exists = reduced.permissions.iter().any(|card| {
                 card.tool_call_id == tool_call_id
@@ -3795,6 +3834,7 @@ fn apply_acp_user_action_inner(
             drop(reduced);
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
+            flush_after_cards_cleared_locked(sess, subscribers);
             Ok(())
         }
         AcpUserAction::ElicitationChoose { field_ix, opt_ix } => {
@@ -3821,9 +3861,11 @@ fn apply_acp_user_action_inner(
         }
         AcpUserAction::ElicitationSubmit => submit_acp_elicitation(sess, subscribers),
         AcpUserAction::ElicitationDismiss => {
+            let _turn = sess.turn_completion.lock();
             smelt_core::acp_session::dismiss_elicitation(&mut sess.reduced.lock());
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
+            flush_after_cards_cleared_locked(sess, subscribers);
             Ok(())
         }
     }
@@ -3833,11 +3875,19 @@ pub(crate) fn submit_acp_elicitation(
     sess: &AcpSession,
     subscribers: &EventHubHandle,
 ) -> Result<(), &'static str> {
+    // 会话恢复出来的提问没有回执，答案只能当一句话发出去；答不全就不发、卡片留着。
     let recovered_answer = {
         let reduced = sess.reduced.lock();
-        smelt_core::acp_session::recovered_elicitation_answer(&reduced)
+        reduced
+            .elicitation
+            .as_ref()
+            .filter(|card| card.responder.is_none())
+            .map(|_| smelt_core::acp_session::recovered_elicitation_answer(&reduced))
     };
-    if let Some(text) = recovered_answer {
+    if let Some(answer) = recovered_answer {
+        let Some(text) = answer else {
+            return Err("the restored question is not fully answered");
+        };
         smelt_core::acp_session::dismiss_elicitation(&mut sess.reduced.lock());
         // 卡片撤掉了就同步会话状态：答案转成的提示可能只是排队，那条路不同步，客户端会
         // 一直以为还在等这道题。
@@ -3854,10 +3904,26 @@ pub(crate) fn submit_acp_elicitation(
         );
     }
 
+    let _turn = sess.turn_completion.lock();
     smelt_core::acp_session::submit_elicitation(&mut sess.reduced.lock());
     push_acp_snapshot(sess, false);
     update_acp_daemon_state(sess, subscribers);
+    flush_after_cards_cleared_locked(sess, subscribers);
     Ok(())
+}
+
+/// 回合外的卡片（后台来的审批、会话恢复出来的提问）挂着时，界面不是空闲，用户发的消息
+/// 进了队列；这种卡片收掉后没有 `TurnEnded` 来放闸，队列就一直不动。卡片收掉、界面回到
+/// 空闲时在这里放一条，之后照常由那一轮的结束接着放。调用方必须持有 `turn_completion`。
+fn flush_after_cards_cleared_locked(sess: &AcpSession, subscribers: &EventHubHandle) {
+    let idle = {
+        let reduced = sess.reduced.lock();
+        matches!(reduced.phase, smelt_core::daemon_state::DaemonPhase::Idle)
+            && reduced.turn_started_at_ms.is_none()
+    };
+    if idle {
+        flush_pending_acp_prompt_locked(sess, subscribers);
+    }
 }
 
 /// 用户输入与 Task/Peer/Automation delivery 的分界。Direct 绑定进入 ACP；
