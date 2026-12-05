@@ -4653,3 +4653,78 @@ fn stopping_an_out_of_turn_approval_returns_to_idle_and_keeps_later_ones() {
     );
     assert_eq!(state.phase, DaemonPhase::AwaitingApproval);
 }
+
+// ---- 几张提问卡同时来（后台任务随时会问）：一张张答，后来的不顶掉先来的 ----
+
+type Answer = std::sync::Arc<std::sync::Mutex<Option<bool>>>;
+
+/// 一道文本题。回执记下是答了（`Some(true)`）还是取消了（`Some(false)`）。
+fn question(message: &str) -> (ConversationEvent, Answer) {
+    let answer = Answer::default();
+    let seen = std::sync::Arc::clone(&answer);
+    let event = ConversationEvent::Elicitation {
+        message: message.into(),
+        fields: vec![ElicitField {
+            key: "a".into(),
+            title: message.into(),
+            required: true,
+            kind: ElicitFieldKind::Text { secret: false },
+            allow_custom_input: false,
+        }],
+        responder: ElicitationResponder::external(move |content| {
+            *seen.lock().unwrap() = Some(content.is_some());
+        }),
+        raw_request_line: None,
+    };
+    (event, answer)
+}
+
+fn answered(answer: &Answer) -> Option<bool> {
+    *answer.lock().unwrap()
+}
+
+fn shown_question(state: &AcpSessionState) -> Option<&str> {
+    state.elicitation.as_ref().map(|card| card.message.as_str())
+}
+
+#[test]
+fn a_second_question_waits_behind_the_first() {
+    let mut state = fresh_state();
+    note_prompt_sent(&mut state, "问两个问题".into(), Vec::new());
+    let (first, first_answer) = question("第一题");
+    let (second, second_answer) = question("第二题");
+    apply_event(&mut state, first);
+    apply_event(&mut state, second);
+    assert_eq!(
+        answered(&first_answer),
+        None,
+        "第一题在用户作答前被回了取消"
+    );
+    assert_eq!(shown_question(&state), Some("第一题"));
+
+    set_elicitation_text(&mut state, 0, "甲".into());
+    submit_elicitation(&mut state);
+    assert_eq!(answered(&first_answer), Some(true));
+    assert_eq!(shown_question(&state), Some("第二题"));
+    assert_eq!(state.phase, DaemonPhase::WaitingForUser);
+
+    dismiss_elicitation(&mut state);
+    assert_eq!(answered(&second_answer), Some(false));
+    assert_eq!(shown_question(&state), None);
+    assert_eq!(state.phase, DaemonPhase::Thinking);
+}
+
+#[test]
+fn stopping_cancels_the_waiting_questions_too() {
+    let mut state = fresh_state();
+    note_prompt_sent(&mut state, "问两个问题".into(), Vec::new());
+    let (first, first_answer) = question("第一题");
+    let (second, second_answer) = question("第二题");
+    apply_event(&mut state, first);
+    apply_event(&mut state, second);
+
+    note_cancel_requested(&mut state);
+    assert_eq!(answered(&first_answer), Some(false));
+    assert_eq!(answered(&second_answer), Some(false));
+    assert_eq!(shown_question(&state), None);
+}

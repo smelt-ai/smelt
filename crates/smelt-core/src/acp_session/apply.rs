@@ -1325,7 +1325,7 @@ fn apply_elicitation(
         // 同上：取消窗口内的迟到选择题直接回 Cancel。
         return;
     }
-    state.elicitation = Some(LiveElicitation {
+    let card = LiveElicitation {
         id: uuid::Uuid::new_v4().simple().to_string(),
         message,
         raw_fields: fields,
@@ -1334,7 +1334,12 @@ fn apply_elicitation(
         responder: Some(responder),
         recovered_tool_call_id: None,
         raw_request_line,
-    });
+    };
+    if state.elicitation.is_some() {
+        state.queued_elicitations.push_back(card);
+        return;
+    }
+    state.elicitation = Some(card);
     state.phase = DaemonPhase::WaitingForUser;
 }
 
@@ -1505,7 +1510,7 @@ fn finish_interrupted_turn(state: &mut AcpSessionState) {
     let _ = finish_interrupted_turn_tools(state);
     state.cancel_requested = false;
     state.permissions.clear();
-    state.elicitation = None;
+    super::drop_elicitations(state);
     state.phase = DaemonPhase::Idle;
     state.end_reason.clear();
     state.end_code = None;
@@ -1747,7 +1752,7 @@ fn finish_turn_with(state: &mut AcpSessionState, outcome: AcpTurnOutcome) -> Opt
                 | DaemonPhase::ExecutingTool
         );
     state.permissions.clear();
-    state.elicitation = None;
+    super::drop_elicitations(state);
     state.phase = DaemonPhase::Idle;
     state.end_reason.clear();
     state.end_code = None;
@@ -1844,9 +1849,9 @@ fn clear_recovered_elicitation(state: &mut AcpSessionState, tool_call_id: &str) 
     if !matches_completed_tool {
         return;
     }
-    state.elicitation = None;
-    state.phase = if !state.permissions.is_empty() {
-        DaemonPhase::AwaitingApproval
+    super::advance_elicitation(state);
+    state.phase = if let Some(waiting) = pending_action_phase(state) {
+        waiting
     } else if !state.replaying_history && state.turn_started_at_ms.is_some() {
         DaemonPhase::Thinking
     } else {
