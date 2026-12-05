@@ -92,10 +92,6 @@ impl PanelState {
             ..Default::default()
         }
     }
-
-    pub fn add_child(&mut self, panel: PanelState) {
-        self.children.push(panel);
-    }
 }
 
 /// 节点附加信息：`stack`（分栏）、`tabs`（标签页组）或 `panel`（叶子数据）。
@@ -170,18 +166,6 @@ impl DockPlacement {
             Self::Left | Self::Right | Self::Center => Axis::Horizontal,
             Self::Bottom => Axis::Vertical,
         }
-    }
-
-    pub fn is_left(&self) -> bool {
-        matches!(self, Self::Left)
-    }
-
-    pub fn is_bottom(&self) -> bool {
-        matches!(self, Self::Bottom)
-    }
-
-    pub fn is_right(&self) -> bool {
-        matches!(self, Self::Right)
     }
 }
 

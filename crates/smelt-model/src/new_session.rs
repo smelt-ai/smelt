@@ -4,16 +4,6 @@ use crate::acp_conn::AcpRuntimeDiagnostics;
 use crate::agent_kind::{ConversationAgentKind, TerminalAgentKind};
 use crate::session_control::AcpAgentOption;
 
-/// 分组标题，按当前界面语言说。下标顺序与 [`NewSessionSections::into_array`] 一致。
-pub fn section_label(index: usize) -> String {
-    match index {
-        0 => rust_i18n::t!("new_session.section.favorites"),
-        1 => rust_i18n::t!("new_session.section.terminal"),
-        _ => rust_i18n::t!("new_session.section.conversation"),
-    }
-    .into_owned()
-}
-
 /// 项目行「+」下拉菜单里的一条可配置启动项：显示名 + shell 启动命令。
 /// `provider` 标识这条启动项属于哪个 agent 协议族（如 "claude"/"codex"），
 /// 供插件任务按 agent provider 匹配执行通道；用户自定义项可为空。

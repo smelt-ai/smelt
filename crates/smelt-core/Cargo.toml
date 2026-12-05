@@ -60,10 +60,7 @@ sha2.workspace = true
 hex = "0.4"
 # 规范化路径不带 Windows 的 `\\?\` 前缀（std::fs::canonicalize 会带）。
 dunce = "1"
-
-# Antigravity（agy）把本地历史存成 SQLite，读它需要原生 sqlite。与 smelt-store
-# 同一条边界：移动端不编译，避免把 native SQLite 带进 iOS/Android FFI。
-[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+# 只读打开别家的本地 SQLite：Antigravity 历史、Codex 线程标题、Cursor 登录令牌。
 rusqlite = { version = "0.41", features = ["bundled"] }
 
 # 读系统代理补给 Pi（system_proxy）。reqwest 的系统代理探测已经引入了同一版本。

@@ -9,35 +9,20 @@
 use std::path::{Path, PathBuf};
 
 mod error;
-pub use error::{OpenSource, StoreError};
+pub use error::StoreError;
 
-// 这些模块只服务桌面的 SQLite 实现（cfg 与下面的 `imp` 保持一致）。移动端不编
-// native SQLite，rusqlite/serde_json 在 iOS/Android 上根本没进依赖树，无条件声明
-// 会让交叉编译直接挂在解析不到 crate 上。
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod automation;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod catalog;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod config;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod devices;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod history;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod launch;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod memory;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod migrate_v18;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod peers;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod push;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod schema;
 mod snapshots;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod workspace;
 
 pub use snapshots::{
@@ -231,115 +216,9 @@ impl Store {
         imp::read_user_version(path)
     }
 
-    /// 把 WAL 合并回主库并截断。停机时调用，避免退出后还留着 `-wal` 占用。
-    pub fn checkpoint_wal_truncate(&self) -> Result<(), StoreError> {
-        imp::checkpoint_wal_truncate(&self.backend)
-    }
-
-    /// 运行时身份。只有 smeltd 第一次启动时写一次。
-    pub fn runtime_id(&self) -> Result<Option<String>, StoreError> {
-        imp::runtime_id(&self.backend)
-    }
-
     pub fn put_runtime_id(&self, runtime_id: &str) -> Result<(), StoreError> {
         validate_name("runtime_id", runtime_id)?;
         imp::put_runtime_id(&self.backend, runtime_id)
-    }
-
-    /// 工作区目录的版本号，每有一条改动加一。从没改过是 0。
-    pub fn workspace_catalog_revision(&self) -> Result<u64, StoreError> {
-        imp::workspace_catalog_revision(&self.backend)
-    }
-
-    /// 工作区目录的当前版本和内容，在同一次读里取，两者对得上。从没写过时内容为空。
-    pub fn workspace_directory(
-        &self,
-    ) -> Result<(WorkspaceCatalogVersion, WorkspaceSnapshot), StoreError> {
-        imp::workspace_directory(&self.backend)
-    }
-
-    /// 新建一段对话，排在最后。同 id 已经在时不改动（`changed = false`）。
-    pub fn create_workspace_conversation(
-        &self,
-        conversation: &WorkspaceSessionRecord,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::create_workspace_conversation(&self.backend, conversation)
-    }
-
-    /// 换一段已有对话里的终端格子，别的以库里的为准（见 `workspace::update_conversation`）。
-    /// 对话已经不在时回 [`StoreError::ConversationNotFound`]。
-    pub fn update_workspace_conversation(
-        &self,
-        conversation: &WorkspaceSessionRecord,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::update_workspace_conversation(&self.backend, conversation)
-    }
-
-    /// 删掉一段对话，连同删掉前的样子一起返回。已经不在时不改动，返回 `None`。
-    pub fn delete_workspace_conversation(
-        &self,
-        id: &str,
-    ) -> Result<(WorkspaceDirectoryCommit, Option<WorkspaceSessionRecord>), StoreError> {
-        imp::delete_workspace_conversation(&self.backend, id)
-    }
-
-    /// 打开一个项目。已经开着时不改动。
-    pub fn open_workspace_project(
-        &self,
-        root: &str,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::open_workspace_project(&self.backend, root)
-    }
-
-    /// 关闭一个项目，项目下的对话留着。没开着时不改动。
-    pub fn close_workspace_project(
-        &self,
-        root: &str,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::close_workspace_project(&self.backend, root)
-    }
-
-    pub fn set_workspace_project_repositories(
-        &self,
-        project_root: &str,
-        repositories: &[WorkspaceProjectRepositoryRecord],
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::set_workspace_project_repositories(&self.backend, project_root, repositories)
-    }
-
-    pub fn project_repositories_initialized(&self, root: &str) -> Result<bool, StoreError> {
-        imp::project_repositories_initialized(&self.backend, root)
-    }
-
-    pub fn create_workspace_workset(
-        &self,
-        workset: &WorkspaceWorksetRecord,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::create_workspace_workset(&self.backend, workset)
-    }
-
-    pub fn rename_workspace_workset(
-        &self,
-        workset: &WorkspaceWorksetRecord,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::rename_workspace_workset(&self.backend, workset)
-    }
-
-    pub fn delete_workspace_workset(
-        &self,
-        id: &str,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::delete_workspace_workset(&self.backend, id)
-    }
-
-    /// 把以 `sid` 为 ACP 会话的那段对话改名，`None` 是清掉。没有这段对话、或名字本来就是它，
-    /// 不改动。名字写在哪见 [`Store::rename_workspace_conversation`]。
-    pub fn rename_workspace_acp_conversation(
-        &self,
-        sid: &str,
-        title: Option<&str>,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::rename_workspace_acp_conversation(&self.backend, sid, title)
     }
 
     /// 给一段对话改名，`None` 是清掉。认得出 provider 身份的 ACP 对话写那段 provider 对话的
@@ -428,30 +307,6 @@ impl Store {
         })
     }
 
-    /// 某条历史会话由哪个智能体定义创建。`profile_id` 为空表示没有 profile。
-    pub fn history_agent_binding(
-        &self,
-        agent: &str,
-        profile_id: &str,
-        resume_id: &str,
-    ) -> Result<Option<String>, StoreError> {
-        imp::history_agent_binding(&self.backend, agent, profile_id, resume_id)
-    }
-
-    /// 某引擎、某 profile 下全部历史会话的智能体绑定：`resume_id` → 智能体定义 id。
-    pub fn history_agent_bindings(
-        &self,
-        agent: &str,
-        profile_id: &str,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        imp::history_agent_bindings(&self.backend, agent, profile_id)
-    }
-
-    /// 侧栏「新对话」默认用哪个智能体。
-    pub fn default_conversation_agent(&self) -> Result<Option<String>, StoreError> {
-        imp::default_conversation_agent(&self.backend)
-    }
-
     /// `None` 清掉默认智能体。
     pub fn put_default_conversation_agent(
         &self,
@@ -461,29 +316,6 @@ impl Store {
             validate_name("agent_definition_id", id)?;
         }
         imp::put_default_conversation_agent(&self.backend, agent_definition_id)
-    }
-
-    /// 新建菜单里置顶的动作 key，按置顶顺序。
-    pub fn new_session_pins(&self) -> Result<Vec<String>, StoreError> {
-        imp::new_session_pins(&self.backend)
-    }
-
-    pub fn put_new_session_pins(&self, pins: &[String]) -> Result<(), StoreError> {
-        imp::put_new_session_pins(&self.backend, pins)
-    }
-
-    /// 记忆召回的配置；没设过时各项都是空字符串。
-    pub fn memory_settings(&self) -> Result<MemorySettingsRecord, StoreError> {
-        imp::memory_settings(&self.backend)
-    }
-
-    /// 在同一个 IMMEDIATE 事务里读-改-写记忆配置，返回提交后的值。CLI、Control API
-    /// 各改一项时不会拿旧整行把对方刚写的那项盖掉；`modify` 返回错误时整笔回滚。
-    pub fn modify_memory_settings<E: From<StoreError>>(
-        &self,
-        modify: impl FnOnce(&mut MemorySettingsRecord) -> Result<(), E>,
-    ) -> Result<MemorySettingsRecord, E> {
-        imp::modify_memory_settings(&self.backend, modify)
     }
 
     pub fn put_automation_run_transcript(
@@ -503,16 +335,6 @@ impl Store {
         imp::get_automation_run_transcript(&self.backend, run_id)
     }
 
-    /// 自动化域的全部行，给运行时启动时载入。
-    pub fn automation_rows(&self) -> Result<AutomationRows, StoreError> {
-        imp::automation_rows(&self.backend)
-    }
-
-    /// 只要自动化定义（按位置排），不带状态和 Run。
-    pub fn automations(&self) -> Result<Vec<AutomationRecord>, StoreError> {
-        imp::automations(&self.backend)
-    }
-
     pub fn automation_run(&self, run_id: &str) -> Result<Option<AutomationRunRecord>, StoreError> {
         validate_name("run_id", run_id)?;
         imp::automation_run(&self.backend, run_id)
@@ -521,120 +343,6 @@ impl Store {
     pub fn apply_automation_change(&self, change: &AutomationChange) -> Result<(), StoreError> {
         validate_automation_change(change)?;
         imp::apply_automation_change(&self.backend, change)
-    }
-
-    pub fn get_launch_snapshot(&self) -> Result<Option<LaunchSnapshot>, StoreError> {
-        imp::get_launch_snapshot(&self.backend)
-    }
-
-    pub fn put_launch_snapshot(&self, snapshot: &LaunchSnapshot) -> Result<(), StoreError> {
-        imp::put_launch_snapshot(&self.backend, snapshot)
-    }
-
-    /// 一段 provider 对话的名字。`profile_id` 为空表示没有 profile。
-    pub fn history_title(
-        &self,
-        agent: &str,
-        profile_id: &str,
-        resume_id: &str,
-    ) -> Result<Option<String>, StoreError> {
-        imp::history_title(&self.backend, agent, profile_id, resume_id)
-    }
-
-    /// 某引擎、某 profile 下全部对话的名字：`resume_id` → 名字。
-    pub fn history_titles(
-        &self,
-        agent: &str,
-        profile_id: &str,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        imp::history_titles(&self.backend, agent, profile_id)
-    }
-
-    /// 所有引擎、所有 profile 的对话名字。
-    pub fn all_history_titles(&self) -> Result<Vec<HistoryTitleRecord>, StoreError> {
-        imp::all_history_titles(&self.backend)
-    }
-
-    /// 会话 id → 智能体定义 id。
-    pub fn session_agent_definition_ids(
-        &self,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        imp::session_agent_definition_ids(&self.backend)
-    }
-
-    /// 守护进程确认了一份可恢复的对话身份。行还不存在（这段对话还没进目录）时返回 `None`，
-    /// 不建行。恢复身份是目录的一部分：真改了才推进版本，`changed` 时调用方要推送目录。
-    pub fn remember_history_session_id(
-        &self,
-        session_id: &str,
-        history_id: &str,
-    ) -> Result<Option<WorkspaceDirectoryCommit>, StoreError> {
-        imp::remember_history_session_id(&self.backend, session_id, history_id)
-    }
-
-    /// 读这份会话已经确认的对话身份。没有行、或还没确认过，都是 `None`。
-    pub fn history_session_id(&self, session_id: &str) -> Result<Option<String>, StoreError> {
-        imp::history_session_id(&self.backend, session_id)
-    }
-
-    /// 没有行、行在但还没确认、已经确认。恢复时这三件事要分开。
-    pub fn stored_history_identity(
-        &self,
-        session_id: &str,
-    ) -> Result<StoredHistoryIdentity, StoreError> {
-        imp::stored_history_identity(&self.backend, session_id)
-    }
-
-    /// 守护进程明确放弃这份身份（历史文件已经读不出来）。客户端改这段对话时不能把它填回来。
-    /// 真改了才推进版本，`changed` 时调用方要推送目录。
-    pub fn clear_history_session_id(
-        &self,
-        session_id: &str,
-    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
-        imp::clear_history_session_id(&self.backend, session_id)
-    }
-
-    pub fn agent_config(&self) -> Result<AgentConfig, StoreError> {
-        imp::agent_config(&self.backend)
-    }
-
-    /// 在一个事务里写这次改了的偏好行，不碰 `agent_definition`。
-    pub fn apply_agent_prefs_change(&self, change: &AgentPrefsChange) -> Result<(), StoreError> {
-        imp::apply_agent_prefs_change(&self.backend, change)
-    }
-
-    pub fn insert_agent_definition(
-        &self,
-        record: &AgentDefinitionRecord,
-    ) -> Result<(), StoreError> {
-        imp::insert_agent_definition(&self.backend, record)
-    }
-
-    /// 在同一个 IMMEDIATE 事务里读-改-写一条智能体定义，返回提交后的行。
-    ///
-    /// GUI 与 smeltd（Control API / CLI）都会改定义；只提供这一条更新入口，避免任一方
-    /// 拿事务外读到的旧整行回写。行不存在（已被别人删除）返回 `Ok(None)`，不会建行；
-    /// `modify` 不得改 `id`，返回错误时整笔回滚。
-    pub fn modify_agent_definition<E: From<StoreError>>(
-        &self,
-        id: &str,
-        modify: impl FnOnce(&mut AgentDefinitionRecord) -> Result<(), E>,
-    ) -> Result<Option<AgentDefinitionRecord>, E> {
-        imp::modify_agent_definition(&self.backend, id, modify)
-    }
-
-    pub fn delete_agent_definition(&self, id: &str) -> Result<bool, StoreError> {
-        imp::delete_agent_definition(&self.backend, id)
-    }
-
-    /// 智能体记忆：模型读了一次某条记忆。`scope` 见 [`memory_scope_for_agent`]。
-    pub fn record_memory_read(
-        &self,
-        scope: &str,
-        file_name: &str,
-        now_ms: i64,
-    ) -> Result<(), StoreError> {
-        imp::record_memory_read(&self.backend, scope, file_name, now_ms)
     }
 
     /// 智能体记忆：一次成功写入的来源。
@@ -656,195 +364,6 @@ impl Store {
             session_id,
             now_ms,
         )
-    }
-
-    /// 用户采纳一条记忆。没有来源行时插入 trusted；已有行（含仍标着 trusted
-    /// 但文件已被外部改过的）刷新 `written_at_ms`。返回是否写入了行。
-    pub fn approve_memory(
-        &self,
-        scope: &str,
-        file_name: &str,
-        now_ms: i64,
-    ) -> Result<bool, StoreError> {
-        imp::approve_memory(&self.backend, scope, file_name, now_ms)
-    }
-
-    /// 升级迁移：无来源记录的存量记忆是否已回填为 trusted。
-    pub fn memory_legacy_trust_backfill_done(&self) -> Result<bool, StoreError> {
-        imp::memory_legacy_trust_backfill_done(&self.backend)
-    }
-
-    /// 标记存量记忆信任回填已完成（幂等）。
-    pub fn mark_memory_legacy_trust_backfill_done(&self, now_ms: i64) -> Result<(), StoreError> {
-        imp::mark_memory_legacy_trust_backfill_done(&self.backend, now_ms)
-    }
-
-    /// 一条记忆的来源行。文件名按 ASCII 大小写不敏感匹配。
-    pub fn get_memory_provenance(
-        &self,
-        scope: &str,
-        file_name: &str,
-    ) -> Result<Option<MemoryProvenanceRecord>, StoreError> {
-        imp::get_memory_provenance(&self.backend, scope, file_name)
-    }
-
-    /// 把升级回填的来源行和哨兵放进同一个事务提交。
-    pub fn commit_legacy_memory_backfill(
-        &self,
-        files: &[(String, String, i64)],
-        reason: &str,
-        session_id: &str,
-        now_ms: i64,
-    ) -> Result<(), StoreError> {
-        imp::commit_legacy_memory_backfill(&self.backend, files, reason, session_id, now_ms)
-    }
-
-    /// 删掉一条记忆的元数据（文件已删，或同名重建时不该继承）。
-    pub fn forget_memory(&self, scope: &str, file_name: &str) -> Result<(), StoreError> {
-        imp::forget_memory(&self.backend, scope, file_name)
-    }
-
-    pub fn memory_meta(&self, scope: &str) -> Result<MemoryMetaSnapshot, StoreError> {
-        imp::memory_meta(&self.backend, scope)
-    }
-
-    pub fn list_paired_devices(&self) -> Result<Vec<PairedDevice>, StoreError> {
-        imp::list_paired_devices(&self.backend)
-    }
-
-    pub fn paired_device(&self, endpoint_id: &str) -> Result<Option<PairedDevice>, StoreError> {
-        imp::paired_device(&self.backend, endpoint_id)
-    }
-
-    /// 配对成功：记进白名单。同一台设备重新配对就覆盖。
-    pub fn put_paired_device(&self, device: &PairedDevice) -> Result<(), StoreError> {
-        imp::put_paired_device(&self.backend, device)
-    }
-
-    /// 撤销。返回是否真有这台设备。
-    pub fn delete_paired_device(&self, endpoint_id: &str) -> Result<bool, StoreError> {
-        imp::delete_paired_device(&self.backend, endpoint_id)
-    }
-
-    pub fn touch_paired_device(&self, endpoint_id: &str, now_ms: i64) -> Result<(), StoreError> {
-        imp::touch_paired_device(&self.backend, endpoint_id, now_ms)
-    }
-
-    /// 对端节点，按配对先后排。
-    pub fn list_peer_nodes(&self) -> Result<Vec<PeerNodeRecord>, StoreError> {
-        imp::list_peer_nodes(&self.backend)
-    }
-
-    pub fn peer_node(&self, runtime_id: &str) -> Result<Option<PeerNodeRecord>, StoreError> {
-        imp::peer_node(&self.backend, runtime_id)
-    }
-
-    pub fn peer_node_by_endpoint(
-        &self,
-        endpoint_id: &str,
-    ) -> Result<Option<PeerNodeRecord>, StoreError> {
-        imp::peer_node_by_endpoint(&self.backend, endpoint_id)
-    }
-
-    /// 记下或覆盖一个对端。同一个运行时、或同一把密钥的旧记录先删掉（对方重装换了身份）。
-    pub fn put_peer_node(&self, peer: &PeerNodeRecord) -> Result<(), StoreError> {
-        imp::put_peer_node(&self.backend, peer)
-    }
-
-    /// 返回是否真有这个对端。
-    pub fn delete_peer_node(&self, runtime_id: &str) -> Result<bool, StoreError> {
-        imp::delete_peer_node(&self.backend, runtime_id)
-    }
-
-    /// 登记或更新一台已配对设备的推送。设备不在白名单里时什么都不写，返回 false。
-    pub fn put_push_registration(
-        &self,
-        registration: &PushRegistration,
-    ) -> Result<bool, StoreError> {
-        imp::put_push_registration(&self.backend, registration)
-    }
-
-    /// 取消一台设备的推送登记。返回是否真有这条登记。
-    pub fn delete_push_registration(&self, endpoint_id: &str) -> Result<bool, StoreError> {
-        imp::delete_push_registration(&self.backend, endpoint_id)
-    }
-
-    pub fn list_push_registrations(&self) -> Result<Vec<PushRegistration>, StoreError> {
-        imp::list_push_registrations(&self.backend)
-    }
-
-    pub fn published_sessions(&self) -> Result<Vec<PublishedSessionRecord>, StoreError> {
-        imp::published_sessions(&self.backend)
-    }
-
-    /// 在一个事务里写改了的会话、删掉没了的，别的行不动。
-    pub fn write_published_sessions(
-        &self,
-        upserts: &[PublishedSessionRecord],
-        deletes: &[String],
-    ) -> Result<(), StoreError> {
-        imp::write_published_sessions(&self.backend, upserts, deletes)
-    }
-
-    pub fn get_remote_config_snapshot(&self) -> Result<Option<RemoteConfigSnapshot>, StoreError> {
-        imp::get_remote_config_snapshot(&self.backend)
-    }
-
-    pub fn put_remote_config_snapshot(
-        &self,
-        snapshot: &RemoteConfigSnapshot,
-    ) -> Result<(), StoreError> {
-        imp::put_remote_config_snapshot(&self.backend, snapshot)
-    }
-
-    pub fn get_terminal_theme_snapshot(&self) -> Result<Option<TerminalThemeSnapshot>, StoreError> {
-        imp::get_terminal_theme_snapshot(&self.backend)
-    }
-
-    pub fn put_terminal_theme_snapshot(
-        &self,
-        snapshot: &TerminalThemeSnapshot,
-    ) -> Result<(), StoreError> {
-        imp::put_terminal_theme_snapshot(&self.backend, snapshot)
-    }
-
-    pub fn quota_cache(&self) -> Result<Vec<QuotaCacheStatusRecord>, StoreError> {
-        imp::quota_cache(&self.backend)
-    }
-
-    /// 整份替换额度缓存。
-    pub fn put_quota_cache(&self, statuses: &[QuotaCacheStatusRecord]) -> Result<(), StoreError> {
-        imp::put_quota_cache(&self.backend, statuses)
-    }
-
-    /// 改过默认值的额度账户。不在列表里的就是默认：开启、未被拒绝。
-    pub fn quota_provider_prefs(&self) -> Result<Vec<QuotaProviderPref>, StoreError> {
-        imp::quota_provider_prefs(&self.backend)
-    }
-
-    pub fn set_quota_provider_enabled(
-        &self,
-        provider_id: &str,
-        enabled: bool,
-    ) -> Result<(), StoreError> {
-        imp::set_quota_provider_enabled(&self.backend, provider_id, enabled)
-    }
-
-    pub fn set_quota_keychain_denied(
-        &self,
-        provider_id: &str,
-        denied: bool,
-    ) -> Result<(), StoreError> {
-        imp::set_quota_keychain_denied(&self.backend, provider_id, denied)
-    }
-
-    /// 模型目录由 Smelt 维护的 Pi 自定义 provider，按 id 排序。
-    pub fn auto_model_providers(&self) -> Result<Vec<String>, StoreError> {
-        imp::auto_model_providers(&self.backend)
-    }
-
-    pub fn put_auto_model_providers(&self, providers: &[String]) -> Result<(), StoreError> {
-        imp::put_auto_model_providers(&self.backend, providers)
     }
 }
 
@@ -872,9 +391,8 @@ fn validate_automation_change(change: &AutomationChange) -> Result<(), StoreErro
     Ok(())
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod imp {
-    use super::{OpenSource, STORE_SCHEMA_VERSION, StoreError};
+    use super::{STORE_SCHEMA_VERSION, StoreError};
     use rusqlite::{
         Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params,
     };
@@ -1074,33 +592,9 @@ mod imp {
         Ok(result)
     }
 
-    pub(super) fn runtime_id(backend: &Backend) -> Result<Option<String>, StoreError> {
-        read(backend, crate::config::read_runtime_id)
-    }
-
-    pub(super) fn checkpoint_wal_truncate(backend: &Backend) -> Result<(), StoreError> {
-        let connection = lock_connection(backend)?;
-        connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-        Ok(())
-    }
-
     pub(super) fn put_runtime_id(backend: &Backend, runtime_id: &str) -> Result<(), StoreError> {
         write(backend, |transaction| {
             crate::config::write_runtime_id(transaction, runtime_id)
-        })
-    }
-
-    pub(super) fn workspace_catalog_revision(backend: &Backend) -> Result<u64, StoreError> {
-        read(backend, crate::config::read_workspace_catalog_revision)
-    }
-
-    pub(super) fn workspace_directory(
-        backend: &Backend,
-    ) -> Result<(super::WorkspaceCatalogVersion, super::WorkspaceSnapshot), StoreError> {
-        read(backend, |connection| {
-            let version = crate::config::read_workspace_catalog_version(connection)?;
-            let snapshot = crate::workspace::read_workspace_snapshot(connection)?;
-            Ok((version, snapshot.unwrap_or_default()))
         })
     }
 
@@ -1120,128 +614,6 @@ mod imp {
         })
     }
 
-    pub(super) fn create_workspace_conversation(
-        backend: &Backend,
-        conversation: &super::WorkspaceSessionRecord,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_directory(backend, |transaction| {
-            Ok((
-                crate::workspace::create_conversation(transaction, conversation)?,
-                (),
-            ))
-        })
-        .map(|(commit, ())| commit)
-    }
-
-    pub(super) fn update_workspace_conversation(
-        backend: &Backend,
-        conversation: &super::WorkspaceSessionRecord,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_directory(backend, |transaction| {
-            Ok((
-                crate::workspace::update_conversation(transaction, conversation)?,
-                (),
-            ))
-        })
-        .map(|(commit, ())| commit)
-    }
-
-    pub(super) fn delete_workspace_conversation(
-        backend: &Backend,
-        id: &str,
-    ) -> Result<
-        (
-            super::WorkspaceDirectoryCommit,
-            Option<super::WorkspaceSessionRecord>,
-        ),
-        StoreError,
-    > {
-        write_directory(backend, |transaction| {
-            let removed = crate::workspace::delete_conversation(transaction, id)?;
-            Ok((removed.is_some(), removed))
-        })
-    }
-
-    pub(super) fn open_workspace_project(
-        backend: &Backend,
-        root: &str,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_directory(backend, |transaction| {
-            Ok((crate::workspace::open_project(transaction, root)?, ()))
-        })
-        .map(|(commit, ())| commit)
-    }
-
-    pub(super) fn close_workspace_project(
-        backend: &Backend,
-        root: &str,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_directory(backend, |transaction| {
-            Ok((crate::workspace::close_project(transaction, root)?, ()))
-        })
-        .map(|(commit, ())| commit)
-    }
-
-    pub(super) fn set_workspace_project_repositories(
-        backend: &Backend,
-        project_root: &str,
-        repositories: &[super::WorkspaceProjectRepositoryRecord],
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_workspace(backend, |transaction| {
-            crate::workspace::set_project_repositories(transaction, project_root, repositories)
-        })
-    }
-
-    pub(super) fn project_repositories_initialized(
-        backend: &Backend,
-        root: &str,
-    ) -> Result<bool, StoreError> {
-        read(backend, |connection| {
-            Ok(connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM project_repository_catalog WHERE project_root = ?1)",
-                [root],
-                |row| row.get(0),
-            )?)
-        })
-    }
-
-    pub(super) fn create_workspace_workset(
-        backend: &Backend,
-        workset: &super::WorkspaceWorksetRecord,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_workspace(backend, |transaction| {
-            crate::workspace::create_workset(transaction, workset)
-        })
-    }
-
-    pub(super) fn rename_workspace_workset(
-        backend: &Backend,
-        workset: &super::WorkspaceWorksetRecord,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_workspace(backend, |transaction| {
-            crate::workspace::rename_workset(transaction, workset)
-        })
-    }
-
-    pub(super) fn delete_workspace_workset(
-        backend: &Backend,
-        id: &str,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_workspace(backend, |transaction| {
-            crate::workspace::delete_workset(transaction, id)
-        })
-    }
-
-    pub(super) fn rename_workspace_acp_conversation(
-        backend: &Backend,
-        sid: &str,
-        title: Option<&str>,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_workspace(backend, |transaction| {
-            crate::workspace::rename_acp_conversation(transaction, sid, title)
-        })
-    }
-
     /// 一次只改名字的目录改动：真改了才推进版本号。
     pub(super) fn write_workspace(
         backend: &Backend,
@@ -1251,89 +623,12 @@ mod imp {
             .map(|(commit, ())| commit)
     }
 
-    pub(super) fn history_agent_binding(
-        backend: &Backend,
-        agent: &str,
-        profile_id: &str,
-        resume_id: &str,
-    ) -> Result<Option<String>, StoreError> {
-        read(backend, |connection| {
-            crate::history::read_history_agent_binding(connection, agent, profile_id, resume_id)
-        })
-    }
-
-    pub(super) fn history_agent_bindings(
-        backend: &Backend,
-        agent: &str,
-        profile_id: &str,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        read(backend, |connection| {
-            crate::history::read_history_agent_bindings(connection, agent, profile_id)
-        })
-    }
-
-    pub(super) fn default_conversation_agent(
-        backend: &Backend,
-    ) -> Result<Option<String>, StoreError> {
-        read(backend, crate::config::read_default_conversation_agent)
-    }
-
     pub(super) fn put_default_conversation_agent(
         backend: &Backend,
         agent_definition_id: Option<&str>,
     ) -> Result<(), StoreError> {
         write(backend, |transaction| {
             crate::config::write_default_conversation_agent(transaction, agent_definition_id)
-        })
-    }
-
-    pub(super) fn new_session_pins(backend: &Backend) -> Result<Vec<String>, StoreError> {
-        read(backend, crate::config::read_new_session_pins)
-    }
-
-    pub(super) fn put_new_session_pins(
-        backend: &Backend,
-        pins: &[String],
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::config::write_new_session_pins(transaction, pins)
-        })
-    }
-
-    pub(super) fn memory_settings(
-        backend: &Backend,
-    ) -> Result<super::MemorySettingsRecord, StoreError> {
-        read(backend, crate::config::read_memory_settings)
-    }
-
-    pub(super) fn modify_memory_settings<E: From<StoreError>>(
-        backend: &Backend,
-        modify: impl FnOnce(&mut super::MemorySettingsRecord) -> Result<(), E>,
-    ) -> Result<super::MemorySettingsRecord, E> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(StoreError::from)?;
-        let mut record = crate::config::read_memory_settings(&transaction)?;
-        modify(&mut record)?;
-        crate::config::write_memory_settings(&transaction, &record)?;
-        transaction.commit().map_err(StoreError::from)?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(record)
-    }
-
-    pub(super) fn auto_model_providers(backend: &Backend) -> Result<Vec<String>, StoreError> {
-        read(backend, |connection| {
-            crate::config::read_auto_model_providers(connection)
-        })
-    }
-
-    pub(super) fn put_auto_model_providers(
-        backend: &Backend,
-        providers: &[String],
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::config::write_auto_model_providers(transaction, providers)
         })
     }
 
@@ -1372,18 +667,6 @@ mod imp {
             .map_err(StoreError::from)
     }
 
-    pub(super) fn automation_rows(backend: &Backend) -> Result<super::AutomationRows, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::automation::read_automation_rows(&connection)
-    }
-
-    pub(super) fn automations(
-        backend: &Backend,
-    ) -> Result<Vec<super::AutomationRecord>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::automation::read_automations(&connection)
-    }
-
     pub(super) fn automation_run(
         backend: &Backend,
         run_id: &str,
@@ -1402,176 +685,6 @@ mod imp {
         transaction.commit()?;
         secure_sidecar_permissions(&backend.path);
         Ok(())
-    }
-
-    pub(super) fn get_launch_snapshot(
-        backend: &Backend,
-    ) -> Result<Option<super::LaunchSnapshot>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::launch::read_launch_snapshot(&connection)
-    }
-
-    pub(super) fn put_launch_snapshot(
-        backend: &Backend,
-        snapshot: &super::LaunchSnapshot,
-    ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::launch::write_launch_snapshot(&transaction, snapshot)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
-    }
-
-    pub(super) fn history_title(
-        backend: &Backend,
-        agent: &str,
-        profile_id: &str,
-        resume_id: &str,
-    ) -> Result<Option<String>, StoreError> {
-        read(backend, |connection| {
-            crate::history::read_history_title(connection, agent, profile_id, resume_id)
-        })
-    }
-
-    pub(super) fn history_titles(
-        backend: &Backend,
-        agent: &str,
-        profile_id: &str,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        read(backend, |connection| {
-            crate::history::read_history_titles(connection, agent, profile_id)
-        })
-    }
-
-    pub(super) fn all_history_titles(
-        backend: &Backend,
-    ) -> Result<Vec<super::HistoryTitleRecord>, StoreError> {
-        read(backend, crate::history::read_all_history_titles)
-    }
-
-    pub(super) fn session_agent_definition_ids(
-        backend: &Backend,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::workspace::read_session_agent_definition_ids(&connection)
-    }
-
-    pub(super) fn remember_history_session_id(
-        backend: &Backend,
-        session_id: &str,
-        history_id: &str,
-    ) -> Result<Option<super::WorkspaceDirectoryCommit>, StoreError> {
-        write_directory(backend, |transaction| {
-            let remembered =
-                crate::workspace::remember_history_session_id(transaction, session_id, history_id)?;
-            Ok((remembered == Some(true), remembered.is_some()))
-        })
-        .map(|(commit, row_exists)| row_exists.then_some(commit))
-    }
-
-    pub(super) fn history_session_id(
-        backend: &Backend,
-        session_id: &str,
-    ) -> Result<Option<String>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::workspace::history_session_id(&connection, session_id)
-    }
-
-    pub(super) fn stored_history_identity(
-        backend: &Backend,
-        session_id: &str,
-    ) -> Result<super::StoredHistoryIdentity, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::workspace::stored_history_identity(&connection, session_id)
-    }
-
-    pub(super) fn clear_history_session_id(
-        backend: &Backend,
-        session_id: &str,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        write_directory(backend, |transaction| {
-            Ok((
-                crate::workspace::clear_history_session_id(transaction, session_id)?,
-                (),
-            ))
-        })
-        .map(|(commit, ())| commit)
-    }
-
-    pub(super) fn agent_config(backend: &Backend) -> Result<super::AgentConfig, StoreError> {
-        read(backend, crate::catalog::read_agent_config)
-    }
-
-    pub(super) fn apply_agent_prefs_change(
-        backend: &Backend,
-        change: &super::AgentPrefsChange,
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::catalog::apply_agent_prefs_change(transaction, change)
-        })
-    }
-
-    pub(super) fn insert_agent_definition(
-        backend: &Backend,
-        record: &super::AgentDefinitionRecord,
-    ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::catalog::insert_agent_definition(&transaction, record)?;
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(())
-    }
-
-    pub(super) fn modify_agent_definition<E: From<StoreError>>(
-        backend: &Backend,
-        id: &str,
-        modify: impl FnOnce(&mut super::AgentDefinitionRecord) -> Result<(), E>,
-    ) -> Result<Option<super::AgentDefinitionRecord>, E> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(StoreError::from)?;
-        let Some(mut record) = crate::catalog::query_agent_definition(&transaction, id)? else {
-            return Ok(None);
-        };
-        modify(&mut record)?;
-        if record.id != id {
-            return Err(StoreError::AgentDefinitionIdChanged {
-                from: id.to_string(),
-                to: record.id,
-            }
-            .into());
-        }
-        crate::catalog::update_agent_definition(&transaction, &record)?;
-        transaction.commit().map_err(StoreError::from)?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(Some(record))
-    }
-
-    pub(super) fn delete_agent_definition(backend: &Backend, id: &str) -> Result<bool, StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = crate::catalog::delete_agent_definition(&transaction, id)?;
-        if changed {
-            // 记忆跟着智能体走：定义删了，它的记忆元数据一起删。
-            crate::memory::forget_scope(&transaction, &super::memory_scope_for_agent(id))?;
-        }
-        transaction.commit()?;
-        secure_sidecar_permissions(&backend.path);
-        Ok(changed)
-    }
-
-    pub(super) fn record_memory_read(
-        backend: &Backend,
-        scope: &str,
-        file_name: &str,
-        now_ms: i64,
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::memory::record_read(transaction, scope, file_name, now_ms)
-        })
     }
 
     pub(super) fn record_memory_write(
@@ -1596,193 +709,6 @@ mod imp {
         })
     }
 
-    pub(super) fn approve_memory(
-        backend: &Backend,
-        scope: &str,
-        file_name: &str,
-        now_ms: i64,
-    ) -> Result<bool, StoreError> {
-        write(backend, |transaction| {
-            crate::memory::approve(transaction, scope, file_name, now_ms)
-        })
-    }
-
-    pub(super) fn get_memory_provenance(
-        backend: &Backend,
-        scope: &str,
-        file_name: &str,
-    ) -> Result<Option<super::MemoryProvenanceRecord>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::memory::get_provenance(&connection, scope, file_name)
-    }
-
-    pub(super) fn commit_legacy_memory_backfill(
-        backend: &Backend,
-        files: &[(String, String, i64)],
-        reason: &str,
-        session_id: &str,
-        now_ms: i64,
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::memory::commit_legacy_backfill(transaction, files, reason, session_id, now_ms)
-        })
-    }
-
-    pub(super) fn memory_legacy_trust_backfill_done(backend: &Backend) -> Result<bool, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::memory::legacy_trust_backfill_done(&connection)
-    }
-
-    pub(super) fn mark_memory_legacy_trust_backfill_done(
-        backend: &Backend,
-        now_ms: i64,
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::memory::mark_legacy_trust_backfill_done(transaction, now_ms)
-        })
-    }
-
-    pub(super) fn forget_memory(
-        backend: &Backend,
-        scope: &str,
-        file_name: &str,
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::memory::forget(transaction, scope, file_name)
-        })
-    }
-
-    pub(super) fn memory_meta(
-        backend: &Backend,
-        scope: &str,
-    ) -> Result<super::MemoryMetaSnapshot, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::memory::read_meta(&connection, scope)
-    }
-
-    pub(super) fn list_paired_devices(
-        backend: &Backend,
-    ) -> Result<Vec<super::PairedDevice>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::devices::list(&connection)
-    }
-
-    pub(super) fn paired_device(
-        backend: &Backend,
-        endpoint_id: &str,
-    ) -> Result<Option<super::PairedDevice>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::devices::get(&connection, endpoint_id)
-    }
-
-    pub(super) fn put_paired_device(
-        backend: &Backend,
-        device: &super::PairedDevice,
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::devices::put(transaction, device)
-        })
-    }
-
-    pub(super) fn delete_paired_device(
-        backend: &Backend,
-        endpoint_id: &str,
-    ) -> Result<bool, StoreError> {
-        write(backend, |transaction| {
-            crate::devices::delete(transaction, endpoint_id)
-        })
-    }
-
-    pub(super) fn list_peer_nodes(
-        backend: &Backend,
-    ) -> Result<Vec<super::PeerNodeRecord>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::peers::list(&connection)
-    }
-
-    pub(super) fn peer_node(
-        backend: &Backend,
-        runtime_id: &str,
-    ) -> Result<Option<super::PeerNodeRecord>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::peers::get(&connection, "runtime_id", runtime_id)
-    }
-
-    pub(super) fn peer_node_by_endpoint(
-        backend: &Backend,
-        endpoint_id: &str,
-    ) -> Result<Option<super::PeerNodeRecord>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::peers::get(&connection, "endpoint_id", endpoint_id)
-    }
-
-    pub(super) fn put_peer_node(
-        backend: &Backend,
-        peer: &super::PeerNodeRecord,
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| crate::peers::put(transaction, peer))
-    }
-
-    pub(super) fn delete_peer_node(
-        backend: &Backend,
-        runtime_id: &str,
-    ) -> Result<bool, StoreError> {
-        write(backend, |transaction| {
-            crate::peers::delete(transaction, runtime_id)
-        })
-    }
-
-    pub(super) fn touch_paired_device(
-        backend: &Backend,
-        endpoint_id: &str,
-        now_ms: i64,
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::devices::touch(transaction, endpoint_id, now_ms)
-        })
-    }
-
-    pub(super) fn put_push_registration(
-        backend: &Backend,
-        registration: &super::PushRegistration,
-    ) -> Result<bool, StoreError> {
-        write(backend, |transaction| {
-            crate::push::put(transaction, registration)
-        })
-    }
-
-    pub(super) fn delete_push_registration(
-        backend: &Backend,
-        endpoint_id: &str,
-    ) -> Result<bool, StoreError> {
-        write(backend, |transaction| {
-            crate::push::delete(transaction, endpoint_id)
-        })
-    }
-
-    pub(super) fn list_push_registrations(
-        backend: &Backend,
-    ) -> Result<Vec<super::PushRegistration>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::push::list(&connection)
-    }
-
-    pub(super) fn published_sessions(
-        backend: &Backend,
-    ) -> Result<Vec<super::PublishedSessionRecord>, StoreError> {
-        read(backend, crate::catalog::read_published_sessions)
-    }
-
-    pub(super) fn write_published_sessions(
-        backend: &Backend,
-        upserts: &[super::PublishedSessionRecord],
-        deletes: &[String],
-    ) -> Result<(), StoreError> {
-        write(backend, |transaction| {
-            crate::catalog::write_published_sessions(transaction, upserts, deletes)
-        })
-    }
-
     fn get_config<T>(
         backend: &Backend,
         read: impl FnOnce(&rusqlite::Connection) -> Result<Option<T>, StoreError>,
@@ -1802,89 +728,6 @@ mod imp {
         transaction.commit()?;
         secure_sidecar_permissions(&backend.path);
         Ok(())
-    }
-
-    pub(super) fn get_remote_config_snapshot(
-        backend: &Backend,
-    ) -> Result<Option<super::RemoteConfigSnapshot>, StoreError> {
-        get_config(backend, crate::config::read_remote_config_snapshot)
-    }
-
-    pub(super) fn put_remote_config_snapshot(
-        backend: &Backend,
-        snapshot: &super::RemoteConfigSnapshot,
-    ) -> Result<(), StoreError> {
-        put_config(
-            backend,
-            snapshot,
-            crate::config::write_remote_config_snapshot,
-        )
-    }
-
-    pub(super) fn get_terminal_theme_snapshot(
-        backend: &Backend,
-    ) -> Result<Option<super::TerminalThemeSnapshot>, StoreError> {
-        get_config(backend, crate::config::read_terminal_theme_snapshot)
-    }
-
-    pub(super) fn put_terminal_theme_snapshot(
-        backend: &Backend,
-        snapshot: &super::TerminalThemeSnapshot,
-    ) -> Result<(), StoreError> {
-        put_config(
-            backend,
-            snapshot,
-            crate::config::write_terminal_theme_snapshot,
-        )
-    }
-
-    pub(super) fn quota_cache(
-        backend: &Backend,
-    ) -> Result<Vec<super::QuotaCacheStatusRecord>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::config::read_quota_cache(&connection)
-    }
-
-    pub(super) fn put_quota_cache(
-        backend: &Backend,
-        statuses: &[super::QuotaCacheStatusRecord],
-    ) -> Result<(), StoreError> {
-        let mut connection = lock_connection(backend)?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        crate::config::write_quota_cache(&transaction, statuses)?;
-        transaction.commit()?;
-        Ok(())
-    }
-
-    pub(super) fn quota_provider_prefs(
-        backend: &Backend,
-    ) -> Result<Vec<super::QuotaProviderPref>, StoreError> {
-        let connection = lock_connection(backend)?;
-        crate::config::read_quota_provider_prefs(&connection)
-    }
-
-    pub(super) fn set_quota_provider_enabled(
-        backend: &Backend,
-        provider_id: &str,
-        enabled: bool,
-    ) -> Result<(), StoreError> {
-        put_config(
-            backend,
-            &(provider_id, enabled),
-            crate::config::write_quota_provider_enabled,
-        )
-    }
-
-    pub(super) fn set_quota_keychain_denied(
-        backend: &Backend,
-        provider_id: &str,
-        denied: bool,
-    ) -> Result<(), StoreError> {
-        put_config(
-            backend,
-            &(provider_id, denied),
-            crate::config::write_quota_keychain_denied,
-        )
     }
 
     fn now_ms() -> i64 {
@@ -1912,7 +755,7 @@ mod imp {
         let connection =
             Connection::open_with_flags(path, flags).map_err(|error| StoreError::OpenFailed {
                 path: path.to_path_buf(),
-                source: OpenSource::from(error),
+                source: Box::new(error),
             })?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -2016,506 +859,21 @@ mod imp {
             }
             return Err(unrecognized_schema_error(current));
         }
-        if current == 1 {
-            if !schema_matches_v1(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            let migration = format!(
-                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-                crate::schema::MIGRATE_V1_TO_V2,
-                crate::schema::MIGRATE_V2_TO_V3,
-                crate::schema::MIGRATE_V3_TO_V4,
-                crate::schema::MIGRATE_V4_TO_V5,
-                crate::schema::MIGRATE_V5_TO_V6,
-                crate::schema::MIGRATE_V6_TO_V7,
-                crate::schema::MIGRATE_V7_TO_V8,
-                crate::schema::MIGRATE_V8_TO_V9,
-            );
-            migrate_v1_schema(&transaction, &migration)?;
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 2 {
-            transaction.execute_batch(&format!(
-                "{}\n{}\n{}\n{}\n{}\n{}\n{}",
-                crate::schema::MIGRATE_V2_TO_V3,
-                crate::schema::MIGRATE_V3_TO_V4,
-                crate::schema::MIGRATE_V4_TO_V5,
-                crate::schema::MIGRATE_V5_TO_V6,
-                crate::schema::MIGRATE_V6_TO_V7,
-                crate::schema::MIGRATE_V7_TO_V8,
-                crate::schema::MIGRATE_V8_TO_V9,
-            ))?;
-            apply_v9_automation_domain(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 3 {
-            transaction.execute_batch(&format!(
-                "{}\n{}\n{}\n{}\n{}\n{}",
-                crate::schema::MIGRATE_V3_TO_V4,
-                crate::schema::MIGRATE_V4_TO_V5,
-                crate::schema::MIGRATE_V5_TO_V6,
-                crate::schema::MIGRATE_V6_TO_V7,
-                crate::schema::MIGRATE_V7_TO_V8,
-                crate::schema::MIGRATE_V8_TO_V9,
-            ))?;
-            apply_v9_automation_domain(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 4 {
-            transaction.execute_batch(&format!(
-                "{}\n{}\n{}\n{}\n{}",
-                crate::schema::MIGRATE_V4_TO_V5,
-                crate::schema::MIGRATE_V5_TO_V6,
-                crate::schema::MIGRATE_V6_TO_V7,
-                crate::schema::MIGRATE_V7_TO_V8,
-                crate::schema::MIGRATE_V8_TO_V9,
-            ))?;
-            apply_v9_automation_domain(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 5 {
-            // 线上 v5 库的 acp_detail 仍带 multica_* 列，必须先重建成新形状；
-            // 已经是新形状的库（自建/测试夹具）只补版本号。
-            if !schema_matches_current(&transaction)? {
-                if !schema_matches_v5(&transaction)? {
+        if (1..STORE_SCHEMA_VERSION).contains(&current) {
+            // v5–v9 的库可能已经是当前形状（自建库、测试夹具），那样只补版本号。
+            let already_current =
+                (5..=9).contains(&current) && schema_matches_current(&transaction)?;
+            if !already_current {
+                if !frozen_schema_matches(&transaction, current)? {
                     return Err(unrecognized_schema_error(current));
                 }
-                transaction.execute_batch(&format!(
-                    "{}\n{}\n{}\n{}",
-                    crate::schema::MIGRATE_V5_TO_V6,
-                    crate::schema::MIGRATE_V6_TO_V7,
-                    crate::schema::MIGRATE_V7_TO_V8,
-                    crate::schema::MIGRATE_V8_TO_V9,
-                ))?;
-                apply_v9_automation_domain(&transaction)?;
-                if !schema_matches_current(&transaction)? {
-                    return Err(unrecognized_schema_error(current));
-                }
+                upgrade_to_current(&transaction, current)?;
             }
             transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 6 {
-            // 线上 v6 库的 acp_detail 还没有智能体归属列；已经是新形状的库
-            // （自建/测试夹具）只补版本号。
-            if !schema_matches_current(&transaction)? {
-                if !schema_matches_v6(&transaction)? {
-                    return Err(unrecognized_schema_error(current));
-                }
-                transaction.execute_batch(&format!(
-                    "{}\n{}\n{}",
-                    crate::schema::MIGRATE_V6_TO_V7,
-                    crate::schema::MIGRATE_V7_TO_V8,
-                    crate::schema::MIGRATE_V8_TO_V9,
-                ))?;
-                apply_v9_automation_domain(&transaction)?;
-                if !schema_matches_current(&transaction)? {
-                    return Err(unrecognized_schema_error(current));
-                }
-            }
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 7 {
-            if !schema_matches_current(&transaction)? {
-                if !schema_matches_v7(&transaction)? {
-                    return Err(unrecognized_schema_error(current));
-                }
-                transaction.execute_batch(&format!(
-                    "{}\n{}",
-                    crate::schema::MIGRATE_V7_TO_V8,
-                    crate::schema::MIGRATE_V8_TO_V9,
-                ))?;
-                apply_v9_automation_domain(&transaction)?;
-                if !schema_matches_current(&transaction)? {
-                    return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-                }
-            }
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 8 {
-            if !schema_matches_current(&transaction)? {
-                if !schema_matches_v8(&transaction)? {
-                    return Err(unrecognized_schema_error(current));
-                }
-                transaction.execute_batch(crate::schema::MIGRATE_V8_TO_V9)?;
-                apply_v9_automation_domain(&transaction)?;
-                if !schema_matches_current(&transaction)? {
-                    return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-                }
-            }
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 42 {
-            apply_v43(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
+            // 认不出就整个事务回滚，盘上还是 `current`，报错报它。
             if !schema_matches_current(&transaction)? {
                 return Err(unrecognized_schema_error(current));
             }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 41 {
-            apply_v42(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 40 {
-            apply_v41(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 39 {
-            apply_v40(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 38 {
-            apply_v39(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 37 {
-            apply_v38_worksets(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 36 {
-            apply_v37_bind_history_agents(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 35 {
-            apply_v36_push_message(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 34 {
-            apply_v35_drop_agent_command(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 33 {
-            apply_v34_conversation_archive(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 32 {
-            apply_v33_push_success(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 31 {
-            apply_v32_quota_provider_pref(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 30 {
-            apply_v31_custom_agent(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v30 形状：重建 profile 表后与当前形状逐字一致，就说明原来正是 v30。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 29 {
-            apply_v30_push_registration(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v29 形状：补上推送登记表后与当前形状逐字一致，就说明原来正是 v29。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 28 {
-            apply_v29_workspace_epoch(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v28 形状：加上 epoch 列后与当前形状逐字一致，就说明原来正是 v28。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 27 {
-            apply_v28_drop_remote_session_catalog(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v27 形状：删完远程目录两张表后与当前形状逐字一致，就说明原来正是 v27。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 26 {
-            apply_v27_drop_derived_project_and_menu(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v26 形状：重建完会话那串表、删完菜单表后与当前形状逐字一致，就说明
-            // 原来正是 v26。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 25 {
-            apply_v26_drop_workspace_catalog_writer(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v25 形状：删掉写入方两列后与当前形状逐字一致，就说明原来正是 v25。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 24 {
-            apply_v25_cli_exited(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v24 形状：补上 cli_exited、删掉写入方两列后与当前形状逐字一致，就说明
-            // 原来正是 v24。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 23 {
-            apply_v24_drop_deepseek_harness(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v23 形状：删完 DSH 数据、重建完 auto_model_provider 后与当前形状逐字一致，就说明原来正是 v23。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 22 {
-            apply_v23_drop_cross_agent_messaging(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v22 形状：删完跨 Agent 消息的表和列后与当前形状逐字一致，就说明原来正是 v22。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 21 {
-            apply_v22_conversation_terminals(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v21 形状：删完布局树、会话补完位置后与当前形状逐字一致，就说明原来正是 v21。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 20 {
-            apply_v21_layout_tabs(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v20 形状：重建完 layout_node 再升到当前版本后与当前形状逐字一致，就说明原来正是 v20。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 19 {
-            apply_v20_drop_worktree_inherit(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v19 形状：删完两张表、重建完 layout_node 后与当前形状逐字一致，就说明原来正是 v19。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 18 {
-            apply_v19_workspace_catalog_writer(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            // 没有冻结的 v18 形状：补完两列、删完两张表、重建完 layout_node 后与当前形状逐字一致，
-            // 就说明原来正是 v18。
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 17 {
-            if !schema_matches_v17(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            apply_v18_runtime_tables(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 16 {
-            if !schema_matches_v16(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            apply_v17_paired_device(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 15 {
-            if !schema_matches_v15(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            apply_v16_agent_mcp_servers_default(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 14 {
-            if !schema_matches_v14(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            apply_v15_agent_mcp_servers(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 13 {
-            if !schema_matches_v13(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            apply_v14_agent_memory_switch(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 12 {
-            if !schema_matches_v12(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            apply_v13_memory_tables(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 11 {
-            if !schema_matches_v11(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            apply_v12_agent_model_columns(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 10 {
-            if !schema_matches_v10(&transaction)? {
-                return Err(unrecognized_schema_error(current));
-            }
-            apply_v11_engine_kind_columns(&transaction)?;
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-            if !schema_matches_current(&transaction)? {
-                return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-            }
-            transaction.commit()?;
-            return Ok(());
-        }
-        if current == 9 {
-            if !schema_matches_current(&transaction)? {
-                if !schema_matches_v9(&transaction)? {
-                    return Err(unrecognized_schema_error(current));
-                }
-                apply_v10_catalog_domain(&transaction)?;
-                if !schema_matches_current(&transaction)? {
-                    return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
-                }
-            }
-            transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
             transaction.commit()?;
             return Ok(());
         }
@@ -2533,17 +891,86 @@ mod imp {
         transaction.commit().map_err(StoreError::from)
     }
 
-    pub(super) fn migrate_v1_schema(
-        transaction: &rusqlite::Transaction<'_>,
-        migration_sql: &str,
-    ) -> Result<(), StoreError> {
-        transaction.execute_batch(migration_sql)?;
-        apply_v9_automation_domain(transaction)?;
-        transaction.pragma_update(None, "user_version", STORE_SCHEMA_VERSION)?;
-        if !schema_matches_current(transaction)? {
-            return Err(unrecognized_schema_error(STORE_SCHEMA_VERSION));
+    /// v1–v8 升到 v9 的 SQL，从起点版本切片接着跑。
+    const SQL_TO_V9: [&str; 8] = [
+        crate::schema::MIGRATE_V1_TO_V2,
+        crate::schema::MIGRATE_V2_TO_V3,
+        crate::schema::MIGRATE_V3_TO_V4,
+        crate::schema::MIGRATE_V4_TO_V5,
+        crate::schema::MIGRATE_V5_TO_V6,
+        crate::schema::MIGRATE_V6_TO_V7,
+        crate::schema::MIGRATE_V7_TO_V8,
+        crate::schema::MIGRATE_V8_TO_V9,
+    ];
+
+    /// 冻结下来的旧版本形状，对不上的库不迁、原样拒绝。v2–v4 和 v18 起没有冻结形状：
+    /// 迁完与当前形状逐字一致，就说明原来正是那一版。
+    fn frozen_schema_matches(connection: &Connection, version: u32) -> Result<bool, StoreError> {
+        match version {
+            1 => schema_matches_v1(connection),
+            5 => schema_matches_v5(connection),
+            6 => schema_matches_v6(connection),
+            7 => schema_matches_v7(connection),
+            8 => schema_matches_v8(connection),
+            9 => schema_matches_v9(connection),
+            10 => schema_matches_v10(connection),
+            11 => schema_matches_v11(connection),
+            12 => schema_matches_v12(connection),
+            13 => schema_matches_v13(connection),
+            14 => schema_matches_v14(connection),
+            15 => schema_matches_v15(connection),
+            16 => schema_matches_v16(connection),
+            17 => schema_matches_v17(connection),
+            _ => Ok(true),
         }
-        Ok(())
+    }
+
+    /// 从 `from` 一路迁到当前版本。每个 `apply_v*` 结尾都接着调下一版，只需挑起点。
+    fn upgrade_to_current(
+        transaction: &rusqlite::Transaction<'_>,
+        from: u32,
+    ) -> Result<(), StoreError> {
+        match from {
+            1..=8 => {
+                transaction.execute_batch(&SQL_TO_V9[from as usize - 1..].join("\n"))?;
+                apply_v9_automation_domain(transaction)
+            }
+            9 => apply_v10_catalog_domain(transaction),
+            10 => apply_v11_engine_kind_columns(transaction),
+            11 => apply_v12_agent_model_columns(transaction),
+            12 => apply_v13_memory_tables(transaction),
+            13 => apply_v14_agent_memory_switch(transaction),
+            14 => apply_v15_agent_mcp_servers(transaction),
+            15 => apply_v16_agent_mcp_servers_default(transaction),
+            16 => apply_v17_paired_device(transaction),
+            17 => apply_v18_runtime_tables(transaction),
+            18 => apply_v19_workspace_catalog_writer(transaction),
+            19 => apply_v20_drop_worktree_inherit(transaction),
+            20 => apply_v21_layout_tabs(transaction),
+            21 => apply_v22_conversation_terminals(transaction),
+            22 => apply_v23_drop_cross_agent_messaging(transaction),
+            23 => apply_v24_drop_deepseek_harness(transaction),
+            24 => apply_v25_cli_exited(transaction),
+            25 => apply_v26_drop_workspace_catalog_writer(transaction),
+            26 => apply_v27_drop_derived_project_and_menu(transaction),
+            27 => apply_v28_drop_remote_session_catalog(transaction),
+            28 => apply_v29_workspace_epoch(transaction),
+            29 => apply_v30_push_registration(transaction),
+            30 => apply_v31_custom_agent(transaction),
+            31 => apply_v32_quota_provider_pref(transaction),
+            32 => apply_v33_push_success(transaction),
+            33 => apply_v34_conversation_archive(transaction),
+            34 => apply_v35_drop_agent_command(transaction),
+            35 => apply_v36_push_message(transaction),
+            36 => apply_v37_bind_history_agents(transaction),
+            37 => apply_v38_worksets(transaction),
+            38 => apply_v39(transaction),
+            39 => apply_v40(transaction),
+            40 => apply_v41(transaction),
+            41 => apply_v42(transaction),
+            42 => apply_v43(transaction),
+            _ => Err(unrecognized_schema_error(from)),
+        }
     }
 
     fn apply_v9_automation_domain(
@@ -4143,506 +2570,698 @@ mod imp {
     fn set_owner_only(_path: &Path) -> Result<(), StoreError> {
         Ok(())
     }
+
+    impl super::Store {
+        /// 把 WAL 合并回主库并截断。停机时调用，避免退出后还留着 `-wal` 占用。
+        pub fn checkpoint_wal_truncate(&self) -> Result<(), StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+            Ok(())
+        }
+
+        /// 运行时身份。只有 smeltd 第一次启动时写一次。
+        pub fn runtime_id(&self) -> Result<Option<String>, StoreError> {
+            read(&self.backend, crate::config::read_runtime_id)
+        }
+
+        /// 工作区目录的版本号，每有一条改动加一。从没改过是 0。
+        pub fn workspace_catalog_revision(&self) -> Result<u64, StoreError> {
+            read(
+                &self.backend,
+                crate::config::read_workspace_catalog_revision,
+            )
+        }
+
+        /// 工作区目录的当前版本和内容，在同一次读里取，两者对得上。从没写过时内容为空。
+        pub fn workspace_directory(
+            &self,
+        ) -> Result<(super::WorkspaceCatalogVersion, super::WorkspaceSnapshot), StoreError>
+        {
+            read(&self.backend, |connection| {
+                let version = crate::config::read_workspace_catalog_version(connection)?;
+                let snapshot = crate::workspace::read_workspace_snapshot(connection)?;
+                Ok((version, snapshot.unwrap_or_default()))
+            })
+        }
+
+        /// 新建一段对话，排在最后。同 id 已经在时不改动（`changed = false`）。
+        pub fn create_workspace_conversation(
+            &self,
+            conversation: &super::WorkspaceSessionRecord,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_directory(&self.backend, |transaction| {
+                Ok((
+                    crate::workspace::create_conversation(transaction, conversation)?,
+                    (),
+                ))
+            })
+            .map(|(commit, ())| commit)
+        }
+
+        /// 换一段已有对话里的终端格子，别的以库里的为准（见 `workspace::update_conversation`）。
+        /// 对话已经不在时回 [`StoreError::ConversationNotFound`]。
+        pub fn update_workspace_conversation(
+            &self,
+            conversation: &super::WorkspaceSessionRecord,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_directory(&self.backend, |transaction| {
+                Ok((
+                    crate::workspace::update_conversation(transaction, conversation)?,
+                    (),
+                ))
+            })
+            .map(|(commit, ())| commit)
+        }
+
+        /// 删掉一段对话，连同删掉前的样子一起返回。已经不在时不改动，返回 `None`。
+        pub fn delete_workspace_conversation(
+            &self,
+            id: &str,
+        ) -> Result<
+            (
+                super::WorkspaceDirectoryCommit,
+                Option<super::WorkspaceSessionRecord>,
+            ),
+            StoreError,
+        > {
+            write_directory(&self.backend, |transaction| {
+                let removed = crate::workspace::delete_conversation(transaction, id)?;
+                Ok((removed.is_some(), removed))
+            })
+        }
+
+        /// 打开一个项目。已经开着时不改动。
+        pub fn open_workspace_project(
+            &self,
+            root: &str,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_directory(&self.backend, |transaction| {
+                Ok((crate::workspace::open_project(transaction, root)?, ()))
+            })
+            .map(|(commit, ())| commit)
+        }
+
+        /// 关闭一个项目，项目下的对话留着。没开着时不改动。
+        pub fn close_workspace_project(
+            &self,
+            root: &str,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_directory(&self.backend, |transaction| {
+                Ok((crate::workspace::close_project(transaction, root)?, ()))
+            })
+            .map(|(commit, ())| commit)
+        }
+
+        pub fn set_workspace_project_repositories(
+            &self,
+            project_root: &str,
+            repositories: &[super::WorkspaceProjectRepositoryRecord],
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_workspace(&self.backend, |transaction| {
+                crate::workspace::set_project_repositories(transaction, project_root, repositories)
+            })
+        }
+
+        pub fn project_repositories_initialized(&self, root: &str) -> Result<bool, StoreError> {
+            read(&self.backend, |connection| {
+                Ok(connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM project_repository_catalog WHERE project_root = ?1)",
+                    [root],
+                    |row| row.get(0),
+                )?)
+            })
+        }
+
+        pub fn create_workspace_workset(
+            &self,
+            workset: &super::WorkspaceWorksetRecord,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_workspace(&self.backend, |transaction| {
+                crate::workspace::create_workset(transaction, workset)
+            })
+        }
+
+        pub fn rename_workspace_workset(
+            &self,
+            workset: &super::WorkspaceWorksetRecord,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_workspace(&self.backend, |transaction| {
+                crate::workspace::rename_workset(transaction, workset)
+            })
+        }
+
+        pub fn delete_workspace_workset(
+            &self,
+            id: &str,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_workspace(&self.backend, |transaction| {
+                crate::workspace::delete_workset(transaction, id)
+            })
+        }
+
+        /// 把以 `sid` 为 ACP 会话的那段对话改名，`None` 是清掉。没有这段对话、或名字本来就是它，
+        /// 不改动。名字写在哪见 [`Store::rename_workspace_conversation`]。
+        pub fn rename_workspace_acp_conversation(
+            &self,
+            sid: &str,
+            title: Option<&str>,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_workspace(&self.backend, |transaction| {
+                crate::workspace::rename_acp_conversation(transaction, sid, title)
+            })
+        }
+
+        /// 某条历史会话由哪个智能体定义创建。`profile_id` 为空表示没有 profile。
+        pub fn history_agent_binding(
+            &self,
+            agent: &str,
+            profile_id: &str,
+            resume_id: &str,
+        ) -> Result<Option<String>, StoreError> {
+            read(&self.backend, |connection| {
+                crate::history::read_history_agent_binding(connection, agent, profile_id, resume_id)
+            })
+        }
+
+        /// 某引擎、某 profile 下全部历史会话的智能体绑定：`resume_id` → 智能体定义 id。
+        pub fn history_agent_bindings(
+            &self,
+            agent: &str,
+            profile_id: &str,
+        ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+            read(&self.backend, |connection| {
+                crate::history::read_history_agent_bindings(connection, agent, profile_id)
+            })
+        }
+
+        /// 侧栏「新对话」默认用哪个智能体。
+        pub fn default_conversation_agent(&self) -> Result<Option<String>, StoreError> {
+            read(
+                &self.backend,
+                crate::config::read_default_conversation_agent,
+            )
+        }
+
+        /// 新建菜单里置顶的动作 key，按置顶顺序。
+        pub fn new_session_pins(&self) -> Result<Vec<String>, StoreError> {
+            read(&self.backend, crate::config::read_new_session_pins)
+        }
+
+        pub fn put_new_session_pins(&self, pins: &[String]) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::config::write_new_session_pins(transaction, pins)
+            })
+        }
+
+        /// 记忆召回的配置；没设过时各项都是空字符串。
+        pub fn memory_settings(&self) -> Result<super::MemorySettingsRecord, StoreError> {
+            read(&self.backend, crate::config::read_memory_settings)
+        }
+
+        /// 在同一个 IMMEDIATE 事务里读-改-写记忆配置，返回提交后的值。CLI、Control API
+        /// 各改一项时不会拿旧整行把对方刚写的那项盖掉；`modify` 返回错误时整笔回滚。
+        pub fn modify_memory_settings<E: From<StoreError>>(
+            &self,
+            modify: impl FnOnce(&mut super::MemorySettingsRecord) -> Result<(), E>,
+        ) -> Result<super::MemorySettingsRecord, E> {
+            let mut connection = lock_connection(&self.backend)?;
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(StoreError::from)?;
+            let mut record = crate::config::read_memory_settings(&transaction)?;
+            modify(&mut record)?;
+            crate::config::write_memory_settings(&transaction, &record)?;
+            transaction.commit().map_err(StoreError::from)?;
+            secure_sidecar_permissions(&self.backend.path);
+            Ok(record)
+        }
+
+        /// 自动化域的全部行，给运行时启动时载入。
+        pub fn automation_rows(&self) -> Result<super::AutomationRows, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::automation::read_automation_rows(&connection)
+        }
+
+        /// 只要自动化定义（按位置排），不带状态和 Run。
+        pub fn automations(&self) -> Result<Vec<super::AutomationRecord>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::automation::read_automations(&connection)
+        }
+
+        pub fn get_launch_snapshot(&self) -> Result<Option<super::LaunchSnapshot>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::launch::read_launch_snapshot(&connection)
+        }
+
+        pub fn put_launch_snapshot(
+            &self,
+            snapshot: &super::LaunchSnapshot,
+        ) -> Result<(), StoreError> {
+            let mut connection = lock_connection(&self.backend)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::launch::write_launch_snapshot(&transaction, snapshot)?;
+            transaction.commit()?;
+            secure_sidecar_permissions(&self.backend.path);
+            Ok(())
+        }
+
+        /// 一段 provider 对话的名字。`profile_id` 为空表示没有 profile。
+        pub fn history_title(
+            &self,
+            agent: &str,
+            profile_id: &str,
+            resume_id: &str,
+        ) -> Result<Option<String>, StoreError> {
+            read(&self.backend, |connection| {
+                crate::history::read_history_title(connection, agent, profile_id, resume_id)
+            })
+        }
+
+        /// 某引擎、某 profile 下全部对话的名字：`resume_id` → 名字。
+        pub fn history_titles(
+            &self,
+            agent: &str,
+            profile_id: &str,
+        ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+            read(&self.backend, |connection| {
+                crate::history::read_history_titles(connection, agent, profile_id)
+            })
+        }
+
+        /// 所有引擎、所有 profile 的对话名字。
+        pub fn all_history_titles(&self) -> Result<Vec<super::HistoryTitleRecord>, StoreError> {
+            read(&self.backend, crate::history::read_all_history_titles)
+        }
+
+        /// 会话 id → 智能体定义 id。
+        pub fn session_agent_definition_ids(
+            &self,
+        ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::workspace::read_session_agent_definition_ids(&connection)
+        }
+
+        /// 守护进程确认了一份可恢复的对话身份。行还不存在（这段对话还没进目录）时返回 `None`，
+        /// 不建行。恢复身份是目录的一部分：真改了才推进版本，`changed` 时调用方要推送目录。
+        pub fn remember_history_session_id(
+            &self,
+            session_id: &str,
+            history_id: &str,
+        ) -> Result<Option<super::WorkspaceDirectoryCommit>, StoreError> {
+            write_directory(&self.backend, |transaction| {
+                let remembered = crate::workspace::remember_history_session_id(
+                    transaction,
+                    session_id,
+                    history_id,
+                )?;
+                Ok((remembered == Some(true), remembered.is_some()))
+            })
+            .map(|(commit, row_exists)| row_exists.then_some(commit))
+        }
+
+        /// 读这份会话已经确认的对话身份。没有行、或还没确认过，都是 `None`。
+        pub fn history_session_id(&self, session_id: &str) -> Result<Option<String>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::workspace::history_session_id(&connection, session_id)
+        }
+
+        /// 没有行、行在但还没确认、已经确认。恢复时这三件事要分开。
+        pub fn stored_history_identity(
+            &self,
+            session_id: &str,
+        ) -> Result<super::StoredHistoryIdentity, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::workspace::stored_history_identity(&connection, session_id)
+        }
+
+        /// 守护进程明确放弃这份身份（历史文件已经读不出来）。客户端改这段对话时不能把它填回来。
+        /// 真改了才推进版本，`changed` 时调用方要推送目录。
+        pub fn clear_history_session_id(
+            &self,
+            session_id: &str,
+        ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
+            write_directory(&self.backend, |transaction| {
+                Ok((
+                    crate::workspace::clear_history_session_id(transaction, session_id)?,
+                    (),
+                ))
+            })
+            .map(|(commit, ())| commit)
+        }
+
+        pub fn agent_config(&self) -> Result<super::AgentConfig, StoreError> {
+            read(&self.backend, crate::catalog::read_agent_config)
+        }
+
+        /// 在一个事务里写这次改了的偏好行，不碰 `agent_definition`。
+        pub fn apply_agent_prefs_change(
+            &self,
+            change: &super::AgentPrefsChange,
+        ) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::catalog::apply_agent_prefs_change(transaction, change)
+            })
+        }
+
+        pub fn insert_agent_definition(
+            &self,
+            record: &super::AgentDefinitionRecord,
+        ) -> Result<(), StoreError> {
+            let mut connection = lock_connection(&self.backend)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::catalog::insert_agent_definition(&transaction, record)?;
+            transaction.commit()?;
+            secure_sidecar_permissions(&self.backend.path);
+            Ok(())
+        }
+
+        /// 在同一个 IMMEDIATE 事务里读-改-写一条智能体定义，返回提交后的行。
+        ///
+        /// GUI 与 smeltd（Control API / CLI）都会改定义；只提供这一条更新入口，避免任一方
+        /// 拿事务外读到的旧整行回写。行不存在（已被别人删除）返回 `Ok(None)`，不会建行；
+        /// `modify` 不得改 `id`，返回错误时整笔回滚。
+        pub fn modify_agent_definition<E: From<StoreError>>(
+            &self,
+            id: &str,
+            modify: impl FnOnce(&mut super::AgentDefinitionRecord) -> Result<(), E>,
+        ) -> Result<Option<super::AgentDefinitionRecord>, E> {
+            let mut connection = lock_connection(&self.backend)?;
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(StoreError::from)?;
+            let Some(mut record) = crate::catalog::query_agent_definition(&transaction, id)? else {
+                return Ok(None);
+            };
+            modify(&mut record)?;
+            if record.id != id {
+                return Err(StoreError::AgentDefinitionIdChanged {
+                    from: id.to_string(),
+                    to: record.id,
+                }
+                .into());
+            }
+            crate::catalog::update_agent_definition(&transaction, &record)?;
+            transaction.commit().map_err(StoreError::from)?;
+            secure_sidecar_permissions(&self.backend.path);
+            Ok(Some(record))
+        }
+
+        pub fn delete_agent_definition(&self, id: &str) -> Result<bool, StoreError> {
+            let mut connection = lock_connection(&self.backend)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let changed = crate::catalog::delete_agent_definition(&transaction, id)?;
+            if changed {
+                // 记忆跟着智能体走：定义删了，它的记忆元数据一起删。
+                crate::memory::forget_scope(&transaction, &super::memory_scope_for_agent(id))?;
+            }
+            transaction.commit()?;
+            secure_sidecar_permissions(&self.backend.path);
+            Ok(changed)
+        }
+
+        /// 智能体记忆：模型读了一次某条记忆。`scope` 见 [`memory_scope_for_agent`]。
+        pub fn record_memory_read(
+            &self,
+            scope: &str,
+            file_name: &str,
+            now_ms: i64,
+        ) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::memory::record_read(transaction, scope, file_name, now_ms)
+            })
+        }
+
+        /// 用户采纳一条记忆。没有来源行时插入 trusted；已有行（含仍标着 trusted
+        /// 但文件已被外部改过的）刷新 `written_at_ms`。返回是否写入了行。
+        pub fn approve_memory(
+            &self,
+            scope: &str,
+            file_name: &str,
+            now_ms: i64,
+        ) -> Result<bool, StoreError> {
+            write(&self.backend, |transaction| {
+                crate::memory::approve(transaction, scope, file_name, now_ms)
+            })
+        }
+
+        /// 升级迁移：无来源记录的存量记忆是否已回填为 trusted。
+        pub fn memory_legacy_trust_backfill_done(&self) -> Result<bool, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::memory::legacy_trust_backfill_done(&connection)
+        }
+
+        /// 一条记忆的来源行。文件名按 ASCII 大小写不敏感匹配。
+        pub fn get_memory_provenance(
+            &self,
+            scope: &str,
+            file_name: &str,
+        ) -> Result<Option<super::MemoryProvenanceRecord>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::memory::get_provenance(&connection, scope, file_name)
+        }
+
+        /// 把升级回填的来源行和哨兵放进同一个事务提交。
+        pub fn commit_legacy_memory_backfill(
+            &self,
+            files: &[(String, String, i64)],
+            reason: &str,
+            session_id: &str,
+            now_ms: i64,
+        ) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::memory::commit_legacy_backfill(
+                    transaction,
+                    files,
+                    reason,
+                    session_id,
+                    now_ms,
+                )
+            })
+        }
+
+        /// 删掉一条记忆的元数据（文件已删，或同名重建时不该继承）。
+        pub fn forget_memory(&self, scope: &str, file_name: &str) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::memory::forget(transaction, scope, file_name)
+            })
+        }
+
+        pub fn memory_meta(&self, scope: &str) -> Result<super::MemoryMetaSnapshot, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::memory::read_meta(&connection, scope)
+        }
+
+        pub fn list_paired_devices(&self) -> Result<Vec<super::PairedDevice>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::devices::list(&connection)
+        }
+
+        pub fn paired_device(
+            &self,
+            endpoint_id: &str,
+        ) -> Result<Option<super::PairedDevice>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::devices::get(&connection, endpoint_id)
+        }
+
+        /// 配对成功：记进白名单。同一台设备重新配对就覆盖。
+        pub fn put_paired_device(&self, device: &super::PairedDevice) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::devices::put(transaction, device)
+            })
+        }
+
+        /// 撤销。返回是否真有这台设备。
+        pub fn delete_paired_device(&self, endpoint_id: &str) -> Result<bool, StoreError> {
+            write(&self.backend, |transaction| {
+                crate::devices::delete(transaction, endpoint_id)
+            })
+        }
+
+        pub fn touch_paired_device(
+            &self,
+            endpoint_id: &str,
+            now_ms: i64,
+        ) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::devices::touch(transaction, endpoint_id, now_ms)
+            })
+        }
+
+        /// 对端节点，按配对先后排。
+        pub fn list_peer_nodes(&self) -> Result<Vec<super::PeerNodeRecord>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::peers::list(&connection)
+        }
+
+        pub fn peer_node(
+            &self,
+            runtime_id: &str,
+        ) -> Result<Option<super::PeerNodeRecord>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::peers::get(&connection, "runtime_id", runtime_id)
+        }
+
+        pub fn peer_node_by_endpoint(
+            &self,
+            endpoint_id: &str,
+        ) -> Result<Option<super::PeerNodeRecord>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::peers::get(&connection, "endpoint_id", endpoint_id)
+        }
+
+        /// 记下或覆盖一个对端。同一个运行时、或同一把密钥的旧记录先删掉（对方重装换了身份）。
+        pub fn put_peer_node(&self, peer: &super::PeerNodeRecord) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::peers::put(transaction, peer)
+            })
+        }
+
+        /// 返回是否真有这个对端。
+        pub fn delete_peer_node(&self, runtime_id: &str) -> Result<bool, StoreError> {
+            write(&self.backend, |transaction| {
+                crate::peers::delete(transaction, runtime_id)
+            })
+        }
+
+        /// 登记或更新一台已配对设备的推送。设备不在白名单里时什么都不写，返回 false。
+        pub fn put_push_registration(
+            &self,
+            registration: &super::PushRegistration,
+        ) -> Result<bool, StoreError> {
+            write(&self.backend, |transaction| {
+                crate::push::put(transaction, registration)
+            })
+        }
+
+        /// 取消一台设备的推送登记。返回是否真有这条登记。
+        pub fn delete_push_registration(&self, endpoint_id: &str) -> Result<bool, StoreError> {
+            write(&self.backend, |transaction| {
+                crate::push::delete(transaction, endpoint_id)
+            })
+        }
+
+        pub fn list_push_registrations(&self) -> Result<Vec<super::PushRegistration>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::push::list(&connection)
+        }
+
+        pub fn published_sessions(&self) -> Result<Vec<super::PublishedSessionRecord>, StoreError> {
+            read(&self.backend, crate::catalog::read_published_sessions)
+        }
+
+        /// 在一个事务里写改了的会话、删掉没了的，别的行不动。
+        pub fn write_published_sessions(
+            &self,
+            upserts: &[super::PublishedSessionRecord],
+            deletes: &[String],
+        ) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::catalog::write_published_sessions(transaction, upserts, deletes)
+            })
+        }
+
+        pub fn get_remote_config_snapshot(
+            &self,
+        ) -> Result<Option<super::RemoteConfigSnapshot>, StoreError> {
+            get_config(&self.backend, crate::config::read_remote_config_snapshot)
+        }
+
+        pub fn put_remote_config_snapshot(
+            &self,
+            snapshot: &super::RemoteConfigSnapshot,
+        ) -> Result<(), StoreError> {
+            put_config(
+                &self.backend,
+                snapshot,
+                crate::config::write_remote_config_snapshot,
+            )
+        }
+
+        pub fn get_terminal_theme_snapshot(
+            &self,
+        ) -> Result<Option<super::TerminalThemeSnapshot>, StoreError> {
+            get_config(&self.backend, crate::config::read_terminal_theme_snapshot)
+        }
+
+        pub fn put_terminal_theme_snapshot(
+            &self,
+            snapshot: &super::TerminalThemeSnapshot,
+        ) -> Result<(), StoreError> {
+            put_config(
+                &self.backend,
+                snapshot,
+                crate::config::write_terminal_theme_snapshot,
+            )
+        }
+
+        pub fn quota_cache(&self) -> Result<Vec<super::QuotaCacheStatusRecord>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::config::read_quota_cache(&connection)
+        }
+
+        /// 整份替换额度缓存。
+        pub fn put_quota_cache(
+            &self,
+            statuses: &[super::QuotaCacheStatusRecord],
+        ) -> Result<(), StoreError> {
+            let mut connection = lock_connection(&self.backend)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::config::write_quota_cache(&transaction, statuses)?;
+            transaction.commit()?;
+            Ok(())
+        }
+
+        /// 改过默认值的额度账户。不在列表里的就是默认：开启、未被拒绝。
+        pub fn quota_provider_prefs(&self) -> Result<Vec<super::QuotaProviderPref>, StoreError> {
+            let connection = lock_connection(&self.backend)?;
+            crate::config::read_quota_provider_prefs(&connection)
+        }
+
+        pub fn set_quota_provider_enabled(
+            &self,
+            provider_id: &str,
+            enabled: bool,
+        ) -> Result<(), StoreError> {
+            put_config(
+                &self.backend,
+                &(provider_id, enabled),
+                crate::config::write_quota_provider_enabled,
+            )
+        }
+
+        pub fn set_quota_keychain_denied(
+            &self,
+            provider_id: &str,
+            denied: bool,
+        ) -> Result<(), StoreError> {
+            put_config(
+                &self.backend,
+                &(provider_id, denied),
+                crate::config::write_quota_keychain_denied,
+            )
+        }
+
+        /// 模型目录由 Smelt 维护的 Pi 自定义 provider，按 id 排序。
+        pub fn auto_model_providers(&self) -> Result<Vec<String>, StoreError> {
+            read(&self.backend, |connection| {
+                crate::config::read_auto_model_providers(connection)
+            })
+        }
+
+        pub fn put_auto_model_providers(&self, providers: &[String]) -> Result<(), StoreError> {
+            write(&self.backend, |transaction| {
+                crate::config::write_auto_model_providers(transaction, providers)
+            })
+        }
+    }
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
-mod imp {
-    use super::StoreError;
-    use std::path::Path;
-
-    #[derive(Clone)]
-    pub(super) struct Backend;
-
-    impl Backend {
-        pub(super) fn open(_path: &Path) -> Result<Self, StoreError> {
-            unsupported()
-        }
-
-        pub(super) fn create(_path: &Path) -> Result<Self, StoreError> {
-            unsupported()
-        }
-
-        pub(super) fn open_or_create(_path: &Path) -> Result<Self, StoreError> {
-            unsupported()
-        }
-    }
-
-    pub(super) fn read_user_version(_path: &Path) -> Option<u32> {
-        None
-    }
-
-    fn unsupported<T>() -> Result<T, StoreError> {
-        Err(StoreError::SqliteDisabledOnMobile)
-    }
-
-    pub(super) fn runtime_id(_backend: &Backend) -> Result<Option<String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn checkpoint_wal_truncate(_backend: &Backend) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_runtime_id(_backend: &Backend, _runtime_id: &str) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn workspace_catalog_revision(_backend: &Backend) -> Result<u64, StoreError> {
-        unsupported()
-    }
-    pub(super) fn workspace_directory(
-        _backend: &Backend,
-    ) -> Result<(super::WorkspaceCatalogVersion, super::WorkspaceSnapshot), StoreError> {
-        unsupported()
-    }
-    pub(super) fn create_workspace_conversation(
-        _backend: &Backend,
-        _conversation: &super::WorkspaceSessionRecord,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn update_workspace_conversation(
-        _backend: &Backend,
-        _conversation: &super::WorkspaceSessionRecord,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn delete_workspace_conversation(
-        _backend: &Backend,
-        _id: &str,
-    ) -> Result<
-        (
-            super::WorkspaceDirectoryCommit,
-            Option<super::WorkspaceSessionRecord>,
-        ),
-        StoreError,
-    > {
-        unsupported()
-    }
-    pub(super) fn open_workspace_project(
-        _backend: &Backend,
-        _root: &str,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn close_workspace_project(
-        _backend: &Backend,
-        _root: &str,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn set_workspace_project_repositories(
-        _backend: &Backend,
-        _project_root: &str,
-        _repositories: &[super::WorkspaceProjectRepositoryRecord],
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn project_repositories_initialized(
-        _backend: &Backend,
-        _root: &str,
-    ) -> Result<bool, StoreError> {
-        unsupported()
-    }
-    pub(super) fn create_workspace_workset(
-        _backend: &Backend,
-        _workset: &super::WorkspaceWorksetRecord,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn rename_workspace_workset(
-        _backend: &Backend,
-        _workset: &super::WorkspaceWorksetRecord,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn delete_workspace_workset(
-        _backend: &Backend,
-        _id: &str,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn rename_workspace_acp_conversation(
-        _backend: &Backend,
-        _sid: &str,
-        _title: Option<&str>,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn write_workspace(
-        _backend: &Backend,
-        _change: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<bool, StoreError>,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn history_agent_binding(
-        _backend: &Backend,
-        _agent: &str,
-        _profile_id: &str,
-        _resume_id: &str,
-    ) -> Result<Option<String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn history_agent_bindings(
-        _backend: &Backend,
-        _agent: &str,
-        _profile_id: &str,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn default_conversation_agent(
-        _backend: &Backend,
-    ) -> Result<Option<String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_default_conversation_agent(
-        _backend: &Backend,
-        _agent_definition_id: Option<&str>,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn new_session_pins(_backend: &Backend) -> Result<Vec<String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_new_session_pins(
-        _backend: &Backend,
-        _pins: &[String],
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn memory_settings(
-        _backend: &Backend,
-    ) -> Result<super::MemorySettingsRecord, StoreError> {
-        unsupported()
-    }
-    pub(super) fn modify_memory_settings<E: From<StoreError>>(
-        _backend: &Backend,
-        _modify: impl FnOnce(&mut super::MemorySettingsRecord) -> Result<(), E>,
-    ) -> Result<super::MemorySettingsRecord, E> {
-        Err(StoreError::SqliteDisabledOnMobile.into())
-    }
-    pub(super) fn auto_model_providers(_backend: &Backend) -> Result<Vec<String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_auto_model_providers(
-        _backend: &Backend,
-        _providers: &[String],
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-
-    pub(super) fn put_automation_run_transcript(
-        _backend: &Backend,
-        _run_id: &str,
-        _entries_json: &[u8],
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn get_automation_run_transcript(
-        _backend: &Backend,
-        _run_id: &str,
-    ) -> Result<Option<Vec<u8>>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn automation_rows(_backend: &Backend) -> Result<super::AutomationRows, StoreError> {
-        unsupported()
-    }
-    pub(super) fn automations(
-        _backend: &Backend,
-    ) -> Result<Vec<super::AutomationRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn automation_run(
-        _backend: &Backend,
-        _run_id: &str,
-    ) -> Result<Option<super::AutomationRunRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn apply_automation_change(
-        _backend: &Backend,
-        _change: &super::AutomationChange,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn get_launch_snapshot(
-        _backend: &Backend,
-    ) -> Result<Option<super::LaunchSnapshot>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_launch_snapshot(
-        _backend: &Backend,
-        _snapshot: &super::LaunchSnapshot,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn history_title(
-        _backend: &Backend,
-        _agent: &str,
-        _profile_id: &str,
-        _resume_id: &str,
-    ) -> Result<Option<String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn history_titles(
-        _backend: &Backend,
-        _agent: &str,
-        _profile_id: &str,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn all_history_titles(
-        _backend: &Backend,
-    ) -> Result<Vec<super::HistoryTitleRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn session_agent_definition_ids(
-        _backend: &Backend,
-    ) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn remember_history_session_id(
-        _backend: &Backend,
-        _session_id: &str,
-        _history_id: &str,
-    ) -> Result<Option<super::WorkspaceDirectoryCommit>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn history_session_id(
-        _backend: &Backend,
-        _session_id: &str,
-    ) -> Result<Option<String>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn stored_history_identity(
-        _backend: &Backend,
-        _session_id: &str,
-    ) -> Result<super::StoredHistoryIdentity, StoreError> {
-        unsupported()
-    }
-    pub(super) fn clear_history_session_id(
-        _backend: &Backend,
-        _session_id: &str,
-    ) -> Result<super::WorkspaceDirectoryCommit, StoreError> {
-        unsupported()
-    }
-    pub(super) fn agent_config(_backend: &Backend) -> Result<super::AgentConfig, StoreError> {
-        unsupported()
-    }
-    pub(super) fn apply_agent_prefs_change(
-        _backend: &Backend,
-        _change: &super::AgentPrefsChange,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn insert_agent_definition(
-        _backend: &Backend,
-        _record: &super::AgentDefinitionRecord,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn modify_agent_definition<E: From<StoreError>>(
-        _backend: &Backend,
-        _id: &str,
-        _modify: impl FnOnce(&mut super::AgentDefinitionRecord) -> Result<(), E>,
-    ) -> Result<Option<super::AgentDefinitionRecord>, E> {
-        Err(StoreError::SqliteDisabledOnMobile.into())
-    }
-    pub(super) fn delete_agent_definition(
-        _backend: &Backend,
-        _id: &str,
-    ) -> Result<bool, StoreError> {
-        unsupported()
-    }
-    pub(super) fn record_memory_read(
-        _backend: &Backend,
-        _scope: &str,
-        _file_name: &str,
-        _now_ms: i64,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn record_memory_write(
-        _backend: &Backend,
-        _scope: &str,
-        _file_name: &str,
-        _trust: super::MemoryTrust,
-        _reason: &str,
-        _session_id: &str,
-        _now_ms: i64,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn approve_memory(
-        _backend: &Backend,
-        _scope: &str,
-        _file_name: &str,
-        _now_ms: i64,
-    ) -> Result<bool, StoreError> {
-        unsupported()
-    }
-    pub(super) fn get_memory_provenance(
-        _backend: &Backend,
-        _scope: &str,
-        _file_name: &str,
-    ) -> Result<Option<super::MemoryProvenanceRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn commit_legacy_memory_backfill(
-        _backend: &Backend,
-        _files: &[(String, String, i64)],
-        _reason: &str,
-        _session_id: &str,
-        _now_ms: i64,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn memory_legacy_trust_backfill_done(
-        _backend: &Backend,
-    ) -> Result<bool, StoreError> {
-        unsupported()
-    }
-    pub(super) fn mark_memory_legacy_trust_backfill_done(
-        _backend: &Backend,
-        _now_ms: i64,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn forget_memory(
-        _backend: &Backend,
-        _scope: &str,
-        _file_name: &str,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn memory_meta(
-        _backend: &Backend,
-        _scope: &str,
-    ) -> Result<super::MemoryMetaSnapshot, StoreError> {
-        unsupported()
-    }
-    pub(super) fn list_paired_devices(
-        _backend: &Backend,
-    ) -> Result<Vec<super::PairedDevice>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn paired_device(
-        _backend: &Backend,
-        _endpoint_id: &str,
-    ) -> Result<Option<super::PairedDevice>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_paired_device(
-        _backend: &Backend,
-        _device: &super::PairedDevice,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn delete_paired_device(
-        _backend: &Backend,
-        _endpoint_id: &str,
-    ) -> Result<bool, StoreError> {
-        unsupported()
-    }
-    pub(super) fn list_peer_nodes(
-        _backend: &Backend,
-    ) -> Result<Vec<super::PeerNodeRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn peer_node(
-        _backend: &Backend,
-        _runtime_id: &str,
-    ) -> Result<Option<super::PeerNodeRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn peer_node_by_endpoint(
-        _backend: &Backend,
-        _endpoint_id: &str,
-    ) -> Result<Option<super::PeerNodeRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_peer_node(
-        _backend: &Backend,
-        _peer: &super::PeerNodeRecord,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn delete_peer_node(
-        _backend: &Backend,
-        _runtime_id: &str,
-    ) -> Result<bool, StoreError> {
-        unsupported()
-    }
-    pub(super) fn touch_paired_device(
-        _backend: &Backend,
-        _endpoint_id: &str,
-        _now_ms: i64,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn published_sessions(
-        _backend: &Backend,
-    ) -> Result<Vec<super::PublishedSessionRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn write_published_sessions(
-        _backend: &Backend,
-        _upserts: &[super::PublishedSessionRecord],
-        _deletes: &[String],
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn get_remote_config_snapshot(
-        _backend: &Backend,
-    ) -> Result<Option<super::RemoteConfigSnapshot>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_remote_config_snapshot(
-        _backend: &Backend,
-        _snapshot: &super::RemoteConfigSnapshot,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn get_terminal_theme_snapshot(
-        _backend: &Backend,
-    ) -> Result<Option<super::TerminalThemeSnapshot>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_terminal_theme_snapshot(
-        _backend: &Backend,
-        _snapshot: &super::TerminalThemeSnapshot,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn quota_cache(
-        _backend: &Backend,
-    ) -> Result<Vec<super::QuotaCacheStatusRecord>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn put_quota_cache(
-        _backend: &Backend,
-        _statuses: &[super::QuotaCacheStatusRecord],
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn quota_provider_prefs(
-        _backend: &Backend,
-    ) -> Result<Vec<super::QuotaProviderPref>, StoreError> {
-        unsupported()
-    }
-    pub(super) fn set_quota_provider_enabled(
-        _backend: &Backend,
-        _provider_id: &str,
-        _enabled: bool,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-    pub(super) fn set_quota_keychain_denied(
-        _backend: &Backend,
-        _provider_id: &str,
-        _denied: bool,
-    ) -> Result<(), StoreError> {
-        unsupported()
-    }
-}
-
-#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -7007,57 +5626,40 @@ CREATE TABLE published_session (
         }
     }
 
+    /// 迁完形状对不上：整个事务回滚，版本号、表和数据都不动。
     #[test]
     fn migration_shape_failure_rolls_back_schema_version_and_data() {
         let dir = temp_dir("migration-shape-rollback");
         let path = dir.join(DATABASE_FILE_NAME);
-        let mut connection = rusqlite::Connection::open(&path).unwrap();
-        connection.execute_batch(v1_schema()).unwrap();
+        let store = Store::open_or_create(&path).unwrap();
+        store.put_runtime_id("keep").unwrap();
+        drop(store);
+        let connection = rusqlite::Connection::open(&path).unwrap();
         connection
-            .execute(
-                "INSERT INTO kv(scope, key, value, value_type, updated_at_ms)
-                 VALUES ('document:test.json', '$', X'6B656570', 'blob', 1)",
-                [],
-            )
+            .execute_batch("CREATE TABLE stray(x TEXT);")
             .unwrap();
-        connection.pragma_update(None, "user_version", 1).unwrap();
-        let malformed_migration = crate::schema::MIGRATE_V1_TO_V2.replace(
-            "result_json BLOB NOT NULL,\n  PRIMARY KEY",
-            "result_json BLOB NOT NULL,\n  unexpected TEXT,\n  PRIMARY KEY",
-        );
-        {
-            let transaction = connection
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .unwrap();
-            let error = imp::migrate_v1_schema(&transaction, &malformed_migration).unwrap_err();
-            assert!(error.to_string().contains("unrecognized shape"), "{error}");
-        }
-
-        assert_eq!(
-            connection
-                .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
-                .unwrap(),
-            1
-        );
-        let value: Vec<u8> = connection
-            .query_row(
-                "SELECT value FROM kv WHERE scope = 'document:test.json' AND key = '$'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(value, b"keep");
-        let event_log_exists: bool = connection
-            .query_row(
-                "SELECT EXISTS(
-                   SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'event_log'
-                 )",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(!event_log_exists);
+        connection.pragma_update(None, "user_version", 42).unwrap();
         drop(connection);
+        let before = normalized_schema(&path);
+
+        let error = Store::open_or_create(&path).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Database schema 42 has an unrecognized shape"),
+            "{error}"
+        );
+        assert_eq!(Store::schema_version(&path), Some(42));
+        assert_eq!(normalized_schema(&path), before);
+        let runtime_id: String = rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row(
+                "SELECT runtime_id FROM runtime_identity WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(runtime_id, "keep");
     }
 
     #[test]

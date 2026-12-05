@@ -972,11 +972,7 @@ pub struct ProtocolRange {
     pub max: u16,
 }
 
-impl ProtocolRange {
-    pub fn supports(&self, version: u16) -> bool {
-        self.min <= self.max && self.min <= version && self.max >= version
-    }
-}
+impl ProtocolRange {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

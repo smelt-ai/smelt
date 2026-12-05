@@ -773,30 +773,6 @@ pub(crate) fn acp_pending_request(
     )
 }
 
-/// 一份历史身份该怎么落到 `acp_detail.history_session_id`。
-/// 有确认过的 id 就记住，哪怕同时还带着放弃标志（新身份胜出）。
-/// 没有 id、也没有放弃，就不能动库：重新开始会先把内存清掉，崩溃后仍要回到旧对话。
-/// 同进程里确认 id 直接写、放弃走 `clear_durable_history_id`；这张表留给这个决定本身。
-#[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) enum DurableHistoryWrite {
-    Remember(String),
-    Clear,
-    Leave,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn durable_history_write(
-    history_id: Option<String>,
-    abandoned: bool,
-) -> DurableHistoryWrite {
-    match normalize_resume_id(history_id) {
-        Some(id) => DurableHistoryWrite::Remember(id),
-        None if abandoned => DurableHistoryWrite::Clear,
-        None => DurableHistoryWrite::Leave,
-    }
-}
-
 fn persist_confirmed_history_id(sess: &AcpSession, subscribers: &EventHubHandle) {
     let Some(history_id) = ({
         let reduced = sess.reduced.lock();

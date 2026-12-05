@@ -606,19 +606,6 @@ impl AcpSessionState {
         self.entries_base += keep_from;
     }
 
-    /// 当前有没有一张卡（权限/选择题）正等着人处理，有就带上它原始请求那行。
-    /// 同一时刻协议上只会有一张卡挂起（agent 等到上一个请求有回应才会发下一个）。
-    pub fn pending_raw_request_line(&self) -> Option<&str> {
-        self.permissions
-            .iter()
-            .find_map(|p| p.raw_request_line.as_deref())
-            .or_else(|| {
-                self.elicitation
-                    .as_ref()
-                    .and_then(|e| e.raw_request_line.as_deref())
-            })
-    }
-
     /// 协议标题优先；Agent 尚未上报或明确清空时，用首条用户消息兜底。
     /// 标题已经在协议里时不再扫描正文。
     pub fn resolved_session_title(&self) -> Option<String> {
@@ -667,12 +654,6 @@ impl AcpSessionState {
     /// 已经丢掉的已提交前缀长度。运行中是 0；挂起裁过之后大于 0。
     pub fn entries_base(&self) -> usize {
         self.entries_base
-    }
-
-    /// 重启宿主前把整段正文放回父镜像，作为新宿主的种子。下一帧合并会再裁掉。
-    pub fn install_resident_entries(&mut self, entries: Vec<AcpEntry>) {
-        self.entries = entries;
-        self.entries_base = 0;
     }
 
     /// 绝对历史长度。父镜像即使只留着当前回合，这个数仍是宿主那边的总长度。
@@ -1452,15 +1433,6 @@ pub fn note_cancel_requested(state: &mut AcpSessionState) {
     }
 }
 
-/// 中途插入只对还在跑的回合有意义。
-///
-/// 取消会先把界面收成 Idle，Pi 的闸门却要等 provider 真正空闲才放开。
-/// 这段窗口里再 steer，消息会回到「当前回合」队列；用户再点一次立即发送，
-/// 下一条 prompt 会把队列里那份和自己一起送进对话。
-pub fn is_cancel_requested(state: &AcpSessionState) -> bool {
-    state.cancel_requested
-}
-
 pub fn accepts_mid_turn_steer(state: &AcpSessionState) -> bool {
     if state.cancel_requested {
         return false;
@@ -1627,12 +1599,6 @@ pub fn dismiss_elicitation(state: &mut AcpSessionState) {
     } else {
         resume_running(state);
     }
-}
-
-/// 一份 turn 结束/连接终止后要不要自动续接（冷恢复占位第一次被访问时）：
-/// 有旧 session id 才值得——没有 id 只能开全新会话，交给用户手动决定。
-pub fn should_auto_resume(state: &AcpSessionState) -> bool {
-    matches!(state.phase, DaemonPhase::Dead) && state.history_session_id.is_some()
 }
 
 /// 活状态头。`history_len == None`，正文仍由快照 `entries` 携带。

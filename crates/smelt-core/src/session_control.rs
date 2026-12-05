@@ -528,18 +528,6 @@ mod tests {
         assert_eq!(session.display_title(), "夜里那次排查");
     }
 
-    #[test]
-    fn truncates_history_titles_without_breaking_unicode() {
-        let input = "你".repeat(81);
-        assert_eq!(
-            crate::session_history::truncate_title(&input)
-                .chars()
-                .count(),
-            81
-        );
-        assert!(crate::session_history::truncate_title(&input).ends_with('…'));
-    }
-
     /// 桌面建的会话不在远程目录里，删它时按工作区目录认：终端按每格的 id，ACP 按会话 id。
     #[test]
     fn directory_knows_which_session_ids_are_terminals_and_acp() {

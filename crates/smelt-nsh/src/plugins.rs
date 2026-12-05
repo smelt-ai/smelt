@@ -911,11 +911,6 @@ impl PluginHost {
         self.lock().plugin_limits = Some(limits);
     }
 
-    /// 覆写 Guest 插件 1 秒滚动 CPU 配额（`None` 关闭滚动窗）。
-    pub fn set_cpu_window_budget(&self, budget: Option<Duration>) {
-        self.lock().cpu_window_budget = budget;
-    }
-
     /// 登记一条给所有插件调的宿主函数；`handler` 在引擎线程上跑，第一个参数是不可伪造的插件 id。
     pub fn handle(
         &self,
@@ -942,24 +937,6 @@ impl PluginHost {
             .values()
             .map(|entry| entry.channel.clone())
             .collect();
-        for channel in channels {
-            if let Err(error) = channel.send(event, data.clone()) {
-                eprintln!("[nsh-plugins] 广播 {event} 失败：{error}");
-            }
-        }
-    }
-
-    /// 把一条宿主事件广播给外壳和此刻存活的全部插件 VM。
-    pub fn broadcast_all(&self, event: &str, data: Value) {
-        let channels: Vec<HostChannel> = {
-            let inner = self.lock();
-            inner
-                .shell_channel
-                .iter()
-                .cloned()
-                .chain(inner.plugins.values().map(|entry| entry.channel.clone()))
-                .collect()
-        };
         for channel in channels {
             if let Err(error) = channel.send(event, data.clone()) {
                 eprintln!("[nsh-plugins] 广播 {event} 失败：{error}");

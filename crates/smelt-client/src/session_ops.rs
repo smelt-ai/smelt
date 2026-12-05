@@ -5,39 +5,10 @@ use std::time::Duration;
 /// 短请求的读写时限。
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-use serde_json::{Value, json};
-use smelt_model::agent_kind::HistorySourceKind;
+use serde_json::json;
 use smelt_model::session_control::*;
 use smelt_runtime_client::RuntimeClient;
 use smelt_runtime_client::protocol::daemon::DaemonOperation;
-
-/// 历史自定义标题的唯一写入口。smeltd 写 overlay。
-pub fn rename_history_title(
-    runtime: &RuntimeClient,
-    kind: HistorySourceKind,
-    profile_id: Option<&str>,
-    resume_id: &str,
-    title: Option<&str>,
-    cwd: Option<&str>,
-) -> Result<(), String> {
-    let mut request = json!({
-        "op": DaemonOperation::HistoryRename,
-        "agent": kind.id(),
-        "resume_id": resume_id,
-    });
-    if let Some(profile_id) = profile_id {
-        request["profile_id"] = json!(profile_id);
-    }
-    match title {
-        Some(title) => request["title"] = json!(title),
-        None => request["title"] = Value::Null,
-    }
-    if let Some(cwd) = cwd {
-        request["cwd"] = json!(cwd);
-    }
-    runtime.request_ok(&request, REQUEST_TIMEOUT)?;
-    Ok(())
-}
 
 
 pub fn submit_automation_command(
@@ -84,40 +55,6 @@ pub fn automations_snapshot(
         .cloned()
         .ok_or_else(|| "smeltd returned no automation snapshot".to_string())
         .and_then(|value| serde_json::from_value(value).map_err(|error| error.to_string()))
-}
-
-/// 列出侧栏「对话」栏里的产品对话：工作区目录里绑了智能体、开在智能体 space 里的那些。
-pub fn list_agent_conversations(
-    runtime: &RuntimeClient,
-) -> Result<Vec<AgentConversationSummary>, String> {
-    use smelt_model::control_api::WorkspaceDirectoryGet;
-    use smelt_runtime_client::protocol::control::EmptyParams;
-
-    let directory = runtime
-        .call::<WorkspaceDirectoryGet>(&EmptyParams::default(), REQUEST_TIMEOUT)
-        .map_err(|error| error.to_string())?;
-    let mut conversations = directory
-        .conversations
-        .into_iter()
-        .filter_map(|conversation| {
-            let acp = conversation.acp?;
-            let agent_definition_id = acp.agent_definition_id?;
-            let cwd = acp.cwd.unwrap_or_default();
-            is_agent_conversation(None, Some(&agent_definition_id), Some(&cwd)).then(|| {
-                AgentConversationSummary {
-                    session_id: acp.sid,
-                    title: conversation
-                        .custom_title
-                        .or(acp.session_title)
-                        .unwrap_or_default(),
-                    agent_definition_id: Some(agent_definition_id),
-                    cwd,
-                }
-            })
-        })
-        .collect::<Vec<_>>();
-    conversations.sort_by(|left, right| left.session_id.cmp(&right.session_id));
-    Ok(conversations)
 }
 
 /// 重命名一场产品对话。目录、已保存的工作区标题和正在跑的 agent 会话名一起改。

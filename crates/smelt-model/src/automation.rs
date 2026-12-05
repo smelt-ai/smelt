@@ -812,19 +812,6 @@ impl AutomationSchedule {
         )
     }
 
-    /// 墙钟时刻：每天 / 每周某天的某一分。
-    pub fn is_clock(&self) -> bool {
-        matches!(self, Self::Daily { .. } | Self::Weekly { .. })
-    }
-
-    /// 间隔重复：每隔 N 分/小时，或在时段内按间隔对齐。
-    pub fn is_interval(&self) -> bool {
-        matches!(
-            self,
-            Self::EveryMinutes { .. } | Self::EveryHours { .. } | Self::During { .. }
-        )
-    }
-
     pub fn validate(&self) -> Result<(), AutomationProblem> {
         match *self {
             Self::Daily { hour, minute } | Self::Weekly { hour, minute, .. }
@@ -1369,16 +1356,6 @@ impl AutomationFile {
             .iter()
             .filter(|run| run.automation_id == automation_id)
             .max_by_key(|run| (run.created_at, run.id.as_str()))
-    }
-
-    pub fn runs_for(&self, automation_id: &str) -> Vec<&AutomationRun> {
-        let mut runs = self
-            .runs
-            .iter()
-            .filter(|run| run.automation_id == automation_id)
-            .collect::<Vec<_>>();
-        runs.sort_by_key(|run| std::cmp::Reverse((run.created_at, run.id.as_str())));
-        runs
     }
 }
 

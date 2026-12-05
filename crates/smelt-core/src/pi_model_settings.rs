@@ -926,15 +926,6 @@ pub fn clear_pi_provider_base_url_at(agent_dir: &Path, provider_id: &str) -> Res
     Ok(())
 }
 
-/// 保存或添加自定义 Provider 配置。
-pub fn save_pi_custom_provider(
-    provider: &PiCustomProvider,
-    api_key: Option<&str>,
-    set_default: bool,
-) -> Result<(), String> {
-    save_pi_custom_provider_at(&pi_agent_dir(), provider, api_key, set_default)
-}
-
 /// 保存自定义 provider，并在同一次写入里把 `previous_id` 改成新 id。
 ///
 /// 先删后存会在保存失败时把旧 provider 和凭据一起丢掉。这里只改内存里的两份

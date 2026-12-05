@@ -721,29 +721,6 @@ pub fn tint(color: u32, alpha: u8) -> Rgba {
     rgba((color << 8) | alpha as u32)
 }
 
-/// 把和 `bg` 差一档的实色底（侧栏的 `side`）换成压在 `bg` 上的半透明黑或白：压在实色
-/// `bg` 上和 `fill` 一样深浅，底下是窗口材质时跟着透。和 `bg` 一样深时全透明。
-/// 主题带色相时只对得上深浅，色相跟着 `bg` 走。
-pub fn shade(fill: u32) -> Rgba {
-    shade_over(fill, bg())
-}
-
-fn shade_over(fill: u32, base: u32) -> Rgba {
-    let ink = if channel_sum(fill) < channel_sum(base) {
-        0x000000
-    } else {
-        0xffffff
-    };
-    let span = channel_sum(ink) - channel_sum(base);
-    let mut color = rgb(ink);
-    color.a = if span.abs() < 1.0 {
-        0.0
-    } else {
-        ((channel_sum(fill) - channel_sum(base)) / span).clamp(0.0, 1.0)
-    };
-    color
-}
-
 fn channel_sum(color: u32) -> f32 {
     ((color >> 16) & 0xff) as f32 + ((color >> 8) & 0xff) as f32 + (color & 0xff) as f32
 }
@@ -753,43 +730,14 @@ pub fn card_radius() -> Pixels {
     px(12.)
 }
 
-/// 卡片内边距统一出处，配合 `card_radius` 一起用，让重复出现的卡片手感一致。
-pub fn card_padding() -> Pixels {
-    px(12.)
-}
-
 /// 列表行 / 页签 / 侧栏按钮的圆角。比卡片小一档，避免行和外壳撞成同一半径。
 pub fn row_radius() -> Pixels {
     px(8.)
 }
 
-/// 栏与栏之间的输入安全槽。
-///
-/// GPUI 的拖拽手柄以边界为中心、左右各约 4px；插件 WebView 却住在更高层级的
-/// 原生 child window 中。栏缝为 0 时，用户沿着可见发丝按下会先命中 WebView，
-/// GPUI 根本收不到 drag start。6px 让 WebView 从手柄之后开始，同时仍保持紧凑。
-pub fn chrome_gap() -> Pixels {
-    px(6.)
-}
-
 /// 窗口最外圈内边距。分栏贴边，所以是 0；分栏矩形直接顶到窗口。
 pub fn shell_padding() -> Pixels {
     px(0.)
-}
-
-/// 对话列最大宽度。居中阅读栏，不是 IDE 拉满的 1040。
-pub fn conversation_max_width() -> Pixels {
-    px(768.)
-}
-
-/// 输入条圆角。composer 是大圆角，不是 12px 卡片。
-pub fn composer_radius() -> Pixels {
-    px(24.)
-}
-
-/// 用户消息气泡圆角。比内容卡片大，比输入条胶囊小。
-pub fn bubble_radius() -> Pixels {
-    px(20.)
 }
 
 /// 行、输入框、页签条的高度阶梯。同一档的东西并排放时顶边、底边才对得齐。
@@ -799,11 +747,6 @@ pub fn bubble_radius() -> Pixels {
 /// 圆角和内边距不跟着绑死：同一档里主操作和次操作的内边距本来就有意不同。
 pub mod height {
     use gpui::{Pixels, px};
-
-    /// 行内状态行（「正在想 · 12s」）、小状态胶囊。
-    pub fn xxs() -> Pixels {
-        px(22.)
-    }
 
     /// 快捷键键帽、输入框里的小胶囊。
     pub fn xs() -> Pixels {
@@ -858,35 +801,6 @@ pub fn overlay(alpha: u8) -> Rgba {
     rgba((base << 8) | alpha as u32)
 }
 
-const GLOW_DARK_LIGHTNESS_GAIN: f32 = 0.08;
-const GLOW_LIGHT_LIGHTNESS_GAIN: f32 = 0.05;
-
-/// 图标亮一下时的颜色：从 `base` 提亮再回到 `base`。
-///
-/// 只抬 HSL 亮度，不按比例放大 RGB，避免某个通道先饱和把颜色推偏（蓝推成青）。主题判断
-/// 也收在这里，调用方不传容易反转的 light/dark 布尔值。
-///
-/// `phase` 是 0.0..=1.0 的过渡进度；起点和终点都是 `base`，中点最亮。浅色底的增幅更小，
-/// 避免在近白背景上失去对比度。
-pub fn glow_color(base: u32, phase: f32) -> Rgba {
-    let lightness_gain = if is_light() {
-        GLOW_LIGHT_LIGHTNESS_GAIN
-    } else {
-        GLOW_DARK_LIGHTNESS_GAIN
-    };
-    glow_color_for(base, phase, lightness_gain)
-}
-
-fn glow_color_for(base: u32, phase: f32, lightness_gain: f32) -> Rgba {
-    // 半个正弦周期保证起点/终点都回到基准色，不给稳态留下动画依赖。
-    let wave = (phase.clamp(0.0, 1.0) * std::f32::consts::PI)
-        .sin()
-        .clamp(0.0, 1.0);
-    let mut color: gpui::Hsla = rgb(base).into();
-    color.l = (color.l + wave * lightness_gain).clamp(0.0, 1.0);
-    color.into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -918,21 +832,7 @@ mod tests {
         assert!(card_radius() > row_radius());
         assert_eq!(card_radius(), px(12.));
         assert_eq!(row_radius(), px(8.));
-        assert_eq!(
-            chrome_gap(),
-            px(6.),
-            "栏间要给原生 WebView 留出 GPUI 拖拽手柄的输入安全槽"
-        );
-        assert!(
-            chrome_gap() >= px(4.),
-            "输入安全槽不能小于 8px 拖拽命中区落在 WebView 一侧的半宽"
-        );
         assert_eq!(shell_padding(), px(0.), "分栏贴边，窗口不留外圈内边距");
-        assert_eq!(card_padding(), px(12.));
-        assert!(composer_radius() > card_radius());
-        assert!(bubble_radius() > card_radius());
-        assert!(composer_radius() > bubble_radius());
-        assert_eq!(bubble_radius(), px(20.));
         assert_eq!(CHROME_ISLAND_TOP_PX, 16.);
         assert_eq!(CHROME_ISLAND_HEIGHT_PX, 28.);
         assert_eq!(
@@ -944,7 +844,6 @@ mod tests {
             CHROME_ISLAND_BAND_PX + 8.,
             "正中内容的净空必须由胶囊顶带和缝加出来"
         );
-        assert_eq!(conversation_max_width(), px(768.));
     }
 
     /// 一份只有一款主题的 smelt 主题文件，求值后取那款主题。
@@ -1047,20 +946,6 @@ mod tests {
         assert!(
             (lightness(landed) - lightness(0x1e1e1d)).abs() >= ROW_SELECTED_MIN_LIGHTNESS - 0.3
         );
-    }
-
-    /// 侧栏那一档压回 `bg` 上，深浅要和原来的实色差不出一级；和 `bg` 一样深时不铺。
-    #[test]
-    fn shade_lands_on_the_sidebar_fill_over_the_stage() {
-        for light in [true, false] {
-            let p = builtin_fallback(light);
-            let shade = shade_over(p.side, p.bg);
-            assert!(shade.a > 0.0 && shade.a < 0.3, "{light}: {}", shade.a);
-            let landed = flatten(shade, p.bg);
-            let diff = channel_sum(landed) - channel_sum(p.side);
-            assert!(diff.abs() <= 6.0, "{light} {:06x} -> {landed:06x}", p.side);
-        }
-        assert_eq!(shade_over(0x202020, 0x202020).a, 0.0);
     }
 
     #[test]
@@ -1265,30 +1150,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn glow_preserves_hue_and_limits_the_light_theme_peak() {
-        let blue = 0x3b82f6;
-        let dark_base: gpui::Hsla = rgb(blue).into();
-        let dark_start: gpui::Hsla = glow_color_for(blue, 0.0, GLOW_DARK_LIGHTNESS_GAIN).into();
-        let dark_peak: gpui::Hsla = glow_color_for(blue, 0.5, GLOW_DARK_LIGHTNESS_GAIN).into();
-        let dark_end: gpui::Hsla = glow_color_for(blue, 1.0, GLOW_DARK_LIGHTNESS_GAIN).into();
-        let light_base: gpui::Hsla = rgb(blue).into();
-        let light_peak: gpui::Hsla = glow_color_for(blue, 0.5, GLOW_LIGHT_LIGHTNESS_GAIN).into();
-
-        let dark_hue_shift = (dark_peak.h - dark_base.h).abs();
-        let light_hue_shift = (light_peak.h - light_base.h).abs();
-        let dark_lightness_gain = dark_peak.l - dark_base.l;
-        let light_lightness_gain = light_peak.l - light_base.l;
-        assert_eq!(dark_start, dark_base, "亮一下必须从底色开始");
-        assert_eq!(dark_end, dark_base, "亮一下必须回到底色结束");
-        assert!(
-            dark_hue_shift < 0.001
-                && light_hue_shift < 0.001
-                && dark_lightness_gain > light_lightness_gain,
-            "提亮必须保持色相，且浅色主题更克制：dark hue={dark_hue_shift}, light hue={light_hue_shift}, dark gain={dark_lightness_gain}, light gain={light_lightness_gain}",
-        );
     }
 
     /// 随 App 带的每份主题文件都合格式；投影出的字压在各自的底上都看得清：主按钮三档上的字、

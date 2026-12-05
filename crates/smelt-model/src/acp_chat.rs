@@ -1247,11 +1247,6 @@ pub fn subagent_visible_title(title: &str) -> String {
     }
 }
 
-/// 直接孩子里至少两个协作代理：这是一份名单，不是一条工具轨迹。
-pub fn is_subagent_roster(children: &[AcpEntry]) -> bool {
-    roster_children(children).count() >= 2
-}
-
 /// 子代理卡片的主标题。文案由界面按语言拼。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubagentCardTitle {
@@ -1259,23 +1254,6 @@ pub enum SubagentCardTitle {
     Count(usize),
     /// 工作名；可能为空，界面自己给个泛称。
     Named(String),
-}
-
-/// 卡片主标题。组头用计数，不用把孩子名字用间隔符焊在一起；旧快照里已经焊好的标题
-/// 在展示时拆掉。单独一条子代理仍用它自己的工作名。
-pub fn subagent_card_title(title: &str, children: &[AcpEntry]) -> SubagentCardTitle {
-    let headline = subagent_visible_title(title);
-    let titles = roster_titles(children);
-    if titles.len() >= 2 {
-        if headline.is_empty() || title_duplicates_roster(&headline, &titles) {
-            return SubagentCardTitle::Count(titles.len());
-        }
-        return SubagentCardTitle::Named(headline);
-    }
-    if headline.is_empty() && titles.len() == 1 {
-        return SubagentCardTitle::Named(titles[0].clone());
-    }
-    SubagentCardTitle::Named(headline)
 }
 
 /// 组头右侧的进度。文案由界面按语言拼。
@@ -1289,62 +1267,6 @@ pub enum SubagentProgress {
     Failed(usize),
     /// 单代理轨迹结束，做了几步。
     Steps(usize),
-}
-
-/// 组头右侧的进度。并行名单跑着时是 `2/4`；结束后不写分数（留给完成勾）。
-/// 单代理轨迹结束后才用「N 步」提示工作量。
-pub fn subagent_progress(status: ToolCallStatus, children: &[AcpEntry]) -> SubagentProgress {
-    let roster: Vec<&AcpEntry> = roster_children(children).collect();
-    let running = matches!(status, ToolCallStatus::Pending | ToolCallStatus::InProgress)
-        || has_unfinished_tool_call(children);
-    if roster.len() >= 2 {
-        let failed = roster
-            .iter()
-            .copied()
-            .filter(|entry| agent_failed(entry))
-            .count();
-        if !running {
-            return if failed > 0 {
-                SubagentProgress::Failed(failed)
-            } else {
-                SubagentProgress::None
-            };
-        }
-        let done = roster
-            .iter()
-            .copied()
-            .filter(|entry| agent_settled(entry))
-            .count();
-        return SubagentProgress::Running {
-            done,
-            total: roster.len(),
-        };
-    }
-    if running {
-        return SubagentProgress::None;
-    }
-    let steps = children
-        .iter()
-        .filter(|child| matches!(child, AcpEntry::ToolCall { .. }))
-        .count();
-    if steps > 0 {
-        SubagentProgress::Steps(steps)
-    } else {
-        SubagentProgress::None
-    }
-}
-
-/// 遍历条目树里所有工具 id（含嵌套子代理），给展开态裁剪用。
-pub fn for_each_tool_id<'a>(entries: &'a [AcpEntry], mut f: impl FnMut(&'a str)) {
-    fn walk<'a>(entries: &'a [AcpEntry], f: &mut impl FnMut(&'a str)) {
-        for entry in entries {
-            if let AcpEntry::ToolCall { id, children, .. } = entry {
-                f(id);
-                walk(children, f);
-            }
-        }
-    }
-    walk(entries, &mut f);
 }
 
 pub fn subagent_title_from_args(args: &serde_json::Value) -> Option<String> {
@@ -1396,73 +1318,6 @@ fn single_subagent_title(args: &serde_json::Value, key: &str) -> Option<String> 
     match args.get(key)?.as_array()?.as_slice() {
         [only] => subagent_title_from_args(only),
         _ => None,
-    }
-}
-
-fn roster_children(children: &[AcpEntry]) -> impl Iterator<Item = &AcpEntry> {
-    children.iter().filter(|child| {
-        matches!(
-            child,
-            AcpEntry::ToolCall {
-                kind: ToolKind::Collaborate,
-                ..
-            }
-        )
-    })
-}
-
-fn roster_titles(children: &[AcpEntry]) -> Vec<String> {
-    roster_children(children)
-        .filter_map(|child| match child {
-            AcpEntry::ToolCall { title, .. } => {
-                let visible = subagent_visible_title(title);
-                Some(if visible.is_empty() {
-                    title.clone()
-                } else {
-                    visible
-                })
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-fn title_duplicates_roster(title: &str, roster: &[String]) -> bool {
-    if roster.len() < 2 {
-        return false;
-    }
-    for sep in [" · ", "、", ", ", " / "] {
-        let parts: Vec<&str> = title
-            .split(sep)
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .collect();
-        if parts.len() == roster.len() && parts.iter().zip(roster).all(|(part, name)| *part == name)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn agent_failed(entry: &AcpEntry) -> bool {
-    matches!(
-        entry,
-        AcpEntry::ToolCall {
-            status: ToolCallStatus::Failed,
-            ..
-        }
-    )
-}
-
-fn agent_settled(entry: &AcpEntry) -> bool {
-    match entry {
-        AcpEntry::ToolCall {
-            status: ToolCallStatus::Completed | ToolCallStatus::Failed,
-            children,
-            ..
-        } => !has_unfinished_tool_call(children),
-        _ => false,
     }
 }
 
@@ -2315,133 +2170,6 @@ mod tests {
         assert_eq!(subagent_display_title("subagent", None), "subagent");
         assert!(is_generic_subagent_title("Task"));
         assert!(!is_generic_subagent_title("explorer"));
-    }
-
-    fn collab(id: &str, title: &str, status: ToolCallStatus) -> AcpEntry {
-        AcpEntry::tool_call(id, title, ToolKind::Collaborate, status, Vec::new())
-    }
-
-    #[test]
-    fn subagent_card_title_does_not_weld_roster_names() {
-        let children = vec![
-            collab("a", "smeltd 遗留审查", ToolCallStatus::InProgress),
-            collab("b", "核心存储审查", ToolCallStatus::InProgress),
-            collab("c", "GUI 遗留审查", ToolCallStatus::InProgress),
-            collab("d", "依赖与全局结构审查", ToolCallStatus::InProgress),
-        ];
-        let welded = "smeltd 遗留审查 · 核心存储审查 · GUI 遗留审查 · 依赖与全局结构审查";
-        assert!(is_subagent_roster(&children));
-        let named = |name: &str| SubagentCardTitle::Named(name.to_string());
-        assert_eq!(
-            subagent_card_title(welded, &children),
-            SubagentCardTitle::Count(4)
-        );
-        assert_eq!(
-            subagent_card_title("4 个并行", &children),
-            named("4 个并行")
-        );
-        assert_eq!(
-            subagent_card_title("全面审查", &children),
-            named("全面审查")
-        );
-        assert_eq!(
-            subagent_card_title("subagent", &children),
-            SubagentCardTitle::Count(4)
-        );
-        assert_eq!(
-            subagent_progress(ToolCallStatus::InProgress, &children),
-            SubagentProgress::Running { done: 0, total: 4 }
-        );
-    }
-
-    #[test]
-    fn subagent_roster_progress_counts_settled_children() {
-        let children = vec![
-            collab("a", "UI", ToolCallStatus::Completed),
-            collab("b", "RPC", ToolCallStatus::Completed),
-            collab("c", "GUI", ToolCallStatus::InProgress),
-            collab("d", "存储", ToolCallStatus::Pending),
-        ];
-        assert_eq!(
-            subagent_progress(ToolCallStatus::InProgress, &children),
-            SubagentProgress::Running { done: 2, total: 4 }
-        );
-
-        let done = vec![
-            collab("a", "UI", ToolCallStatus::Completed),
-            collab("b", "RPC", ToolCallStatus::Completed),
-        ];
-        assert_eq!(
-            subagent_progress(ToolCallStatus::Completed, &done),
-            SubagentProgress::None
-        );
-
-        let failed = vec![
-            collab("a", "UI", ToolCallStatus::Completed),
-            collab("b", "RPC", ToolCallStatus::Failed),
-        ];
-        assert_eq!(
-            subagent_progress(ToolCallStatus::Completed, &failed),
-            SubagentProgress::Failed(1)
-        );
-    }
-
-    #[test]
-    fn subagent_single_agent_keeps_job_title_and_step_count() {
-        let mut parent = collab("agent", "Task", ToolCallStatus::Completed);
-        let reads = vec![
-            AcpEntry::tool_call(
-                "r1",
-                "README",
-                ToolKind::Read,
-                ToolCallStatus::Completed,
-                Vec::new(),
-            ),
-            AcpEntry::tool_call(
-                "r2",
-                "lib.rs",
-                ToolKind::Read,
-                ToolCallStatus::Completed,
-                Vec::new(),
-            ),
-        ];
-        if let AcpEntry::ToolCall { children, .. } = &mut parent {
-            *children = reads;
-        }
-        assert!(!is_subagent_roster(parent_children(&parent)));
-        assert_eq!(
-            subagent_card_title("Task", parent_children(&parent)),
-            SubagentCardTitle::Named(String::new())
-        );
-        assert_eq!(
-            subagent_card_title("查登录", parent_children(&parent)),
-            SubagentCardTitle::Named("查登录".to_string())
-        );
-        assert_eq!(
-            subagent_progress(ToolCallStatus::Completed, parent_children(&parent)),
-            SubagentProgress::Steps(2)
-        );
-        assert_eq!(
-            subagent_progress(ToolCallStatus::InProgress, parent_children(&parent)),
-            SubagentProgress::None
-        );
-    }
-
-    #[test]
-    fn subagent_generic_parent_adopts_the_only_child_name() {
-        let children = vec![collab("a", "查登录", ToolCallStatus::InProgress)];
-        assert_eq!(
-            subagent_card_title("subagent", &children),
-            SubagentCardTitle::Named("查登录".to_string())
-        );
-        assert!(!is_subagent_roster(&children));
-    }
-
-    fn parent_children(entry: &AcpEntry) -> &[AcpEntry] {
-        match entry {
-            AcpEntry::ToolCall { children, .. } => children,
-            _ => panic!("expected tool call"),
-        }
     }
 
     /// 一条带大图的工具调用：输出里一张大图一张小图，子代理里再嵌一张大图。

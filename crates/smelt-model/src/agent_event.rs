@@ -169,8 +169,4 @@ impl AgentEventKind {
             Self::SessionEnded => Occupancy::EndProcess,
         }
     }
-
-    pub fn is_turn_event(self) -> bool {
-        self.occupancy().records_turn()
-    }
 }

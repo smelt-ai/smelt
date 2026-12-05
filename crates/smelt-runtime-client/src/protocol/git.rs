@@ -111,15 +111,7 @@ pub struct BranchList {
     pub remote: Vec<String>,
 }
 
-impl BranchList {
-    pub fn local_names(&self) -> &[String] {
-        &self.local
-    }
-
-    pub fn remote_names(&self) -> &[String] {
-        &self.remote
-    }
-}
+impl BranchList {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoInfo {

@@ -12,14 +12,6 @@ pub use smelt_model::new_session::*;
 use crate::acp_conn::AcpRuntimeDiagnostics;
 use crate::session_control::AcpAgentOption;
 
-/// 落盘的启动项（无 GUI 进程也能读）。库里没有这份快照时退回出厂默认，
-/// 否则守护侧会在用户第一次改设置之前把终端分组渲染成空的。
-pub fn stored_launch_entries() -> Vec<LaunchEntry> {
-    crate::sqlite_state::default_sqlite_store()
-        .map(|store| stored_launch_entries_on(&store))
-        .unwrap_or_else(|_| default_launch_entries())
-}
-
 fn stored_launch_entries_on(store: &smelt_store::Store) -> Vec<LaunchEntry> {
     crate::launch_settings::load_on(store).entries
 }
@@ -151,11 +143,6 @@ fn resolve_action_from(
         NewSessionTarget::Terminal { .. } | NewSessionTarget::BlankTerminal => None,
     };
     Some((action, option))
-}
-
-/// 按 key 找一条启动动作（仅返回动作元数据）。
-pub fn find_stored_action(key: &str) -> Option<NewSessionAction> {
-    resolve_stored_action(key).map(|(action, _)| action)
 }
 
 #[cfg(test)]

@@ -217,8 +217,6 @@ fn usage_breakdown_is_kept_when_totals_arrive_separately() {
     );
     assert_eq!(s.usage, Some((12_000, 1_000_000)));
     assert_eq!(s.usage_breakdown, Some(breakdown));
-    let aligned = s.usage_breakdown.unwrap().aligned_to_used(12_000);
-    assert_eq!(aligned.occupied(), 12_000);
 }
 
 #[test]
@@ -2515,8 +2513,6 @@ fn force_end_keeps_each_end_kind() {
 #[test]
 fn terminated_sessions_are_never_reconnected() {
     assert!(!AcpEndKind::SessionTerminated.is_transient());
-    assert!(AcpEndKind::SessionTerminated.is_terminated());
-    assert!(!AcpEndKind::TransportDisconnected.is_terminated());
 }
 
 #[test]
@@ -3117,18 +3113,6 @@ fn ready_does_not_overwrite_a_recovered_choice_phase() {
 
     assert!(matches!(state.phase, DaemonPhase::WaitingForUser));
     assert!(state.elicitation.is_some());
-}
-
-#[test]
-fn should_auto_resume_requires_ended_and_known_session_id() {
-    let mut s = fresh_state();
-    s.phase = DaemonPhase::Dead;
-    s.end_reason = "gone".into();
-    assert!(!should_auto_resume(&s)); // 没有旧 session id
-    s.history_session_id = Some("sid-1".into());
-    assert!(should_auto_resume(&s));
-    s.phase = DaemonPhase::Idle;
-    assert!(!should_auto_resume(&s)); // 还活着，用不上「自动续接」
 }
 
 #[test]

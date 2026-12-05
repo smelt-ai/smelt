@@ -515,12 +515,6 @@ pub static CUSTOM_AGENT: ConversationAgentDescriptor = ConversationAgentDescript
     engine_owns_model_defaults: false,
 };
 
-/// 按存档标识查描述符；认不出返回 None。配置层拿它把「命令存在哪个键」
-/// 这类问题也变成查表。只查内置表，通用 ACP 没有按种类保存的配置。
-pub fn conversation_descriptor(id: &str) -> Option<&'static ConversationAgentDescriptor> {
-    CONVERSATION_AGENTS.iter().find(|d| d.id == id)
-}
-
 /// ACP 会话可接的 agent 种类。属性一律查 `CONVERSATION_AGENTS`，这里只留身份。
 ///
 /// 序列化用 `id()` 那串小写标识（存进工作区快照的 ACP 会话存档），不用
@@ -670,20 +664,6 @@ impl ConversationAgentKind {
     /// 本机有对应 CLI 就可报。
     pub fn supports_headless_runtime(self) -> bool {
         self.terminal().is_some()
-    }
-
-    /// 探测本机是否已装、并作为 `RuntimeSpec.type` 上报时用的 CLI 文件名。
-    pub fn headless_runtime_cli(self) -> Option<&'static str> {
-        self.supports_headless_runtime()
-            .then(|| self.terminal().map(TerminalAgentKind::cli_program))
-            .flatten()
-    }
-
-    /// 可供 controller 注册的本机 ACP 协议族，顺序与 `ALL` 一致。
-    pub fn headless_runtime_kinds() -> impl Iterator<Item = Self> {
-        Self::ALL
-            .into_iter()
-            .filter(|kind| kind.supports_headless_runtime())
     }
 
     /// 从任意命令字符串宽松猜 agent 种类（忽略大小写、不认参数位置）。为保持
@@ -1869,57 +1849,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cli_agents_support_headless_runtime() {
-        for kind in [
-            ConversationAgentKind::Claude,
-            ConversationAgentKind::Copilot,
-            ConversationAgentKind::Codex,
-            ConversationAgentKind::Grok,
-            ConversationAgentKind::Cursor,
-            ConversationAgentKind::OpenCode,
-            ConversationAgentKind::Kiro,
-            ConversationAgentKind::Pi,
-            ConversationAgentKind::OhMyPi,
-        ] {
-            assert!(
-                kind.supports_headless_runtime(),
-                "{} 应支持本机无人值守 runtime",
-                kind.id()
-            );
-        }
-        assert_eq!(
-            ConversationAgentKind::Cursor.headless_runtime_cli(),
-            Some("cursor-agent")
-        );
-        assert_eq!(
-            ConversationAgentKind::OpenCode.headless_runtime_cli(),
-            Some("opencode")
-        );
-        assert_eq!(
-            ConversationAgentKind::Kiro.headless_runtime_cli(),
-            Some("kiro-cli")
-        );
-        let ids: Vec<_> = ConversationAgentKind::headless_runtime_kinds()
-            .map(ConversationAgentKind::id)
-            .collect();
-        assert_eq!(
-            ids,
-            [
-                "claude",
-                "copilot",
-                "codex",
-                "grok",
-                "antigravity",
-                "cursor",
-                "opencode",
-                "kiro",
-                "pi",
-                "omp"
-            ]
-        );
-    }
-
     /// 每个 kind 的图标在桌面和移动端两份 bundle 里都得真的存在。
     ///
     /// 图标是按 id 拼路径的，所以「新增一家 agent 但没放 SVG」不会让任何代码路径
@@ -2002,12 +1931,6 @@ mod tests {
                 "omp"
             ]
         );
-    }
-
-    #[test]
-    fn acp_descriptor_lookup_by_id() {
-        assert_eq!(conversation_descriptor("grok").map(|d| d.id), Some("grok"));
-        assert!(conversation_descriptor("nope").is_none());
     }
 
     /// 表驱动之后属性仍要保持原值：Grok 是唯一不收图的。
@@ -2546,7 +2469,6 @@ mod tests {
         let custom = ConversationAgentKind::Custom;
         assert!(!ConversationAgentKind::ALL.contains(&custom));
         assert_eq!(ConversationAgentKind::from_id("custom"), Some(custom));
-        assert!(conversation_descriptor("custom").is_none());
         assert_eq!(custom.terminal(), None);
         assert_eq!(custom.cli_resume_syntax(), None);
         assert!(!custom.supports_headless_runtime());

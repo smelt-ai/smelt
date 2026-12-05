@@ -168,15 +168,6 @@ pub fn close_project_on(
     })
 }
 
-pub fn set_project_repositories_on(
-    store: &smelt_store::Store,
-    project_root: &str,
-    repositories: &[WorkspaceProjectRepository],
-) -> Result<DirectoryChange, DirectoryError> {
-    let _guard = lock_catalog();
-    set_project_repositories_on_locked(store, project_root, repositories)
-}
-
 pub fn set_project_repositories_on_locked(
     store: &smelt_store::Store,
     project_root: &str,
@@ -201,16 +192,6 @@ pub fn set_project_repositories_on_locked(
     })
 }
 
-pub fn create_workset_on(
-    store: &smelt_store::Store,
-    workset: &WorkspaceWorkset,
-) -> Result<DirectoryChange, DirectoryError> {
-    change_on(store, |store| {
-        let commit = store.create_workspace_workset(&workset_record(workset))?;
-        Ok((commit.changed, None))
-    })
-}
-
 pub fn create_workset_on_locked(
     store: &smelt_store::Store,
     workset: &WorkspaceWorkset,
@@ -221,32 +202,12 @@ pub fn create_workset_on_locked(
     })
 }
 
-pub fn rename_workset_on(
-    store: &smelt_store::Store,
-    workset: &WorkspaceWorkset,
-) -> Result<DirectoryChange, DirectoryError> {
-    change_on(store, |store| {
-        let commit = store.rename_workspace_workset(&workset_record(workset))?;
-        Ok((commit.changed, None))
-    })
-}
-
 pub fn rename_workset_on_locked(
     store: &smelt_store::Store,
     workset: &WorkspaceWorkset,
 ) -> Result<DirectoryChange, DirectoryError> {
     change_on_locked(store, |store| {
         let commit = store.rename_workspace_workset(&workset_record(workset))?;
-        Ok((commit.changed, None))
-    })
-}
-
-pub fn delete_workset_on(
-    store: &smelt_store::Store,
-    id: &str,
-) -> Result<DirectoryChange, DirectoryError> {
-    change_on(store, |store| {
-        let commit = store.delete_workspace_workset(id)?;
         Ok((commit.changed, None))
     })
 }
@@ -365,24 +326,6 @@ pub fn update_acp_live_on(
 ) -> Result<DirectoryChange, DirectoryError> {
     change_on(store, |store| {
         Ok((store.update_workspace_acp_live(sid, change)?.changed, None))
-    })
-}
-
-/// 一段 provider 对话的名字（历史页改名、认得出身份的终端分屏改名），`None` 是清掉。
-pub fn set_history_title_on(
-    store: &smelt_store::Store,
-    agent: &str,
-    profile_id: Option<&str>,
-    resume_id: &str,
-    title: Option<&str>,
-) -> Result<DirectoryChange, DirectoryError> {
-    change_on(store, |store| {
-        Ok((
-            store
-                .set_workspace_history_title(agent, profile_id, resume_id, title)?
-                .changed,
-            None,
-        ))
     })
 }
 

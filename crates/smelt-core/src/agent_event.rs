@@ -14,7 +14,6 @@ mod turn_event_tests {
         use Occupancy::*;
         let check = |kind: AgentEventKind, expected: Occupancy| {
             assert_eq!(kind.occupancy(), expected, "{kind:?}");
-            assert_eq!(kind.is_turn_event(), expected.records_turn(), "{kind:?}");
         };
         check(AgentEventKind::SessionStarted, Metadata);
         check(AgentEventKind::SessionTitleChanged, Metadata);

@@ -72,11 +72,6 @@ impl WorkspaceWorkset {
     pub fn task_root(&self, style: PathStyle) -> String {
         style.join(&style.join(&self.project_root, "worktrees"), &self.task)
     }
-
-    pub fn contains_cwd(&self, style: PathStyle, cwd: &str) -> bool {
-        style.is_absolute(cwd)
-            && style.starts_with(&style.clean(cwd), &style.clean(&self.task_root(style)))
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,17 +306,7 @@ pub struct WorkspaceWorksetInspectResult {
     pub refresh_failures: Vec<String>,
 }
 
-impl WorkspaceWorksetInspectResult {
-    /// 每个仓库都干净、分支都已合并（或已经不在），可以直接关。
-    pub fn ready_to_finish(&self) -> bool {
-        self.repositories.iter().all(|repository| {
-            !repository.dirty
-                && repository
-                    .merge
-                    .is_none_or(|merge| merge == WorkspaceWorksetMerge::Merged)
-        })
-    }
-}
+impl WorkspaceWorksetInspectResult {}
 
 /// 新建工作树的回执。目录版本平铺在顶层，和以前只回 `WorkspaceRevision` 时同一个形状。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,11 +346,6 @@ pub struct WorkspaceRevision {
 }
 
 impl WorkspaceRevision {
-    /// 同一份目录里比 `other` 旧。不同份之间谈不上新旧。
-    pub fn is_older_than(&self, other: &Self) -> bool {
-        self.epoch == other.epoch && self.revision < other.revision
-    }
-
     /// 收到它时该不该替换手上的 `current`：换了一份，或同一份里更新。
     pub fn supersedes(&self, current: &Self) -> bool {
         self.epoch != current.epoch || self.revision > current.revision
@@ -501,38 +481,6 @@ mod workset_tests {
             r"C:\projects\app\worktrees\task"
         );
     }
-
-    #[test]
-    fn workset_directory_accepts_root_and_children_but_not_siblings_or_escape() {
-        let workset = WorkspaceWorkset {
-            project_root: "/project".into(),
-            task: "task".into(),
-            ..Default::default()
-        };
-        for cwd in [
-            "/project/worktrees/task",
-            "/project/worktrees/task/backend/src",
-        ] {
-            assert!(workset.contains_cwd(PathStyle::Posix, cwd));
-        }
-        for cwd in [
-            "/project",
-            "/project/worktrees/task-other",
-            "/project/worktrees/task/../other",
-            "project/worktrees/task",
-        ] {
-            assert!(!workset.contains_cwd(PathStyle::Posix, cwd), "{cwd}");
-        }
-        let windows = WorkspaceWorkset {
-            project_root: r"C:\projects\app".into(),
-            ..workset
-        };
-        assert!(windows.contains_cwd(PathStyle::Windows, r"c:\projects\app\worktrees\task\api"));
-        assert!(!windows.contains_cwd(
-            PathStyle::Windows,
-            r"C:\projects\app\worktrees\task\..\other"
-        ));
-    }
 }
 
 #[cfg(test)]
@@ -618,31 +566,6 @@ mod conversation_tests {
         assert_eq!(conversation.states_in(&states).count(), 2);
         assert_eq!(conversation.status(&states), AgentStatus::NeedsYou);
         assert_eq!(conversation.status(&[]), AgentStatus::Idle);
-    }
-}
-
-#[cfg(test)]
-mod revision_tests {
-    use super::WorkspaceRevision;
-
-    fn at(epoch: &str, revision: u64) -> WorkspaceRevision {
-        WorkspaceRevision {
-            epoch: epoch.into(),
-            revision,
-        }
-    }
-
-    /// 同一份里按版本号比；库换过之后版本号从头数，新的那份不是旧的。
-    #[test]
-    fn revisions_compare_only_within_one_epoch() {
-        assert!(at("a", 3).is_older_than(&at("a", 4)));
-        assert!(!at("a", 4).is_older_than(&at("a", 4)));
-        assert!(!at("b", 1).is_older_than(&at("a", 40)), "换了库");
-
-        assert!(at("a", 5).supersedes(&at("a", 4)));
-        assert!(!at("a", 4).supersedes(&at("a", 4)), "同一份不重复收");
-        assert!(!at("a", 3).supersedes(&at("a", 4)));
-        assert!(at("b", 1).supersedes(&at("a", 40)), "换了库就收新的");
     }
 }
 
