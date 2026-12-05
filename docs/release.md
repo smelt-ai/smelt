@@ -5,14 +5,15 @@
 版本；修好或在 Actions 里重跑失败的 job，`publish` 会接着跑。GitHub 的 macOS runner 紧张时 job 会因为排不到机器被放弃，
 这种失败由 `rerun-unacquired.yml` 自动重跑（同一次运行最多两次），不用手动点。
 
-macOS 构建按冷编留足时间（arm64 120 分钟、Intel 180 分钟）。发版读 `release-cache.yml` 在 main 上预热的依赖缓存：
-`Cargo.lock` 变了而预热还没跑完时，接着上一代编，只重编变了的依赖。预热每家只留一代、存之前删掉没用到的产物
-（`scripts/ci-cache-trim.sh`），不会因为两代并存超出仓库 10GB 配额而被挤掉；一代都没有时才从头编，Intel 冷编
-80 分钟到三个多小时不等，可能撞上限。公证另有 30 分钟上限。
+macOS、Windows、Linux 发版不读缓存，每次从头编（Android 读 CI 在 main 上存的那份，见 `ci.yml` 的 android-build）。
+macOS 两种架构各 120 分钟上限，公证另有 30 分钟上限。只在发版时读的缓存在仓库
+10GB 的缓存池里总是最先被挤掉，为保住它要在 main 上预热、每家只留一代、存前瘦身，一路补下去。代价是 mac 每次多编
+半小时左右（arm64 从头编 45 分钟、读到缓存 16 分钟），整个 job 一小时上下，和 Windows 冷编（40 到 65 分钟）相当，
+发版最多慢 20 分钟左右。Intel 版在 Apple 芯片的机器上交叉编译，从头编 51 分钟；Intel 机器上要 80 分钟到三个多小时。
 
 | 产物 | job | 说明 |
 |---|---|---|
-| `Smelt.dmg`、`Smelt.app.zip`（arm64）；`Smelt-x86_64.dmg`、`Smelt-x86_64.app.zip`（Intel） | `build`（arm64 在 macos-26，Intel 在 macos-26-intel，各自原生构建） | `make dist-build`，Developer ID 签名并公证，见下面的「macOS 签名」。`.app.zip` 给桌面应用内更新用，应用按自己的架构找文件名；arm64 不带架构后缀是为了让已装好的旧版照样能更新，不要改名 |
+| `Smelt.dmg`、`Smelt.app.zip`（arm64）；`Smelt-x86_64.dmg`、`Smelt-x86_64.app.zip`（Intel） | `build`（都在 Apple 芯片的 macos-26 上，Intel 版由 `SMELT_MAC_ARCH=x86_64` 交叉编译） | `make dist-build`，Developer ID 签名并公证，见下面的「macOS 签名」。`.app.zip` 给桌面应用内更新用，应用按自己的架构找文件名；arm64 不带架构后缀是为了让已装好的旧版照样能更新，不要改名 |
 | `smeltd-<版本>-linux-{x86_64,aarch64}.tar.gz`、`install.sh` | `linux` | 两种架构各自原生构建 |
 | `Smelt-<版本>-android-arm64.apk` | `android` | 正式签名（`SMELT_ANDROID_*` secrets），没配签名直接失败 |
 | `smelt-<版本>-windows-x86_64-setup.exe` | `windows` | Inno Setup 安装程序，`smelt.exe`、`smelt.com`、`smeltd.exe`、`smelt-notify.exe`、`smelt-agent.exe` 装在同一个目录。第一版不签名，见下面的「Windows」 |
@@ -140,8 +141,7 @@ tag 带 `-` 后缀就发成预发布：不会成为 Latest，Linux 一键安装�
 不删。
 
 桌面在自己旁边找 `smeltd.exe`、`smelt-notify.exe`、`smelt-agent.exe`。安装程序和其它产物一起由 `publish` 传到
-Release，校验和写在同一份 `SHA256SUMS` 里。`windows` 不读缓存、每次冷编，40 到 65 分钟，和 Intel 读到缓存时
-差不多：仓库 10GB 缓存配额放不下它那一份，见 `release-cache.yml` 文件头。
+Release，校验和写在同一份 `SHA256SUMS` 里。`windows` 不读缓存、每次冷编，40 到 65 分钟。
 
 这一版 exe 和安装程序都不签名。下载后 Windows SmartScreen 可能提示未知发布者，选择仍要运行即可。
 桌面的应用内更新认的就是这个安装程序：发布里同时有它和 `SHA256SUMS`、清单里已经有它的校验和，才算这个发布能装。
