@@ -482,7 +482,7 @@ fn automation_action(
 ) -> Result<AutomationAction, String> {
     match (agent, shell) {
         (Some(agent_id), None) => Ok(AutomationAction::agent(agent_id, prompt)),
-        (None, Some(command)) => Ok(AutomationAction::shell(command, Vec::new())),
+        (None, Some(command)) => Ok(AutomationAction::shell(command)),
         _ => Err(t!("automation.action_choice").into_owned()),
     }
 }
@@ -847,10 +847,7 @@ mod tests {
     fn update_switching_to_shell_drops_the_agent() {
         let current = daily_with_webhook();
         let updated = update(&current, &["--shell", "echo hi"]).unwrap();
-        assert_eq!(
-            updated.action,
-            AutomationAction::shell("echo hi", Vec::new())
-        );
+        assert_eq!(updated.action, AutomationAction::shell("echo hi"));
         assert!(update(&updated, &["--prompt", "x"]).is_err());
     }
 
@@ -918,7 +915,7 @@ mod tests {
             automation_id: automation_id.into(),
             context: smelt_model::automation::AutomationRunContext {
                 automation_name: "a".into(),
-                action: AutomationAction::shell("true", Vec::new()),
+                action: AutomationAction::shell("true"),
                 cwd: "/tmp".into(),
                 trigger_payload: None,
                 prompt: None,

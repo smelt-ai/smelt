@@ -115,10 +115,7 @@ fn event_publish_matches_subscribers_without_automation_id() {
                         "lark.message.received",
                         Some(r#"{"mention":true}"#.into()),
                     ),
-                    action: smelt_core::automation::AutomationAction::shell(
-                        "true",
-                        Vec::new(),
-                    ),
+                    action: smelt_core::automation::AutomationAction::shell("true"),
                     sinks: Vec::new(),
                 }),
             }

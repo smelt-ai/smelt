@@ -654,7 +654,7 @@ fn sample_automations() -> Vec<Automation> {
             "name": "清理",
             "enabled": false,
             "trigger": {"schedules": [{"type": "every_hours", "hours": 6}]},
-            "action": {"type": "shell", "command": "rm", "args": ["-rf", "tmp"]},
+            "action": {"type": "shell", "command": "rm -rf tmp"},
         })),
         automation(json!({
             "id": "a3",

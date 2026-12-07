@@ -184,7 +184,7 @@ fn shell_automation_does_not_require_an_agent() {
         enabled: true,
         workspace_dir: Some(existing_workspace()),
         trigger: AutomationTrigger::schedule(AutomationSchedule::EveryMinutes { minutes: 5 }),
-        action: smelt_core::automation::AutomationAction::shell("true", Vec::new()),
+        action: smelt_core::automation::AutomationAction::shell("true"),
         sinks: Vec::new(),
     };
 
@@ -205,11 +205,6 @@ fn shell_automation_does_not_require_an_agent() {
         );
         assert_eq!(args, ["/d", "/c", "true"]);
     }
-    assert_eq!(
-        smelt_core::automation::AutomationAction::shell("echo", vec!["hi".into()])
-            .shell_invocation(),
-        Some(("echo".into(), vec!["hi".into()]))
-    );
 }
 
 #[test]
@@ -551,7 +546,7 @@ fn cancelling_a_shell_run_keeps_runtime_until_released() {
                 trigger: AutomationTrigger::schedule(AutomationSchedule::EveryMinutes {
                     minutes: 5,
                 }),
-                action: AutomationAction::shell("sleep 1", Vec::new()),
+                action: AutomationAction::shell("sleep 1"),
                 sinks: Vec::new(),
             }),
         },
@@ -1153,7 +1148,7 @@ fn paused_webhook_is_found_but_not_runnable() {
         enabled: false,
         workspace_dir: Some(existing_workspace()),
         trigger: AutomationTrigger::webhook_with_secret("tok_abc"),
-        action: smelt_core::automation::AutomationAction::shell("true", Vec::new()),
+        action: smelt_core::automation::AutomationAction::shell("true"),
         sinks: Vec::new(),
     };
     apply_automation_command(
@@ -1243,7 +1238,7 @@ fn schedule_and_webhook_can_share_one_automation() {
                 enabled: true,
                 workspace_dir: Some(existing_workspace()),
                 trigger: trigger.clone(),
-                action: smelt_core::automation::AutomationAction::shell("true", Vec::new()),
+                action: smelt_core::automation::AutomationAction::shell("true"),
                 sinks: Vec::new(),
             }),
         },
@@ -1304,7 +1299,7 @@ fn one_automation_can_have_two_webhook_addresses() {
                 enabled: true,
                 workspace_dir: Some(existing_workspace()),
                 trigger,
-                action: smelt_core::automation::AutomationAction::shell("true", Vec::new()),
+                action: smelt_core::automation::AutomationAction::shell("true"),
                 sinks: Vec::new(),
             }),
         },

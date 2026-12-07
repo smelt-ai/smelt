@@ -29,14 +29,10 @@ pub enum AutomationAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
-    Shell {
-        command: String,
-        #[serde(default)]
-        args: Vec<String>,
-    },
+    /// 一段脚本，交给本机 shell 跑。
+    Shell { command: String },
 }
 
-/// 没有参数的 Shell 动作是一段脚本，不自己选解释器。
 fn inline_shell(script: &str) -> (String, Vec<String>) {
     #[cfg(unix)]
     {
@@ -70,19 +66,16 @@ impl AutomationAction {
         }
     }
 
-    pub fn shell(command: impl Into<String>, args: Vec<String>) -> Self {
+    pub fn shell(command: impl Into<String>) -> Self {
         Self::Shell {
             command: command.into(),
-            args,
         }
     }
 
-    /// 单行命令交给本机 shell：Unix 是 `bash -lc`，Windows 是 `cmd.exe /d /c`。
-    /// 带 args 时按原命令直接启动。
+    /// 脚本交给本机 shell：Unix 是 `bash -lc`，Windows 是 `cmd.exe /d /c`。
     pub fn shell_invocation(&self) -> Option<(String, Vec<String>)> {
         match self {
-            Self::Shell { command, args } if args.is_empty() => Some(inline_shell(command)),
-            Self::Shell { command, args } => Some((command.clone(), args.clone())),
+            Self::Shell { command } => Some(inline_shell(command)),
             Self::Agent { .. } => None,
         }
     }
@@ -2148,7 +2141,7 @@ mod workspace_tests {
             enabled: true,
             workspace_dir: dir.map(str::to_owned),
             trigger: AutomationTrigger::default(),
-            action: AutomationAction::shell("true", Vec::new()),
+            action: AutomationAction::shell("true"),
             sinks: Vec::new(),
         }
     }

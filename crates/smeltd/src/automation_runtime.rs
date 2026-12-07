@@ -1753,10 +1753,7 @@ mod lifecycle_tests {
                         trigger: AutomationTrigger::schedule(AutomationSchedule::EveryMinutes {
                             minutes: 30,
                         }),
-                        action: smelt_core::automation::AutomationAction::shell(
-                            "exit 0",
-                            Vec::new(),
-                        ),
+                        action: smelt_core::automation::AutomationAction::shell("exit 0"),
                         sinks: Vec::new(),
                     }),
                 },
@@ -1798,14 +1795,11 @@ mod lifecycle_tests {
                         trigger: AutomationTrigger::schedule(AutomationSchedule::EveryMinutes {
                             minutes: 30,
                         }),
-                        action: smelt_core::automation::AutomationAction::shell(
-                            if cfg!(windows) {
-                                "ping -n 2 127.0.0.1 >nul"
-                            } else {
-                                "sleep 0.4"
-                            },
-                            Vec::new(),
-                        ),
+                        action: smelt_core::automation::AutomationAction::shell(if cfg!(windows) {
+                            "ping -n 2 127.0.0.1 >nul"
+                        } else {
+                            "sleep 0.4"
+                        }),
                         sinks: Vec::new(),
                     }),
                 },
@@ -1864,7 +1858,6 @@ mod lifecycle_tests {
                         }),
                         action: smelt_core::automation::AutomationAction::shell(
                             cancelled_shell_script(&marker),
-                            Vec::new(),
                         ),
                         sinks: Vec::new(),
                     }),
