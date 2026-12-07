@@ -1,14 +1,9 @@
-//! `skills.*` 控制方法分发：在目标机器上执行技能扫描、导入校验、计划预览与写盘操作。
-
-mod agents;
-mod fsx;
-mod ops;
-mod scan;
-#[cfg(all(test, unix))]
-mod tests;
+//! `skills.*` 控制方法分发：在目标机器上执行技能扫描、导入校验、计划预览与写盘操作。磁盘逻辑
+//! 在 `smelt_core::skills`。
 
 use std::path::Path;
 
+use smelt_core::skills::{agents, ops, scan};
 use smelt_runtime_client::protocol::control::{
     ControlCall, ControlError, ControlErrorCode, ControlMethod, decode_params,
 };
@@ -66,7 +61,7 @@ fn wire_access(a: scan::Access) -> SkillAccess {
     }
 }
 
-fn wire_action(a: &ops::Action) -> SkillAction {
+fn wire_action(places: &scan::Places, a: &ops::Action) -> SkillAction {
     match a {
         ops::Action::Install { from, to } => SkillAction::Install {
             from: path_str(from),
@@ -79,11 +74,11 @@ fn wire_action(a: &ops::Action) -> SkillAction {
         ops::Action::Link { at, to } => SkillAction::Link {
             at: path_str(at),
             to: path_str(to),
-            agent: ops::agent_of_path(at).map(str::to_owned),
+            agent: ops::agent_of_path(places, at).map(str::to_owned),
         },
         ops::Action::Unlink { at } => SkillAction::Unlink {
             at: path_str(at),
-            agent: ops::agent_of_path(at).map(str::to_owned),
+            agent: ops::agent_of_path(places, at).map(str::to_owned),
         },
         ops::Action::Trash { from } => SkillAction::Trash {
             from: path_str(from),
@@ -106,7 +101,7 @@ fn handle_scan(params: SkillsScanParams) -> Result<SkillsScanResult, String> {
         .iter()
         .map(|agent| SkillAgentInfo {
             label: agent.label.to_owned(),
-            has_user_dir: agent.user_dir.is_some(),
+            has_user_dir: agent.has_user_dir,
             has_project_dir: agent.project_dir.is_some(),
             reads_agents_dir: agent.reads_agents_dir,
         })
@@ -155,7 +150,7 @@ fn handle_scan(params: SkillsScanParams) -> Result<SkillsScanResult, String> {
         .collect();
     Ok(SkillsScanResult {
         home: path_str(&places.home),
-        trash: path_str(&places.trash),
+        trash: path_str(&places.trash()),
         project: places.project.as_deref().map(path_str),
         installed: scanned.installed.into_iter().map(str::to_owned).collect(),
         agents: agents_list,
@@ -180,14 +175,18 @@ fn handle_plan(params: SkillsPlanParams) -> Result<SkillsPlanResult, String> {
         SkillPlanKind::Scope { dir, request } => {
             let actions = ops::plan_scope(&places, Path::new(&dir), &to_scope_request(request))?;
             Ok(SkillsPlanResult {
-                actions: actions.iter().map(wire_action).collect(),
+                actions: actions.iter().map(|a| wire_action(&places, a)).collect(),
                 replaces: false,
             })
         }
         SkillPlanKind::Import { source, request } => {
             let plan = ops::plan_import(&places, &to_scope_request(request), Path::new(&source))?;
             Ok(SkillsPlanResult {
-                actions: plan.actions.iter().map(wire_action).collect(),
+                actions: plan
+                    .actions
+                    .iter()
+                    .map(|a| wire_action(&places, a))
+                    .collect(),
                 replaces: plan.replaces,
             })
         }
@@ -253,9 +252,10 @@ fn handle_apply(params: SkillsApplyParams) -> Result<SkillsApplyResult, String> 
             })
         }
         SkillApplyOp::EnsureTrash => {
-            std::fs::create_dir_all(&places.trash).map_err(|e| e.to_string())?;
+            let trash = places.trash();
+            std::fs::create_dir_all(&trash).map_err(|e| e.to_string())?;
             Ok(SkillsApplyResult {
-                destination: Some(path_str(&places.trash)),
+                destination: Some(path_str(&trash)),
                 migration: None,
             })
         }

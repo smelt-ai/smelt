@@ -464,7 +464,7 @@ fn codex_sessions_root(override_dir: Option<&str>) -> PathBuf {
 /// `CODEX_HOME` 设了就整段替换默认的 `~/.codex`（同 claude_paths.rs 的
 /// `CLAUDE_CONFIG_DIR` 处理，走同一份 `crate::login_env` 探测）。
 /// `override_dir` 优先于全局探测——多 workspace profile 的显式指定。
-fn codex_home(override_dir: Option<&str>) -> PathBuf {
+pub(crate) fn codex_home(override_dir: Option<&str>) -> PathBuf {
     if let Some(dir) = override_dir {
         return PathBuf::from(dir);
     }
@@ -773,7 +773,7 @@ fn grok_sessions_root(override_dir: Option<&str>) -> PathBuf {
 }
 
 /// `GROK_HOME` 设了就整段替换默认的 `~/.grok`。`override_dir` 同上，优先级最高。
-fn grok_home(override_dir: Option<&str>) -> PathBuf {
+pub(crate) fn grok_home(override_dir: Option<&str>) -> PathBuf {
     if let Some(dir) = override_dir {
         return PathBuf::from(dir);
     }
@@ -1006,7 +1006,7 @@ fn copilot_sessions_root(override_dir: Option<&str>) -> PathBuf {
 /// `XDG_CONFIG_HOME`（这种情况下基准目录是 `$XDG_CONFIG_HOME/copilot`），
 /// 都没设才落到默认位置。`override_dir`（多 workspace profile）优先级最高，
 /// 直接就是完整的 Copilot 数据目录（不用再拼 `/copilot` 子目录）。
-fn copilot_home(override_dir: Option<&str>) -> PathBuf {
+pub(crate) fn copilot_home(override_dir: Option<&str>) -> PathBuf {
     if let Some(dir) = override_dir {
         return PathBuf::from(dir);
     }

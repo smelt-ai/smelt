@@ -26,9 +26,10 @@ impl Home {
         let home = fsx::canonical(&raw);
         fs::create_dir(home.join(".claude")).unwrap();
         let places = Places {
-            trash: home.join(".smelt/trash/skills"),
+            smelt_home: home.join(".smelt"),
             home: home.clone(),
             project: None,
+            agent_homes: Vec::new(),
         };
         Self { root: home, places }
     }
@@ -137,6 +138,24 @@ fn trashing_a_referenced_skill_only_removes_the_link() {
     assert!(home.path("elsewhere/ext/SKILL.md").is_file());
 }
 
+/// 删一个技能是删掉这一层级里同名的每一份：只删排第一的那份，下一份会顶上来。
+#[test]
+fn trashing_a_skill_removes_every_same_name_copy() {
+    let home = Home::new();
+    let shared = home.path(".agents/skills/demo");
+    let own = home.path(".claude/skills/demo");
+    write_skill(&shared, "demo");
+    write_skill(&own, "demo");
+    let skill = scan::scan(&home.places).skills.remove(0);
+    assert_eq!(skill.conflicts.len(), 1);
+
+    ops::trash_skill(&home.places, &skill).unwrap();
+
+    assert!(fsx::kind(&shared).is_none());
+    assert!(fsx::kind(&own).is_none());
+    assert!(scan::scan(&home.places).skills.is_empty());
+}
+
 #[test]
 fn missing_bridge_is_reported_and_repaired() {
     let home = Home::new();
@@ -156,6 +175,72 @@ fn missing_bridge_is_reported_and_repaired() {
     let skill = scan::scan(&home.places).skills.remove(0);
     assert!(skill.missing_bridges.is_empty());
     assert!(skill.conflicts.is_empty());
+}
+
+/// Claude Code 的配置目录被 `CLAUDE_CONFIG_DIR` 改到别处时，扫描和补链接都去那里，
+/// 不碰主目录下的 `.claude`。
+#[test]
+fn a_moved_claude_config_dir_is_where_links_go() {
+    let mut home = Home::new();
+    let claude = home.path("work/claude-alt");
+    fs::create_dir_all(&claude).unwrap();
+    home.places
+        .agent_homes
+        .push(("Claude Code", claude.clone()));
+    write_skill(&home.path(".agents/skills/demo"), "demo");
+    write_skill(&claude.join("skills/own"), "own");
+
+    let skills = scan::scan(&home.places).skills;
+    let own = skills.iter().find(|skill| skill.name == "own").unwrap();
+    assert_eq!(own.placement, Placement::Agent("Claude Code"));
+    let demo = skills.iter().find(|skill| skill.name == "demo").unwrap();
+    assert_eq!(demo.missing_bridges, vec!["Claude Code"]);
+
+    ops::repair_bridges(&home.places, demo).unwrap();
+
+    assert!(is_link(&claude.join("skills/demo")));
+    assert!(fsx::kind(&home.path(".claude/skills/demo")).is_none());
+}
+
+/// Pi 自己的目录（`~/.pi/agent/skills`）是 Pi 专属位置，不是旧位置；Pi 本来就读通用目录，
+/// 不用替它补链接。
+#[test]
+fn pis_own_folder_is_a_pi_only_place() {
+    let home = Home::new();
+    fs::create_dir_all(home.path(".pi/agent")).unwrap();
+    write_skill(&home.path(".pi/agent/skills/mine"), "mine");
+    write_skill(&home.path(".agents/skills/shared"), "shared");
+
+    let skills = scan::scan(&home.places).skills;
+    let mine = skills.iter().find(|skill| skill.name == "mine").unwrap();
+    assert_eq!(mine.placement, Placement::Agent("Pi"));
+    assert!(mine.coverage.contains(&Coverage {
+        agent: "Pi",
+        access: Access::Owner,
+    }));
+    let shared = skills.iter().find(|skill| skill.name == "shared").unwrap();
+    assert!(shared.coverage.contains(&Coverage {
+        agent: "Pi",
+        access: Access::Reads,
+    }));
+    assert!(!shared.missing_bridges.contains(&"Pi"));
+}
+
+/// 用户级旧位置跟着 Smelt 目录走（`SMELT_HOME`），迁移也从那里搬。
+#[test]
+fn the_old_smelt_folder_follows_the_smelt_home() {
+    let mut home = Home::new();
+    home.places.smelt_home = home.path("work/smelt-home");
+    write_skill(&home.path("work/smelt-home/skills/old"), "old");
+
+    let skill = scan::scan(&home.places).skills.remove(0);
+    assert_eq!(skill.placement, Placement::Legacy);
+
+    let outcome = ops::migrate_legacy(&home.places).unwrap();
+
+    assert_eq!(outcome.migrated, vec!["old".to_owned()]);
+    assert!(home.path(".agents/skills/old/SKILL.md").is_file());
+    assert!(fsx::kind(&home.path("work/smelt-home/skills")).is_none());
 }
 
 #[test]
@@ -244,12 +329,52 @@ fn import_copies_links_and_replaces_into_trash() {
     assert!(source.join("SKILL.md").is_file());
     assert!(is_link(&home.path(".claude/skills/demo")));
     assert!(fsx::kind(&home.path(".agents/skills/.staging")).is_none());
-    let trashed: Vec<PathBuf> = fs::read_dir(&home.places.trash)
+    let trashed: Vec<PathBuf> = fs::read_dir(home.places.trash())
         .unwrap()
         .map(|entry| entry.unwrap().path().join("demo/notes.md"))
         .collect();
     assert_eq!(trashed.len(), 1);
     assert_eq!(fs::read_to_string(&trashed[0]).unwrap(), "v1");
+}
+
+/// 复现 #357：技能目录里的相对链接是内容的一部分，导入后要原样在、指得到。
+#[test]
+fn import_keeps_links_inside_the_skill() {
+    let home = Home::new();
+    let source = home.path("Downloads/demo");
+    write_skill(&source, "demo");
+    fs::create_dir_all(source.join("scripts")).unwrap();
+    fs::write(source.join("scripts/real.py"), "print(1)").unwrap();
+    symlink("real.py", source.join("scripts/run.py")).unwrap();
+
+    let installed = ops::import(&home.places, &universal(false), &source).unwrap();
+
+    let run = installed.join("scripts/run.py");
+    assert!(is_link(&run));
+    assert_eq!(fs::read_link(&run).unwrap(), Path::new("real.py"));
+    assert_eq!(fs::read_to_string(&run).unwrap(), "print(1)");
+}
+
+/// 复现 #371：新版已经换上去、旧版进不了回收目录时，旧版不能被删掉：退回交换，
+/// 原处还是旧版，导入报错。
+#[test]
+fn a_replacement_whose_old_copy_cant_be_trashed_keeps_the_old_copy() {
+    let home = Home::new();
+    let source = home.path("Downloads/demo");
+    write_skill(&source, "demo");
+    fs::write(source.join("notes.md"), "v2").unwrap();
+    let existing = home.path(".agents/skills/demo");
+    write_skill(&existing, "demo");
+    fs::write(existing.join("notes.md"), "v1").unwrap();
+    // 回收目录的位置被一个文件占着，建不了目录。
+    fs::create_dir_all(home.places.trash().parent().unwrap()).unwrap();
+    fs::write(home.places.trash(), "").unwrap();
+
+    assert!(ops::import(&home.places, &universal(false), &source).is_err());
+
+    assert_eq!(fs::read_to_string(existing.join("notes.md")).unwrap(), "v1");
+    assert!(source.join("notes.md").is_file());
+    assert!(fsx::kind(&home.path(".agents/skills/.staging")).is_none());
 }
 
 #[test]
@@ -334,6 +459,22 @@ fn frontmatter_reads_plain_quoted_and_block_scalars() {
         Some("folded text")
     );
     assert_eq!(Frontmatter::parse("no frontmatter"), Frontmatter::default());
+    // frontmatter 必须从第一行开始。
+    assert_eq!(
+        Frontmatter::parse("# 标题\n---\nname: x\n---\n"),
+        Frontmatter::default()
+    );
+    // 引号里的冒号、块标量正文里像 `键: 值` 的行都是值的一部分。
+    let quoted = Frontmatter::parse("---\nname: fund\ndescription: '查询基金: 档案'\n---\n");
+    assert_eq!(quoted.description.as_deref(), Some("查询基金: 档案"));
+    let block = Frontmatter::parse(
+        "---\nname: meegle\ndescription: |\n  飞书项目。\n  关键词: 排期\n---\n",
+    );
+    assert_eq!(
+        block.description.as_deref(),
+        Some("飞书项目。\n关键词: 排期")
+    );
+    assert_eq!(block.name.as_deref(), Some("meegle"));
 }
 
 #[test]

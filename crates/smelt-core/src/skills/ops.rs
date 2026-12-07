@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::agents::{self, AGENTS, Agent};
 use super::fsx::{self, Kind};
 use super::scan::{
-    self, BrokenLink, Frontmatter, LEGACY, Placement, Places, Skill, UNIVERSAL, bridge_agents,
+    self, BrokenLink, Frontmatter, Level, Placement, Places, Skill, UNIVERSAL, bridge_agents,
     installed_agents, skill_roots,
 };
 
@@ -55,38 +55,35 @@ fn io_error(error: std::io::Error) -> String {
     error.to_string()
 }
 
-fn agent_root(base: &Path, agent: &Agent, project_scope: bool) -> Result<PathBuf, String> {
-    agent
-        .dir(project_scope)
-        .map(|dir| base.join(dir))
-        .ok_or_else(|| {
-            format!(
-                "{} only reads {UNIVERSAL} and has no folder of its own. Use Universal instead",
-                agent.label
-            )
-        })
+fn agent_root(level: Level, agent: &Agent) -> Result<PathBuf, String> {
+    level.agent_dir(agent).ok_or_else(|| {
+        format!(
+            "{} only reads {UNIVERSAL} and has no folder of its own. Use Universal instead",
+            agent.label
+        )
+    })
 }
 
-fn destination_for(base: &Path, name: &str, request: &NormalizedScope) -> Result<PathBuf, String> {
+fn destination_for(level: Level, name: &str, request: &NormalizedScope) -> Result<PathBuf, String> {
     if request.universal {
-        return Ok(base.join(UNIVERSAL).join(name));
+        return Ok(level.universal().join(name));
     }
     let primary = request
         .labels
         .first()
         .and_then(|label| agents::find(label))
         .ok_or_else(|| "Unknown agent".to_owned())?;
-    Ok(agent_root(base, primary, request.project_scope)?.join(name))
+    Ok(agent_root(level, primary)?.join(name))
 }
 
 fn references_for(
     installed: &BTreeSet<&'static str>,
-    base: &Path,
+    level: Level,
     name: &str,
     request: &NormalizedScope,
 ) -> Result<Vec<PathBuf>, String> {
     let wanted: Vec<&Agent> = if request.universal {
-        bridge_agents(installed, request.project_scope)
+        bridge_agents(installed, level)
     } else {
         AGENTS
             .iter()
@@ -96,22 +93,22 @@ fn references_for(
             })
             .collect()
     };
-    let destination = destination_for(base, name, request)?;
-    let destination_root = fsx::canonical(destination.parent().unwrap_or(base));
+    let destination = destination_for(level, name, request)?;
+    let destination_root = fsx::canonical(destination.parent().unwrap_or(level.base));
     let mut out = Vec::new();
     for agent in wanted {
-        let at = agent_root(base, agent, request.project_scope)?.join(name);
-        if fsx::canonical(at.parent().unwrap_or(base)) != destination_root {
+        let at = agent_root(level, agent)?.join(name);
+        if fsx::canonical(at.parent().unwrap_or(level.base)) != destination_root {
             out.push(at);
         }
     }
     Ok(out)
 }
 
-fn references_to(base: &Path, project_scope: bool, target: &Path) -> Vec<PathBuf> {
+fn references_to(level: Level, target: &Path) -> Vec<PathBuf> {
     let wanted = fsx::canonical(target);
     let mut found = Vec::new();
-    for root in skill_roots(base, project_scope) {
+    for root in skill_roots(level) {
         let Ok(entries) = fsx::entries(&root.path) else {
             continue;
         };
@@ -147,9 +144,10 @@ fn write_link(at: &Path, target: &Path) -> Result<(), String> {
     fsx::symlink(target, at).map_err(io_error)
 }
 
-fn trash_root(places: &Places) -> PathBuf {
+/// 这一次操作换掉、删掉的东西放在回收目录下按时间分的一格里。
+pub(crate) fn trash_root(places: &Places) -> PathBuf {
     let stamp = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S").to_string();
-    places.trash.join(stamp)
+    places.trash().join(stamp)
 }
 
 pub fn execute(places: &Places, actions: &[Action]) -> Result<(), String> {
@@ -157,8 +155,12 @@ pub fn execute(places: &Places, actions: &[Action]) -> Result<(), String> {
     for action in actions {
         match action {
             Action::Install { from, to } => {
-                let root = trash.get_or_insert_with(|| trash_root(places)).clone();
-                install_tree(places, &root, from, to)?;
+                install_copy(
+                    places,
+                    trash.get_or_insert_with(|| trash_root(places)),
+                    from,
+                    to,
+                )?;
             }
             Action::Unlink { at } => {
                 if fsx::kind(at) == Some(Kind::Symlink) {
@@ -169,12 +171,12 @@ pub fn execute(places: &Places, actions: &[Action]) -> Result<(), String> {
                 if let Some(parent) = to.parent() {
                     std::fs::create_dir_all(parent).map_err(io_error)?;
                 }
-                std::fs::rename(from, to).map_err(io_error)?;
+                // 用户级和项目级可能不在一个卷上。
+                crate::fs_ops::move_entry(from, to).map_err(io_error)?;
             }
             Action::Link { at, to } => write_link(at, to)?,
             Action::Trash { from } => {
-                let root = trash.get_or_insert_with(|| trash_root(places));
-                fsx::move_into(root, from, &fsx::file_name(from)).map_err(io_error)?;
+                discard(trash.get_or_insert_with(|| trash_root(places)), from)?;
             }
         }
     }
@@ -185,25 +187,44 @@ pub fn repair_bridges(places: &Places, skill: &Skill) -> Result<(), String> {
     if matches!(skill.placement, Placement::Agent(_)) {
         return Err("Agent-specific skills have no compatibility links to repair".into());
     }
-    let installed = installed_agents(&places.home);
-    for agent in bridge_agents(&installed, skill.project_scope) {
+    let level = places.level(skill.project_scope)?;
+    let installed = installed_agents(places);
+    for agent in bridge_agents(&installed, level) {
         if skill.bridges.contains(&agent.label) {
             continue;
         }
-        let root = agent_root(&skill.base, agent, skill.project_scope)?;
+        let root = agent_root(level, agent)?;
         write_link(&root.join(&skill.name), &skill.dir)?;
     }
     Ok(())
 }
 
+/// 删掉一个技能：这一层级里同名的每一份都删，指着它们的链接一起清掉。只删排第一的那份的话，
+/// 下一份会顶上来，看着像没删掉。
 pub fn trash_skill(places: &Places, skill: &Skill) -> Result<(), String> {
-    for at in references_to(&skill.base, skill.project_scope, &skill.dir) {
-        fsx::remove_link(&at).map_err(io_error)?;
+    let level = places.level(skill.project_scope)?;
+    let trash = trash_root(places);
+    let copies = std::iter::once(&skill.dir).chain(skill.conflicts.iter().map(|copy| &copy.dir));
+    for dir in copies {
+        for at in references_to(level, dir) {
+            fsx::remove_link(&at).map_err(io_error)?;
+        }
+        discard(&trash, dir)?;
     }
-    if fsx::kind(&skill.dir) == Some(Kind::Symlink) {
-        return fsx::remove_link(&skill.dir).map_err(io_error);
+    Ok(())
+}
+
+/// 删掉技能目录里的一样东西（断了的链接、单文件技能、扩展等）：链接只删链接，别的进回收目录。
+pub(crate) fn discard_path(places: &Places, path: &Path) -> Result<(), String> {
+    discard(&trash_root(places), path)
+}
+
+/// 链接只是引用：只删链接本身，不碰它指着的东西。别的进回收目录，能手动找回。
+fn discard(trash: &Path, path: &Path) -> Result<(), String> {
+    if fsx::kind(path) == Some(Kind::Symlink) {
+        return fsx::remove_link(path).map_err(io_error);
     }
-    fsx::move_into(&trash_root(places), &skill.dir, &fsx::file_name(&skill.dir))
+    fsx::move_into(trash, path, &fsx::file_name(path))
         .map(|_| ())
         .map_err(io_error)
 }
@@ -217,11 +238,12 @@ pub fn prune_links(broken: &[BrokenLink]) -> Result<(), String> {
     Ok(())
 }
 
+/// `dir` 这一份所在的技能：排第一的那份或同名的别的副本都算。
 pub fn locate(places: &Places, dir: &Path) -> Result<Skill, String> {
     scan::scan(places)
         .skills
         .into_iter()
-        .find(|skill| skill.dir == dir)
+        .find(|skill| skill.dir == dir || skill.conflicts.iter().any(|copy| copy.dir == dir))
         .ok_or_else(|| "This skill is gone. Refresh the list".to_owned())
 }
 
@@ -234,21 +256,21 @@ fn plan_scope_change(
         return Err("This skill has copies with the same name. Resolve the conflict first".into());
     }
     let request = request.normalized()?;
-    let destination_base = places.base(request.project_scope)?;
-    let destination = destination_for(destination_base, &entry.name, &request)?;
+    let destination_level = places.level(request.project_scope)?;
+    let destination = destination_for(destination_level, &entry.name, &request)?;
     let occupant = fsx::kind(&destination);
     let settled = destination == entry.dir
         || (occupant.is_some_and(|kind| kind != Kind::Symlink)
             && fsx::canonical(&destination) == fsx::canonical(&entry.dir));
 
-    let mut stale = references_to(&entry.base, entry.project_scope, &entry.dir);
-    for path in references_to(destination_base, request.project_scope, &entry.dir) {
+    let mut stale = references_to(places.level(entry.project_scope)?, &entry.dir);
+    for path in references_to(destination_level, &entry.dir) {
         if !stale.contains(&path) {
             stale.push(path);
         }
     }
-    let installed = installed_agents(&places.home);
-    let wanted = references_for(&installed, destination_base, &entry.name, &request)?;
+    let installed = installed_agents(places);
+    let wanted = references_for(&installed, destination_level, &entry.name, &request)?;
 
     let mut actions = Vec::new();
     for path in &stale {
@@ -298,7 +320,7 @@ pub fn apply_scope(places: &Places, dir: &Path, request: &ScopeRequest) -> Resul
     let actions = plan_scope_change(places, &entry, request)?;
     execute(places, &actions)?;
     let request = request.normalized()?;
-    destination_for(places.base(request.project_scope)?, &entry.name, &request)
+    destination_for(places.level(request.project_scope)?, &entry.name, &request)
 }
 
 pub fn resolve_conflict(places: &Places, dir: &Path, keep: &Path) -> Result<(), String> {
@@ -312,9 +334,10 @@ pub fn resolve_conflict(places: &Places, dir: &Path, keep: &Path) -> Result<(), 
     if !copies.iter().any(|copy| copy == keep) {
         return Err("The chosen copy doesn't exist".into());
     }
+    let level = places.level(entry.project_scope)?;
     let mut actions = Vec::new();
     for copy in copies.iter().filter(|copy| *copy != keep) {
-        for at in references_to(&entry.base, entry.project_scope, copy) {
+        for at in references_to(level, copy) {
             actions.push(Action::Unlink { at });
         }
         actions.push(Action::Trash { from: copy.clone() });
@@ -366,9 +389,9 @@ pub fn migrate_legacy(places: &Places) -> Result<Migration, String> {
             outcome.skipped.push(entry.name);
         }
     }
-    fsx::remove_empty_dir(&places.home.join(LEGACY));
-    if let Some(project) = &places.project {
-        fsx::remove_empty_dir(&project.join(LEGACY));
+    fsx::remove_empty_dir(&places.user_level().legacy());
+    if let Ok(project) = places.level(true) {
+        fsx::remove_empty_dir(&project.legacy());
     }
     Ok(outcome)
 }
@@ -417,9 +440,8 @@ pub fn inspect_import(places: &Places, source: &Path) -> Result<SourceInfo, Stri
     let (name, description) = read_source(source)?;
     let mut user = Vec::new();
     scan::scan_scope(
-        &installed_agents(&places.home),
-        &places.home,
-        false,
+        places.user_level(),
+        &installed_agents(places),
         &mut user,
         &mut Vec::new(),
     );
@@ -450,37 +472,23 @@ pub fn plan_import(
 ) -> Result<ImportPlan, String> {
     let (name, _) = read_source(source)?;
     let request = request.normalized()?;
-    let base = places.base(request.project_scope)?;
-    let destination = destination_for(base, &name, &request)?;
-    let occupant = fsx::kind(&destination);
-    if occupant.is_some_and(|kind| kind != Kind::Dir) {
-        return Err(format!(
-            "The existing item with this name isn't a skill folder that can be replaced: {}",
-            places.pretty(&destination)
-        ));
-    }
-    if occupant.is_some() && fsx::canonical(source) == fsx::canonical(&destination) {
-        return Err(
-            "The chosen folder is already where it would be installed; no need to import it".into(),
-        );
-    }
-    let installed = installed_agents(&places.home);
+    let level = places.level(request.project_scope)?;
+    let destination = destination_for(level, &name, &request)?;
+    let replaces = check_install(places, source, &destination)?;
+    let installed = installed_agents(places);
     let mut actions = vec![Action::Install {
         from: source.to_path_buf(),
         to: destination.clone(),
     }];
     actions.extend(
-        references_for(&installed, base, &name, &request)?
+        references_for(&installed, level, &name, &request)?
             .into_iter()
             .map(|at| Action::Link {
                 at,
                 to: destination.clone(),
             }),
     );
-    Ok(ImportPlan {
-        actions,
-        replaces: occupant.is_some(),
-    })
+    Ok(ImportPlan { actions, replaces })
 }
 
 pub fn import(places: &Places, request: &ScopeRequest, source: &Path) -> Result<PathBuf, String> {
@@ -495,64 +503,85 @@ pub fn import(places: &Places, request: &ScopeRequest, source: &Path) -> Result<
         .ok_or_else(|| "The skill folder is missing".to_owned())
 }
 
-fn install_tree(
+/// 装到 `destination` 前的检查：同名的只能是同类（目录换目录、文件换文件），选中的不能就是
+/// 装好后的那一份。返回是不是要换掉已有的。
+fn check_install(places: &Places, source: &Path, destination: &Path) -> Result<bool, String> {
+    let Some(occupant) = fsx::kind(destination) else {
+        return Ok(false);
+    };
+    let source = fsx::canonical(source);
+    if !matches!(occupant, Kind::Dir | Kind::File) || fsx::kind(&source) != Some(occupant) {
+        return Err(format!(
+            "The existing item with this name can't be replaced by what was chosen: {}",
+            places.pretty(destination)
+        ));
+    }
+    if source == fsx::canonical(destination) {
+        return Err(
+            "The chosen item is already where it would be installed; no need to import it".into(),
+        );
+    }
+    Ok(true)
+}
+
+/// 把 `source`（文件或目录）复制成 `destination`。先复制进同目录下的暂存处（点开头，扫描跳过；
+/// 同卷，交换才是原子的），已有同名的就原子交换两边，已经指着 `destination` 的链接全程不悬空；
+/// 换下来的旧版进 `trash`，进不了就换回去、报错。选中的本身是链接时复制它指着的那份，里面的
+/// 链接是内容，照链接复制。
+pub(crate) fn install_copy(
     places: &Places,
     trash: &Path,
     source: &Path,
     destination: &Path,
 ) -> Result<(), String> {
-    let occupant = fsx::kind(destination);
-    if occupant.is_some_and(|kind| kind != Kind::Dir) {
-        return Err(format!(
-            "The existing item with this name isn't a skill folder that can be replaced: {}",
-            places.pretty(destination)
-        ));
-    }
-    if occupant.is_some() && fsx::canonical(source) == fsx::canonical(destination) {
-        return Err(
-            "The chosen folder is already where it would be installed; no need to import it".into(),
-        );
-    }
+    let replaces = check_install(places, source, destination)?;
     let parent = destination
         .parent()
-        .ok_or_else(|| "The skill folder is missing".to_owned())?;
+        .ok_or_else(|| "The destination folder is missing".to_owned())?;
     let staging = parent.join(".staging");
     std::fs::create_dir_all(&staging).map_err(io_error)?;
     let millis = chrono::Utc::now().timestamp_millis();
     let staged = staging.join(format!("import-{millis}"));
     let name = fsx::file_name(destination);
+    // 暂存处装的是不是换下来的旧版。是的话出错也不能删。
+    let mut old_in_staging = false;
     let result = (|| {
-        fsx::copy_tree(source, &staged).map_err(io_error)?;
-        if !staged.join("SKILL.md").is_file() {
-            fsx::move_into(trash, &staged, &name).map_err(io_error)?;
-            return Err("SKILL.md is missing after copying".into());
+        crate::fs_ops::copy_tree(&fsx::canonical(source), &staged).map_err(io_error)?;
+        if !replaces {
+            return std::fs::rename(&staged, destination).map_err(io_error);
         }
-        if occupant.is_none() {
-            std::fs::rename(&staged, destination).map_err(io_error)
-        } else {
-            fsx::exchange(&staged, destination).map_err(io_error)?;
-            fsx::move_into(trash, &staged, &name)
-                .map(|_| ())
-                .map_err(io_error)
+        fsx::exchange(&staged, destination).map_err(io_error)?;
+        // 换下来的旧版进不了回收目录就换回去：原处仍是旧版，暂存处又是刚复制的新版。
+        let Err(error) = fsx::move_into(trash, &staged, &name) else {
+            return Ok(());
+        };
+        if fsx::exchange(&staged, destination).is_err() {
+            old_in_staging = true;
+            return Err(format!(
+                "Couldn't move the old version to the trash ({error}); it was kept at {}",
+                places.pretty(&staged)
+            ));
         }
+        Err(io_error(error))
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(&staged);
+    if result.is_err() && !old_in_staging {
+        let _ = crate::fs_ops::remove_entry(&staged);
     }
     let _ = std::fs::remove_dir(&staging);
     result
 }
 
 /// 路径落在哪家 agent 的技能目录里（用于界面按 agent 说话）。
-pub fn agent_of_path(path: &Path) -> Option<&'static str> {
-    let text = path.to_string_lossy();
+pub fn agent_of_path(places: &Places, path: &Path) -> Option<&'static str> {
+    let parent = path.parent()?;
+    let levels = [Some(places.user_level()), places.level(true).ok()];
     AGENTS
         .iter()
         .find(|agent| {
-            [agent.user_dir, agent.project_dir]
-                .into_iter()
+            levels
+                .iter()
                 .flatten()
-                .any(|dir| text.contains(&format!("/{dir}/")))
+                .any(|level| level.agent_dir(agent).as_deref() == Some(parent))
         })
         .map(|agent| agent.label)
 }

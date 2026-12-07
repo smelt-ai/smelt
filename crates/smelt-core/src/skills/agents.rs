@@ -1,95 +1,119 @@
 //! 各家 agent 的技能目录能力表。
 //!
-//! 只收主流 agent：smelt 已集成通知 hook 的那几家，加上 Gemini CLI。不在表里的 agent，它目录
-//! 下的技能不扫描、也不替它建兼容链接。
+//! 只收主流 agent：Smelt 自带的 Pi、已集成通知 hook 的那几家，加上 Gemini CLI。不在表里的
+//! agent，它目录下的技能不扫描、也不替它建兼容链接。
 
-/// 一家 agent 的技能目录。路径都相对用户主目录或项目根。
-#[derive(Debug, PartialEq, Eq)]
+use std::path::PathBuf;
+
+/// 一家 agent 的技能目录。
+#[derive(Debug)]
 pub struct Agent {
     pub label: &'static str,
-    /// 配置目录：用户主目录里有它，这家 agent 就算在用。
+    /// 配置目录的默认位置，相对用户主目录。它在，这家 agent 就算在用。
     pub home: &'static str,
-    pub user_dir: Option<&'static str>,
+    /// 配置目录能被环境变量改到别处时，取实际位置（和这家 agent 别的功能用同一份规则）。
+    pub resolve_home: Option<fn() -> PathBuf>,
+    /// 有没有用户级技能目录：有的话就是配置目录下的 `skills`。
+    pub has_user_dir: bool,
+    /// 项目级技能目录，相对项目根；没有就是项目里只读 `.agents/skills`。
     pub project_dir: Option<&'static str>,
     pub reads_agents_dir: bool,
 }
 
-impl Agent {
-    /// 这一层级里它自己的技能目录；没有就是只读 `.agents/skills`。
-    pub fn dir(&self, project_scope: bool) -> Option<&'static str> {
-        if project_scope {
-            self.project_dir
-        } else {
-            self.user_dir
-        }
-    }
-}
-
 pub const AGENTS: &[Agent] = &[
+    Agent {
+        label: "Pi",
+        home: ".pi/agent",
+        resolve_home: Some(crate::pi_model_settings::pi_agent_dir),
+        has_user_dir: true,
+        project_dir: Some(".pi/skills"),
+        reads_agents_dir: true,
+    },
     Agent {
         label: "Claude Code",
         home: ".claude",
-        user_dir: Some(".claude/skills"),
+        resolve_home: Some(crate::claude_paths::config_home),
+        has_user_dir: true,
         project_dir: Some(".claude/skills"),
         reads_agents_dir: false,
     },
     Agent {
         label: "Codex",
         home: ".codex",
-        user_dir: None,
+        resolve_home: Some(codex_home),
+        has_user_dir: false,
         project_dir: None,
         reads_agents_dir: true,
     },
     Agent {
         label: "Copilot",
         home: ".copilot",
-        user_dir: Some(".copilot/skills"),
+        resolve_home: Some(copilot_home),
+        has_user_dir: true,
         project_dir: Some(".github/skills"),
         reads_agents_dir: true,
     },
     Agent {
         label: "Cursor",
         home: ".cursor",
-        user_dir: Some(".cursor/skills"),
+        resolve_home: None,
+        has_user_dir: true,
         project_dir: Some(".cursor/skills"),
         reads_agents_dir: true,
     },
     Agent {
         label: "Gemini CLI",
         home: ".gemini",
-        user_dir: Some(".gemini/skills"),
+        resolve_home: None,
+        has_user_dir: true,
         project_dir: Some(".gemini/skills"),
         reads_agents_dir: true,
     },
     Agent {
         label: "Grok",
         home: ".grok",
-        user_dir: None,
+        resolve_home: Some(grok_home),
+        has_user_dir: false,
         project_dir: None,
         reads_agents_dir: true,
     },
     Agent {
         label: "Antigravity",
         home: ".gemini/config",
-        user_dir: Some(".gemini/config/skills"),
+        resolve_home: None,
+        has_user_dir: true,
         project_dir: None,
         reads_agents_dir: true,
     },
     Agent {
         label: "Kiro",
         home: ".kiro",
-        user_dir: Some(".kiro/skills"),
+        resolve_home: None,
+        has_user_dir: true,
         project_dir: Some(".kiro/skills"),
         reads_agents_dir: true,
     },
     Agent {
         label: "OpenCode",
         home: ".config/opencode",
-        user_dir: Some(".config/opencode/skills"),
+        resolve_home: None,
+        has_user_dir: true,
         project_dir: Some(".opencode/skills"),
         reads_agents_dir: true,
     },
 ];
+
+fn codex_home() -> PathBuf {
+    crate::session_history::codex_home(None)
+}
+
+fn copilot_home() -> PathBuf {
+    crate::session_history::copilot_home(None)
+}
+
+fn grok_home() -> PathBuf {
+    crate::session_history::grok_home(None)
+}
 
 pub fn find(label: &str) -> Option<&'static Agent> {
     AGENTS.iter().find(|agent| agent.label == label)

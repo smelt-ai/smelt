@@ -4,21 +4,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::agents::{self, AGENTS};
+use super::agents::{self, AGENTS, Agent};
 use super::fsx::{self, Kind};
 
 pub const UNIVERSAL: &str = ".agents/skills";
-/// smelt 早期的私有目录，没有 agent 读它。
+/// smelt 早期的私有目录，没有 agent 读它。项目级在项目根下；用户级在 Smelt 目录下
+/// （`smelt_home/skills`）。
 pub const LEGACY: &str = ".smelt/skills";
 
-/// 读写要用到的几个位置。`home` 和 `project` 都是解开软链后的真实路径。
+/// 读写要用到的几个位置。都是解开软链后的真实路径。
 #[derive(Clone, Debug)]
 pub struct Places {
     pub home: PathBuf,
-    /// 换掉、删掉的去这里，能手动找回。
-    pub trash: PathBuf,
+    /// Smelt 自己的目录（`SMELT_HOME`，默认 `~/.smelt`）：用户级旧位置和回收目录在它下面。
+    pub smelt_home: PathBuf,
     /// 当前项目在这台机器上的根目录。
     pub project: Option<PathBuf>,
+    /// 配置目录被环境变量改过的 agent 和它的实际位置；不在这里的用主目录下的默认位置。
+    pub agent_homes: Vec<(&'static str, PathBuf)>,
 }
 
 impl Places {
@@ -26,33 +29,98 @@ impl Places {
         let home = dirs::home_dir()
             .map(|h| fsx::canonical(&h))
             .ok_or_else(|| "Couldn't find the home folder".to_owned())?;
-        let trash = smelt_paths::smelt_home()
-            .unwrap_or_else(|| home.join(".smelt"))
-            .join("trash")
-            .join("skills");
+        let smelt_home =
+            fsx::canonical(&smelt_paths::smelt_home().unwrap_or_else(|| home.join(".smelt")));
         let project = project
             .map(str::trim)
             .filter(|p| !p.is_empty())
             .map(|p| fsx::canonical(Path::new(p)));
+        let agent_homes = AGENTS
+            .iter()
+            .filter_map(|agent| {
+                let resolve = agent.resolve_home?;
+                Some((agent.label, fsx::canonical(&resolve())))
+            })
+            .collect();
         Ok(Self {
             home,
-            trash,
+            smelt_home,
             project,
+            agent_homes,
         })
     }
 
-    pub fn base(&self, project_scope: bool) -> Result<&Path, String> {
-        if project_scope {
-            self.project.as_deref().ok_or_else(|| {
-                "No project is open, so project-level skills aren't available".into()
-            })
-        } else {
-            Ok(&self.home)
+    /// 换掉、删掉的去这里，能手动找回。
+    pub fn trash(&self) -> PathBuf {
+        self.smelt_home.join("trash").join("skills")
+    }
+
+    pub fn user_level(&self) -> Level<'_> {
+        Level {
+            places: self,
+            base: &self.home,
+            project_scope: false,
         }
+    }
+
+    pub fn level(&self, project_scope: bool) -> Result<Level<'_>, String> {
+        if !project_scope {
+            return Ok(self.user_level());
+        }
+        let base = self.project.as_deref().ok_or_else(|| {
+            "No project is open, so project-level skills aren't available".to_owned()
+        })?;
+        Ok(Level {
+            places: self,
+            base,
+            project_scope,
+        })
+    }
+
+    /// 这家 agent 的配置目录在哪。
+    pub fn agent_home(&self, agent: &Agent) -> PathBuf {
+        self.agent_homes
+            .iter()
+            .find(|(label, _)| *label == agent.label)
+            .map(|(_, home)| home.clone())
+            .unwrap_or_else(|| self.home.join(agent.home))
     }
 
     pub fn pretty(&self, path: &Path) -> String {
         pretty(&self.home, path)
+    }
+}
+
+/// 一个层级：用户级（`base` 是主目录）或当前项目（`base` 是项目根）。
+#[derive(Clone, Copy, Debug)]
+pub struct Level<'a> {
+    pub places: &'a Places,
+    pub base: &'a Path,
+    pub project_scope: bool,
+}
+
+impl Level<'_> {
+    pub fn universal(&self) -> PathBuf {
+        self.base.join(UNIVERSAL)
+    }
+
+    pub fn legacy(&self) -> PathBuf {
+        if self.project_scope {
+            self.base.join(LEGACY)
+        } else {
+            self.places.smelt_home.join("skills")
+        }
+    }
+
+    /// 这一层级里 agent 自己的技能目录；没有就是只读 `.agents/skills`。
+    pub fn agent_dir(&self, agent: &Agent) -> Option<PathBuf> {
+        if self.project_scope {
+            agent.project_dir.map(|dir| self.base.join(dir))
+        } else {
+            agent
+                .has_user_dir
+                .then(|| self.places.agent_home(agent).join("skills"))
+        }
     }
 }
 
@@ -145,14 +213,14 @@ pub struct Scan {
 
 /// 整份状态：用户级加项目级。项目根就是主目录时只扫一次。
 pub fn scan(places: &Places) -> Scan {
-    let installed = installed_agents(&places.home);
+    let installed = installed_agents(places);
     let mut skills = Vec::new();
     let mut broken = Vec::new();
-    scan_scope(&installed, &places.home, false, &mut skills, &mut broken);
-    if let Some(project) = &places.project
-        && fsx::canonical(project) != fsx::canonical(&places.home)
+    scan_scope(places.user_level(), &installed, &mut skills, &mut broken);
+    if let Ok(project) = places.level(true)
+        && fsx::canonical(project.base) != fsx::canonical(&places.home)
     {
-        scan_scope(&installed, project, true, &mut skills, &mut broken);
+        scan_scope(project, &installed, &mut skills, &mut broken);
     }
     skills.sort_by(|left, right| {
         right
@@ -168,22 +236,19 @@ pub fn scan(places: &Places) -> Scan {
     }
 }
 
-pub fn installed_agents(home: &Path) -> BTreeSet<&'static str> {
+pub fn installed_agents(places: &Places) -> BTreeSet<&'static str> {
     AGENTS
         .iter()
-        .filter(|agent| home.join(agent.home).is_dir())
+        .filter(|agent| places.agent_home(agent).is_dir())
         .map(|agent| agent.label)
         .collect()
 }
 
-pub fn bridge_agents(
-    installed: &BTreeSet<&'static str>,
-    project_scope: bool,
-) -> Vec<&'static agents::Agent> {
+pub fn bridge_agents(installed: &BTreeSet<&'static str>, level: Level) -> Vec<&'static Agent> {
     AGENTS
         .iter()
         .filter(|agent| {
-            agent.dir(project_scope).is_some()
+            level.agent_dir(agent).is_some()
                 && !agent.reads_agents_dir
                 && installed.contains(agent.label)
         })
@@ -197,16 +262,16 @@ pub struct Root {
     aliases: Vec<&'static str>,
 }
 
-pub fn skill_roots(base: &Path, project_scope: bool) -> Vec<Root> {
+pub fn skill_roots(level: Level) -> Vec<Root> {
     let candidates = [
-        (base.join(UNIVERSAL), Placement::Universal),
-        (base.join(LEGACY), Placement::Legacy),
+        (level.universal(), Placement::Universal),
+        (level.legacy(), Placement::Legacy),
     ]
     .into_iter()
     .chain(AGENTS.iter().filter_map(|agent| {
-        agent
-            .dir(project_scope)
-            .map(|dir| (base.join(dir), Placement::Agent(agent.label)))
+        level
+            .agent_dir(agent)
+            .map(|dir| (dir, Placement::Agent(agent.label)))
     }));
     let mut roots: Vec<Root> = Vec::new();
     for (path, placement) in candidates {
@@ -228,7 +293,8 @@ pub fn skill_roots(base: &Path, project_scope: bool) -> Vec<Root> {
     roots
 }
 
-fn read_copy(path: &Path, placement: Placement) -> Option<SkillCopy> {
+/// 读一份技能目录：有 `SKILL.md` 才算，名字取 frontmatter 的 `name`，没有就用目录名。
+pub fn read_copy(path: &Path, placement: Placement) -> Option<SkillCopy> {
     let skill_md = path.join("SKILL.md");
     let text = std::fs::read_to_string(&skill_md).ok()?;
     let frontmatter = Frontmatter::parse(&text);
@@ -279,7 +345,7 @@ fn scan_root(
         let path = root.path.join(&name);
         match kind {
             Kind::Symlink => {
-                let target = match std::fs::canonicalize(&path) {
+                let target = match dunce::canonicalize(&path) {
                     Ok(target) => target,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                         broken.push(BrokenLink {
@@ -318,7 +384,7 @@ fn coverage_of(
     primary: &SkillCopy,
     bridges: &[&'static str],
     installed: &BTreeSet<&'static str>,
-    project_scope: bool,
+    level: Level,
 ) -> Vec<Coverage> {
     if primary.placement == Placement::Legacy {
         return Vec::new();
@@ -334,7 +400,7 @@ fn coverage_of(
             Placement::Agent(_) => continue,
             _ if agent.reads_agents_dir => Access::Reads,
             _ if bridges.contains(&agent.label) => Access::Linked,
-            _ if agent.dir(project_scope).is_some() => Access::Missing,
+            _ if level.agent_dir(agent).is_some() => Access::Missing,
             _ => continue,
         };
         rows.push(Coverage {
@@ -346,17 +412,16 @@ fn coverage_of(
 }
 
 pub fn scan_scope(
+    level: Level,
     installed: &BTreeSet<&'static str>,
-    base: &Path,
-    project_scope: bool,
     output: &mut Vec<Skill>,
     broken: &mut Vec<BrokenLink>,
 ) {
     let mut copies = Vec::new();
     let mut links = Vec::new();
-    let roots = skill_roots(base, project_scope);
+    let roots = skill_roots(level);
     for root in &roots {
-        scan_root(root, project_scope, &mut copies, &mut links, broken);
+        scan_root(root, level.project_scope, &mut copies, &mut links, broken);
     }
 
     let mut known: BTreeSet<PathBuf> = copies
@@ -382,7 +447,7 @@ pub fn scan_scope(
         grouped.entry(copy.name.clone()).or_default().push(copy);
     }
 
-    let need_bridge = bridge_agents(installed, project_scope);
+    let need_bridge = bridge_agents(installed, level);
     for name in order {
         let Some(mut bucket) = grouped.remove(&name) else {
             continue;
@@ -413,12 +478,12 @@ pub fn scan_scope(
                 .map(|agent| agent.label)
                 .collect(),
         };
-        let coverage = coverage_of(&primary, &bridges, installed, project_scope);
+        let coverage = coverage_of(&primary, &bridges, installed, level);
         output.push(Skill {
             name,
             description: primary.description,
-            project_scope,
-            base: base.to_path_buf(),
+            project_scope: level.project_scope,
+            base: level.base.to_path_buf(),
             dir: primary.dir,
             placement: primary.placement,
             modified: primary.modified,

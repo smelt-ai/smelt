@@ -68,10 +68,7 @@ fn run(
     event_hub: &EventHubHandle,
 ) -> Result<serde_json::Value, ControlError> {
     match method {
-        ControlMethod::PiConfigGet => call::<PiConfigGet>(params, |_| {
-            pi_service::sync_skill_bridges();
-            Ok(pi_service::config())
-        }),
+        ControlMethod::PiConfigGet => call::<PiConfigGet>(params, |_| Ok(pi_service::config())),
         ControlMethod::PiConfigEnsureFile => {
             call::<PiConfigEnsureFile>(params, pi_service::ensure_config_file)
         }
