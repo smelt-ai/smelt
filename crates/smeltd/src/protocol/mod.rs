@@ -210,6 +210,7 @@ pub(crate) fn handle_conn<C: ClientSocket + crate::protocol::PeerSource>(
             conn,
             reader,
             &v,
+            &sessions,
             acp_sessions,
             &workspace_directory,
             &event_hub,
@@ -218,7 +219,14 @@ pub(crate) fn handle_conn<C: ClientSocket + crate::protocol::PeerSource>(
         DaemonOperation::AcpDebug => handle_acp_debug(conn, &v, &acp_sessions),
         DaemonOperation::AcpSkills => handle_acp_skills(conn, &v, &acp_sessions),
         DaemonOperation::AcpSubmitInput => {
-            handle_acp_submit_input(conn, &v, &acp_sessions, &workspace_directory, &event_hub)
+            handle_acp_submit_input(
+                conn,
+                &v,
+                &sessions,
+                &acp_sessions,
+                &workspace_directory,
+                &event_hub,
+            )
         }
         DaemonOperation::AcpAction => handle_acp_action(conn, &v, &acp_sessions, &event_hub),
         DaemonOperation::AcpKill => handle_acp_kill(conn, &v, &acp_sessions, &event_hub),
@@ -245,6 +253,7 @@ pub(crate) fn handle_conn<C: ClientSocket + crate::protocol::PeerSource>(
         DaemonOperation::Action => handle_action(conn, &v, &sessions, &event_hub),
         DaemonOperation::Input => handle_raw_input(conn, &v, &sessions, &event_hub),
         DaemonOperation::Resize => handle_resize(conn, &v, &sessions),
+        DaemonOperation::FileRead => crate::file_read::handle_file_read(conn, &v),
         DaemonOperation::DesktopAttach => {
             crate::desktop::handle_desktop_attach(conn, reader, &crate::desktop::vnc_endpoint())
         }

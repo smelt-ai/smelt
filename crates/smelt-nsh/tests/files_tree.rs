@@ -1,6 +1,7 @@
 //! 文件面板与 Git 面板列表渲染回归测试（独立进程，避开 `nsh_platform_gpui::rt::JOBS` 单进程 `OnceLock`）：
 //! 覆盖：
 //! 1. 冷启动时 `fs.read_dir` 晚于首帧返回，`Loading…` 必须响应式切到文件树而不是永远卡住；
+//!    离线时发出的请求在重连之后才失败，也不能把目录、Git 状态、项目监听记成失败；
 //! 2. `ContextMenu` 必须通过 `trigger={...}` 挂载文件行/目录行，而不是丢进 `children` 导致列表全空；
 //! 3. 点击目录行可展开子目录、点击文件行可打开文件；
 //! 4. Git 改动树（同样使用 `ContextMenu`）能渲染改动文件行；
@@ -11,7 +12,7 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -37,8 +38,40 @@ use smelt_plugin_api::{
     },
 };
 
+/// 离线时发出的请求先挂住，测试放行后以断线失败。用来固定「失败晚于重连事件到达」这个先后：
+/// 机器慢时就是这样，插件若把这种失败记下来，重连后目录会永远停在 Loading…。
+#[derive(Default)]
+struct OfflineRequests {
+    state: Mutex<OfflineState>,
+    released: Condvar,
+}
+
+#[derive(Default)]
+struct OfflineState {
+    methods: Vec<String>,
+    released: bool,
+}
+
+impl OfflineRequests {
+    fn sent(&self, method: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .methods
+            .iter()
+            .any(|m| m == method)
+    }
+
+    fn release(&self) {
+        self.state.lock().unwrap().released = true;
+        self.released.notify_all();
+    }
+}
+
 struct FilesTestHost {
     local_online: Arc<AtomicBool>,
+    offline: Arc<OfflineRequests>,
+    methods: Arc<Mutex<Vec<String>>>,
     tree_calls: Arc<Mutex<Vec<String>>>,
     opened_files: Arc<Mutex<Vec<String>>>,
     saved_texts: Arc<Mutex<Vec<Value>>>,
@@ -54,14 +87,43 @@ impl Host for FilesTestHost {
     }
 
     fn client(&self, machine: &RuntimeKey, _cx: &App) -> Option<RuntimeClient> {
-        if *machine != RuntimeKey::Local || !self.local_online.load(Ordering::SeqCst) {
+        if *machine != RuntimeKey::Local {
             return None;
         }
+        if !self.local_online.load(Ordering::SeqCst) {
+            let offline = self.offline.clone();
+            return Some(RuntimeClient::new(move || {
+                let (client, server) = RuntimeStream::pair()?;
+                let offline = offline.clone();
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    if BufReader::new(server.try_clone().unwrap())
+                        .read_line(&mut line)
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let method = serde_json::from_str::<Value>(&line)
+                        .ok()
+                        .and_then(|req| req["method"].as_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    let mut state = offline.state.lock().unwrap();
+                    state.methods.push(method);
+                    while !state.released {
+                        state = offline.released.wait(state).unwrap();
+                    }
+                    // 放行后丢掉 server 端：对端读到 EOF，请求以断线失败。
+                });
+                Ok(client)
+            }));
+        }
+        let methods = self.methods.clone();
         let tree_calls = self.tree_calls.clone();
         let opened_files = self.opened_files.clone();
         let saved_texts = self.saved_texts.clone();
         Some(RuntimeClient::new(move || {
             let (client, server) = RuntimeStream::pair()?;
+            let methods = methods.clone();
             let tree_calls = tree_calls.clone();
             let opened_files = opened_files.clone();
             let saved_texts = saved_texts.clone();
@@ -78,6 +140,7 @@ impl Host for FilesTestHost {
                 };
                 let request_id = req["request_id"].as_str().unwrap_or("req");
                 let method = req["method"].as_str().unwrap_or("");
+                methods.lock().unwrap().push(method.to_owned());
                 let params = &req["params"];
                 let payload = match method {
                     "fs.read_dir" => {
@@ -294,6 +357,8 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
     }
 
     let local_online = Arc::new(AtomicBool::new(false));
+    let offline = Arc::new(OfflineRequests::default());
+    let methods = Arc::new(Mutex::new(Vec::<String>::new()));
     let tree_calls = Arc::new(Mutex::new(Vec::<String>::new()));
     let opened_files = Arc::new(Mutex::new(Vec::<String>::new()));
     let saved_texts = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -305,6 +370,8 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
         api::install(
             FilesTestHost {
                 local_online: local_online.clone(),
+                offline: offline.clone(),
+                methods: methods.clone(),
                 tree_calls: tree_calls.clone(),
                 opened_files: opened_files.clone(),
                 saved_texts: saved_texts.clone(),
@@ -405,17 +472,32 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
         );
     });
 
-    // 1. 守护未上线时，文件面板先显示 Loading…。
-    wait_for(cx, "文件面板显示 Loading…", |cx| {
-        has_a11y_text(cx, "Loading…")
-    });
+    // 1. 守护未上线时，文件面板先显示 Loading…；目录、Git 状态、项目监听的请求都已发出、挂着没回。
+    wait_for(
+        cx,
+        "文件面板显示 Loading…，离线请求都已发出",
+        |cx| {
+            has_a11y_text(cx, "Loading…")
+                && ["fs.read_dir", "git.status", "project.watch"]
+                    .iter()
+                    .all(|method| offline.sent(method))
+        },
+    );
 
-    // 2. 守护上线重连后，fs.read_dir 返回，Loading… 必须消失，文件树行（crates、Cargo.toml）渲染出来。
+    // 2. 守护上线重连：插件处理完重连事件（重新发出 project.watch）之后，离线那批请求才以断线失败。
+    // 这些失败发生在重连之前，不能作数：fs.read_dir 要重新取到，Loading… 消失，文件树行
+    // （crates、Cargo.toml）和 Git 状态渲染出来。
     local_online.store(true, Ordering::SeqCst);
     cx.update(|_, cx| {
         api::emit(HostEvent::MachinesChanged, cx);
         api::emit(HostEvent::Reconnected(RuntimeKey::Local), cx);
     });
+    wait_for(
+        cx,
+        "插件处理完重连事件，重新发出 project.watch",
+        |_| methods.lock().unwrap().iter().any(|m| m == "project.watch"),
+    );
+    offline.release();
     wait_for(cx, "fs.read_dir 已完成抓取", |_| {
         tree_calls
             .lock()
@@ -432,6 +514,52 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
                 && has_a11y_text(cx, "Cargo.toml M")
                 && has_a11y_text(cx, "All")
         },
+    );
+
+    // Git 面板同理：重连前挂着的仓库发现、取分支后来失败了，不能当成已经取过。
+    wait_for(
+        cx,
+        "Git 面板重连后重新发现仓库、取分支",
+        |_| {
+            let methods = methods.lock().unwrap();
+            methods.iter().any(|m| m == "git.discover")
+                && methods.iter().any(|m| m == "git.branches")
+        },
+    );
+
+    // 重连前那次 project.watch 后来失败了，不能让插件忘掉重连后新开的监听：项目变化后文件面板
+    // 重读目录，Git 面板重取分支。
+    let root_reads = || {
+        tree_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|d| *d == "/work/smelt")
+            .count()
+    };
+    let branch_reads = || {
+        methods
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| *m == "git.branches")
+            .count()
+    };
+    let reads_before = root_reads();
+    let branch_reads_before = branch_reads();
+    cx.update(|_, cx| {
+        api::emit(
+            HostEvent::ProjectChanged {
+                machine: RuntimeKey::Local,
+                root: "/work/smelt".into(),
+            },
+            cx,
+        );
+    });
+    wait_for(
+        cx,
+        "项目变化后文件面板重读根目录、Git 面板重取分支",
+        |_| root_reads() > reads_before && branch_reads() > branch_reads_before,
     );
 
     // 3. 点击第一行目录（crates），展开并渲染子目录 smelt-nsh。

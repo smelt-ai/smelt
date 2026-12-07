@@ -1,4 +1,5 @@
-//! GUI（workspace）与守护（smeltd）共用的无 UI 逻辑。
+//! 守护（smeltd）的无 UI 逻辑。桌面和手机不链本 crate，只经 `smelt-runtime-client` 的协议
+//! （`scripts/lint-crate-deps.sh` 守着）。
 //!
 //! 历史上这些模块散在根 crate 的 src/ 下、靠 `#[path]` 编进各二进制，代价是每个
 //! bin 重复编译一遍、dead_code 误报、依赖边界全靠自觉。收进 lib 后由编译器守边界：
@@ -65,7 +66,6 @@ pub mod pi_rpc;
 pub mod pi_service;
 pub mod process_run;
 pub use smelt_sys::process_wait;
-pub mod project_catalog;
 pub mod project_files;
 pub use smelt_model::provider_api;
 pub use smelt_model::runtime_path;
@@ -79,7 +79,7 @@ pub mod session_control;
 pub use smelt_model::session_handoff;
 pub mod session_history;
 pub mod session_metadata;
-pub mod skill_home;
+pub mod skills;
 pub use smelt_model::session_title;
 pub mod sqlite_state;
 pub mod subagent_sessions;
@@ -87,7 +87,6 @@ pub mod subprocess;
 mod system_proxy;
 pub use system_proxy::system_proxy_env;
 pub use smelt_model::term_config;
-pub mod term_text;
 pub mod terminal_theme;
 pub use smelt_model::theme_index;
 pub use smelt_sys::tty_color;

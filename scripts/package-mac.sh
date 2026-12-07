@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把 workspace GUI 打包成可分发的 Smelt.app，架构跟编译机走（arm64 或 x86_64，不出 Universal）。
+# 把 workspace GUI 打包成可分发的 Smelt.app，一次一种架构（arm64 或 x86_64，不出 Universal），默认本机的。
 # 内层二进制和 .app 都签名：本机用 Smelt Local Signing，发布用 Developer ID（再公证 dmg）。
 #
 # 用法：
@@ -18,6 +18,9 @@
 #   SMELT_ASC_KEY_PATH / SMELT_ASC_KEY_ID / SMELT_ASC_ISSUER_ID
 #                               App Store Connect API 密钥（和 make ios 同一把），Developer ID 打 dmg 时
 #                               用它提交公证；都不设就不公证，只设一部分直接失败
+#   SMELT_MAC_ARCH              x86_64：在 Apple 芯片上打 Intel 包。Rust 按 x86_64-apple-darwin 编，
+#                               smelt-agent 用 x86_64 的 Bun 编；打包时要跑的 x86_64 程序（取版本号、
+#                               预编译插件）系统自动交给 Rosetta。不设就是本机架构
 #   以下几项在编译时生效，要配合 --build（或自己带着它们 cargo build --release）：
 #   SMELT_BUILD_VERSION         版本号；--build 时不设就由 scripts/version.sh 按 git tag 算
 #   SMELT_UPDATE_MANIFEST_URL   更新清单地址，`{channel}` 换成 dev / prod；不设则查 GitHub Releases。
@@ -36,10 +39,24 @@ DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 MACOS="$APP/Contents/MacOS"
 RES="$APP/Contents/Resources"
-BIN="$ROOT/target/release/$BIN_NAME"
-DAEMON_BIN="$ROOT/target/release/smeltd"   # 终端持久化守护（GUI 按同目录寻址拉起）
-NOTIFY_BIN="$ROOT/target/release/smelt-notify" # Agent hooks → smeltd 状态通道
-INSTALLER_BIN="$ROOT/target/release/smelt-installer" # GUI 退出后提交原子 App 交换
+
+ARCH="${SMELT_MAC_ARCH:-$(uname -m)}"
+if [[ "$ARCH" == "$(uname -m)" ]]; then
+  RUST_TARGET=""
+  RELEASE_DIR="$ROOT/target/release"
+  PI_OUT="$ROOT/target/smelt-agent"
+elif [[ "$ARCH" == x86_64 ]]; then
+  RUST_TARGET="x86_64-apple-darwin"
+  RELEASE_DIR="$ROOT/target/$RUST_TARGET/release"
+  PI_OUT="$ROOT/target/$RUST_TARGET/smelt-agent"
+else
+  echo "✗ 在 $(uname -m) 上打不了 $ARCH 的包：只能打本机架构，或在 Apple 芯片上打 x86_64。" >&2
+  exit 2
+fi
+BIN="$RELEASE_DIR/$BIN_NAME"
+DAEMON_BIN="$RELEASE_DIR/smeltd"   # 终端持久化守护（GUI 按同目录寻址拉起）
+NOTIFY_BIN="$RELEASE_DIR/smelt-notify" # Agent hooks → smeltd 状态通道
+INSTALLER_BIN="$RELEASE_DIR/smelt-installer" # GUI 退出后提交原子 App 交换
 
 BUILD=0
 SKIP_DMG=0
@@ -76,10 +93,19 @@ fi
 if [[ "$BUILD" -eq 1 ]]; then
   SMELT_BUILD_VERSION="$("$ROOT/scripts/version.sh")"
   export SMELT_BUILD_VERSION
-  echo "▶ 编译 release（v${SMELT_BUILD_VERSION}）…"
-  cargo build --release --bin "$BIN_NAME" --bin smeltd --bin smelt-notify --bin smelt-installer
-  echo "▶ 编译 smelt-agent …"
-  make -C "$ROOT" smelt-agent
+  echo "▶ 编译 release（v${SMELT_BUILD_VERSION}，${ARCH}）…"
+  if [[ -z "$RUST_TARGET" ]]; then
+    cargo build --release --bin "$BIN_NAME" --bin smeltd --bin smelt-notify --bin smelt-installer
+    echo "▶ 编译 smelt-agent …"
+    make -C "$ROOT" smelt-agent
+  else
+    # target 要装到 rust-toolchain.toml 钉的那一份上：在仓库里不带参数的 toolchain install 装的就是它。
+    (cd "$ROOT" && rustup toolchain install && rustup target add "$RUST_TARGET")
+    cargo build --release --target "$RUST_TARGET" \
+      --bin "$BIN_NAME" --bin smeltd --bin smelt-notify --bin smelt-installer
+    echo "▶ 编译 smelt-agent（${ARCH}）…"
+    "$ROOT/agent/scripts/build-smelt-agent.sh" --target darwin-x64 --out "$PI_OUT"
+  fi
 fi
 
 if [[ ! -f "$BIN" ]]; then
@@ -98,15 +124,13 @@ if [[ ! -f "$INSTALLER_BIN" ]]; then
   echo "✗ 找不到 ${INSTALLER_BIN}（App installer helper），先：cargo build --release --bin smelt-installer" >&2
   exit 1
 fi
-# 只打本机架构：release.yml 在 Apple Silicon 和 Intel runner 上各打一份。产物架构和本机
-# 不一致（比如 target/ 里留着另一种架构的旧产物）就拒绝，免得 Intel 包里装着 arm64 程序。
-ARCH="$(uname -m)"
+# 产物架构和要打的不一致（比如 target/ 里留着另一种架构的旧产物）就拒绝，免得 Intel 包里装着 arm64 程序。
 if ! file "$BIN" | grep -q "$ARCH"; then
-  echo "✗ $BIN 不是本机架构 ${ARCH}，重新 cargo build --release。" >&2
+  echo "✗ $BIN 不是 ${ARCH}，加 --build 重新编。" >&2
   exit 1
 fi
-PI_BIN="$ROOT/target/smelt-agent/smelt-agent"
-PI_WASM="$ROOT/target/smelt-agent/photon_rs_bg.wasm"
+PI_BIN="$PI_OUT/smelt-agent"
+PI_WASM="$PI_OUT/photon_rs_bg.wasm"
 if [[ ! -x "$PI_BIN" || ! -f "$PI_WASM" ]]; then
   echo "✗ 缺少 smelt-agent 或 photon_rs_bg.wasm。先 make smelt-agent，或给本脚本加 --build。" >&2
   exit 1
@@ -121,7 +145,7 @@ if [[ -d "$ROOT/agent/src" ]]; then
   fi
 fi
 if ! file "$PI_BIN" | grep -q "$ARCH"; then
-  echo "✗ $PI_BIN 不是本机架构 ${ARCH}。" >&2
+  echo "✗ $PI_BIN 不是 ${ARCH}。" >&2
   exit 1
 fi
 
@@ -192,12 +216,12 @@ mkdir -p "$PI_DIR"
 cp "$PI_BIN" "$PI_DIR/smelt-agent"
 cp "$PI_WASM" "$PI_DIR/photon_rs_bg.wasm"
 chmod +x "$PI_DIR/smelt-agent"
-if [[ -d "$ROOT/target/smelt-agent/native" ]]; then
+if [[ -d "$PI_OUT/native" ]]; then
   mkdir -p "$PI_DIR/native"
-  cp -R "$ROOT/target/smelt-agent/native/." "$PI_DIR/native/"
+  cp -R "$PI_OUT/native/." "$PI_DIR/native/"
 fi
-if [[ -d "$ROOT/target/smelt-agent/skills" ]]; then
-  cp -R "$ROOT/target/smelt-agent/skills" "$PI_DIR/skills"
+if [[ -d "$PI_OUT/skills" ]]; then
+  cp -R "$PI_OUT/skills" "$PI_DIR/skills"
 fi
 # 自带 JS 插件：预编译为 QuickJS 字节码随 App 签名，启动时零打包加载（crates/smelt/src/plugins/builtin.rs）。
 SMELT_BIN="$BIN" "$ROOT/scripts/stage-plugins.sh" "$RES/plugins"
@@ -501,7 +525,9 @@ if [[ "$NOTARIZE" -eq 1 ]]; then
   echo "▶ 提交公证（通常几分钟）…"
   notary_auth=(--key "$SMELT_ASC_KEY_PATH" --key-id "$SMELT_ASC_KEY_ID" --issuer "$SMELT_ASC_ISSUER_ID")
   # 不看退出码：被拒（Invalid）时 notarytool 也可能返回 0，以 JSON 里的 status 为准。
-  notary_result="$(xcrun notarytool submit "$DMG" "${notary_auth[@]}" --wait --output-format json)" || {
+  # --timeout：Apple 排队时 --wait 会一直等，不设上限 CI 要挂到 job 超时；等超时 status 是
+  # In Progress，下面当没通过处理。
+  notary_result="$(xcrun notarytool submit "$DMG" "${notary_auth[@]}" --wait --timeout 30m --output-format json)" || {
     echo "✗ 提交公证失败：$notary_result" >&2
     exit 1
   }

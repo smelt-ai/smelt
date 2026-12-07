@@ -12,6 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use gpui::{
@@ -230,6 +231,8 @@ pub struct MainShell {
     loaded_plugins: Vec<LoadedPluginInfo>,
     /// 插件运行时致命错误（覆盖编译成功状态以便设置页展示）。
     runtime_errors: BTreeMap<String, String>,
+    /// 上次因运行中致命错误自动重建共享内置 VM 的时间。冷却期内再崩就不再重建，免得反复崩、反复建。
+    builtins_restarted_at: Option<Instant>,
     /// 已登记的主题文件来源，重载时整批替换。
     theme_owners: Vec<String>,
     /// 已登记的纯声明式页面与布局来源，重载时整批替换。
@@ -262,6 +265,9 @@ pub struct MainShell {
     _tasks: [Task<()>; 3],
     _subscriptions: [Subscription; 3],
 }
+
+/// 自动重建共享内置 VM 的冷却期：期间再崩说明重建也救不回来，停在报错上等用户处理。
+const BUILTINS_RESTART_COOLDOWN: Duration = Duration::from_secs(10 * 60);
 
 impl EventEmitter<MainShellEvent> for MainShell {}
 
@@ -510,6 +516,7 @@ impl MainShell {
             plugin_roots: BTreeSet::new(),
             loaded_plugins: Vec::new(),
             runtime_errors: BTreeMap::new(),
+            builtins_restarted_at: None,
             theme_owners: Vec::new(),
             layout_owners: Vec::new(),
             initial_pending: None,
@@ -824,7 +831,11 @@ impl MainShell {
                 }
                 self.settle_initial_plugin(&plugin, cx);
             }
-            ShellInput::Lifecycle(PluginLifecycle::Fatal { plugin, message }) => {
+            ShellInput::Lifecycle(PluginLifecycle::Fatal {
+                plugin,
+                vm,
+                message,
+            }) => {
                 self.plugin_roots.remove(&plugin);
                 self.bridge.unregister_plugin(&plugin, cx);
                 let direct_fallback = self.loaded_plugins.iter().any(|info| {
@@ -862,6 +873,17 @@ impl MainShell {
                         self.live.request_builtin_fallback(mod_id, reason);
                     }
                 } else {
+                    // 共享内置 VM 运行中被判致命（多是内存超限）：会话、列表等内置界面一起停了，
+                    // 不重建就只能重启应用。同一次崩溃每个成员各报一次，只重建一回。
+                    if vm == crate::plugins::BUILTINS_VM_ID
+                        && self
+                            .builtins_restarted_at
+                            .is_none_or(|at| at.elapsed() >= BUILTINS_RESTART_COOLDOWN)
+                    {
+                        eprintln!("[smelt-nsh] 内置插件 VM 运行崩溃，自动重建：{message}");
+                        self.builtins_restarted_at = Some(Instant::now());
+                        self.live.request_builtins_restart();
+                    }
                     self.runtime_errors.insert(plugin.clone(), message);
                     self.settle_initial_plugin(&plugin, cx);
                 }

@@ -826,9 +826,6 @@ maintenance:
       action:
         en: "Install"
         zh-CN: "安装"
-      again:
-        en: "Reinstall"
-        zh-CN: "重新安装"
       running:
         en: "Installing…"
         zh-CN: "安装中…"
@@ -838,6 +835,23 @@ maintenance:
       failed:
         en: "Couldn't install the smelt command: %{error}"
         zh-CN: "装 smelt 命令失败：%{error}"
+    uninstall:
+      action:
+        en: "Uninstall"
+        zh-CN: "卸载"
+      running:
+        en: "Uninstalling…"
+        zh-CN: "卸载中…"
+      done:
+        en: "The smelt command is removed from /usr/local/bin."
+        zh-CN: "已从 /usr/local/bin 删掉 smelt 命令"
+      failed:
+        en: "Couldn't uninstall the smelt command: %{error}"
+        zh-CN: "卸载 smelt 命令失败：%{error}"
+    error:
+      not_ours:
+        en: "%{link} doesn't point to this app and was left alone"
+        zh-CN: "%{link} 指向的不是这个 App，没有动它"
       cancelled:
         en: "Authorization was cancelled"
         zh-CN: "已取消授权"

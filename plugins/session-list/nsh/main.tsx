@@ -1122,12 +1122,11 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
     list.set_collapsed({ kind: "project", machine: cur.machine, root: cur.root }, !cur.collapsed);
   };
 
-  const selectProject = () => {
+  // 点行：折叠/展开，同时选中项目（主区显示项目页）。行首箭头只折叠、不改选中。
+  const pressRow = () => {
     const cur = project();
-    if (cur.root === "") {
-      toggleCollapse();
-      return;
-    }
+    toggleCollapse();
+    if (cur.root === "") return;
     list.report_row_failure(
       { kind: "project", machine: cur.machine, root: cur.root },
       t("action.select_project"),
@@ -1226,7 +1225,7 @@ function ProjectSection(props: SharedRowProps & { project: () => any; byMachine:
             }}
             onPress={() => {
               if (props.consumeSuppressedPress()) return;
-              selectProject();
+              pressRow();
             }}
             onPressDown={(e: any) => {
               const pageX = e?.pagePosition?.x ?? 0;

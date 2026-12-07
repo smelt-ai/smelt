@@ -515,12 +515,6 @@ pub static CUSTOM_AGENT: ConversationAgentDescriptor = ConversationAgentDescript
     engine_owns_model_defaults: false,
 };
 
-/// 按存档标识查描述符；认不出返回 None。配置层拿它把「命令存在哪个键」
-/// 这类问题也变成查表。只查内置表，通用 ACP 没有按种类保存的配置。
-pub fn conversation_descriptor(id: &str) -> Option<&'static ConversationAgentDescriptor> {
-    CONVERSATION_AGENTS.iter().find(|d| d.id == id)
-}
-
 /// ACP 会话可接的 agent 种类。属性一律查 `CONVERSATION_AGENTS`，这里只留身份。
 ///
 /// 序列化用 `id()` 那串小写标识（存进工作区快照的 ACP 会话存档），不用
@@ -670,20 +664,6 @@ impl ConversationAgentKind {
     /// 本机有对应 CLI 就可报。
     pub fn supports_headless_runtime(self) -> bool {
         self.terminal().is_some()
-    }
-
-    /// 探测本机是否已装、并作为 `RuntimeSpec.type` 上报时用的 CLI 文件名。
-    pub fn headless_runtime_cli(self) -> Option<&'static str> {
-        self.supports_headless_runtime()
-            .then(|| self.terminal().map(TerminalAgentKind::cli_program))
-            .flatten()
-    }
-
-    /// 可供 controller 注册的本机 ACP 协议族，顺序与 `ALL` 一致。
-    pub fn headless_runtime_kinds() -> impl Iterator<Item = Self> {
-        Self::ALL
-            .into_iter()
-            .filter(|kind| kind.supports_headless_runtime())
     }
 
     /// 从任意命令字符串宽松猜 agent 种类（忽略大小写、不认参数位置）。为保持
@@ -1411,8 +1391,10 @@ pub fn default_acp_cmd() -> String {
     // 回归测试都对着这个版本做，升级是主动行为。启动层把本机 `claude` 注入
     // CLAUDE_CODE_EXECUTABLE；本机没有 CLI 时直接请用户安装。
     //
-    // 0.100.0 已用 Bun 1.4.4 + 本机 Claude CLI 实测 initialize：协议版本 1、
-    // 图片与 MCP 能力正常，`agentCapabilities.loadSession: true`。0.77 删掉的
+    // 0.115.0 已用受管 Bun canary + 本机 Claude CLI 2.1.337 实测 initialize 和带 MCP 的
+    // session/new：协议版本 1、图片与 MCP 能力正常，`agentCapabilities.loadSession: true`。
+    // 0.114 起会话的 MCP 和设置一律经 stdin 交给 CLAUDE_CODE_EXECUTABLE，本机 CLI 要
+    // 2.1.328 以上，更旧的开会话时由适配器报版本过低。0.77 删掉的
     // agent-picker / `claudeCode.options.agent` Smelt 没用；不要广告
     // native subagent / session fork，适配器声明了却没实现。
     CLAUDE_ADAPTER_COMMAND.legacy.to_string()
@@ -1431,7 +1413,7 @@ pub fn default_acp_codex_cmd() -> String {
     // 逻辑名，见 `BuiltinAdapterCommand`。标准 ACP 通道：运行时跑 smelt-agent 里编进去的
     // 官方 `@agentclientprotocol/codex-acp`，它把 Codex app-server 包了一层 ACP，跟
     // Claude/Copilot/Grok 走同一套 AcpAgent 驱动。
-    // 2.5.0 已用 Bun 1.4.4 + Codex CLI 0.165 实测 initialize：协议版本 1、
+    // 2.13.0 已用受管 Bun canary + Codex CLI 0.172 实测 initialize：协议版本 1、
     // 图片/MCP 与 `loadSession` 能力正常。2.0 起工具调用按 AIR 协定上报、diff 是
     // 精确补丁，仍是标准 ACP 内容块。1.7+ 原生 subagent / fork / 后台任务
     // 未协商则退回现有 tool call。启动层把本机 `codex` 注入 CODEX_PATH；本机没有
@@ -1500,9 +1482,7 @@ pub fn default_acp_pi_cmd() -> String {
 
 /// ACP 启动规格：命令本体保留现有的空白分词语义，环境变量单独结构化存储，
 /// 避免把带空格的值硬塞回 `VAR=value cmd` 这种不可靠的字符串拼接。
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ConversationLaunchSpec {
     pub command: String,
     #[serde(default)]
@@ -1599,9 +1579,7 @@ pub fn format_env_lines(env: &BTreeMap<String, String>) -> String {
 ///   图标，只换启动命令、加环境变量或换数据目录（比如把 Claude 适配器指到另一个
 ///   兼容 CLI：`CLAUDE_CODE_EXECUTABLE=…`）。
 /// - **通用 ACP**（`kind_id` 是 `custom`）：任意 ACP stdio 命令，必须填 `command`。
-#[derive(
-    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AcpProfile {
     /// 稳定 id（新建时生成，不随 label/kind 改变），会话存档和历史页 tab 都用它
     /// 区分「同一个 kind 下的哪一个自定义 Agent」。
@@ -1873,57 +1851,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cli_agents_support_headless_runtime() {
-        for kind in [
-            ConversationAgentKind::Claude,
-            ConversationAgentKind::Copilot,
-            ConversationAgentKind::Codex,
-            ConversationAgentKind::Grok,
-            ConversationAgentKind::Cursor,
-            ConversationAgentKind::OpenCode,
-            ConversationAgentKind::Kiro,
-            ConversationAgentKind::Pi,
-            ConversationAgentKind::OhMyPi,
-        ] {
-            assert!(
-                kind.supports_headless_runtime(),
-                "{} 应支持本机无人值守 runtime",
-                kind.id()
-            );
-        }
-        assert_eq!(
-            ConversationAgentKind::Cursor.headless_runtime_cli(),
-            Some("cursor-agent")
-        );
-        assert_eq!(
-            ConversationAgentKind::OpenCode.headless_runtime_cli(),
-            Some("opencode")
-        );
-        assert_eq!(
-            ConversationAgentKind::Kiro.headless_runtime_cli(),
-            Some("kiro-cli")
-        );
-        let ids: Vec<_> = ConversationAgentKind::headless_runtime_kinds()
-            .map(ConversationAgentKind::id)
-            .collect();
-        assert_eq!(
-            ids,
-            [
-                "claude",
-                "copilot",
-                "codex",
-                "grok",
-                "antigravity",
-                "cursor",
-                "opencode",
-                "kiro",
-                "pi",
-                "omp"
-            ]
-        );
-    }
-
     /// 每个 kind 的图标在桌面和移动端两份 bundle 里都得真的存在。
     ///
     /// 图标是按 id 拼路径的，所以「新增一家 agent 但没放 SVG」不会让任何代码路径
@@ -2006,12 +1933,6 @@ mod tests {
                 "omp"
             ]
         );
-    }
-
-    #[test]
-    fn acp_descriptor_lookup_by_id() {
-        assert_eq!(conversation_descriptor("grok").map(|d| d.id), Some("grok"));
-        assert!(conversation_descriptor("nope").is_none());
     }
 
     /// 表驱动之后属性仍要保持原值：Grok 是唯一不收图的。
@@ -2550,7 +2471,6 @@ mod tests {
         let custom = ConversationAgentKind::Custom;
         assert!(!ConversationAgentKind::ALL.contains(&custom));
         assert_eq!(ConversationAgentKind::from_id("custom"), Some(custom));
-        assert!(conversation_descriptor("custom").is_none());
         assert_eq!(custom.terminal(), None);
         assert_eq!(custom.cli_resume_syntax(), None);
         assert!(!custom.supports_headless_runtime());

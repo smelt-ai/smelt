@@ -14,7 +14,7 @@ use super::{
 use crate::acp_chat::AcpEntry;
 use crate::acp_conn::{
     ConversationEvent, ConversationRestoreFailure, ElicitField, ElicitationResponder, FailedTurn,
-    PromptImage, ReadyKind,
+    PromptImage, QueuedPrompt, ReadyKind,
 };
 use crate::daemon_state::DaemonPhase;
 
@@ -31,41 +31,37 @@ pub fn acknowledge_composer_restore(state: &mut AcpSessionState, revision: u64) 
 }
 
 /// 立即发送已经认领了这一条。`clear_queue` 还回来的原文里拿掉一次出现，连同它的
-/// 附图，不能再进输入框；拿掉的附图交给调用方随这一条发出。`None` 说明没还回来：
-/// provider 已经把它吃掉或根本没进队列，调用方不得再发。
+/// 附图，不能再进输入框。`false` 说明没还回来：provider 已经把它吃掉或根本没进队列，
+/// 调用方不得再发。
 pub fn take_claimed_queue_text(
     texts: &mut Vec<String>,
     images: &mut Vec<Vec<PromptImage>>,
     claimed: &str,
-) -> Option<Vec<PromptImage>> {
-    let ix = texts.iter().position(|text| text == claimed)?;
+) -> bool {
+    let Some(ix) = texts.iter().position(|text| text == claimed) else {
+        return false;
+    };
     texts.remove(ix);
-    Some(if ix < images.len() {
-        images.remove(ix)
-    } else {
-        Vec::new()
-    })
+    if ix < images.len() {
+        images.remove(ix);
+    }
+    true
 }
 
-/// 活队列里第一次出现的文本。steering 附图跟着走；follow-up 没有附图。
+/// 活队列里第一次出现的文本，连同它的附图；`bool` 是不是排在后续消息那条队列里。
 pub fn queued_item_images(
     state: &AcpSessionState,
     text: &str,
 ) -> Option<(Vec<crate::acp_chat::AcpImage>, bool)> {
-    if let Some(ix) = state.queued_steering.iter().position(|item| item == text) {
-        return Some((
-            state
-                .queued_steering_images
-                .get(ix)
-                .cloned()
-                .unwrap_or_default(),
-            false,
-        ));
-    }
-    if state.queued_follow_up.iter().any(|item| item == text) {
-        return Some((Vec::new(), true));
-    }
-    None
+    let find = |queue: &[QueuedPrompt]| {
+        queue
+            .iter()
+            .find(|item| item.text == text)
+            .map(|item| item.images.clone())
+    };
+    find(&state.queued_steering)
+        .map(|images| (images, false))
+        .or_else(|| find(&state.queued_follow_up).map(|images| (images, true)))
 }
 
 /// 把没被收下的草稿还回输入框。文本和图片是同一份，revision 单调增加。
@@ -129,8 +125,15 @@ pub(super) fn pending_action_phase(state: &AcpSessionState) -> Option<DaemonPhas
 /// `Running`，smeltd 的四色相位跟着变成 Thinking/ExecutingTool，
 /// `attention::apply_daemon_transition` 便把这条会话的行动项判成"已解决"，
 /// 移动端的提醒闪一下就消失——可请求其实还挂着，重新进入会话又能看到。
+///
+/// 卡片都处理完、又没有开着的回合（回合外来的审批、会话恢复出来的提问），回 `Idle`：
+/// `Thinking` 必须有回合，否则界面一直转圈、停不下，排队的消息也没有回合结束来放。
 pub(super) fn resume_running(state: &mut AcpSessionState) {
-    state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Thinking);
+    state.phase = pending_action_phase(state).unwrap_or(if state.turn_started_at_ms.is_some() {
+        DaemonPhase::Thinking
+    } else {
+        DaemonPhase::Idle
+    });
 }
 
 /// 事件归约：entries 合并 + phase 机。跟旧版 `AcpView::apply_event` 逐行对应，
@@ -194,7 +197,6 @@ pub fn apply_event(state: &mut AcpSessionState, ev: ConversationEvent) -> ApplyO
             images,
         } => {
             state.queued_steering.clear();
-            state.queued_steering_images.clear();
             state.queued_follow_up.clear();
             if revision > state.composer_restore_revision {
                 state.composer_restore_revision = revision;
@@ -343,6 +345,11 @@ pub fn apply_event(state: &mut AcpSessionState, ev: ConversationEvent) -> ApplyO
                 settle_dispatched_subagents(state, &note).or(Some(state.entries.len()));
             state.entries.push(AcpEntry::TaskNote(note));
         }
+        ConversationEvent::PeerMessage(delivery) => {
+            // 进的是正在跑（或 Pi 刚为它起）的这一轮。
+            outcome.entries_offset = Some(state.entries.len());
+            super::take_input(state, super::TurnInput::Peer(delivery));
+        }
         ConversationEvent::ProviderTurnStarted => apply_provider_turn_started(state, &mut outcome),
         ConversationEvent::PromptAccepted
         | ConversationEvent::PromptNotAccepted
@@ -378,32 +385,35 @@ pub fn apply_event(state: &mut AcpSessionState, ev: ConversationEvent) -> ApplyO
     outcome
 }
 
-/// Pi 的 steering 队列是 FIFO。新列表若是旧列表的后缀，前缀就是已经插入当前
-/// 回合的消息，这时才写入会话；还在队列里的不得出现用户气泡。
+/// Pi 的队列是 FIFO。新列表若是旧列表的后缀，前缀就是已经插入当前回合的消息，
+/// 这时才连图写入会话；还在队列里的不得出现用户气泡。先 steering 后 follow-up。
 fn apply_prompt_queue(
     state: &mut AcpSessionState,
     outcome: &mut ApplyOutcome,
-    steering: Vec<String>,
-    follow_up: Vec<String>,
+    steering: Vec<QueuedPrompt>,
+    follow_up: Vec<QueuedPrompt>,
 ) -> bool {
-    let old = std::mem::take(&mut state.queued_steering);
-    let old_images = std::mem::take(&mut state.queued_steering_images);
-    let consumed = consumed_steering_count(&old, &steering);
     let first_new = state.entries.len();
-    for (i, text) in old.iter().enumerate().take(consumed) {
-        super::note_mid_turn_input(
-            state,
-            text.clone(),
-            old_images.get(i).cloned().unwrap_or_default(),
-        );
-    }
-    let mut remain_images: Vec<_> = old_images.into_iter().skip(consumed).collect();
-    remain_images.resize(steering.len(), Vec::new());
-    state.queued_steering = steering;
-    state.queued_steering_images = remain_images;
-    state.queued_follow_up = follow_up;
-    if consumed == 0 {
+    let old_steering = std::mem::replace(&mut state.queued_steering, steering);
+    let old_follow_up = std::mem::replace(&mut state.queued_follow_up, follow_up);
+    let steering_taken = consumed_from_front(&old_steering, &state.queued_steering);
+    let follow_up_taken = consumed_from_front(&old_follow_up, &state.queued_follow_up);
+    let taken: Vec<QueuedPrompt> = old_steering
+        .into_iter()
+        .take(steering_taken)
+        .chain(old_follow_up.into_iter().take(follow_up_taken))
+        .collect();
+    if taken.is_empty() {
         return false;
+    }
+    for item in taken {
+        super::take_input(
+            state,
+            super::TurnInput::User {
+                text: item.text,
+                images: item.images,
+            },
+        );
     }
     outcome.entries_offset = Some(first_new);
     true
@@ -424,19 +434,16 @@ fn apply_queued_input_settled(
             if let Some(ix) = state
                 .queued_steering
                 .iter()
-                .position(|queued| *queued == text)
+                .position(|queued| queued.text == text)
             {
                 state.queued_steering.remove(ix);
-                if ix < state.queued_steering_images.len() {
-                    state.queued_steering_images.remove(ix);
-                }
             }
         }
         crate::acp_conn::InputLane::FollowUp => {
             if let Some(ix) = state
                 .queued_follow_up
                 .iter()
-                .position(|queued| *queued == text)
+                .position(|queued| queued.text == text)
             {
                 state.queued_follow_up.remove(ix);
             }
@@ -457,12 +464,15 @@ fn apply_queued_input_settled(
     }
 }
 
-fn consumed_steering_count(old: &[String], new: &[String]) -> usize {
-    if new.len() <= old.len() && old.ends_with(new) {
-        old.len() - new.len()
-    } else {
-        0
-    }
+/// Pi 的两条队列都先进先出：新列表是旧列表的后缀时，前面少掉的那几条进了模型。
+/// Pi 只报文字，按文字比。
+fn consumed_from_front(old: &[QueuedPrompt], new: &[QueuedPrompt]) -> usize {
+    let same_tail = new.len() <= old.len()
+        && old[old.len() - new.len()..]
+            .iter()
+            .zip(new)
+            .all(|(old, new)| old.text == new.text);
+    if same_tail { old.len() - new.len() } else { 0 }
 }
 
 fn is_transcript_delta(ev: &ConversationEvent) -> bool {
@@ -483,6 +493,7 @@ fn is_transcript_delta(ev: &ConversationEvent) -> bool {
             | ConversationEvent::UserChunk(_)
             | ConversationEvent::UserImage(_)
             | ConversationEvent::BackgroundNotice(_)
+            | ConversationEvent::PeerMessage(_)
     )
 }
 
@@ -536,6 +547,7 @@ fn clears_user_echo(ev: &ConversationEvent) -> bool {
             | ConversationEvent::Subagents(_)
             | ConversationEvent::PeerInbox(_)
             | ConversationEvent::BackgroundNotice(_)
+            | ConversationEvent::PeerMessage(_)
             | ConversationEvent::PromptAccepted
             | ConversationEvent::PromptNotAccepted
             | ConversationEvent::ProviderIdle
@@ -772,7 +784,9 @@ fn apply_provider_turn_started(state: &mut AcpSessionState, outcome: &mut ApplyO
     }
     outcome.entries_offset = finalize_dangling_tool_calls(state);
     state.turn_seq = state.turn_seq.saturating_add(1);
+    state.peer_hops.turn_started();
     state.cancel_requested = false;
+    state.turn_started_at_ms = Some(super::unix_time_ms());
     resume_running(state);
     state.end_reason.clear();
     state.end_code = None;
@@ -780,7 +794,6 @@ fn apply_provider_turn_started(state: &mut AcpSessionState, outcome: &mut ApplyO
     state.completed_unread = false;
     state.turn_outcome = None;
     state.provider_retry = None;
-    state.turn_started_at_ms = Some(super::unix_time_ms());
 }
 
 fn apply_terminal_output(
@@ -1318,7 +1331,7 @@ fn apply_elicitation(
         // 同上：取消窗口内的迟到选择题直接回 Cancel。
         return;
     }
-    state.elicitation = Some(LiveElicitation {
+    let card = LiveElicitation {
         id: uuid::Uuid::new_v4().simple().to_string(),
         message,
         raw_fields: fields,
@@ -1327,7 +1340,12 @@ fn apply_elicitation(
         responder: Some(responder),
         recovered_tool_call_id: None,
         raw_request_line,
-    });
+    };
+    if state.elicitation.is_some() {
+        state.queued_elicitations.push_back(card);
+        return;
+    }
+    state.elicitation = Some(card);
     state.phase = DaemonPhase::WaitingForUser;
 }
 
@@ -1498,7 +1516,7 @@ fn finish_interrupted_turn(state: &mut AcpSessionState) {
     let _ = finish_interrupted_turn_tools(state);
     state.cancel_requested = false;
     state.permissions.clear();
-    state.elicitation = None;
+    super::drop_elicitations(state);
     state.phase = DaemonPhase::Idle;
     state.end_reason.clear();
     state.end_code = None;
@@ -1566,7 +1584,6 @@ fn apply_rewound(state: &mut AcpSessionState, outcome: &mut ApplyOutcome, trunca
     state.note_tool_debug_changed();
     // fork 已把 provider 侧队列一并作废（teardown 会 abort），本地镜像同步清空。
     state.queued_steering.clear();
-    state.queued_steering_images.clear();
     state.queued_follow_up.clear();
     // 被截掉的回合没有“未读完成”可言；计时也只保留仍存在的那部分。
     state.completed_unread = false;
@@ -1740,7 +1757,7 @@ fn finish_turn_with(state: &mut AcpSessionState, outcome: AcpTurnOutcome) -> Opt
                 | DaemonPhase::ExecutingTool
         );
     state.permissions.clear();
-    state.elicitation = None;
+    super::drop_elicitations(state);
     state.phase = DaemonPhase::Idle;
     state.end_reason.clear();
     state.end_code = None;
@@ -1837,9 +1854,9 @@ fn clear_recovered_elicitation(state: &mut AcpSessionState, tool_call_id: &str) 
     if !matches_completed_tool {
         return;
     }
-    state.elicitation = None;
-    state.phase = if !state.permissions.is_empty() {
-        DaemonPhase::AwaitingApproval
+    super::advance_elicitation(state);
+    state.phase = if let Some(waiting) = pending_action_phase(state) {
+        waiting
     } else if !state.replaying_history && state.turn_started_at_ms.is_some() {
         DaemonPhase::Thinking
     } else {

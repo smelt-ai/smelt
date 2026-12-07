@@ -102,7 +102,7 @@
 
 ## 终态：插件接口
 
-插件在 NSH A2 运行时中导入 `"nsh"`、`"nsh/base"`、`"smelt/sdk"`、`"smelt/host"`。Rust 侧的 `crates/smelt-plugin-api` 是能力 crate 登记用的接口，NSH 宿主桥接在 `crates/smelt-nsh/src/`（`host.rs`、`module.rs`、`plugins/sdk.tsx`）。只有主壳内部使用 `smelt/slots` 挂载顶层插件面板；插件不能互相嵌套其它插件。
+插件在 NSH A2 运行时中导入 `"nsh"`、`"nsh/base"`、`"smelt/sdk"`、`"smelt/host"`。Rust 侧的 `crates/smelt-plugin-api` 是能力 crate 登记用的接口，NSH 宿主桥接在 `crates/smelt-nsh/src/host.rs`、`crates/smelt-nsh/src/module.rs` 和 `crates/smelt-nsh/src/plugins/sdk.tsx`。只有主壳内部使用 `smelt/slots` 挂载顶层插件面板；插件不能互相嵌套其它插件。
 
 ### 读、变化、动作分开走
 
@@ -207,7 +207,7 @@
 
 ### 画面和数据
 
-性能基准在 `crates/smelt-nsh/bench/` 与 `crates/smelt-nsh/examples/bench.rs`，写法规则：
+性能基准在 `crates/smelt-nsh/bench/` 与 `crates/smelt-nsh/examples/bench/`，写法规则：
 
 1. 长内容用虚拟列表，或按行拆细粒度组件/信号。
 2. 持续变的条目按局部信号更新，避免变化一次整棵树重绘。
@@ -241,8 +241,9 @@ plugins/files/
 ### 检查
 
 - **单测**：`bun test plugins/<name>/tests`，测逻辑文件。
+- **类型**：`scripts/check-plugin-types.sh` 把整个 `plugins/` 当一个 TS 项目跑 tsc，CI 在测试后跑。`.ts`/`.tsx` 全查；JS 文件本身不查，但被 TS 引用时按推断出的类型参与检查，推不准的导出函数（`= null` 默认参数推成 `null`、`ok: true` / `kind: "start"` 这类判别字段被放宽成 `boolean` / `string`）写 JSDoc `@param` / `@returns`。
 - **清单与打包校验**：`smelt plugin check <目录>`（`crates/smelt/src/plugins/check.rs`）离线检查 `smelt-plugin.json`、`locales`、主题文件，并运行 `nsh-bundler` 与 `oxc` 外部 import 校验。
-- **对照出图**：从 Rust 插件迁过来时，同一份场景让两版各画一张图比对，删 Rust 版之前做。
+- **分层**：`scripts/lint-crate-deps.sh` 查 Rust 正式代码里有没有写死插件的视图、命令、布局 id，删掉任意插件 Rust 不用改一行（另两条依赖方向见脚本文件头）。CI 在编译前跑。
 
 ## 终态：各功能怎么分
 
@@ -287,28 +288,6 @@ plugins/files/
 - **App 里多一样东西、改一样东西**：写 JS 插件，或复制随 App 带的插件改。
 - **JS 做不到**：补进 Rust 能力层，同时补 JS 映射，不另开口子。
 
-## 迁移
-
-### 已经做完的（2026-11-09 ~ 11-19）
-
-功能从宿主搬成了 Rust 插件（`crates/plugins/*`）：视图一张表、设置进主窗口、页面路由、命令注册表、菜单贡献、插槽、话题登记、目录只有 smeltd 写、会话名由 smeltd 给，宿主里的会话代码全部搬走。`Workspace` 只剩窗口和工作台机制。宿主源码不点名插件的 id，由 `scripts/lint-crate-deps.sh` 守着。JS 那边补齐了插件接口的映射和一批 `smelt-ui` 组件。
-
-### 方法：一个 Rust 插件拆成能力和 JS 插件
-
-1. **列清单。** 把它做的每样东西按「分工」三问分到 Rust 或 JS。拿不准的问用户。
-2. **补能力。** Rust 那部分补进能力层，同时补 JS 映射，只补真用到的。补之前先看能不能并进已有的机制。
-3. **写 JS 插件。** 沿用原 id，视图、命令、菜单、插槽的 id 都不变。行为和 Rust 版保持一致：做不到一样、或觉得旧行为该改的，先停下来问用户，改进等迁完另提。Rust 版的测试里，纯逻辑的那些改写成 JS 单测。
-4. **对照。** 同一份场景让两版各画一张图比对，在真的 App 里过一遍功能清单，测性能（每步耗时、空闲有没有周期唤醒）。
-5. **切换。** 同一个提交删掉 Rust 插件和应用 `smelt` 里那行 `register`。开发途中只在本地注释掉 Rust 版的登记，不提交两份同 id 的插件。
-6. **自查。** Rust 里还有没有它的名字，有没有给它开专用接口。
-
-### 剩余迁移顺序
-
-1. **小插件**：`ide`、`maintenance`。
-2. **中等的**：`history`、`notifications`、`skills`、`resources`、`desktop`、`updater`。
-3. **大的**：`agents`、`automations`、`capabilities`、`files`、`git`。
-4. **会话与对话**：`sessions`、`terminal` 外围、对话页（见「待定」）。
-
 ## 待定，要确认后再动
 
 - **对话页拆到哪一层**：对话流里消息怎么排、工具调用卡片长什么样，用户可能想改，按目标该进 JS；但它渲染量最大，组件粒度要按实测定。放到最后另议。
@@ -317,7 +296,7 @@ plugins/files/
 ## 已知缺口
 
 - 绕过 smeltd 的修改（手改 Pi 配置文件、直接用 `pi` 命令行）现在收不到，要 smeltd 去监视文件才能补上。
-- 手机端是 Flutter，跑不了 NSH。插件只影响桌面，手机直接用 smeltd 协议。
+- 手机端是 Flutter，没接 NSH，插件只影响桌面，手机直接用 smeltd 协议。NSH 本身有 iOS、Android 后端，手机改用 NSH 还没评估过。
 
 ## 参考
 

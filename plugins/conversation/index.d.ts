@@ -25,12 +25,13 @@ export interface SmeltConversationProps {
   sessionId: string;
   directoryAcp?: any | null;
   spec?: SmeltConversationSpec | null;
+  /** 新起会话的参数（fork / prefill）：只在建会话时用，会话起来以后再连不带它。 */
   start?: SmeltConversationStart | null;
   initialConfig?: Array<[string, string]>;
   placeholder?: string | null;
   /** 嵌入模式（如自动化运行页）：隐藏浮动标题胶囊。 */
   embedded?: boolean;
-  /** 是否可见（在 `display: none` 隐藏会话或非活动页时传 false，暂停所有旋转动画）。 */
+  /** 是否可见（非活动页时传 false，暂停所有旋转动画）。 */
   active?: boolean;
   title?: string | null;
   safeArea?: {
@@ -38,7 +39,6 @@ export interface SmeltConversationProps {
     top_left?: number;
     top_right?: number;
   } | null;
-  reuseKey?: string;
   focusSeq?: number;
   /** 挂上时给出命令式接口，卸下时给 `null`。 */
   conversationRef?: (api: SmeltConversationApi | null) => void;
@@ -55,5 +55,11 @@ export interface SmeltConversationProps {
   onConfigSelected?: (agentId: string, configId: string, valueId: string) => void;
   onRevealInList?: () => void;
 }
+
+/**
+ * 对话的草稿、展开状态、读到哪按会话存在内存里，组件卸下再挂上都还在。会话没了（删掉、归档、
+ * 机器移除）时由嵌入方调用，丢掉这些状态。
+ */
+export declare function forgetConversation(machine: string | null, sessionId: string): void;
 
 export declare function SmeltConversation(props: SmeltConversationProps): JSX.Element;

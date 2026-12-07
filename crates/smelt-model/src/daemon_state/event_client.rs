@@ -9,9 +9,8 @@ use std::fmt;
 use smelt_event_protocol::{
     CORE_SNAPSHOT_AUTOMATIONS, CORE_SNAPSHOT_SESSIONS, CORE_SNAPSHOT_WORKSPACE,
     CORE_TOPIC_APPEARANCE_CHANGE_REQUESTED, CORE_TOPIC_AUTOMATIONS_CHANGED,
-    CORE_TOPIC_CONVERSATION_WAKE_REQUESTED, CORE_TOPIC_PROJECT_CHANGED, CORE_TOPIC_SESSION_REMOVED,
-    CORE_TOPIC_SESSION_STATE_CHANGED, CORE_TOPIC_TERMINAL_NOTIFICATION,
-    CORE_TOPIC_TERMINAL_PROGRESS, CORE_TOPIC_WORKSPACE_CHANGED, ConversationWakeRequested,
+    CORE_TOPIC_PROJECT_CHANGED, CORE_TOPIC_SESSION_REMOVED, CORE_TOPIC_SESSION_STATE_CHANGED,
+    CORE_TOPIC_TERMINAL_NOTIFICATION, CORE_TOPIC_TERMINAL_PROGRESS, CORE_TOPIC_WORKSPACE_CHANGED,
     CoreProjectionEvent, CoreSessionPhase, EVENT_BUS_PROTOCOL_VERSION, EventClientAuth,
     EventSource, EventSubscribeRequest, FirstPartyClientKind,
     MIN_SUPPORTED_EVENT_BUS_PROTOCOL_VERSION, ProtocolRange, SessionStateChanged,
@@ -176,17 +175,14 @@ impl ReplacementRevisions {
 /// 一条订阅收哪些东西。会话状态与删除总是收；其余各项决定订哪些 topic、快照批要等
 /// 齐哪几份投影，topic 列表由它推出来，两边不会对不上。
 ///
-/// 订阅本身就是对运行时的表态：运行时看有没有人订了唤醒请求来决定冷对话能不能被
-/// 拉起来，所以兑现不了的请求类 topic 不能订。
+/// 订阅本身就是对运行时的表态：运行时看有没有人订了请求类 topic 来决定请求能不能被
+/// 兑现，所以兑现不了的请求类 topic 不能订。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SubscriptionShape {
     /// 运行时的工作区目录（开着的项目和对话）。
     pub workspace: bool,
     /// 自动化投影。桌面不在核心订阅里收：自动化插件单独订 `automations.changed`。
     pub automations: bool,
-    /// 有人要看一段没在跑的对话时，请订阅方把它拉起来。眼下没有一方兑现（桌面不再兑现，
-    /// 运行时自己拉起另做），谁都不订。
-    pub conversation_wake: bool,
     /// 外观归桌面端，CLI 发来的外观改动由它来改。
     pub appearance_requests: bool,
     /// 关注的项目里文件变了：重取 git 状态和文件树。
@@ -199,25 +195,21 @@ pub struct SubscriptionShape {
 
 impl SubscriptionShape {
     /// 桌面端：宿主自己要的都收，并承担改外观这种只有它能兑现的请求。自动化投影、智能体
-    /// 记忆变化归插件，单独订阅。不订唤醒请求：桌面不再兑现，订了运行时会以为冷对话拉得
-    /// 起来，让手机干等到超时。
+    /// 记忆变化归插件，单独订阅。
     pub const DESKTOP: Self = Self {
         workspace: true,
         automations: false,
-        conversation_wake: false,
         appearance_requests: true,
         project_changes: true,
         terminal_notifications: true,
         terminal_progress: false,
     };
 
-    /// 只看目录（手机）：会话状态、远程目录、工作区目录和自动化投影。不订唤醒请求和外观
-    /// 请求——手机兑现不了，订了会让运行时以为有人能拉起冷对话；项目文件变化和终端
-    /// OSC 也用不上。
+    /// 只看目录（手机）：会话状态、远程目录、工作区目录和自动化投影。不订外观请求——
+    /// 手机兑现不了，订了会让运行时以为有人能改外观；项目文件变化和终端 OSC 也用不上。
     pub const CATALOG: Self = Self {
         workspace: true,
         automations: true,
-        conversation_wake: false,
         appearance_requests: false,
         project_changes: false,
         terminal_notifications: false,
@@ -231,10 +223,6 @@ impl SubscriptionShape {
             (true, CORE_TOPIC_SESSION_REMOVED),
             (self.workspace, CORE_TOPIC_WORKSPACE_CHANGED),
             (self.automations, CORE_TOPIC_AUTOMATIONS_CHANGED),
-            (
-                self.conversation_wake,
-                CORE_TOPIC_CONVERSATION_WAKE_REQUESTED,
-            ),
             (
                 self.appearance_requests,
                 CORE_TOPIC_APPEARANCE_CHANGE_REQUESTED,
@@ -485,12 +473,6 @@ impl DaemonStateEventClient {
                     .automation_revisions
                     .accept_update(snapshot.revision)
                     .then_some(DaemonStateEvent::Automations(snapshot)))
-            }
-            CORE_TOPIC_CONVERSATION_WAKE_REQUESTED if self.shape.conversation_wake => {
-                let request: ConversationWakeRequested = decode_payload(payload, topic)?;
-                Ok(Some(DaemonStateEvent::ConversationWakeRequested {
-                    session_id: request.session_id,
-                }))
             }
             CORE_TOPIC_PROJECT_CHANGED if self.shape.project_changes => {
                 let changed: smelt_event_protocol::ProjectChanged = decode_payload(payload, topic)?;
@@ -919,12 +901,6 @@ mod tests {
         assert!(
             topics
                 .iter()
-                .all(|topic| topic != CORE_TOPIC_CONVERSATION_WAKE_REQUESTED),
-            "桌面不兑现唤醒请求，订了运行时会以为冷对话拉得起来"
-        );
-        assert!(
-            topics
-                .iter()
                 .any(|topic| topic == CORE_TOPIC_APPEARANCE_CHANGE_REQUESTED),
             "外观归桌面端，CLI 发来的外观修改只能交给它"
         );
@@ -1011,7 +987,6 @@ mod tests {
             ]
         );
         for request in [
-            CORE_TOPIC_CONVERSATION_WAKE_REQUESTED,
             CORE_TOPIC_APPEARANCE_CHANGE_REQUESTED,
             CORE_TOPIC_PROJECT_CHANGED,
         ] {
@@ -1043,8 +1018,8 @@ mod tests {
         assert!(
             client
                 .decode_message(event_message(
-                    CORE_TOPIC_CONVERSATION_WAKE_REQUESTED,
-                    serde_json::json!({ "session_id": "acp-dormant" }),
+                    CORE_TOPIC_APPEARANCE_CHANGE_REQUESTED,
+                    serde_json::json!({}),
                 ))
                 .is_err()
         );
@@ -1185,26 +1160,6 @@ mod tests {
                 ))
                 .unwrap(),
             Some(DaemonStateEvent::Automations(snapshot)) if snapshot.revision == 10
-        ));
-    }
-
-    #[test]
-    fn wake_subscribers_decode_conversation_wake_requests() {
-        let wake = || {
-            event_message(
-                CORE_TOPIC_CONVERSATION_WAKE_REQUESTED,
-                serde_json::json!({ "session_id": "acp-dormant" }),
-            )
-        };
-        let mut desktop = DaemonStateEventClient::new(SubscriptionShape {
-            conversation_wake: true,
-            ..SubscriptionShape::DESKTOP
-        });
-        let _ = complete_snapshot(&mut desktop, 7, vec![]);
-        assert!(matches!(
-            desktop.decode_message(wake()).unwrap(),
-            Some(DaemonStateEvent::ConversationWakeRequested { session_id })
-                if session_id == "acp-dormant"
         ));
     }
 

@@ -92,6 +92,8 @@ struct PiState {
     /// 用户在应用里登录/改配置后补拉的 `get_available_models`。会话启动时那一次走
     /// `rpc_call` 同步等，不走这里。
     models_request_id: Option<String>,
+    /// 切模型成功后补拉的 `get_available_thinking_levels`。推理强度的可选档位跟着模型走。
+    thinking_levels_request_id: Option<String>,
     /// 已发出、等回执的重读 models.json：（request id，回执到了要切的模型）。
     models_refresh_request: Option<(String, Option<String>)>,
     /// 压缩已经结束。拒绝用的快照可能仍写着 `isCompacting`，不能再把它当成还在忙。
@@ -1744,6 +1746,21 @@ async fn request_available_models<W: AsyncWrite + Unpin>(writer: &mut W, state: 
     }
 }
 
+/// 补拉当前模型的推理强度档位。响应按 request id 认领（见 `thinking_levels_request_id`）。
+async fn request_thinking_levels<W: AsyncWrite + Unpin>(writer: &mut W, state: &mut PiState) {
+    let id = state.request_id("thinking-levels");
+    state.thinking_levels_request_id = Some(id.clone());
+    if write_rpc(
+        writer,
+        &serde_json::json!({"id": id, "type": "get_available_thinking_levels"}),
+    )
+    .await
+    .is_err()
+    {
+        state.thinking_levels_request_id = None;
+    }
+}
+
 async fn send_set_model<W: AsyncWrite + Unpin>(
     writer: &mut W,
     state: &mut PiState,
@@ -2585,6 +2602,20 @@ async fn handle_response<W: AsyncWrite + Unpin>(
         }
         return Ok(());
     }
+    if state.thinking_levels_request_id.as_deref() == Some(&id) {
+        state.thinking_levels_request_id = None;
+        if let Ok(data) = response_data(&response)
+            && let Some(levels) = data["levels"].as_array()
+        {
+            state.thinking_levels = levels
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_string)
+                .collect();
+            publish_configuration(state, event_tx);
+        }
+        return Ok(());
+    }
     if state.cancel_state_request_id.as_deref() == Some(&id) {
         state.cancel_state_request_id = None;
         match ensure_response_success(&response) {
@@ -2706,6 +2737,9 @@ async fn handle_response<W: AsyncWrite + Unpin>(
             Ok(()) => match pending {
                 PendingConfig::Model(value) => {
                     apply_requested_pi_model(state, &value, response.get("data"));
+                    // 换了模型，推理强度的可选档位也换了（Pi 会顺手把当前档位夹到新范围，
+                    // 那条走 thinking_level_changed 事件）。档位列表只能再问一次。
+                    request_thinking_levels(writer, state).await;
                 }
                 PendingConfig::Thinking(level) => state.thinking_level = level,
                 PendingConfig::Codemode(requested) => {
@@ -3237,15 +3271,17 @@ fn handle_event(
             // （`smelt_background_notify`），这里再发一次会重复。
             if let Some(message) = event.get("message")
                 && message.get("role").and_then(serde_json::Value::as_str) == Some("custom")
-                && let Some(note) = crate::acp_chat::task_note_from_pi_custom(message)
-                && matches!(
-                    note.kind,
-                    crate::acp_chat::TaskNoteKind::Subagent
-                        | crate::acp_chat::TaskNoteKind::PeerMessage
-                )
             {
-                let _ = event_tx.try_send(ConversationEvent::BackgroundNotice(note));
-                return;
+                if let Some(delivery) = crate::acp_chat::peer_delivery_from_pi_custom(message) {
+                    let _ = event_tx.try_send(ConversationEvent::PeerMessage(delivery));
+                    return;
+                }
+                if let Some(note) = crate::acp_chat::task_note_from_pi_custom(message)
+                    && note.kind == crate::acp_chat::TaskNoteKind::Subagent
+                {
+                    let _ = event_tx.try_send(ConversationEvent::BackgroundNotice(note));
+                    return;
+                }
             }
             if let Some(message) = event.get("message")
                 && message.get("role").and_then(serde_json::Value::as_str) == Some("assistant")
@@ -4103,6 +4139,10 @@ fn replay_messages(
                 });
             }
             Some("custom") => {
+                if let Some(delivery) = crate::acp_chat::peer_delivery_from_pi_custom(message) {
+                    let _ = event_tx.try_send(ConversationEvent::PeerMessage(delivery));
+                    continue;
+                }
                 if let Some(note) = crate::acp_chat::task_note_from_pi_custom(message) {
                     let _ = event_tx.try_send(ConversationEvent::BackgroundNotice(note));
                     continue;
@@ -5995,6 +6035,52 @@ mod tests {
         assert_eq!(notes[0].kind, crate::acp_chat::TaskNoteKind::Subagent);
     }
 
+    /// 别的对话的信是回合输入，不是状态行：实时和重放都报成来信事件，带上剩的跳数。
+    #[test]
+    fn peer_messages_are_reported_as_letters_live_and_on_replay() {
+        let launch = test_launch(SMELT_PI_AGENT_COMMAND);
+        let (event_tx, event_rx) = smol::channel::unbounded();
+        let (outbound_tx, _) = smol::channel::unbounded();
+        let mut state = PiState::new();
+        let message = serde_json::json!({
+            "role": "custom",
+            "customType": crate::acp_chat::SMELT_PEER_MESSAGE_CUSTOM_TYPE,
+            "display": false,
+            "content": [{"type": "text", "text": "<peer-message …>框架句</peer-message>"}],
+            "details": {
+                "id": "pm-1a2b3c4d5e6f",
+                "sourceSessionId": "acp-a",
+                "sourceTitle": "修登录",
+                "kind": "task",
+                "hops": 5,
+                "replyTo": null,
+                "text": "重跑 flaky e2e",
+            },
+        });
+        handle_event(
+            serde_json::json!({"type": "message_end", "message": message.clone()}),
+            &event_tx,
+            &outbound_tx,
+            &mut state,
+            &launch,
+        );
+        replay_messages(&[message], &event_tx, &mut state);
+
+        let letters: Vec<_> = std::iter::from_fn(|| event_rx.try_recv().ok())
+            .map(|event| match event {
+                ConversationEvent::PeerMessage(delivery) => delivery,
+                _ => panic!("来信只报成来信事件，不是状态行或助手文本"),
+            })
+            .collect();
+        assert_eq!(letters.len(), 2);
+        for letter in letters {
+            assert_eq!(letter.id, "pm-1a2b3c4d5e6f");
+            assert_eq!(letter.hops, 5);
+            assert_eq!(letter.kind, crate::acp_session::PeerMessageKind::Task);
+            assert_eq!(letter.text, "重跑 flaky e2e");
+        }
+    }
+
     #[test]
     fn live_subagent_progress_reports_the_runs_instead_of_nested_children() {
         let launch = test_launch(SMELT_PI_AGENT_COMMAND);
@@ -6025,7 +6111,7 @@ mod tests {
                     "details": {
                         "mode": "single",
                         "background": false,
-                        "runs": [{"id": "sa-1", "title": "find auth", "agent": "scout", "status": "running"}]
+                        "runs": [{"id": "sa-1", "title": "find auth", "agent": "scout", "model": "github-copilot/claude-opus-5.5", "status": "running"}]
                     }
                 }
             }),
@@ -6054,6 +6140,10 @@ mod tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].id, "sa-1");
         assert_eq!(runs[0].status, crate::acp_session::SubagentStatus::Running);
+        assert_eq!(
+            runs[0].model.as_deref(),
+            Some("github-copilot/claude-opus-5.5")
+        );
         assert!(event_rx.try_recv().is_err());
     }
 
@@ -8648,7 +8738,8 @@ mod tests {
         );
         assert!(matches!(
             event_rx.try_recv(),
-            Ok(ConversationEvent::PromptQueue { steering, .. }) if steering == [String::new()]
+            Ok(ConversationEvent::PromptQueue { steering, .. })
+                if steering.len() == 1 && steering[0].text.is_empty()
         ));
 
         // Pi 交给模型，但因为文字是空串，不出队也不报 queue_update。
@@ -8685,7 +8776,7 @@ mod tests {
         assert!(matches!(
             event_rx.try_recv(),
             Ok(ConversationEvent::PromptQueue { steering, .. })
-                if steering == ["再补一句".to_string()]
+                if steering == [crate::acp_conn::QueuedPrompt::new("再补一句", Vec::new())]
         ));
     }
 
@@ -8753,7 +8844,8 @@ mod tests {
         assert!(matches!(
             event_rx.try_recv(),
             Ok(ConversationEvent::PromptQueue { steering, follow_up })
-                if steering == ["先改测试".to_string()] && follow_up == ["再提交".to_string()]
+                if steering == [crate::acp_conn::QueuedPrompt::new("先改测试", Vec::new())]
+                    && follow_up == [crate::acp_conn::QueuedPrompt::new("再提交", Vec::new())]
         ));
     }
 
@@ -8906,6 +8998,63 @@ mod tests {
         assert_eq!(model.current_value, "github-copilot/kimi-k3");
         assert_eq!(model.current_name, "Kimi K3");
         assert_eq!(in_flight.load(Ordering::SeqCst), 0);
+    }
+
+    /// 复现：切到另一家的模型后，推理强度菜单还停在旧模型的档位。
+    #[test]
+    fn set_model_success_refreshes_thinking_levels_for_the_new_model() {
+        let (event_tx, event_rx) = smol::channel::unbounded();
+        let mut state = PiState::new();
+        state.thinking_levels = vec!["off".into(), "low".into()];
+        state.thinking_level = "low".into();
+        state.pending_configs.insert(
+            "config-model-1".into(),
+            PendingConfig::Model("github-copilot/claude-opus-5.5".into()),
+        );
+        let in_flight = AtomicUsize::new(1);
+        let mut writer = futures::io::Cursor::new(Vec::new());
+        smol::block_on(handle_response(
+            serde_json::json!({
+                "id": "config-model-1", "type": "response", "command": "set_model",
+                "success": true,
+                "data": {"id": "claude-opus-5.5", "name": "Claude Opus 5.5", "provider": "github-copilot"}
+            }),
+            &mut writer,
+            &event_tx,
+            &mut state,
+            &in_flight,
+        ))
+        .unwrap();
+        let request = rpc_lines(writer)
+            .into_iter()
+            .find(|line| line["type"] == "get_available_thinking_levels")
+            .expect("切模型成功后要重新拉推理强度档位");
+        while event_rx.try_recv().is_ok() {}
+
+        smol::block_on(handle_response(
+            serde_json::json!({
+                "id": request["id"], "type": "response",
+                "command": "get_available_thinking_levels", "success": true,
+                "data": {"levels": ["off", "low", "medium", "high"]}
+            }),
+            &mut futures::io::Cursor::new(Vec::new()),
+            &event_tx,
+            &mut state,
+            &in_flight,
+        ))
+        .unwrap();
+        let options = std::iter::from_fn(|| event_rx.try_recv().ok())
+            .find_map(|event| match event {
+                ConversationEvent::ConfigOptions(options) => Some(options),
+                _ => None,
+            })
+            .expect("档位回来后要重新发布配置");
+        let thinking = options
+            .iter()
+            .find(|option| option.config_id == "thought_level")
+            .unwrap();
+        let values: Vec<_> = thinking.options.iter().map(|(v, _)| v.as_str()).collect();
+        assert_eq!(values, ["off", "low", "medium", "high"]);
     }
 
     /// 复现：从 Copilot 的 Opus 5.5 切到 deepseek 再切回来，不能落到 Copilot 组里排第一的模型。

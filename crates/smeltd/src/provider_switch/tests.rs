@@ -177,13 +177,9 @@ impl Fixture {
 
     fn prompt(&self, text: &str) {
         let slot = self.sessions.get("acp-switch-test").unwrap();
-        crate::acp_host::apply_acp_user_action(
+        crate::acp_host::dispatch_conversation_input(
             &slot.value,
-            AcpUserAction::Prompt {
-                text: text.into(),
-                images: vec![],
-                delivery_id: None,
-            },
+            smelt_core::conversation::ConversationInput::new(text.into(), vec![]),
             &self.events,
         )
         .unwrap();
@@ -501,4 +497,52 @@ fn switching_preserves_logical_delivery_deduplication_and_clears_the_old_preset(
     )
     .unwrap();
     assert!(!f.wire().iter().any(|r| r["method"] == "session/prompt"));
+}
+
+#[test]
+fn mixed_history_reset_keeps_the_live_frame_bounded_and_the_prefix_pageable() {
+    for base in [Some(0), None] {
+        let f = Fixture::new();
+        let active = f.switch("codex", "claude", "B").unwrap();
+        let slot = f.sessions.get(&active.sid).unwrap();
+        let prefix: Vec<_> = (0..512)
+            .map(|i| AcpEntry::User(format!("past-{i}")))
+            .collect();
+        {
+            let mut timeline = slot.value.provider_timeline.lock();
+            let timeline = timeline.as_mut().unwrap();
+            timeline.prefix = prefix.clone();
+            timeline.base = base;
+        }
+        slot.value.reduced.lock().entries_mut().clear();
+        let (_, mut mirror) = crate::acp_host::full_frame(&serde_json::json!({
+            "snapshot": {"entries_offset": 512, "entries": []}
+        }));
+        let encoded = crate::acp_host::encode_acp_snapshot(
+            &slot.value,
+            crate::acp_host::SnapshotFrameKind::Delta(&mut mirror),
+            0,
+            false,
+            true,
+            false,
+            0,
+            crate::acp_host::SnapshotProjection {
+                history: false,
+                debug: false,
+                image_refs: false,
+                entry_version: smelt_core::acp_chat::ACP_ENTRY_VERSION,
+            },
+            None,
+        );
+        let frame: serde_json::Value = serde_json::from_slice(&encoded.bytes).unwrap();
+        assert_eq!(frame["snapshot"]["entries_reset"], true);
+        assert_eq!(frame["snapshot"]["entries_total"], 512);
+        assert_eq!(frame["snapshot"]["entries_offset"], 512);
+        assert!(frame["snapshot"]["entries"].as_array().unwrap().is_empty());
+        let page =
+            crate::acp_host::read_history_page(&active.sid, &f.sessions, &f.events, 512, 2, false)
+                .unwrap_or_else(|_| panic!("mixed history remains pageable after a window reset"));
+        assert_eq!(page.entries_offset, 510);
+        assert_eq!(page.entries, prefix[510..]);
+    }
 }

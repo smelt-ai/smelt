@@ -166,14 +166,17 @@ void main() {
     expect(_swatchSelected(tester, 'Blue'), isFalse);
   });
 
-  testWidgets('忘记机器先确认，说明只删本机记录；取消不动，确认才删', (tester) async {
+  testWidgets('忘记连着的机器先确认，说明会撤销那边的授权；取消不动，确认才删', (tester) async {
     final backend = SettingsBackend();
     final model = await _openDetail(tester, backend, 'home-mini');
 
     await tester.tap(find.text('Forget this machine'));
     await tester.pumpAndSettle();
     expect(find.text('Forget home-mini?'), findsOneWidget);
-    expect(find.textContaining('managed on home-mini itself'), findsOneWidget);
+    expect(
+      find.textContaining("revokes this phone's access on home-mini"),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
@@ -191,6 +194,21 @@ void main() {
     expect(find.byType(MachineDetailPage), findsNothing);
     expect(find.text('home-mini'), findsNothing);
     expect(find.text('Forgot home-mini'), findsOneWidget);
+  });
+
+  testWidgets('忘记连不上的机器时说明那边的授权还在', (tester) async {
+    final backend = SettingsBackend();
+    await _openDetail(tester, backend, 'build-01');
+
+    await tester.tap(find.text('Forget this machine'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('this phone keeps its access on build-01'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(backend.forgotten, isEmpty);
   });
 }
 

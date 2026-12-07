@@ -300,10 +300,15 @@ pub(crate) fn project(sess: &AcpSession, snapshot: &mut ConversationSnapshot) {
         let trim = base.saturating_sub(offset).min(snapshot.entries.len());
         snapshot.entries.drain(..trim);
         if offset <= base {
-            let mut prefix = t.prefix.clone();
-            prefix.append(&mut snapshot.entries);
-            snapshot.entries = prefix;
-            snapshot.entries_offset = 0;
+            if snapshot.entries_reset {
+                // A window reset keeps archived providers pageable instead of resending their prefix.
+                snapshot.entries_offset = t.prefix.len();
+            } else {
+                let mut prefix = t.prefix.clone();
+                prefix.append(&mut snapshot.entries);
+                snapshot.entries = prefix;
+                snapshot.entries_offset = 0;
+            }
         } else {
             snapshot.entries_offset = t.prefix.len() + offset - base;
         }
@@ -313,8 +318,13 @@ pub(crate) fn project(sess: &AcpSession, snapshot: &mut ConversationSnapshot) {
             timing.user_index = t.prefix.len() + timing.user_index - base;
         }
     } else {
-        snapshot.entries = t.prefix.clone();
-        snapshot.entries_offset = 0;
+        if snapshot.entries_reset {
+            snapshot.entries.clear();
+            snapshot.entries_offset = t.prefix.len();
+        } else {
+            snapshot.entries = t.prefix.clone();
+            snapshot.entries_offset = 0;
+        }
         snapshot.entries_total = t.prefix.len();
     }
     for entry in &mut snapshot.entries {

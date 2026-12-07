@@ -1,4 +1,4 @@
-//! 设置「系统 → 命令行」（macOS）：把 `smelt` 装进 `/usr/local/bin`，终端里直接用；渲染由 NSH 主壳承担。
+//! 设置「系统 → 命令行」（macOS）：把 `smelt` 装进 `/usr/local/bin`（或卸掉），终端里直接用；渲染由 NSH 主壳承担。
 
 use gpui::{App, Context, SharedString};
 use rust_i18n::t;
@@ -8,7 +8,7 @@ use smelt_ui::IconName;
 
 use crate::Workspace;
 
-use super::cli_command::{self, InstallError, SYSTEM_LINK, SystemCommand};
+use super::cli_command::{self, CommandError, SYSTEM_LINK, SystemCommand};
 
 pub(crate) fn spec() -> ViewSpec {
     let keywords = [
@@ -34,13 +34,28 @@ pub(crate) fn spec() -> ViewSpec {
     }
 }
 
+/// 按钮做的事：已装好就卸载，其余都是安装。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CliAction {
+    Install,
+    Uninstall,
+}
+
 #[derive(Default)]
 pub(crate) struct CliState {
     system: SystemCommand,
-    installing: bool,
+    running: Option<CliAction>,
 }
 
 impl CliState {
+    fn action(&self) -> CliAction {
+        if self.system == SystemCommand::Installed {
+            CliAction::Uninstall
+        } else {
+            CliAction::Install
+        }
+    }
+
     pub(crate) fn snapshot(&self) -> Value {
         let description = match self.system {
             SystemCommand::Unknown => t!("maintenance.cli.status.unknown").into_owned(),
@@ -55,20 +70,24 @@ impl CliState {
                 t!("maintenance.cli.status.taken", link = SYSTEM_LINK).into_owned()
             }
         };
-        let button_label = if self.installing {
-            t!("maintenance.cli.install.running").into_owned()
-        } else if self.system == SystemCommand::Installed {
-            t!("maintenance.cli.install.again").into_owned()
-        } else {
-            t!("maintenance.cli.install.action").into_owned()
+        let action = self.action();
+        let button_label = match (self.running, action) {
+            (Some(CliAction::Install), _) => t!("maintenance.cli.install.running"),
+            (Some(CliAction::Uninstall), _) => t!("maintenance.cli.uninstall.running"),
+            (None, CliAction::Install) => t!("maintenance.cli.install.action"),
+            (None, CliAction::Uninstall) => t!("maintenance.cli.uninstall.action"),
         };
-        let disabled = self.installing || self.system == SystemCommand::Taken;
+        let disabled = self.running.is_some() || self.system == SystemCommand::Taken;
         json!({
             "kind": "cli",
             "row_title": t!("maintenance.cli.row").into_owned(),
             "description": description,
-            "button_label": button_label,
-            "installing": self.installing,
+            "action": match action {
+                CliAction::Install => "install",
+                CliAction::Uninstall => "uninstall",
+            },
+            "button_label": button_label.into_owned(),
+            "running": self.running.is_some(),
             "disabled": disabled,
         })
     }
@@ -90,39 +109,58 @@ impl CliState {
         .detach();
     }
 
-    pub(crate) fn install(
+    /// 执行页面发来的 `install` / `uninstall`。
+    pub(crate) fn run(
         &mut self,
+        kind: &str,
         mut accessor: impl FnMut(&mut Workspace) -> &mut Self + 'static,
         cx: &mut Context<Workspace>,
     ) {
-        if self.installing {
+        let action = match kind {
+            "install" => CliAction::Install,
+            "uninstall" => CliAction::Uninstall,
+            _ => return,
+        };
+        if self.running.is_some() {
             return;
         }
-        self.installing = true;
-        let install = cx.background_executor().spawn(async {
-            let result = cli_command::install();
+        self.running = Some(action);
+        let task = cx.background_executor().spawn(async move {
+            let result = match action {
+                CliAction::Install => cli_command::install(),
+                CliAction::Uninstall => cli_command::uninstall(),
+            };
             (result, cli_command::system_command())
         });
         cx.spawn(async move |this, cx| {
-            let (result, system) = install.await;
+            let (result, system) = task.await;
             let _ = this.update(cx, |workspace, cx| {
                 let state = accessor(workspace);
                 state.system = system;
-                state.installing = false;
-                match result {
-                    Ok(()) => notify(
+                state.running = None;
+                match (result, action) {
+                    (Ok(()), CliAction::Install) => notify(
                         &t!("maintenance.notify.done"),
                         &t!("maintenance.cli.install.done"),
                         cx,
                     ),
-                    Err(error) => {
-                        eprintln!("[maintenance] 装 smelt 命令失败：{error:?}");
-                        let reason = format_install_error(&error);
-                        notify(
-                            &t!("maintenance.notify.error"),
-                            &t!("maintenance.cli.install.failed", error = reason),
-                            cx,
-                        );
+                    (Ok(()), CliAction::Uninstall) => notify(
+                        &t!("maintenance.notify.done"),
+                        &t!("maintenance.cli.uninstall.done"),
+                        cx,
+                    ),
+                    (Err(error), action) => {
+                        eprintln!("[maintenance] {action:?} smelt 命令失败：{error:?}");
+                        let reason = format_error(&error);
+                        let body = match action {
+                            CliAction::Install => {
+                                t!("maintenance.cli.install.failed", error = reason)
+                            }
+                            CliAction::Uninstall => {
+                                t!("maintenance.cli.uninstall.failed", error = reason)
+                            }
+                        };
+                        notify(&t!("maintenance.notify.error"), &body, cx);
                     }
                 }
                 workspace.sync_host_settings(cx);
@@ -132,18 +170,21 @@ impl CliState {
     }
 }
 
-fn format_install_error(error: &InstallError) -> String {
+fn format_error(error: &CommandError) -> String {
     match error {
-        InstallError::Taken => t!("maintenance.cli.status.taken", link = SYSTEM_LINK).into_owned(),
-        InstallError::Cancelled => t!("maintenance.cli.install.cancelled").into_owned(),
-        InstallError::NoHome => t!("maintenance.cli.install.no_home").into_owned(),
-        InstallError::LinkFailed(err) => {
-            t!("maintenance.cli.install.link_failed", error = err).into_owned()
+        CommandError::Taken => t!("maintenance.cli.status.taken", link = SYSTEM_LINK).into_owned(),
+        CommandError::NotOurs => {
+            t!("maintenance.cli.error.not_ours", link = SYSTEM_LINK).into_owned()
         }
-        InstallError::OsascriptFailed(err) => {
-            t!("maintenance.cli.install.osascript_failed", error = err).into_owned()
+        CommandError::Cancelled => t!("maintenance.cli.error.cancelled").into_owned(),
+        CommandError::NoHome => t!("maintenance.cli.error.no_home").into_owned(),
+        CommandError::LinkFailed(err) => {
+            t!("maintenance.cli.error.link_failed", error = err).into_owned()
         }
-        InstallError::Failed(err) => err.clone(),
+        CommandError::OsascriptFailed(err) => {
+            t!("maintenance.cli.error.osascript_failed", error = err).into_owned()
+        }
+        CommandError::Failed(err) => err.clone(),
     }
 }
 

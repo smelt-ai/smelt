@@ -7,7 +7,7 @@ import { NAV, SETTINGS_VIEW } from "./contract.js";
 /** 宿主的「设置…」。 */
 export const SETTINGS = "smelt.app/settings";
 /** 跟默认智能体开新对话，标题里写着是哪个智能体。 */
-// 约定：smelt.agents 的 NEW_CONVERSATION，权威定义在 crates/plugins/agents/src/contract.rs。
+// 约定：smelt.agents 的 NEW_CONVERSATION，权威定义在 plugins/agents/contract.js。
 export const NEW_CONVERSATION = "smelt.agents/new-conversation";
 /** 出口（布局里摆的放打开的视图的那一格）。 */
 const OUTLET = "smelt/outlet";

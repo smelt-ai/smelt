@@ -168,10 +168,6 @@ impl ProcessTree {
         self.child.wait()
     }
 
-    pub fn is_alive(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(Some(_)))
-    }
-
     fn spawn_inner(command: &mut Command, no_window: bool) -> io::Result<Self> {
         #[cfg(unix)]
         {

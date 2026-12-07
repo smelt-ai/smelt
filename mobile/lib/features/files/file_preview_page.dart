@@ -78,12 +78,17 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
 
   Future<void> _open() async {
     if (_error != null) setState(() => _error = null);
+    // 视频、PDF 这类 App 里看不了，不读内容，直接给「下载并打开」。
+    if (systemViewerFirst(widget.path)) {
+      setState(() => _file = const OpenedBinary());
+      return;
+    }
     try {
       final file = await AppScope.of(
         context,
       ).backend.openFile(widget.runtimeId, widget.path);
       if (!mounted) {
-        if (file case OpenedText(:final text)) text.dispose();
+        _release(file);
         return;
       }
       setState(() => _file = file);
@@ -94,9 +99,16 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
 
   @override
   void dispose() {
-    if (_file case OpenedText(:final text)) text.dispose();
+    _release(_file);
     super.dispose();
   }
+
+  /// 文本在内核里，离开时释放。
+  static void _release(OpenedFile? file) => switch (file) {
+    OpenedText(:final text) => text.dispose(),
+    OpenedTooLarge(head: final head?) => head.dispose(),
+    _ => null,
+  };
 
   String get _name {
     final cut = widget.path.lastIndexOf(RegExp(r'[/\\]'));
@@ -115,6 +127,20 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
     ).showSnackBar(SnackBar(content: Text(L10n.of(context).filesPathCopied)));
   }
 
+  Future<void> _openInSystem() => showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    builder: (sheet) => _SystemOpen(
+      runtimeId: widget.runtimeId,
+      path: widget.path,
+      icon: LucideIcons.squareArrowOutUpRight,
+      title: _name,
+      body: '',
+      layout: _NoteLayout.sheet,
+      onOpened: () => Navigator.of(sheet).pop(),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
@@ -122,9 +148,10 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
     final t = GalleyText.of(context);
     final text = switch (_file) {
       OpenedText(:final text) => text,
+      OpenedTooLarge(:final head) => head,
       _ => null,
     };
-    final markdown = text != null && _markdown(widget.path);
+    final markdown = _file is OpenedText && _markdown(widget.path);
     return Scaffold(
       backgroundColor: c.ground,
       appBar: AppBar(
@@ -160,6 +187,14 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
               ),
               onPressed: () => setState(() => _wrap = !_wrap),
             ),
+          // App 里看得了的文件（图片、文本）也能交给系统：存相册、分享、用别的应用打开。
+          // 只显示开头的大文本在正文上面那一行里下载，这里不重复。
+          if (_file case OpenedText() || OpenedImage())
+            IconButton(
+              tooltip: l10n.filesOpenInSystem,
+              icon: const Icon(LucideIcons.squareArrowOutUpRight),
+              onPressed: _openInSystem,
+            ),
           IconButton(
             tooltip: l10n.filesCopyPath,
             icon: const Icon(LucideIcons.copy),
@@ -189,11 +224,13 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
     final t = GalleyText.of(context);
     final error = _error;
     if (error != null) {
-      return EmptyNote(
-        icon: LucideIcons.fileX,
-        title: l10n.filesOpenFailed,
-        body: error,
-        action: GalleyButton.solid(label: l10n.commonRetry, onPressed: _open),
+      return _CenteredNote(
+        child: EmptyNote(
+          icon: LucideIcons.fileX,
+          title: l10n.filesOpenFailed,
+          body: error,
+          action: GalleyButton.solid(label: l10n.commonRetry, onPressed: _open),
+        ),
       );
     }
     return switch (_file) {
@@ -254,18 +291,356 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
                 ),
         ),
       ),
-      OpenedBinary() => EmptyNote(
+      OpenedBinary() when systemViewerFirst(widget.path) => _SystemOpen(
+        runtimeId: widget.runtimeId,
+        path: widget.path,
+        icon: LucideIcons.fileVideo,
+        title: l10n.filesSystemOnly,
+        body: l10n.filesSystemOnlyBody,
+      ),
+      OpenedBinary() => _SystemOpen(
+        runtimeId: widget.runtimeId,
+        path: widget.path,
         icon: LucideIcons.fileQuestionMark,
         title: l10n.filesBinary,
         body: l10n.filesBinaryBody,
       ),
-      OpenedTooLarge(:final size, :final limit) => EmptyNote(
+      // 太大的文本：看开头，整个文件下载后交给系统。
+      OpenedTooLarge(:final size, head: final head?) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SystemOpen(
+            runtimeId: widget.runtimeId,
+            path: widget.path,
+            icon: LucideIcons.fileWarning,
+            title: l10n.filesPartial(formatBytes(size)),
+            body: '',
+            layout: _NoteLayout.banner,
+          ),
+          Expanded(
+            child: CodeView(text: head, wrap: _wrap, initialLine: widget.line),
+          ),
+        ],
+      ),
+      OpenedTooLarge(:final size, :final limit) => _SystemOpen(
+        runtimeId: widget.runtimeId,
+        path: widget.path,
         icon: LucideIcons.fileWarning,
         title: l10n.filesTooLarge,
         body: l10n.filesTooLargeBody(formatBytes(size), formatBytes(limit)),
       ),
     };
   }
+}
+
+/// App 里看不了、该直接交给系统的文件：按扩展名认，不先读内容。和桌面
+/// `plugins/conversation/model.js` 的 `prefersQuickLook` 是同一份清单。
+const _systemViewerExtensions = {
+  'mp4', 'mov', 'm4v', 'avi', 'mkv', 'webm', 'mpg', 'mpeg', '3gp', //
+  'mp3', 'wav', 'm4a', 'aac', 'flac', 'aiff', 'aif', 'ogg', //
+  'pdf', //
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'key', 'pages', 'numbers', 'rtf',
+  'heic', 'psd', 'tif', 'tiff',
+};
+
+bool systemViewerFirst(String path) {
+  final cut = path.lastIndexOf(RegExp(r'[/\\]'));
+  final name = cut < 0 ? path : path.substring(cut + 1);
+  final dot = name.lastIndexOf('.');
+  if (dot <= 0) return false;
+  return _systemViewerExtensions.contains(
+    name.substring(dot + 1).toLowerCase(),
+  );
+}
+
+/// App 里看不了的文件：说明原因，给「下载并打开」。下到手机缓存（显示进度，可取消），
+/// 下完交给系统：iOS 是 Quick Look 预览，Android 是能打开它的应用。
+class _SystemOpen extends StatefulWidget {
+  const _SystemOpen({
+    required this.runtimeId,
+    required this.path,
+    required this.icon,
+    required this.title,
+    required this.body,
+    this.layout = _NoteLayout.page,
+    this.onOpened,
+  });
+
+  final String runtimeId;
+  final String path;
+  final IconData icon;
+  final String title;
+  final String body;
+
+  final _NoteLayout layout;
+
+  /// 交给系统打开了（底部面板据此收起）。
+  final VoidCallback? onOpened;
+
+  @override
+  State<_SystemOpen> createState() => _SystemOpenState();
+}
+
+class _SystemOpenState extends State<_SystemOpen> {
+  /// 先问一下大小、对一下缓存；按钮上写多大、下过的直接是「打开」。
+  FileDownload? _download;
+  bool _running = false;
+  String? _error;
+
+  /// 每次开始下载加一：取消后再点，上一轮还在路上的那段回来时认得出自己作废了。
+  int _runSeq = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 底部面板是用户点了「用系统打开」才弹的：直接开始，不再多点一下。
+    unawaited(widget.layout == _NoteLayout.sheet ? _run() : _peek());
+  }
+
+  @override
+  void dispose() {
+    _runSeq++;
+    super.dispose();
+  }
+
+  Future<void> _peek() async {
+    try {
+      final download = await AppScope.of(
+        context,
+      ).backend.beginDownload(widget.runtimeId, widget.path);
+      if (mounted) setState(() => _download = download);
+    } catch (error) {
+      if (mounted) setState(() => _error = describeError(error));
+    }
+  }
+
+  Future<void> _run() async {
+    final backend = AppScope.of(context).backend;
+    final seq = ++_runSeq;
+    bool live() => mounted && seq == _runSeq;
+    setState(() {
+      _running = true;
+      _error = null;
+    });
+    try {
+      var download =
+          _download ??
+          await backend.beginDownload(widget.runtimeId, widget.path);
+      while (!download.done) {
+        if (!live()) return;
+        setState(() => _download = download);
+        download = await backend.continueDownload(widget.runtimeId, download);
+      }
+      if (!live()) return;
+      setState(() {
+        _download = download;
+        _running = false;
+      });
+      final opened = await backend.openDownloaded(download.localPath);
+      if (live() && !opened) {
+        setState(() => _error = L10n.of(context).filesSystemOpenFailed);
+      } else if (live()) {
+        widget.onOpened?.call();
+      }
+    } catch (error) {
+      if (live()) {
+        setState(() {
+          _running = false;
+          _error = describeError(error);
+        });
+      }
+    }
+  }
+
+  /// 只显示开头的正文上面那一行：左边说明（下载时是进度），右边一个文字按钮。
+  Widget _banner(
+    BuildContext context,
+    L10n l10n,
+    GalleyColors c,
+    GalleyText t,
+    FileDownload? download,
+  ) {
+    final running = _running && download != null;
+    final note = running
+        ? l10n.filesFetchProgress(
+            formatBytes(download.fetched),
+            formatBytes(download.size),
+          )
+        : _error ?? widget.title;
+    final label = running
+        ? MaterialLocalizations.of(context).cancelButtonLabel
+        : download == null
+        ? l10n.filesFetchFailed
+        : download.done
+        ? l10n.filesOpenDownloaded
+        : l10n.filesFetchOpen(formatBytes(download.size));
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: c.hairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: Space.page, right: Space.xs),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    note,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.caption.copyWith(color: c.inkMuted),
+                  ),
+                ),
+                TextButton(
+                  // 还在问大小时按不了。
+                  onPressed: running
+                      ? _cancel
+                      : download == null && _error == null
+                      ? null
+                      : _run,
+                  child: Text(label),
+                ),
+              ],
+            ),
+          ),
+          if (running)
+            LinearProgressIndicator(
+              value: download.progress,
+              minHeight: Space.xxs,
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _cancel() => setState(() {
+    _runSeq++;
+    _running = false;
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = L10n.of(context);
+    final c = GalleyColors.of(context);
+    final t = GalleyText.of(context);
+    final download = _download;
+    if (widget.layout == _NoteLayout.banner) {
+      return _banner(context, l10n, c, t, download);
+    }
+    final Widget action;
+    if (_running && download != null) {
+      action = SizedBox(
+        width: 240,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LinearProgressIndicator(
+              value: download.progress,
+              minHeight: Space.xxs,
+            ),
+            const SizedBox(height: Space.sm),
+            Text(
+              l10n.filesFetchProgress(
+                formatBytes(download.fetched),
+                formatBytes(download.size),
+              ),
+              style: t.caption.copyWith(color: c.inkMuted),
+            ),
+            const SizedBox(height: Space.sm),
+            GalleyButton.quiet(
+              label: MaterialLocalizations.of(context).cancelButtonLabel,
+              onPressed: _cancel,
+            ),
+          ],
+        ),
+      );
+    } else if (_running || (download == null && _error == null)) {
+      action = const CircularProgressIndicator.adaptive();
+    } else {
+      action = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GalleyButton.solid(
+            label: download?.done ?? false
+                ? l10n.filesOpenDownloaded
+                : download == null
+                ? l10n.filesFetchFailed
+                : l10n.filesFetchOpen(formatBytes(download.size)),
+            onPressed: _run,
+          ),
+          if (_error case final error?) ...[
+            const SizedBox(height: Space.sm),
+            Text(
+              error,
+              textAlign: TextAlign.center,
+              style: t.caption.copyWith(color: c.inkMuted),
+            ),
+          ],
+        ],
+      );
+    }
+    if (widget.layout == _NoteLayout.sheet) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          Space.page,
+          0,
+          Space.page,
+          Space.xxl,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.title,
+              textAlign: TextAlign.center,
+              style: t.body.copyWith(color: c.ink),
+            ),
+            const SizedBox(height: Space.lg),
+            action,
+          ],
+        ),
+      );
+    }
+    return _CenteredNote(
+      child: EmptyNote(
+        icon: widget.icon,
+        title: widget.title,
+        body: widget.body,
+        action: action,
+      ),
+    );
+  }
+}
+
+enum _NoteLayout {
+  /// 占满正文的说明（看不了的文件）。
+  page,
+
+  /// 一行条幅，放在只显示开头的正文上面。
+  banner,
+
+  /// 顶栏「用系统打开」弹出的底部面板：一打开就开始下。
+  sheet,
+}
+
+/// 整页的说明放在正文正中，限宽让说明折成几行短句；屏幕矮（横屏、分屏）时能滚。
+class _CenteredNote extends StatelessWidget {
+  const _CenteredNote({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: child,
+      ),
+    ),
+  );
 }
 
 /// 「12.3 MB」。只给人看大概，不区分 MiB / MB。

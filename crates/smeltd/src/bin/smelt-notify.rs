@@ -339,6 +339,7 @@ fn build_agent_event(
         hook_conversation_id(hook)
     };
     event.tool_name = hook_tool_name(hook).map(String::from);
+    event.tool_input_digest = tool_input_digest(hook);
     event.tool_use_id = first_present_str(hook, &["tool_use_id", "toolUseId"])
         .map(String::from)
         .or_else(|| hook["stepIdx"].as_u64().map(|step| step.to_string()));
@@ -378,23 +379,38 @@ fn hook_conversation_id(hook: &serde_json::Value) -> Option<String> {
     .map(String::from)
 }
 
+/// 工具参数。各家放的位置不同：`tool_input`、`toolCall.args`、`toolArgs`（可能是 JSON 字符串）。
+fn hook_tool_input(hook: &serde_json::Value) -> serde_json::Value {
+    if !hook["tool_input"].is_null() {
+        hook["tool_input"].clone()
+    } else if let Some(args) = hook
+        .pointer("/toolCall/args")
+        .filter(|value| !value.is_null())
+    {
+        args.clone()
+    } else if let Some(raw) = hook["toolArgs"].as_str() {
+        serde_json::from_str(raw).unwrap_or(serde_json::Value::Null)
+    } else {
+        hook["toolArgs"].clone()
+    }
+}
+
+/// 同一次工具调用在 PreToolUse 和 PermissionRequest 里带的参数相同，摘要也相同。
+/// 键按字母序序列化（serde_json 默认的有序 map），各家给的键顺序不影响结果。
+fn tool_input_digest(hook: &serde_json::Value) -> Option<String> {
+    use sha2::Digest;
+    let input = hook_tool_input(hook);
+    if input.is_null() {
+        return None;
+    }
+    let hash = sha2::Sha256::digest(input.to_string().as_bytes());
+    Some(hash[..8].iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 /// PreToolUse 的「当前工具」摘要：尽量带点路径/命令细节。
 fn describe_tool_call(hook: &serde_json::Value) -> Option<String> {
     let tool = hook_tool_name(hook)?;
-    let parsed_input;
-    let input = if !hook["tool_input"].is_null() {
-        &hook["tool_input"]
-    } else if !hook
-        .pointer("/toolCall/args")
-        .is_none_or(|value| value.is_null())
-    {
-        hook.pointer("/toolCall/args")?
-    } else if let Some(raw) = hook["toolArgs"].as_str() {
-        parsed_input = serde_json::from_str(raw).unwrap_or(serde_json::Value::Null);
-        &parsed_input
-    } else {
-        &hook["toolArgs"]
-    };
+    let input = &hook_tool_input(hook);
     Some(
         if let Some(cmd) = input["command"]
             .as_str()
@@ -910,6 +926,42 @@ mod tests {
             format!("Bash: {cmd}"),
             "字符数没超阈值就不该截断"
         );
+    }
+
+    /// Claude 的审批不带 tool_use_id。同一次调用的 PreToolUse 和 PermissionRequest 摘要相同，
+    /// 守护进程才认得出审批的是并行的哪一个。
+    #[test]
+    fn a_permission_request_carries_the_input_digest_of_its_tool_call() {
+        let hook = |event: &str, url: &str| {
+            normalize_hook_event_for_provider(
+                &json!({
+                    "hook_event_name": event,
+                    "session_id": "s",
+                    "tool_name": "WebFetch",
+                    "tool_input": { "url": url, "prompt": "看看" },
+                }),
+                "claude",
+            )
+            .unwrap()
+        };
+        let started = hook("PreToolUse", "https://a.example");
+        let asked = hook("PermissionRequest", "https://a.example");
+        let other = hook("PreToolUse", "https://b.example");
+        assert!(started.tool_input_digest.is_some());
+        assert_eq!(started.tool_input_digest, asked.tool_input_digest);
+        assert_ne!(started.tool_input_digest, other.tool_input_digest);
+
+        let notification = normalize_hook_event_for_provider(
+            &json!({
+                "hook_event_name": "Notification",
+                "session_id": "s",
+                "notification_type": "permission_prompt",
+                "message": "Claude needs your permission",
+            }),
+            "claude",
+        )
+        .unwrap();
+        assert_eq!(notification.tool_input_digest, None);
     }
 
     #[test]

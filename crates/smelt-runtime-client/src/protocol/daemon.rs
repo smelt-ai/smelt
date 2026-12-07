@@ -4,9 +4,7 @@
 //! `op` 名称，避免 GUI、手机和 daemon 各自维护字符串常量。
 
 /// smeltd 支持的操作名。序列化值是稳定的 wire contract。
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DaemonOperation {
     Control,
@@ -49,10 +47,13 @@ pub enum DaemonOperation {
     /// 盯着本机运行时到一个对端的连接路径：`{"runtime_id"}`，先回一行眼下的，之后换了
     /// 路径再回一行，连接断了回一行没有路径的再关掉。每行是 `peer.link` 的结果。
     PeerLinkWatch,
+    /// 读一段文件的原始字节：`{"path","offset","length"}`，先回一行
+    /// [`super::files::FileReadReply`]，之后是这段原样的字节，读完关掉。见 [`super::files`]。
+    FileRead,
 }
 
 /// 首帧只先解析操作名，其余字段原样留给对应 handler。
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, serde::Deserialize)]
 pub struct DaemonRequest {
     #[serde(rename = "op")]
     pub operation: DaemonOperation,
@@ -62,9 +63,7 @@ pub struct DaemonRequest {
 
 /// 终端 `open` 失败回执（`{"ok":false,"err",...}`）里可选的 `code`。没有 `code` 的失败
 /// 就是普通错误，照 `err` 报给人看；带 `code` 的是调用方要分开处理的几种。
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminalOpenErrorCode {
     /// 守护已经开始停机（升级换映像，或退出），不再起新会话。回执之后这条连接一直开着，

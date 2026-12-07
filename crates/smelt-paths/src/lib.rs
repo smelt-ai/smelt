@@ -65,7 +65,8 @@ pub const DECLARED_ENTRIES: &[&str] = &[
     "bin",
     // 进程间的运行状态：插件挂载快照、MCP 网关（agent `mcp-gateway-client.ts`）。
     "run",
-    // `smelt-agent x` 的 Bun 下载缓存（`cache/bun-x/`）与用户插件/覆写态字节码缓存（`cache/plugins/`）。
+    // `smelt-agent x` 的 Bun 下载缓存（`cache/bun-x/`）、用户插件/覆写态字节码缓存（`cache/plugins/`）
+    // 与手机终端传来的暂存图片（smeltd `terminal_stage_image`，`cache/terminal-images/`）。
     "cache",
     // 运行时升级下载、解包的临时目录（smeltd `runtime_upgrade`）。
     "staging",
@@ -77,7 +78,7 @@ pub const DECLARED_ENTRIES: &[&str] = &[
     "subagents",
     // 新对话、自动化的托管工作目录。
     "workspaces",
-    // 旧位置的技能，技能列表还在扫（smelt-core `skill_home`）。
+    // 旧位置的技能，技能面板和能力库还在扫（smelt-core `skills`）。
     "skills",
     // 删掉的插件和技能先挪到这里。
     "trash",

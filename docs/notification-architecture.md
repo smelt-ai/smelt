@@ -23,7 +23,7 @@ OSC 9/99/777 / BEL（smeltd 扫）──────→ Informational AttentionI
 - `AgentStatus`：UI 三态（要你 / 运行中 / 空闲），由 `AgentStatus::from_daemon_phase` 压缩。未读不占一态。
 - `AttentionItem`：一次性关注事件，包含会话、标题、正文和 `AttentionKind`。
 - `AttentionKind`：审批、输入、成功、失败、响铃、普通提示。
-- `AttentionStore`：手机端投影（`crates/smelt-mobile/src/catalog/projection.rs`）按 session id 保存当前事件、已读状态、行动项解决状态、投递队列和 60 秒去重指纹；桌面端（`crates/plugins/notifications`）直接镜像运行时 `AttentionLedger` 的 `attention.changed` 推送。
+- `AttentionStore`：手机端投影（`crates/smelt-mobile/src/catalog/projection.rs`）按 session id 保存当前事件、已读状态、行动项解决状态、投递队列和 60 秒去重指纹；桌面端（`plugins/notifications`）直接镜像运行时 `AttentionLedger` 的 `attention.changed` 推送。
 
 `AgentStatus` 不携带未读；`AttentionItem` 不充当持续状态。用户读过一条完成消息后，
 会话仍可处于 `Succeeded`，但不应继续显示未读。
@@ -35,7 +35,9 @@ Claude/Grok、Codex、Copilot、Antigravity、Cursor、OpenCode、Kiro v3 的 ho
 事件包含生命周期语义以及可用的 tool/agent 身份。Cursor 使用 `~/.cursor/hooks.json`，
 OpenCode 使用 `~/.config/opencode/plugins/smelt-notifications.js`（设置 `XDG_CONFIG_HOME`
 时跟随该目录），Kiro v3 engine 使用 `~/.kiro/hooks/smelt-notifications.json`；同一 CLI
-的默认 v2 engine 不读取该全局 hooks 目录。Pi 快捷终端由 smeltd 进程级注入随应用打包的
+的默认 v2 engine 不读取该全局 hooks 目录。安装只写本机装了的 agent：它的配置根目录
+（`~/.claude`、`~/.grok`、`~/.gemini/config` 等）在才算装了，不替没装的 agent 建目录；
+状态也只列这些 agent。Pi 快捷终端由 smeltd 进程级注入随应用打包的
 `--extension`，不修改用户 `~/.pi` 配置；扩展用 `agent_start` / `tool_execution_*` /
 `agent_settled` 上报运行、工具和最终完成状态，其中 `agent_settled` 保证自动重试、压缩重试
 和排队 follow-up 尚未结束时不会提前报完成。Pi 的原生 RPC 对话驱动和其它以 ACP 方式启动的
@@ -239,9 +241,11 @@ smeltd 自己产生，不依赖手机连着，也不依赖桌面 GUI 在线；AP
 - **登记**：手机先找中继用 APNs 令牌换**句柄**（中继用自己的密钥加密过的令牌，中继不存
   设备表），再经 iroh 调 `push.register` 把句柄、中继地址和要推的类型登记到每台机器。
   smeltd 按连接的设备身份写 `push_registration` 表（外键挂在 `paired_device` 上，撤销设备
-  时跟着删），不看参数里自称是谁。手机每次启动、每次连上一台机器、改了设置时重新登记；
-  关掉推送、忘记一台连着的机器时调 `push.unregister`。旧运行时没有这两个方法，手机在机器
-  详情里提示升级。
+  时跟着删），不看参数里自称是谁。手机每次启动、每次连上一台机器、改了设置时重新登记，
+  关掉推送时调 `push.unregister`；手机不记登记到了哪一版，只记「那边可能不是最新的」，每台
+  机器同时一个请求，做完时又变了就接着发。忘记一台连着的机器时撤销的是这台手机在那边的配对
+  （`device.revoke`），登记跟着删，之后迟到的登记运行时也不收。旧运行时没有 `push.*`，手机
+  在机器详情里提示升级。
 - **人在不在 Mac 前**（`crates/smeltd/src/presence.rs`，照 Slack / Discord 的做法）：本机
   桌面 App 订阅着状态通道、没锁屏、显示器没睡、当前会话在前台，且 5 分钟内碰过键鼠（整台
   Mac 的 HID 闲置时间，不要权限），才算在。读数是要发时现读；读不到的项按不在算。人在时
@@ -276,7 +280,7 @@ smeltd 自己产生，不依赖手机连着，也不依赖桌面 GUI 在线；AP
 
 ### 应用内浮层
 
-远程桌面（`crates/plugins/desktop`）的 `WebView` 为隔离快捷键、IME 和 first responder 使用独立原生子窗口，主 GPUI 内容树里的元素无法盖住它；出现确认框、命令面板、菜单或拖拽预览时，宿主暂时隐藏该 WebView 并把 first responder 交回 GPUI，不为浮层再开透明 NSWindow。
+远程桌面（`crates/smelt-desktop`）的 `WebView` 为隔离快捷键、IME 和 first responder 使用独立原生子窗口，主 GPUI 内容树里的元素无法盖住它；出现确认框、命令面板、菜单或拖拽预览时，宿主暂时隐藏该 WebView 并把 first responder 交回 GPUI，不为浮层再开透明 NSWindow。
 
 会话关注、自动化提醒和操作结果一律走系统通知。
 

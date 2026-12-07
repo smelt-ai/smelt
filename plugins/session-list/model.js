@@ -298,9 +298,17 @@ export function listed_session(machine, session_id, directory, facts) {
 }
 
 /**
+ * 侧栏的选中项。
+ * @typedef {{ kind: "none" }
+ *   | { kind: "session", key: { machine: string | null, id: string } }
+ *   | { kind: "project", machine: string | null, root: string }} Selection
+ */
+
+/**
  * 选中的是什么（会话插件那份的缓存）。线上是 `{kind: "none"}`、
  * `{kind: "conversation", machine, conversation_id}`、`{kind: "project", machine, root}`；
  * 这里换成 `{kind: "none"}`、`{kind: "session", key: {machine, id}}`、`{kind: "project", machine, root}`。
+ * @returns {Selection}
  */
 export function selection_from_wire(selected) {
   switch (selected?.kind) {

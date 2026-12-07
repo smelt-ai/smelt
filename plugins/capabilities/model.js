@@ -75,7 +75,14 @@ export function cloneJson(value) {
 }
 
 /**
+ * 规整后的 Rust `Result`：`ok` 区分成败。
+ * @template T
+ * @typedef {{ ok: true, value: T } | { ok: false, error: string }} Result
+ */
+
+/**
  * 解包 Rust `Result<T, String>` 的 serde JSON 表示（`{ Ok: ... }` / `{ Err: ... }`）。
+ * @returns {Result<any>}
  */
 export function unwrapRustResult(raw) {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -89,6 +96,17 @@ export function unwrapRustResult(raw) {
   return { ok: false, error: "Invalid result payload" };
 }
 
+/**
+ * 成功时把值换成 `map(value)`，失败原样返回。
+ * @template T, U
+ * @param {Result<T>} res
+ * @param {(value: T) => U} map
+ * @returns {Result<U>}
+ */
+function mapOk(res, map) {
+  return res.ok ? { ok: true, value: map(res.value) } : res;
+}
+
 /** 规整 `pi.config.get` / 修改方法返回的 `PiConfig` 快照。 */
 export function normalizePiConfig(raw) {
   const modelRes = unwrapRustResult(raw?.model_settings);
@@ -96,12 +114,10 @@ export function normalizePiConfig(raw) {
   const paths = raw?.paths && typeof raw.paths === "object" ? raw.paths : {};
 
   return {
-    modelSettings: modelRes.ok
-      ? { ok: true, value: normalizeModelSettings(modelRes.value) }
-      : { ok: false, error: modelRes.error },
-    mcpServers: mcpRes.ok
-      ? { ok: true, value: Array.isArray(mcpRes.value) ? mcpRes.value.map(normalizeMcpServer) : [] }
-      : { ok: false, error: mcpRes.error },
+    modelSettings: mapOk(modelRes, normalizeModelSettings),
+    mcpServers: mapOk(mcpRes, (value) =>
+      Array.isArray(value) ? value.map(normalizeMcpServer) : [],
+    ),
     plugins: Array.isArray(raw?.plugins) ? raw.plugins.map(normalizePlugin) : [],
     modelChoiceGroups: Array.isArray(raw?.model_choice_groups)
       ? raw.model_choice_groups.map(normalizeModelChoiceGroup)
@@ -877,6 +893,7 @@ export function memoryStatusLine(saved, loading, t) {
 /**
  * 把表单翻成要写入的键值补丁。地址排第一个：它是唯一会被拒的项，拒了就什么都没写。
  * 地址与模型要么都填要么都空；密钥留空表示保持不变，不放进补丁。
+ * @returns {{ ok: true, settings: Record<string, string> } | { ok: false, error: string }}
  */
 export function buildMemorySavePatch(baseUrl, model, apiKey, t) {
   const url = String(baseUrl ?? "").trim();

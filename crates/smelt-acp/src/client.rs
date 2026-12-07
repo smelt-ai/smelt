@@ -229,6 +229,7 @@ pub(crate) fn fallback_snapshot(reason: &str, entries_offset: usize) -> Conversa
     ConversationSnapshot {
         entries_offset,
         entries_total: entries_offset,
+        entries_reset: false,
         snapshot_revision: 0,
         session_title: None,
         replaying_history: false,

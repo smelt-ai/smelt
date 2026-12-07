@@ -169,6 +169,7 @@ export function entryWindowOf(snap) {
     revision: snap?.snapshot_revision ?? 0,
     history_session_id: snap?.history_session_id ?? null,
     acp_session_id: snap?.acp_session_id ?? null,
+    reset: snap?.entries_reset === true,
   };
 }
 
@@ -786,6 +787,19 @@ export function buildInitialPrompt(pendingPrompt) {
   return { text: pendingPrompt, images: [] };
 }
 
+/**
+ * 新对话的启动参数。
+ * @param {{
+ *   sessionId: string,
+ *   cwd: string | null,
+ *   launchSpec: unknown,
+ *   agentId: string,
+ *   dirAcp?: any,
+ *   directSpec?: { binding?: unknown } | null,
+ *   start?: { fork?: { provider_session_id?: string | null, cut?: unknown } | null } | null,
+ *   initialConfig?: [string, string][],
+ * }} params
+ */
 export function buildAcpLaunchPayload({
   sessionId,
   cwd,
@@ -1349,14 +1363,148 @@ export function createBottomStickController({
   };
 }
 
+/**
+ * 系统快速查看比应用内预览合适的文件：应用内只看得了文本和图片，这些交给 Quick Look 直接播放、翻页。
+ * 按扩展名认，不先读文件。
+ */
+const QUICK_LOOK_FIRST_EXTENSIONS = new Set([
+  "mp4", "mov", "m4v", "avi", "mkv", "webm", "mpg", "mpeg", "3gp",
+  "mp3", "wav", "m4a", "aac", "flac", "aiff", "aif", "ogg",
+  "pdf",
+  "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers", "rtf",
+  "heic", "psd", "tif", "tiff",
+]);
+
+export function prefersQuickLook(path) {
+  const name = String(path ?? "").split(/[\\/]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return QUICK_LOOK_FIRST_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * 点文件链接要做什么：按住 ⌘（macOS）/ Ctrl（其它系统）是在文件视图里定位；不按是预览——
+ * 本机能快速查看的类型直接交给系统，其余在应用内弹窗。
+ */
+export function fileLinkIntent(link, os) {
+  const mods = link?.modifiers ?? {};
+  const mac = os === "darwin";
+  if (mac ? mods.platform : mods.control) return "reveal";
+  if (mac && link?.machine == null && prefersQuickLook(link?.path)) return "quick_look";
+  return "preview";
+}
+
+/** 文件预览弹窗里正文用的语言：和文件视图一样按扩展名，没有扩展名用文件名。 */
+export function previewLanguageForPath(path) {
+  const name = String(path ?? "").split(/[\\/]/).pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot > 0) return name.slice(dot + 1).toLowerCase();
+  return name ? name.toLowerCase() : "text";
+}
+
+export function isMarkdownFile(path) {
+  const lang = previewLanguageForPath(path);
+  return lang === "md" || lang === "markdown";
+}
+
+/** 「12.3 MB」：只给人看大概。 */
+export function formatBytes(bytes) {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = Number(bytes) || 0;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** 下载进度的一行字；还没问到大小时说在准备。`t` 是插件的取词函数。 */
+export function formatFetchProgress(progress, t) {
+  if (!progress || !(progress.size > 0)) return t("file.fetch_starting");
+  return t("file.fetch_progress", {
+    done: formatBytes(progress.fetched),
+    total: formatBytes(progress.size),
+  });
+}
+
+// ---- 打开过的对话的尾部缓存（只在内存里，App 重启就没了） ----
+
+/** 每个对话留最后几条：和首帧补的一页一样多。 */
+export const CONVERSATION_CACHE_TAIL = 100;
+/** 所有缓存加起来的字符数上限（约 16MB），超出丢最久没打开的；单个对话超了只留放得下的最后几条。 */
+export const CONVERSATION_CACHE_BUDGET = 16 * 1024 * 1024;
+
+/** 估一条条目多大：把里面的字符串长度加起来（工具输出、内嵌图片都是字符串），比序列化便宜。 */
+export function estimateEntrySize(value) {
+  if (typeof value === "string") return value.length;
+  if (value == null || typeof value !== "object") return 8;
+  let size = 8;
+  if (Array.isArray(value)) {
+    for (const item of value) size += estimateEntrySize(item);
+  } else {
+    for (const key in value) size += key.length + estimateEntrySize(value[key]);
+  }
+  return size;
+}
+
+/**
+ * 记下对话最后几条，下次打开时连上之前先显示。条目只做浅拷贝（数组会被原地改，条目本身不会）。
+ * 没有条目就不记，免得把还有用的旧缓存冲掉。
+ */
+export function cacheConversationTail(
+  cache,
+  key,
+  entries,
+  window,
+  turnTimings,
+  { tail = CONVERSATION_CACHE_TAIL, budget = CONVERSATION_CACHE_BUDGET } = {},
+) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  let start = entries.length;
+  let size = 0;
+  while (start > 0 && entries.length - start < tail) {
+    const next = estimateEntrySize(entries[start - 1]);
+    if (size + next > budget) break;
+    size += next;
+    start -= 1;
+  }
+  cache.delete(key);
+  if (start === entries.length) return;
+  cache.set(key, {
+    entries: entries.slice(start),
+    offset: (window?.offset ?? 0) + start,
+    turnTimings: Array.isArray(turnTimings) ? turnTimings : [],
+    size,
+  });
+  let total = 0;
+  for (const hit of cache.values()) total += hit.size;
+  while (total > budget) {
+    const oldest = cache.keys().next().value;
+    total -= cache.get(oldest).size;
+    cache.delete(oldest);
+  }
+}
+
+/** 取缓存并把它挪到最近用过。 */
+export function takeCachedConversation(cache, key) {
+  const hit = cache.get(key);
+  if (!hit) return null;
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit;
+}
 
 // Keep the identity identical to the runtime's provider_key; a profile is a separate native thread.
+/** @param {any} provider */
 export function providerKey(provider) {
   if (provider?.agent_definition_id != null) return `agent:${provider.agent_definition_id}`;
   if (provider?.profile_id != null) return `profile:${provider.profile_id}`;
   return provider?.agent ?? "";
 }
 
+/** @param {any} snapshot
+ * @param {{readOnly?: boolean, pending?: boolean, provider?: any}} [options] */
 export function canSwitchProvider(snapshot, { readOnly = false, pending = false, provider = null } = {}) {
   if (!snapshot || readOnly || pending || snapshot.phase !== "idle" || provider?.automation_id) return false;
   const binding = snapshot.conversation_state?.binding;

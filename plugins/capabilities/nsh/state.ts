@@ -545,8 +545,12 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
 
   function openManualModelEditor() {
     const cfg = piConfig();
-    if (!cfg || !cfg.modelSettings.ok) {
-      defaultError.set(cfg ? cfg.modelSettings.error : pendingText());
+    if (!cfg) {
+      defaultError.set(pendingText());
+      return;
+    }
+    if (!cfg.modelSettings.ok) {
+      defaultError.set(cfg.modelSettings.error);
       return;
     }
     const settings = cfg.modelSettings.value;
@@ -605,8 +609,12 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
 
   function openCustomProviderEditor(providerId: string | null) {
     const cfg = piConfig();
-    if (!cfg || !cfg.modelSettings.ok) {
-      authError.set(cfg ? cfg.modelSettings.error : pendingText());
+    if (!cfg) {
+      authError.set(pendingText());
+      return;
+    }
+    if (!cfg.modelSettings.ok) {
+      authError.set(cfg.modelSettings.error);
       return;
     }
     authError.set(null);

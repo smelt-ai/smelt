@@ -2,15 +2,22 @@
 
 推 `v*` tag 触发 `.github/workflows/release.yml`。各平台并行出包，全部成功后由 `publish` 一次建好 GitHub Release、
 传齐产物（iOS 例外，传到 TestFlight）。任何一个平台失败就不发，一键安装、运行时升级、应用内更新都不会看到缺包的
-版本；修好或在 Actions 里重跑失败的 job，`publish` 会接着跑。
+版本；修好或在 Actions 里重跑失败的 job，`publish` 会接着跑。GitHub 的 macOS runner 紧张时 job 会因为排不到机器被放弃，
+这种失败由 `rerun-unacquired.yml` 自动重跑（同一次运行最多两次），不用手动点。
+
+macOS、Windows、Linux 发版不读缓存，每次从头编（Android 读 CI 在 main 上存的那份，见 `ci.yml` 的 android-build）。
+macOS 两种架构各 120 分钟上限，公证另有 30 分钟上限。只在发版时读的缓存在仓库
+10GB 的缓存池里总是最先被挤掉，为保住它要在 main 上预热、每家只留一代、存前瘦身，一路补下去。代价是 mac 每次多编
+半小时左右（arm64 从头编 45 分钟、读到缓存 16 分钟），整个 job 一小时上下，和 Windows 冷编（40 到 65 分钟）相当，
+发版最多慢 20 分钟左右。Intel 版在 Apple 芯片的机器上交叉编译，从头编 51 分钟；Intel 机器上要 80 分钟到三个多小时。
 
 | 产物 | job | 说明 |
 |---|---|---|
-| `Smelt.dmg`、`Smelt.app.zip`（arm64）；`Smelt-x86_64.dmg`、`Smelt-x86_64.app.zip`（Intel） | `build`（arm64 在 macos-26，Intel 在 macos-26-intel，各自原生构建） | `make dist-build`，Developer ID 签名并公证，见下面的「macOS 签名」。`.app.zip` 给桌面应用内更新用，应用按自己的架构找文件名；arm64 不带架构后缀是为了让已装好的旧版照样能更新，不要改名 |
+| `Smelt.dmg`、`Smelt.app.zip`（arm64）；`Smelt-x86_64.dmg`、`Smelt-x86_64.app.zip`（Intel） | `build`（都在 Apple 芯片的 macos-26 上，Intel 版由 `SMELT_MAC_ARCH=x86_64` 交叉编译） | `make dist-build`，Developer ID 签名并公证，见下面的「macOS 签名」。`.app.zip` 给桌面应用内更新用，应用按自己的架构找文件名；arm64 不带架构后缀是为了让已装好的旧版照样能更新，不要改名 |
 | `smeltd-<版本>-linux-{x86_64,aarch64}.tar.gz`、`install.sh` | `linux` | 两种架构各自原生构建 |
 | `Smelt-<版本>-android-arm64.apk` | `android` | 正式签名（`SMELT_ANDROID_*` secrets），没配签名直接失败 |
 | `smelt-<版本>-windows-x86_64-setup.exe` | `windows` | Inno Setup 安装程序，`smelt.exe`、`smelt.com`、`smeltd.exe`、`smelt-notify.exe`、`smelt-agent.exe` 装在同一个目录。第一版不签名，见下面的「Windows」 |
-| iOS 构建（TestFlight） | `ios`（macos-26） | 传到 App Store Connect，处理完自动发给 TestFlight 内部测试组，不挂 Release。签名见下面的「iOS 签名」 |
+| iOS 构建（TestFlight） | `ios`（xcode-27 镜像：App Store 要求当前大版本的 iOS SDK） | 传到 App Store Connect，处理完自动发给 TestFlight 内部测试组，不挂 Release。签名见下面的「iOS 签名」 |
 | `SHA256SUMS` | `publish` | 覆盖上面全部产物和 `install.sh`，一键安装、运行时升级、应用内更新都按文件名找自己那一行核对 |
 
 ## 许可证文件
@@ -32,9 +39,9 @@ scripts/release.sh             # 正式版：有进行中的 rc 就去掉 -rc.N 
 scripts/release.sh --dry-run   # 只看会取到哪个号
 ```
 
-脚本在本地 `main` 的当前提交上打 tag，不改文件、不提交，最后打印推送命令，确认后自己推：本地 `main` 和
-GitHub 一致时只推 tag（`git push <远端> v<版本>`）；本地领先时连 `main` 一起推（`git push --atomic <远端> main v<版本>`），
-直接推 `main` 会绕过 PR 和 `ci-ok` 检查，需要管理员权限。发版流水线自己会完整构建一遍。
+脚本在本地 `main` 的当前提交上打 tag，不改文件、不提交，最后打印推送命令（`git push <远端> v<版本>`），确认后自己推。
+本地 `main` 必须和 GitHub 上的一致：`main` 只经 PR 进提交，规则集要求 `ci-ok` 通过、管理员也不能绕过，本地领先的
+提交推不上去，要先开 PR 合进去。发版流水线自己会完整构建一遍。
 
 tag 带 `-` 后缀就发成预发布：不会成为 Latest，Linux 一键安装默认也不会装它（要装得设 `SMELT_VERSION`）。
 
@@ -134,7 +141,7 @@ tag 带 `-` 后缀就发成预发布：不会成为 Latest，Linux 一键安装�
 不删。
 
 桌面在自己旁边找 `smeltd.exe`、`smelt-notify.exe`、`smelt-agent.exe`。安装程序和其它产物一起由 `publish` 传到
-Release，校验和写在同一份 `SHA256SUMS` 里。`windows` 读 `release-cache.yml` 在 main 上预热的依赖缓存，冷编要 40 分钟。
+Release，校验和写在同一份 `SHA256SUMS` 里。`windows` 不读缓存、每次冷编，40 到 65 分钟。
 
 这一版 exe 和安装程序都不签名。下载后 Windows SmartScreen 可能提示未知发布者，选择仍要运行即可。
 桌面的应用内更新认的就是这个安装程序：发布里同时有它和 `SHA256SUMS`、清单里已经有它的校验和，才算这个发布能装。

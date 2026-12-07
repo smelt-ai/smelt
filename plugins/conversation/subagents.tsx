@@ -6,11 +6,11 @@ import {
   mergeEntryWindow,
   SmeltButton,
   SmeltIcon,
-  SmeltMarkdown,
   SmeltPopover,
   SmeltRow,
   theme,
 } from "smelt/sdk";
+import { LinkedMarkdown } from "./file_preview.tsx";
 import type { BlobAt, EntryWindow } from "smelt/sdk";
 import { ct } from "./i18n.ts";
 import {
@@ -78,7 +78,7 @@ export function SubagentsControl(props: {
                     style={{ paddingHorizontal: 8, paddingVertical: 6, gap: 8 }}
                   >
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text class="text-(length:--type-small) text-foreground" style={{ numberOfLines: 1 }}>
+                      <Text class="text-(length:--type-ui) leading-(--leading-ui) text-foreground" style={{ numberOfLines: 1 }}>
                         {sub().title}
                       </Text>
                       <Text class="text-(length:--type-text-xsmall) text-faint" style={{ numberOfLines: 1 }}>
@@ -238,6 +238,18 @@ export function SubagentDrawer(props: {
     }
     return [];
   });
+  // 实际跑的 provider/model：运行中看实时状态，结束后看父会话记录里那份。
+  const model = computed(() => {
+    const target = props.inspected();
+    if (!target) return "";
+    const live = (props.subagents?.() ?? []).find((s: any) => s?.id === target.id);
+    if (live?.model) return live.model;
+    for (const e of props.entries()) {
+      const run = e?.ToolCall?.subagents?.find?.((s: any) => s?.id === target.id);
+      if (run?.model) return run.model;
+    }
+    return "";
+  });
   // 只认有没有：`inlineEntries` 随父对话每一帧重算，跟着跑别因此重取。
   const hasInline = computed(() => inlineEntries().length > 0);
 
@@ -351,7 +363,7 @@ export function SubagentDrawer(props: {
         >
           <SmeltIcon path="icons/bot.svg" size={14} color={look().palette.muted} />
           <Text
-            class="text-(length:--type-small) text-foreground"
+            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
             style={{
               flex: 1,
               minWidth: 0,
@@ -360,6 +372,14 @@ export function SubagentDrawer(props: {
           >
             {props.inspected()?.title ?? ct("subagent.title")}
           </Text>
+          <If when={model() !== ""}>
+            <Text
+              class="text-(length:--type-text-xsmall) text-faint"
+              style={{ flexShrink: 1, minWidth: 0, maxWidth: 180, numberOfLines: 1 }}
+            >
+              {model()}
+            </Text>
+          </If>
           <SmeltButton variant="quiet" size="sm" icon="icons/close.svg" onPress={props.onClose} />
         </View>
         <List
@@ -403,7 +423,7 @@ function SubagentEntry(props: { entry: any; cwd: string | null; machine: string 
   return (
     <View style={{ gap: 4 }}>
       <If when={answer() != null}>
-        <SmeltMarkdown
+        <LinkedMarkdown
           markdown={typeof answer()?.text === "string" ? answer().text : undefined}
           markdownUrl={markdownUrl()}
           cwd={props.cwd}

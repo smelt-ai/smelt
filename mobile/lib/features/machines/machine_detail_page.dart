@@ -98,11 +98,10 @@ class _MachineDetailPageState extends State<MachineDetailPage> {
     final record = runtime.record;
     final model = AppScope.of(context);
     final l10n = L10n.of(context);
-    // 连着的机器忘记前会顺带取消推送登记；连不上的只能到那台机器上撤销。
+    // 连着的机器忘记时请它撤销这台手机，推送登记跟着删；连不上的只能到那台机器上撤销。
+    final connected = runtime.status.state == ConnectionState.connected;
     final keepsPushing =
-        model.push.supported &&
-        model.prefs.value.pushEnabled &&
-        runtime.status.state != ConnectionState.connected;
+        !connected && model.push.supported && model.prefs.value.pushEnabled;
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     final confirmed = await showDialog<bool>(
@@ -111,8 +110,10 @@ class _MachineDetailPageState extends State<MachineDetailPage> {
         title: Text(l10n.machinesForgetTitle(record.name)),
         content: Text(
           [
-            l10n.machinesForgetBody(record.name),
-            if (keepsPushing) l10n.pushForgetOffline(record.name),
+            connected
+                ? l10n.machinesForgetBody(record.name)
+                : l10n.machinesForgetBodyOffline(record.name),
+            if (keepsPushing) l10n.pushForgetOffline,
           ].join('\n\n'),
         ),
         actions: [

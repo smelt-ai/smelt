@@ -30,11 +30,11 @@ cargo build --bin smeltd
 - **smeltd**（`crates/smeltd/`）—— 后台守护，管 PTY / ACP 子进程生命周期。macOS 和
   Windows 桌面按需拉起它，Linux 上可以装成 systemd 用户服务。跟 GUI 之间靠本机
   socket 通信（attach 时先回报真实尺寸，再发网格 keyframe 快照与增量输出，重放区间
-  按 `replay_len` 划界）。Windows 上 Rust 客户端连 `%USERPROFILE%\.smelt\smeltd.sock`
-  （AF_UNIX，`stream/windows.rs` 自己包的非阻塞套接字），Bun / Pi 走当前用户的命名管道。就算 GUI 挂了，`smeltd`
+  按 `replay_len` 划界）。Windows 上守护监听由 `%USERPROFILE%\.smelt\smeltd.sock`
+  这个路径算出的当前用户命名管道，不建这个文件；Rust 客户端拿路径连，`stream/windows.rs` 换成管道名，Bun / Pi 直接拿管道名，不用 AF_UNIX。就算 GUI 挂了，`smeltd`
   照样把 shell 养着；重开 GUI 按会话 id 自动 reattach。升级守护是先优雅停机再换
   新版本，不交接 fd，进行中的终端会话和回合会中断。手机和另一台桌面经 iroh 连的也是它。
-- **smelt-agent** —— Pi 运行时单二进制，跑官方 JSONL RPC。`make smelt-agent` 走
+- **smelt-agent** —— 一个二进制：Pi（跑官方 JSONL RPC）加上智能体适配器。`make smelt-agent` 走
   `agent/scripts/build-smelt-agent.sh`。装到用户机器上是 `~/.smelt/bin/smelt-agent`。Claude、Codex
   的官方 ACP 适配器编在里面；MCP 预设也用它自带的 Bun 运行，不另外下载 Bun。
 
@@ -65,7 +65,8 @@ Linux 运行时包是 `scripts/package-linux.sh`。Windows 安装包不在这些
 ## 技术栈
 
 - Rust 2024，tokio async
-- GPUI（`gpui-pre` 0.3.12）+ smelt 自己的组件库 smelt-ui（建在 gpui-base 上，GPU 渲染），差异视图、代码编辑器和语法高亮也是自己的
+- GPUI（保留模式的 `gpui-fast`，GPU 渲染）+ NSH（TSX 插件），两者都用我们的 fork，版本钉在根 `Cargo.toml`
+- 差异视图、代码编辑器、语法高亮是 NSH 的组件，SDK 里套一层主题；`smelt-ui` 只放主题、图标、按钮、Mermaid 这类宿主和插件共用的基建
 - portable-pty + alacritty_terminal（内嵌终端：PTY + ANSI 状态机）
 
 ## 打包发布
@@ -101,7 +102,6 @@ Windows 没有对应的 `package-windows.sh`。安装包由 `.github/workflows/r
 - `crates/smelt-pairing/` —— 一次性配对串
 - `crates/smelt-git/` —— Git 领域层（不管 worktree）
 - `crates/smelt-event-bus/`、`crates/smelt-event-protocol/` —— 进程间事件
-- `crates/smelt-acp-view/` —— ACP 结构化对话界面
 - `crates/smelt-ui/` —— 共享 UI 组件
 - `crates/smelt-iroh/` —— iroh 传输，另有调试二进制 `smelt-iroh-connect`
 - `crates/smelt-mobile/`、`mobile/` —— 手机 Rust 内核与 Flutter App

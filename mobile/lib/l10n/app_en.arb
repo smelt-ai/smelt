@@ -956,6 +956,39 @@
       }
     }
   },
+  "filesSystemOnly": "Opens in the system viewer",
+  "filesSystemOnlyBody": "Videos, PDFs and documents like this one are downloaded to this phone and opened by the system.",
+  "filesFetchOpen": "Download and open · {size}",
+  "@filesFetchOpen": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "filesOpenDownloaded": "Open",
+  "filesFetchProgress": "Downloading {done} of {total}",
+  "@filesFetchProgress": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "filesPartial": "Showing only the beginning of this {total} file",
+  "@filesPartial": {
+    "placeholders": {
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "filesOpenInSystem": "Open in another app",
+  "filesFetchFailed": "Download failed",
+  "filesSystemOpenFailed": "No app on this phone can open this file",
   "launchTitle": "New session",
   "launchBack": "Back",
   "launchStepMachine": "Choose a machine",
@@ -1192,8 +1225,16 @@
       }
     }
   },
-  "machinesForgetBody": "Removes {name} from this phone, along with its drafts and offline cache. Whether this phone may connect is managed on {name} itself: to revoke access, remove this phone from its device list. You can pair again later.",
+  "machinesForgetBody": "Removes {name}'s record, drafts, and offline cache from this phone, and revokes this phone's access on {name}, so it stops sending notifications here. You can pair again later.",
   "@machinesForgetBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "machinesForgetBodyOffline": "{name} isn't connected, so only its record, drafts, and offline cache are removed from this phone; this phone keeps its access on {name}. To revoke it, remove this phone from its device list. You can pair again later.",
+  "@machinesForgetBodyOffline": {
     "placeholders": {
       "name": {
         "type": "String"
@@ -1421,14 +1462,7 @@
       }
     }
   },
-  "pushForgetOffline": "{name} isn't connected right now, so it will keep sending this phone notifications. To stop them, remove this phone from its device list.",
-  "@pushForgetOffline": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
+  "pushForgetOffline": "Until then, it will keep sending this phone notifications.",
   "sessionsTitle": "Sessions",
   "sessionsNewSession": "New session",
   "sessionsFilterAll": "All",

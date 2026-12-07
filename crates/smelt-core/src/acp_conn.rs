@@ -54,6 +54,29 @@ use agent_client_protocol::v1::{
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, Lines};
 
 pub use crate::acp_chat::AcpImage as PromptImage;
+
+/// Provider 队列里排着的一条输入。
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedPrompt {
+    pub text: String,
+    pub images: Vec<PromptImage>,
+}
+
+impl QueuedPrompt {
+    pub fn new(text: impl Into<String>, images: Vec<PromptImage>) -> Self {
+        Self {
+            text: text.into(),
+            images,
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for QueuedPrompt {
+    fn from(text: &str) -> Self {
+        Self::new(text, Vec::new())
+    }
+}
 use crate::acp_chat::TurnHint;
 use crate::acp_session::{RuntimeNote, SignInAgent};
 use crate::agent_kind::{
@@ -329,7 +352,7 @@ pub enum ConversationEvent {
     },
     /// 受管运行时明确上报的本轮 system prompt 与可用工具定义。
     RuntimeDebug(Box<crate::acp_session::RuntimeDebug>),
-    /// Provider-neutral tool lifecycle used by native drivers such as Codex app-server.
+    /// 不走 ACP 的原生驱动（Pi RPC）上报的工具生命周期，跟提供方无关。
     ToolStarted {
         id: String,
         title: String,
@@ -376,6 +399,9 @@ pub enum ConversationEvent {
     PeerInbox(Vec<crate::acp_session::PeerMessageView>),
     /// 后台任务结束。归约写成状态行，不开回合，也不当成用户说的话。
     BackgroundNotice(crate::acp_chat::TaskNote),
+    /// 别的对话的信进了会话（Pi 把它写成自定义消息，`message_end` 时到这里；重放时也是）。
+    /// 归约经回合输入的入口写进正文、定这一轮的跳数。
+    PeerMessage(crate::acp_session::PeerDelivery),
     /// 模型状态：当前名 + 可选列表。来自会话配置项里 category=Model 的那条
     /// select；建会话时给一次，切换或 agent 侧改动时通过 ConfigOptionUpdate 再给。
     /// 取不到就一直是 None，UI 不假装知道。
@@ -440,10 +466,11 @@ pub enum ConversationEvent {
     },
     /// Provider 开始（`Some`）或结束（`None`）自动重试这一轮的模型请求。
     ProviderRetry(Option<crate::acp_session::ProviderRetryView>),
-    /// Provider 侧 steering / follow-up 队列快照。
+    /// Provider 侧 steering / follow-up 队列快照，每条带着随它发出的附图：Pi 只报文字，
+    /// 附图由驱动按文字认回来。被吃掉的那条要连图写进会话。
     PromptQueue {
-        steering: Vec<String>,
-        follow_up: Vec<String>,
+        steering: Vec<QueuedPrompt>,
+        follow_up: Vec<QueuedPrompt>,
     },
     /// 一条 `Steer` / `FollowUp` 没进 provider 的队列，宿主要把输入框上方那条撤掉，
     /// 按 `outcome` 落到别处。
@@ -1298,52 +1325,6 @@ pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         .map(|message| (*message).to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "unknown panic".to_string())
-}
-
-/// 一个会话的驱动崩了只结束这一次运行。调用方据此把这个会话标成失败。
-///
-/// 会话自己的锁可以在 unwind 时中毒；别的会话的锁不在这次调用里，不受影响。
-/// 跨会话的锁（spawn 闸门等）中毒后用 `into_inner` 继续用，不把整个守护带走。
-pub fn catch_driver_panic(run: impl FnOnce(), on_panic: impl FnOnce(String)) {
-    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
-        on_panic(panic_message(payload.as_ref()));
-    }
-}
-
-#[cfg(test)]
-mod driver_panic_tests {
-    use super::catch_driver_panic;
-    use std::sync::{Mutex, RwLock};
-
-    #[test]
-    fn a_driver_panic_is_contained_and_another_session_lock_stays_usable() {
-        let other_session = Mutex::new(7);
-        let shared_gate = RwLock::new(());
-        let mut marked = None;
-        catch_driver_panic(
-            || {
-                let _permit = shared_gate
-                    .read()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let _this_session = Mutex::new(1);
-                panic!("boom in one session");
-            },
-            |message| {
-                assert!(message.contains("boom"), "{message}");
-                let _permit = shared_gate
-                    .read()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                assert_eq!(*other_session.lock().unwrap(), 7);
-                marked = Some(message);
-            },
-        );
-        let marked = marked.expect("panic 应该被接住并标成这次失败");
-        assert!(marked.contains("boom"));
-        assert_eq!(*other_session.lock().unwrap(), 7);
-        let _permit = shared_gate
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-    }
 }
 
 /// 根据启动规格选择 provider 原生驱动。Pi 走自己的 JSONL RPC；其余 agent 才

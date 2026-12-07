@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use smelt_core::workspace_directory::WorkspaceWorksetSetupResult;
+use smelt_sys::process::ProcessTree;
 
 /// 源仓库里初始化脚本的位置。
 pub(crate) const SETUP_SCRIPT: &str = ".smelt/worktree-setup";
@@ -47,7 +48,7 @@ fn run_script(script: &Path, source: &Path, worktree: &Path, task_root: &Path) -
         "smelt-worktree-setup-{}.log",
         uuid::Uuid::new_v4().simple()
     ));
-    let result = spawn_and_wait(script, source, worktree, task_root, &log);
+    let result = spawn_and_wait(script, source, worktree, task_root, &log, SETUP_TIMEOUT);
     let output = std::fs::read(&log)
         .map(|bytes| tail(&bytes))
         .unwrap_or_default();
@@ -64,6 +65,7 @@ fn spawn_and_wait(
     worktree: &Path,
     task_root: &Path,
     log: &Path,
+    timeout: Duration,
 ) -> Result<(), String> {
     let file = std::fs::File::create(log)
         .map_err(|error| format!("Couldn't create the log file: {error}"))?;
@@ -85,22 +87,29 @@ fn spawn_and_wait(
             ("SMELT_TASK_ROOT", task_root.as_ref()),
         ],
     );
-    let child = command
-        .spawn()
+    // 脚本和它拉起的子进程放进一棵进程树：超时连 `npm install` 之类一起杀掉，
+    // 不在释放工作树操作锁之后还留着继续写工作树。
+    let mut tree = ProcessTree::spawn(&mut command)
         .map_err(|error| format!("Couldn't run {} with sh: {error}", script.display()))?;
-    let status = smelt_sys::process_wait::wait_child_for(child, SETUP_TIMEOUT, |pid| {
-        let _ = smelt_sys::process::terminate_pid(pid);
-    })
-    .map_err(|error| format!("Couldn't wait for the script to finish: {error}"))?;
+    let timed_out = !smelt_sys::process_wait::wait_child_exit(tree.pid(), timeout);
+    if timed_out {
+        let _ = tree.kill();
+    }
+    let status = tree
+        .wait()
+        .map_err(|error| format!("Couldn't wait for the script to finish: {error}"))?;
+    if timed_out {
+        return Err(format!(
+            "The script was killed (scripts are stopped after {} minutes)",
+            timeout.as_secs() / 60
+        ));
+    }
     if status.success() {
         return Ok(());
     }
     match status.code() {
         Some(code) => Err(format!("The script exited with code {code}")),
-        None => Err(format!(
-            "The script was killed (scripts are stopped after {} minutes)",
-            SETUP_TIMEOUT.as_secs() / 60
-        )),
+        None => Err("The script was killed by a signal".to_string()),
     }
 }
 
@@ -114,5 +123,41 @@ fn join_output(output: String, error: String) -> String {
         error
     } else {
         format!("{output}\n{error}")
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// 复现：超时只杀了外层 sh，脚本拉起的长任务（npm install 之类）还活着继续写工作树。
+    #[test]
+    fn a_timed_out_script_takes_its_children_down_too() {
+        let dir = std::env::temp_dir().join(format!(
+            "smelt-worktree-setup-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("setup");
+        let pid_file = dir.join("child.pid");
+        std::fs::write(
+            &script,
+            format!("sleep 30 &\necho $! > '{}'\nwait\n", pid_file.display()),
+        )
+        .unwrap();
+        let log = dir.join("setup.log");
+
+        let result = spawn_and_wait(&script, &dir, &dir, &dir, &log, Duration::from_secs(1));
+        assert!(result.unwrap_err().contains("killed"));
+        let child: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(
+            smelt_sys::process_wait::wait_until_exit(child, Duration::from_secs(5)),
+            "脚本拉起的子进程还活着"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

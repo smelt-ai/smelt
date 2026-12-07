@@ -15,25 +15,28 @@ permissions:
   contents: write
 
 jobs:
-  # macOS 两种架构各在对应的 runner 上原生构建、各出一份包，不打 Universal（体积翻倍）。
-  # package-mac.sh 只打本机架构。arm64 的包沿用不带架构的老名字 Smelt.dmg / Smelt.app.zip：
+  # macOS 两种架构各出一份包，不打 Universal（体积翻倍）。都在 Apple 芯片的 macos-26 上编，Intel 版
+  # 交叉编译（package-mac.sh 的 SMELT_MAC_ARCH）：Intel 机器从头编要 80 分钟到三个多小时，Apple 芯片上
+  # 51 分钟（arm64 45 分钟，2026-12-05 各一次）。arm64 的包沿用不带架构的老名字 Smelt.dmg / Smelt.app.zip：
   # 已经装好的旧版应用内更新只认 Smelt.app.zip，改名它们就收不到更新了。Intel 的包带 -x86_64。
+  #
+  # 不读缓存，每次从头编：只在发版时读的缓存在仓库 10GB 的缓存池里最先被挤掉，为保住它要在 main 上
+  # 预热、每家只留一代、存前瘦身，一路补下去。代价是每次多编半小时左右（读到缓存时 arm64 16 分钟、
+  # Intel 22 分钟），整个 job 一小时上下，和 Windows 冷编（40 到 65 分钟）相当，发版最多慢 20 分钟左右。
   build:
     strategy:
       # 一个架构失败不连累另一个：重跑失败的 job 时只重编坏掉的那个。
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
-            arch: arm64
+          - arch: arm64
             suffix: ""
-          - runner: macos-26-intel
-            arch: x86_64
+          - arch: x86_64
             suffix: "-x86_64"
-    runs-on: ${{ matrix.runner }}
-    # arm64 平时 15 分钟，Intel runner 慢得多；公证（notarytool --wait）在 Apple 排队时会一直等，
-    # 不设上限要卡 6 小时。
-    timeout-minutes: 90
+    runs-on: macos-26
+    # 从头编 45 到 51 分钟，打包、签名几分钟，再加公证。公证在 Apple 排队时会一直等，package-mac.sh
+    # 给它单设了 30 分钟上限，不靠这里兜。
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -48,15 +51,6 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-
-      # GPUI 等 git 依赖编译很慢，读 release-cache.yml 在 main 上预热的 release 依赖缓存。
-      # 只读不存：tag 上存的缓存别处读不到，每次发版白占 1.8GB，还会把 main 的挤掉。
-      # 以前没设 shared-key，键里带着 job 名，main 上没有哪个 job 存过这个键，从来没命中过。
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: mac-release-${{ matrix.arch }}
-          save-if: false
 
       # 导入 Developer ID Application 证书和公证用的 App Store Connect API 密钥（和 ios job
       # 同一把）。签名的 designated requirement 锚定 Apple 证书链和 Team ID，用户装上新版本后
@@ -118,20 +112,14 @@ jobs:
       # Finder，headless runner 上和本地打出来的完全一致——定制没生效就是 bug，
       # 别再当成 CI 的预期行为。工具链由 package-mac.sh 自建 venv 装，无需在此预装。
       # 打包时生成第三方许可证清单（scripts/third-party-licenses.sh）。
-      # cargo-about 没发 x86_64-apple-darwin 的预编译包，install-action 退回 cargo-binstall
-      # 源码编译时不带 cli 特性（它不是默认特性），装不出可执行文件，Intel 上直接 cargo install。
       - name: Install cargo-about
-        if: matrix.arch == 'arm64'
         uses: taiki-e/install-action@cargo-about
-
-      - name: Install cargo-about (Intel)
-        if: matrix.arch == 'x86_64'
-        run: cargo install cargo-about --locked --features cli
 
       - name: Build & package
         env:
           # 前缀就够：临时钥匙串里只有这一张 Developer ID 证书，codesign 按前缀找到它。
           SMELT_CODESIGN_IDENTITY: "Developer ID Application"
+          SMELT_MAC_ARCH: ${{ matrix.arch }}
         run: make dist-build
 
       # 桌面自更新下载的是这个 zip（文件名按架构定，见 smelt-client 的 updater/macos.rs）。
@@ -152,8 +140,14 @@ jobs:
           test -f "dist/Smelt${SUFFIX}.dmg" || { echo "✗ 没生成 dist/Smelt${SUFFIX}.dmg"; exit 1; }
           test -f "dist/Smelt${SUFFIX}.app.zip" || { echo "✗ 没生成 dist/Smelt${SUFFIX}.app.zip"; exit 1; }
           ls -lh "dist/Smelt${SUFFIX}.dmg"
-          file dist/Smelt.app/Contents/MacOS/smelt | grep -q "$ARCH" \
-            || { echo "✗ App 不是 ${ARCH}"; exit 1; }
+          # 交叉编译时 smelt-agent、原生模块走的是另一条路，App 里每个程序都要核对，只能是这一种架构。
+          # 不是 Mach-O 的文件 lipo 报错，跳过。
+          wrong=""
+          while IFS= read -r -d '' f; do
+            archs="$(lipo -archs "$f" 2>/dev/null)" || continue
+            [[ "$archs" == "$ARCH" ]] || wrong+="${f}（${archs}）"$'\n'
+          done < <(find dist/Smelt.app -type f -print0)
+          [[ -z "$wrong" ]] || { echo "✗ App 里有不是 ${ARCH} 的程序："; printf '%s' "$wrong"; exit 1; }
           test -x dist/Smelt.app/Contents/MacOS/smelt-notify \
             || { echo "✗ App 缺少可执行的 smelt-notify"; exit 1; }
           echo "✅ 发布产物校验通过"
@@ -247,18 +241,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # 版本要求和 Gradle 缓存的说明同 ci.yml 的 android-build：缓存键只看下面这几个文件，
-      # 读的是 main 上 CI 存的那份。
+      # 版本要求同 ci.yml 的 android-build。
       - name: Set up JDK
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            mise.toml
-            mobile/**/*.gradle*
-            mobile/**/gradle-wrapper.properties
+
+      # 只读 main 上 ci.yml 的 android-build 存的那份，说明见那边。路径和键要和那边一字不差：
+      # 路径也算进缓存的版本，差一点就读不到。tag 上不存：存了别处读不到，白占配额。
+      - name: Restore Gradle cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('mise.toml', 'mobile/**/*.gradle*', 'mobile/**/gradle-wrapper.properties') }}
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -349,8 +347,9 @@ jobs:
   # 提交 App Store 审核仍在 App Store Connect 里手动做，不是每次发版都要发手机，见 docs/release.md 的「移动端」。
   # 不挂 Release，也不进 SHA256SUMS：ipa 只能经 App Store 分发。
   ios:
-    # App Store 要求用当前大版本的 iOS SDK 出包，macos-26 带 Xcode 26。
-    runs-on: macos-26
+    # App Store 要求用当前大版本的 iOS SDK 出包（ITMS-90725：2027 年 4 月起必须 iOS 27 SDK）。
+    # macos-26 只带 Xcode 26；Xcode 27 在单独的 xcode-27 镜像（macOS 27）上。
+    runs-on: xcode-27
     # 平时 15 分钟，含上传 App Store Connect。
     timeout-minutes: 45
     steps:
@@ -433,7 +432,7 @@ jobs:
   # 安装程序（scripts/windows-installer.iss）。第一版不签名。
   windows:
     runs-on: windows-latest
-    # 冷编要 40 分钟，读到预热缓存时快得多。
+    # 不读缓存、每次冷编，40 到 65 分钟，原因见 build job 的注释。
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -445,14 +444,6 @@ jobs:
       - name: Version from tag
         shell: bash
         run: echo "SMELT_BUILD_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-
-      # 冷编要 40 分钟，是整个发版最慢的一条。只读 release-cache.yml 在 main 上预热的依赖缓存，
-      # 原因同 build job。
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: windows-release
-          save-if: false
 
       - name: Build
         run: cargo build --release -p smelt -p smelt-cli -p smeltd --locked

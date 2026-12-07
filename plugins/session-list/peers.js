@@ -1,7 +1,7 @@
 // 会话列表用到的别的插件的约定：本插件用到的 id 和参数形状，照抄自权威定义，形状必须和那边一致。
 // 插件之间不互相 import，只经命令、事件、视图 id 打交道。
 
-// ---- 会话（smelt.sessions，crates/plugins/sessions/src/contract.rs） ----
+// ---- 会话（smelt.sessions，plugins/sessions/contract.js） ----
 // 会话视图、选中哪段会话或哪个项目、把新会话写进目录都归那边，列表只画、只发请求。
 
 /**
@@ -23,7 +23,7 @@ export const CREATE_CONVERSATION = "smelt.sessions/create-conversation";
 /** 选中一个项目：{ machine, root, after? }。目录里没有是失败；刚打开的带上打开那次回的目录版本。 */
 export const SELECT_PROJECT = "smelt.sessions/select-project";
 
-// ---- 智能体（smelt.agents，crates/plugins/agents/src/contract.rs） ----
+// ---- 智能体（smelt.agents，plugins/agents/contract.js） ----
 
 /**
  * 各台机器眼下的智能体配置，只含收到过推送的机器：[{ machine, state: "ready", settings } |
@@ -33,7 +33,7 @@ export const AGENT_SETTINGS = "smelt.agents/agent-settings";
 /** 一台机器的智能体配置换了（整份，形状同 AGENT_SETTINGS 的一项），或那台机器给不了、移除了。 */
 export const AGENT_SETTINGS_CHANGED = "smelt.agents/agent-settings-changed";
 
-// ---- 变更（smelt.git，crates/plugins/git/src/contract.rs） ----
+// ---- 变更（smelt.git，plugins/git/contract.js） ----
 
 /** 在浏览器里打开那个仓库当前分支的新建 PR 页：{ machine, root }。开不了时命令失败，原因给人看。 */
 export const OPEN_PULL_REQUEST = "smelt.git/open-pull-request";

@@ -34,7 +34,7 @@ Windows 是一套完整的本机运行时，不是远程客户端的空壳：
 - **升级**：不交接 fd（`handoff_v2` 已删）。升级先优雅停机：收割子进程、回写未完成回合、WAL checkpoint，最后回执。Windows 不能 `exec`，拉起新版本作接班进程（经 `SMELTD_PREDECESSOR_PID` 传入前任 pid），接班进程等前任退出放掉监听再绑定；30 秒未退则按创建时间确认身份后终止。终端会话和进行中的回合会中断，历史保留。
 - **守护与 `smelt-agent` 位置**：不建符号链接（需要额外权限）。守护复制成 `~/.smelt/bin/smeltd.exe`，`smelt-agent` 一整套复制进 `~/.smelt/bin/agent\`；桌面先停守护再替换。
 - **Bun**：`scripts/fetch-bun.sh` 在 Windows 上从 npm 取 `@oven/bun-windows-x64`，`agent/scripts/build-smelt-agent.sh` 编出 `smelt-agent.exe`。
-- **Shell 与进程**：交互终端用 `COMSPEC` 或 `cmd.exe /d /k`；无参数自动化 Shell 脚本走 `cmd.exe /d /c`。子进程放进 Job Object（`KILL_ON_JOB_CLOSE`）；ConPTY 起来后立刻 `attach_running`，尺寸走 master 的 `resize`。
+- **Shell 与进程**：交互终端用 `COMSPEC` 或 `cmd.exe /d /k`；自动化的 Shell 脚本走 `cmd.exe /d /c`。子进程放进 Job Object（`KILL_ON_JOB_CLOSE`）；ConPTY 起来后立刻 `attach_running`，尺寸走 master 的 `resize`。
 - **发版产物**：`smelt-<版本>-windows-x86_64-setup.exe` 安装 `smelt.exe`、`smelt.com`（`smelt-cli.exe` 改名，提供控制台输出）、`smeltd.exe`、`smelt-notify.exe`、`smelt-agent.exe`、Pi 所需 wasm 与内置 `plugins/`。
 
 ## 应用内更新

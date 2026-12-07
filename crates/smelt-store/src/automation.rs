@@ -1,38 +1,65 @@
 //! 自动化：定义、调度状态、Run 和元数据。触发器、动作等嵌套配置仍以 JSON 字节放在对应列。
+//!
+//! 运行时启动时整域读一次，之后每次改动只写动过的行；行与行之间的约束（主键、外键、
+//! 同一会话只挂一个未释放的 Run）交给表结构。
 
 use crate::{
-    AutomationRecord, AutomationRunRecord, AutomationSnapshot, AutomationStateRecord, StoreError,
+    AutomationChange, AutomationRecord, AutomationRows, AutomationRunRecord, AutomationStateRecord,
+    StoreError,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-fn automation_domain_exists(connection: &Connection) -> Result<bool, StoreError> {
-    let has_meta: bool =
-        connection.query_row("SELECT EXISTS(SELECT 1 FROM automation_meta)", [], |row| {
-            row.get(0)
-        })?;
-    if has_meta {
-        return Ok(true);
-    }
-    connection
-        .query_row("SELECT EXISTS(SELECT 1 FROM automation)", [], |row| {
-            row.get(0)
-        })
-        .map_err(StoreError::from)
+const AUTOMATION_COLUMNS: &str =
+    "id, name, enabled, workspace_dir, trigger_json, action_json, sinks_json";
+
+const RUN_COLUMNS: &str = "id, automation_id, source, status, created_at, scheduled_for,
+     started_at, delivery_attempt_at, delivery_attempts, finished_at, session_id,
+     provider_session_id, output, error, runtime_released_at, context_json, error_code";
+
+pub(crate) fn read_automation_rows(connection: &Connection) -> Result<AutomationRows, StoreError> {
+    let states = {
+        let mut statement = connection.prepare(
+            "SELECT automation_id, next_run_at, last_run_id
+                 FROM automation_state ORDER BY automation_id",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok(AutomationStateRecord {
+                    automation_id: row.get(0)?,
+                    next_run_at: row.get(1)?,
+                    last_run_id: row.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    let runs = {
+        let mut statement = connection.prepare(&format!(
+            "SELECT {RUN_COLUMNS} FROM automation_run ORDER BY created_at, id"
+        ))?;
+        statement
+            .query_map([], run_from_row)?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    Ok(AutomationRows {
+        store_id: meta(connection, "store_id")?.unwrap_or_default(),
+        revision: meta(connection, "revision")?
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0),
+        timezone_fingerprint: meta(connection, "timezone_fingerprint")?.unwrap_or_default(),
+        automations: read_automations(connection)?,
+        states,
+        runs,
+    })
 }
 
-pub(crate) fn read_automation_snapshot(
+pub(crate) fn read_automations(
     connection: &Connection,
-) -> Result<Option<AutomationSnapshot>, StoreError> {
-    if !automation_domain_exists(connection)? {
-        return Ok(None);
-    }
-    let mut automations = Vec::new();
-    {
-        let mut statement = connection.prepare(
-            "SELECT id, name, enabled, workspace_dir, trigger_json, action_json, sinks_json
-                 FROM automation ORDER BY position",
-        )?;
-        let rows = statement.query_map([], |row| {
+) -> Result<Vec<AutomationRecord>, StoreError> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {AUTOMATION_COLUMNS} FROM automation ORDER BY position"
+    ))?;
+    statement
+        .query_map([], |row| {
             Ok(AutomationRecord {
                 id: row.get(0)?,
                 name: row.get(1)?,
@@ -42,123 +69,96 @@ pub(crate) fn read_automation_snapshot(
                 action_json: row.get(5)?,
                 sinks_json: row.get(6)?,
             })
-        })?;
-        for row in rows {
-            automations.push(row?);
-        }
-    }
-    let mut states = Vec::new();
-    {
-        let mut statement = connection.prepare(
-            "SELECT automation_id, next_run_at, last_run_id
-                 FROM automation_state ORDER BY automation_id",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(AutomationStateRecord {
-                automation_id: row.get(0)?,
-                next_run_at: row.get(1)?,
-                last_run_id: row.get(2)?,
-            })
-        })?;
-        for row in rows {
-            states.push(row?);
-        }
-    }
-    let mut runs = Vec::new();
-    {
-        let mut statement = connection.prepare(
-            "SELECT id, automation_id, source, status, created_at, scheduled_for, started_at,
-                        delivery_attempt_at, delivery_attempts, finished_at, session_id,
-                        provider_session_id, output, error, runtime_released_at, context_json,
-                        error_code
-                 FROM automation_run ORDER BY created_at, id",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok(AutomationRunRecord {
-                id: row.get(0)?,
-                automation_id: row.get(1)?,
-                source: row.get(2)?,
-                status: row.get(3)?,
-                created_at: row.get(4)?,
-                scheduled_for: row.get(5)?,
-                started_at: row.get(6)?,
-                delivery_attempt_at: row.get(7)?,
-                delivery_attempts: row.get(8)?,
-                finished_at: row.get(9)?,
-                session_id: row.get(10)?,
-                provider_session_id: row.get(11)?,
-                output: row.get(12)?,
-                error: row.get(13)?,
-                runtime_released_at: row.get(14)?,
-                context_json: row.get(15)?,
-                error_code: row.get(16)?,
-            })
-        })?;
-        for row in rows {
-            runs.push(row?);
-        }
-    }
-    Ok(Some(AutomationSnapshot {
-        schema_version: meta_u32(connection, "schema_version")?.unwrap_or(1),
-        store_id: meta_text(connection, "store_id")?.unwrap_or_default(),
-        revision: meta_u64(connection, "revision")?.unwrap_or(0),
-        timezone_fingerprint: meta_text(connection, "timezone_fingerprint")?.unwrap_or_default(),
-        automations,
-        states,
-        runs,
-    }))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(StoreError::from)
 }
 
-pub(crate) fn write_automation_snapshot(
+pub(crate) fn read_automation_run(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Option<AutomationRunRecord>, StoreError> {
+    connection
+        .query_row(
+            &format!("SELECT {RUN_COLUMNS} FROM automation_run WHERE id = ?1"),
+            [run_id],
+            run_from_row,
+        )
+        .optional()
+        .map_err(StoreError::from)
+}
+
+fn run_from_row(row: &Row<'_>) -> rusqlite::Result<AutomationRunRecord> {
+    Ok(AutomationRunRecord {
+        id: row.get(0)?,
+        automation_id: row.get(1)?,
+        source: row.get(2)?,
+        status: row.get(3)?,
+        created_at: row.get(4)?,
+        scheduled_for: row.get(5)?,
+        started_at: row.get(6)?,
+        delivery_attempt_at: row.get(7)?,
+        delivery_attempts: row.get(8)?,
+        finished_at: row.get(9)?,
+        session_id: row.get(10)?,
+        provider_session_id: row.get(11)?,
+        output: row.get(12)?,
+        error: row.get(13)?,
+        runtime_released_at: row.get(14)?,
+        context_json: row.get(15)?,
+        error_code: row.get(16)?,
+    })
+}
+
+/// 先删后写：删 Run 和自动化（级联带走状态、Run、对话存档），再按「自动化 → Run → 状态」
+/// 的引用顺序写，外键在每条语句上就能对上。新自动化排在最后，已有的保持原位。
+pub(crate) fn apply_automation_change(
     transaction: &Transaction<'_>,
-    snapshot: &AutomationSnapshot,
+    change: &AutomationChange,
 ) -> Result<(), StoreError> {
-    let keep_automation_ids = snapshot
-        .automations
-        .iter()
-        .map(|automation| automation.id.clone())
-        .collect::<Vec<_>>();
-    delete_missing_ids(transaction, "automation", "id", &keep_automation_ids)?;
-    for (position, automation) in snapshot.automations.iter().enumerate() {
+    for run_id in &change.delete_runs {
+        transaction.execute("DELETE FROM automation_run WHERE id = ?1", [run_id])?;
+    }
+    for automation_id in &change.delete_automations {
+        transaction.execute("DELETE FROM automation WHERE id = ?1", [automation_id])?;
+    }
+    for automation_id in &change.delete_states {
+        transaction.execute(
+            "DELETE FROM automation_state WHERE automation_id = ?1",
+            [automation_id],
+        )?;
+    }
+    for automation in &change.put_automations {
         transaction.execute(
             "INSERT INTO automation(
                    id, name, enabled, workspace_dir, position, trigger_json, action_json, sinks_json
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ) VALUES (
+                   ?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(position), -1) + 1 FROM automation),
+                   ?5, ?6, ?7
+                 )
                  ON CONFLICT(id) DO UPDATE SET
                    name = excluded.name,
                    enabled = excluded.enabled,
                    workspace_dir = excluded.workspace_dir,
-                   position = excluded.position,
                    trigger_json = excluded.trigger_json,
                    action_json = excluded.action_json,
                    sinks_json = excluded.sinks_json",
             params![
                 automation.id,
                 automation.name,
-                if automation.enabled { 1 } else { 0 },
+                automation.enabled,
                 automation.workspace_dir.as_deref(),
-                position as i64,
                 &automation.trigger_json,
                 &automation.action_json,
                 &automation.sinks_json,
             ],
         )?;
     }
-
-    let keep_run_ids = snapshot
-        .runs
-        .iter()
-        .map(|run| run.id.clone())
-        .collect::<Vec<_>>();
-    delete_missing_ids(transaction, "automation_run", "id", &keep_run_ids)?;
-    for run in &snapshot.runs {
+    for run in &change.put_runs {
         transaction.execute(
-            "INSERT INTO automation_run(
-                   id, automation_id, source, status, created_at, scheduled_for, started_at,
-                   delivery_attempt_at, delivery_attempts, finished_at, session_id,
-                   provider_session_id, output, error, runtime_released_at, context_json,
-                   error_code
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+            &format!(
+                "INSERT INTO automation_run({RUN_COLUMNS})
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                    ?17)
                  ON CONFLICT(id) DO UPDATE SET
                    automation_id = excluded.automation_id,
@@ -176,7 +176,8 @@ pub(crate) fn write_automation_snapshot(
                    error = excluded.error,
                    runtime_released_at = excluded.runtime_released_at,
                    context_json = excluded.context_json,
-                   error_code = excluded.error_code",
+                   error_code = excluded.error_code"
+            ),
             params![
                 run.id,
                 run.automation_id,
@@ -198,12 +199,13 @@ pub(crate) fn write_automation_snapshot(
             ],
         )?;
     }
-
-    transaction.execute("DELETE FROM automation_state", [])?;
-    for state in &snapshot.states {
+    for state in &change.put_states {
         transaction.execute(
             "INSERT INTO automation_state(automation_id, next_run_at, last_run_id)
-                 VALUES (?1, ?2, ?3)",
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(automation_id) DO UPDATE SET
+                   next_run_at = excluded.next_run_at,
+                   last_run_id = excluded.last_run_id",
             params![
                 state.automation_id,
                 state.next_run_at,
@@ -211,19 +213,49 @@ pub(crate) fn write_automation_snapshot(
             ],
         )?;
     }
+    if let Some(store_id) = &change.store_id {
+        put_meta(transaction, "store_id", store_id)?;
+    }
+    if let Some(revision) = change.revision {
+        put_meta(transaction, "revision", &revision.to_string())?;
+    }
+    if let Some(fingerprint) = &change.timezone_fingerprint {
+        put_meta(transaction, "timezone_fingerprint", fingerprint)?;
+    }
+    Ok(())
+}
 
-    upsert_meta(
-        transaction,
-        "schema_version",
-        &snapshot.schema_version.to_string(),
-    )?;
-    upsert_meta(transaction, "store_id", &snapshot.store_id)?;
-    upsert_meta(transaction, "revision", &snapshot.revision.to_string())?;
-    upsert_meta(
-        transaction,
-        "timezone_fingerprint",
-        &snapshot.timezone_fingerprint,
-    )?;
+/// v43：飞书 / Webhook 通知目标早已从模型删除，还留着的从 `sinks_json` 里去掉。
+pub(crate) fn drop_retired_sinks(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    let rows = {
+        let mut statement = transaction.prepare("SELECT id, sinks_json FROM automation")?;
+        statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for (id, raw) in rows {
+        let Ok(mut sinks) = serde_json::from_slice::<Vec<serde_json::Value>>(&raw) else {
+            continue;
+        };
+        let before = sinks.len();
+        sinks.retain(|sink| {
+            !matches!(
+                sink.get("type").and_then(serde_json::Value::as_str),
+                Some("feishu" | "webhook")
+            )
+        });
+        if sinks.len() != before {
+            transaction.execute(
+                "UPDATE automation SET sinks_json = ?2 WHERE id = ?1",
+                params![
+                    id,
+                    serde_json::to_vec(&sinks).expect("JSON values serialize")
+                ],
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -267,24 +299,7 @@ pub(crate) fn rebuild_automation_run_transcript_fk(
         .map_err(StoreError::from)
 }
 
-fn delete_missing_ids(
-    transaction: &Transaction<'_>,
-    table: &str,
-    column: &str,
-    keep: &[String],
-) -> Result<(), StoreError> {
-    if keep.is_empty() {
-        transaction.execute(&format!("DELETE FROM {table}"), [])?;
-        return Ok(());
-    }
-    let placeholders = keep.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-    let sql = format!("DELETE FROM {table} WHERE {column} NOT IN ({placeholders})");
-    let mut statement = transaction.prepare(&sql)?;
-    statement.execute(params_from_iter(keep.iter()))?;
-    Ok(())
-}
-
-fn upsert_meta(transaction: &Transaction<'_>, key: &str, value: &str) -> Result<(), StoreError> {
+fn put_meta(transaction: &Transaction<'_>, key: &str, value: &str) -> Result<(), StoreError> {
     transaction.execute(
         "INSERT INTO automation_meta(key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -293,7 +308,7 @@ fn upsert_meta(transaction: &Transaction<'_>, key: &str, value: &str) -> Result<
     Ok(())
 }
 
-fn meta_text(connection: &Connection, key: &str) -> Result<Option<String>, StoreError> {
+fn meta(connection: &Connection, key: &str) -> Result<Option<String>, StoreError> {
     connection
         .query_row(
             "SELECT value FROM automation_meta WHERE key = ?1",
@@ -302,12 +317,4 @@ fn meta_text(connection: &Connection, key: &str) -> Result<Option<String>, Store
         )
         .optional()
         .map_err(StoreError::from)
-}
-
-fn meta_u32(connection: &Connection, key: &str) -> Result<Option<u32>, StoreError> {
-    Ok(meta_text(connection, key)?.and_then(|value| value.parse().ok()))
-}
-
-fn meta_u64(connection: &Connection, key: &str) -> Result<Option<u64>, StoreError> {
-    Ok(meta_text(connection, key)?.and_then(|value| value.parse().ok()))
 }

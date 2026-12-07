@@ -52,9 +52,48 @@ final class OpenedBinary extends OpenedFile {
 
 /// 超过运行时肯读的大小。
 final class OpenedTooLarge extends OpenedFile {
-  const OpenedTooLarge({required this.size, required this.limit});
+  const OpenedTooLarge({required this.size, required this.limit, this.head});
   final int size;
   final int limit;
+
+  /// 是文本时的开头一段（约 1 MB，截在整行处），用完要 [TextSource.dispose]。
+  final TextSource? head;
+}
+
+/// 一个远程文件往手机缓存里下到哪了。界面按它画进度；没下完时原样交回给
+/// `Backend.continueDownload` 接着下。
+class FileDownload {
+  const FileDownload({
+    required this.path,
+    required this.size,
+    required this.fetched,
+    required this.done,
+    required this.localPath,
+    this.token,
+  });
+
+  /// 那台机器上的路径。
+  final String path;
+  final int size;
+  final int fetched;
+  final bool done;
+
+  /// 下完后在手机上的路径。
+  final String localPath;
+
+  /// 内核要的原始状态，界面不碰。
+  final Object? token;
+
+  double get progress => size <= 0 ? (done ? 1 : 0) : fetched / size;
+
+  static FileDownload fromRust(FileFetch fetch) => FileDownload(
+    path: fetch.path,
+    size: fetch.size.toInt(),
+    fetched: fetch.fetched.toInt(),
+    done: fetch.done,
+    localPath: fetch.localPath,
+    token: fetch,
+  );
 }
 
 /// 内核的 [FilePreview] 转成界面用的类型。
@@ -68,6 +107,10 @@ OpenedFile openedFromPreview(FilePreview preview) => switch (preview.kind) {
   FilePreviewKind.tooLarge => OpenedTooLarge(
     size: preview.size?.toInt() ?? 0,
     limit: preview.limit?.toInt() ?? 0,
+    head: switch (preview.document) {
+      final document? => _RustText(document),
+      null => null,
+    },
   ),
 };
 

@@ -1,4 +1,5 @@
-# 依赖闸门。CI 跑 `cargo deny check advisories licenses`（见 .github/workflows/ci.yml）。
+# 依赖闸门。CI 里 `cargo deny check licenses` 在 .github/workflows/ci.yml，
+# `cargo deny check advisories` 在 .github/workflows/advisories.yml（每天跑一次，改 Cargo.lock 或本文件的 PR 也跑）。
 # bans / sources 另议。
 
 [graph]
@@ -18,12 +19,8 @@ ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono 无人维护、无可升版本；workspace 十来个 crate 直接用它，gpui-pre、iroh（portmapper）也传递依赖，自己换掉也去不掉。迁到 jiff 另开 PR" },
     { id = "RUSTSEC-2026-0555", reason = "chrono-tz 同 RUSTSEC-2026-0543；只是 smelt-core、smelt-model 测试里的开发依赖，随 chrono 一起迁 jiff" },
 
-    # --- vulnerability（均经 gpui-shell → quickjs-jit-stdlib → llrt_*，本仓库无法单独升）---
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 经 llrt_crypto 引入；llrt 钉在 gpui-shell 所用 rev，且 0.7.6 亦已 yank，需等上游 llrt/gpui-kit 升依赖" },
-    { id = "RUSTSEC-2023-0071", reason = "rsa Marvin Attack：RustCrypto/RSA 尚无 patched 版本（patched=[]）；仅经 llrt_crypto 进入 JS 运行时加密路径，非 smelt 网络协议私钥路径。规避需换掉 rsa 或等上游修复" },
-    { id = "RUSTSEC-2026-0391", reason = "zstd 0.13.x 经 llrt_compression 引入（llrt 要求 zstd 0.13）；修复要 >=0.14.3，需上游 llrt 改版本约束" },
-    { id = "RUSTSEC-2026-0398", reason = "zstd-safe 随 zstd 0.13 锁在 7.x；修复要 >=8.2.0，同上受 llrt_compression 约束" },
-    { id = "RUSTSEC-2026-0403", reason = "同 RUSTSEC-2026-0398：zstd-safe 7.x / llrt_compression，需上游升级" },
+    # --- vulnerability ---
+    { id = "RUSTSEC-2023-0071", reason = "rsa Marvin Attack：修复版 0.10.0 已出，但 quickjs-jit-stdlib 0.14.2（nsh-js 引入）钉在 0.10.0-rc.19，还用到 0.10.0 已去掉的 sha2 特性，本仓库升不上去，等 quickjs-jit-stdlib 升 rsa。只在 JS 运行时的 WebCrypto 签名/解密里用，不在 smelt 自己的网络协议私钥路径上" },
 ]
 
 # 许可证闸门。商业版用同一棵依赖树、闭源发布，所以只收不传染闭源代码的许可：

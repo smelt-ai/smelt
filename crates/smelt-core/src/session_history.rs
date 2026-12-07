@@ -451,10 +451,6 @@ fn truncate(s: &str, max_chars: usize) -> String {
     out
 }
 
-pub fn truncate_title(title: &str) -> String {
-    truncate(title, 80)
-}
-
 // ===================== Codex =====================
 //
 // `~/.codex/sessions/<年>/<月>/<日>/rollout-*.jsonl`：不像 Claude 按项目分目录，
@@ -468,7 +464,7 @@ fn codex_sessions_root(override_dir: Option<&str>) -> PathBuf {
 /// `CODEX_HOME` 设了就整段替换默认的 `~/.codex`（同 claude_paths.rs 的
 /// `CLAUDE_CONFIG_DIR` 处理，走同一份 `crate::login_env` 探测）。
 /// `override_dir` 优先于全局探测——多 workspace profile 的显式指定。
-fn codex_home(override_dir: Option<&str>) -> PathBuf {
+pub(crate) fn codex_home(override_dir: Option<&str>) -> PathBuf {
     if let Some(dir) = override_dir {
         return PathBuf::from(dir);
     }
@@ -489,7 +485,6 @@ fn codex_home(override_dir: Option<&str>) -> PathBuf {
 ///
 /// 在 hook 里同步调用，只读打开，碰到锁最多等 250ms 就放弃，下一次 hook 再问。
 /// 库版本号会变，取编号最大的那个；库、表、列对不上都是 `None`。
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn codex_thread_title(override_dir: Option<&str>, thread_id: &str) -> Option<String> {
     let thread_id = thread_id.trim();
     if thread_id.is_empty() {
@@ -514,14 +509,7 @@ pub fn codex_thread_title(override_dir: Option<&str>, thread_id: &str) -> Option
         .or_else(|| crate::session_title::prompt_title(title.as_deref()?))
 }
 
-/// 移动端不编译原生 SQLite。
-#[cfg(any(target_os = "ios", target_os = "android"))]
-pub fn codex_thread_title(_override_dir: Option<&str>, _thread_id: &str) -> Option<String> {
-    None
-}
-
 /// `state_<N>.sqlite` 里编号最大的那个。
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn codex_state_db(codex_home: &Path) -> Option<PathBuf> {
     std::fs::read_dir(codex_home)
         .ok()?
@@ -786,7 +774,7 @@ fn grok_sessions_root(override_dir: Option<&str>) -> PathBuf {
 }
 
 /// `GROK_HOME` 设了就整段替换默认的 `~/.grok`。`override_dir` 同上，优先级最高。
-fn grok_home(override_dir: Option<&str>) -> PathBuf {
+pub(crate) fn grok_home(override_dir: Option<&str>) -> PathBuf {
     if let Some(dir) = override_dir {
         return PathBuf::from(dir);
     }
@@ -1019,7 +1007,7 @@ fn copilot_sessions_root(override_dir: Option<&str>) -> PathBuf {
 /// `XDG_CONFIG_HOME`（这种情况下基准目录是 `$XDG_CONFIG_HOME/copilot`），
 /// 都没设才落到默认位置。`override_dir`（多 workspace profile）优先级最高，
 /// 直接就是完整的 Copilot 数据目录（不用再拼 `/copilot` 子目录）。
-fn copilot_home(override_dir: Option<&str>) -> PathBuf {
+pub(crate) fn copilot_home(override_dir: Option<&str>) -> PathBuf {
     if let Some(dir) = override_dir {
         return PathBuf::from(dir);
     }

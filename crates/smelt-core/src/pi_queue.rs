@@ -1,7 +1,7 @@
 //! Pi 输入队列在驱动侧的镜像。
 //!
-//! Pi 的 `queue_update` 和 `clear_queue` 只报文字。停止时排队的输入要原样还回输入框，
-//! 图片只能按文字在这里认回来。
+//! Pi 的 `queue_update` 和 `clear_queue` 只报文字。图片只能按文字在这里认回来：对外报队列
+//! 时每条带上附图（被吃掉的那条要连图写进会话），停止时排队的输入原样还回输入框。
 //!
 //! 只有图、没有字的输入另有一个上游缺陷要补：Pi 只按非空文字出队
 //! （earendil-works/pi#8612），这种输入交给模型以后，它的空串仍挂在 Pi 的队列里，
@@ -9,7 +9,7 @@
 //! 拆除条件：升级 Pi 时到已安装的 `agent-session.js` 里看 `message_start` 出队那段，
 //! 不再以 `if (messageText)` 为前提时，删掉 `delivered_empty` 和对应测试。
 
-use crate::acp_conn::PromptImage;
+use crate::acp_conn::{PromptImage, QueuedPrompt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QueueLane {
@@ -67,6 +67,16 @@ impl Lane {
             .collect()
     }
 
+    /// 对外的队列，每条带着附图。[`reconcile`](Self::reconcile) 之后 `inputs` 的前段
+    /// 和对外队列一一对应。
+    fn queued(&self) -> Vec<QueuedPrompt> {
+        self.inputs
+            .iter()
+            .take(self.visible().len())
+            .map(|input| QueuedPrompt::new(input.text.clone(), input.images.clone()))
+            .collect()
+    }
+
     /// 按对外队列重排镜像。Pi 的队列先进先出，被吃掉的总在前头，所以同文字的
     /// 输入从后往前认，留下的是后发的那几条。
     fn reconcile(&mut self) {
@@ -121,8 +131,8 @@ impl PiQueueMirror {
         }
     }
 
-    fn visible(&self) -> (Vec<String>, Vec<String>) {
-        (self.steering.visible(), self.follow_up.visible())
+    fn queued(&self) -> (Vec<QueuedPrompt>, Vec<QueuedPrompt>) {
+        (self.steering.queued(), self.follow_up.queued())
     }
 
     /// 刚写出一条 steer / follow_up。
@@ -179,12 +189,12 @@ impl PiQueueMirror {
         &mut self,
         steering: Vec<String>,
         follow_up: Vec<String>,
-    ) -> (Vec<String>, Vec<String>) {
+    ) -> (Vec<QueuedPrompt>, Vec<QueuedPrompt>) {
         self.steering.reported = steering;
         self.follow_up.reported = follow_up;
         self.steering.reconcile();
         self.follow_up.reconcile();
-        self.visible()
+        self.queued()
     }
 
     /// Pi 把一条用户消息交给了模型。是只有图、因 #8612 留在队列里的那条时，
@@ -193,7 +203,7 @@ impl PiQueueMirror {
         &mut self,
         text: &str,
         has_image: bool,
-    ) -> Option<(Vec<String>, Vec<String>)> {
+    ) -> Option<(Vec<QueuedPrompt>, Vec<QueuedPrompt>)> {
         if !text.is_empty() || !has_image {
             return None;
         }
@@ -209,7 +219,7 @@ impl PiQueueMirror {
             lane.inputs.remove(ix);
         }
         lane.reconcile();
-        Some(self.visible())
+        Some(self.queued())
     }
 
     /// `clear_queue` 回执里 Pi 清掉的原文。返回要还回输入框的 (文字, 附图)，
@@ -236,6 +246,47 @@ mod tests {
 
     fn image(data: &str) -> PromptImage {
         PromptImage::new("image/png", data)
+    }
+
+    fn texts(queues: (Vec<QueuedPrompt>, Vec<QueuedPrompt>)) -> (Vec<String>, Vec<String>) {
+        let texts = |queue: Vec<QueuedPrompt>| queue.into_iter().map(|item| item.text).collect();
+        (texts(queues.0), texts(queues.1))
+    }
+
+    /// 复现：排着的后续消息带图，报出去的队列只有字，Pi 吃掉后会话里那条就没了图。
+    #[test]
+    fn the_reported_queue_carries_each_input_with_its_images() {
+        let mut mirror = PiQueueMirror::default();
+        mirror.sent(
+            QueueLane::FollowUp,
+            "f1".into(),
+            "看这张".into(),
+            vec![image("a")],
+        );
+        mirror.sent(
+            QueueLane::FollowUp,
+            "f2".into(),
+            String::new(),
+            vec![image("b")],
+        );
+        mirror.sent(
+            QueueLane::Steering,
+            "s1".into(),
+            "插一句".into(),
+            vec![image("c")],
+        );
+
+        let (steering, follow_up) =
+            mirror.reported(vec!["插一句".into()], vec!["看这张".into(), String::new()]);
+
+        assert_eq!(steering, [QueuedPrompt::new("插一句", vec![image("c")])]);
+        assert_eq!(
+            follow_up,
+            [
+                QueuedPrompt::new("看这张", vec![image("a")]),
+                QueuedPrompt::new("", vec![image("b")]),
+            ]
+        );
     }
 
     #[test]
@@ -352,7 +403,7 @@ mod tests {
             Vec::new(),
         );
         assert_eq!(
-            mirror.reported(vec![String::new(), "补一句".into()], Vec::new()),
+            texts(mirror.reported(vec![String::new(), "补一句".into()], Vec::new())),
             (vec![String::new(), "补一句".to_string()], Vec::new())
         );
         mirror.acknowledged("s1", true);
@@ -360,13 +411,13 @@ mod tests {
 
         assert_eq!(mirror.user_message_started("补一句", false), None);
         assert_eq!(
-            mirror.user_message_started("", true),
+            mirror.user_message_started("", true).map(texts),
             Some((vec!["补一句".to_string()], Vec::new())),
             "交给模型的纯图片插话不能继续挂在队列里"
         );
         // Pi 吃掉「补一句」后报的队列仍带着那个空串。
         assert_eq!(
-            mirror.reported(vec![String::new()], Vec::new()),
+            texts(mirror.reported(vec![String::new()], Vec::new())),
             (Vec::new(), Vec::new())
         );
         assert_eq!(

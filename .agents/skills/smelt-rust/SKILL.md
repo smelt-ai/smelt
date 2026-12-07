@@ -3,7 +3,7 @@ name: smelt-rust
 description: >-
   Project-specific Rust, GPUI, crate layering, runtime, and build/format conventions for
   Smelt (`crates/`). Read before editing Rust code in `crates/`, changing crate dependencies,
-  writing GPUI `render` paths, adding timers/polling/waits, or running Cargo/rustfmt/snapshot
+  writing GPUI `render` paths, adding timers/polling/waits, or running Cargo/rustfmt
   checks in Smelt.
 ---
 
@@ -12,9 +12,9 @@ description: >-
 ## crate 分层与依赖
 
 - `crates/` 按层次和能力分、不按功能分（线上格式、共享类型、运行时内部、客户端访问、存储、组件库、插件接口与各能力 crate），应用（`smelt`、`smeltd`、`smelt-mobile`、`smelt-push-relay`）只做组装，不含功能代码。
-- Rust 不认识任何插件：不写插件的视图、命令、布局 id，删掉任意插件 Rust 不用改一行。
 - `smelt-model` 只放至少两端（运行时、桌面、手机）都用到的类型和纯函数。
-- `plugins/` 承载全部 JS/TSX 应用插件（由 `crates/smelt-nsh` 运行时打包并在独立 QuickJS VM 中执行）；`crates/` 仅保留桌面宿主与能力 crate，新增/拆分功能先按 `docs/app-plugins.md` 区分「Rust 能力 + JS 插件」。crate 依赖规则由 `scripts/lint-crate-deps.sh` 检查。
+- `plugins/` 承载全部 JS/TSX 应用插件（由 `crates/smelt-nsh` 运行时打包并在独立 QuickJS VM 中执行）；`crates/` 仅保留桌面宿主与能力 crate，新增/拆分功能先按 `docs/app-plugins.md` 区分「Rust 能力 + JS 插件」。
+- 改依赖或加 crate 后本地跑 `scripts/lint-crate-deps.sh`（CI 也跑，查哪几条见脚本文件头）。
 
 ## render 只读内存，不做 IO
 
@@ -31,7 +31,5 @@ description: >-
 
 ## 构建、测试与格式化
 
-- 改完自己编译并跑相关测试，读错误自己修，不丢给用户。分批串行跑改动涉及的 crate：`cargo check -j 2 -p <crate>`、`cargo test -j 2 -p <crate>`（别跑整个 workspace、别 `-j 4+` 防 OOM 137；cargo 共用 target 锁，只能串行）。
-- 判断测试通过看 `test result` 里的 `passed` 数，不只看退出码（包名或过滤写错时全部 filtered out 照样 exit 0）。
-- 改了 `smelt-ui` 组件外观，跑 `cargo test -p smelt-ui --test snapshots`（可用 `SMELT_SNAPSHOT=<名字>`）核对 `target/tmp/snapshots/smelt-ui/` 深浅 PNG，新组件或状态补进 `tests/snapshots.rs`。
-- 不跑 `cargo fmt`（main 非 fmt 干净，会改大量无关文件）。只检查自己改动的文件：`rustfmt --edition 2024 --config-path rustfmt.toml --emit stdout <文件> | diff <文件> -`。
+- 改完自己编译并跑相关测试，读错误自己修，不丢给用户。命令见 AGENTS.md「编译与格式化」；cargo 共用 target 锁，多个 crate 只能一个个串行跑。
+- 格式只查自己改动的文件：`rustfmt --edition 2024 --config-path rustfmt.toml --emit stdout <文件> | diff <文件> -`（main 不是 fmt 干净的，`cargo fmt` 会改一大片无关文件）。

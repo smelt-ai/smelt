@@ -160,10 +160,10 @@ export declare const SmeltNativeDesktop: (props: {
   reconnectSeq?: number;
   style?: StyleProp<ViewStyle>;
   onConnected?: (event: unknown) => void;
-  onDisconnected?: (event: unknown) => void;
-  onClipboard?: (event: unknown) => void;
-  onText?: (event: unknown) => void;
-  onError?: (event: unknown) => void;
+  onDisconnected?: (event: { clean: boolean }) => void;
+  onClipboard?: (event: { text: string }) => void;
+  onText?: (event: { text: string }) => void;
+  onError?: (event: { kind: string; message: string }) => void;
 }) => JSX.Element;
 
 export declare const SmeltNativeTerminal: (props: {
@@ -174,9 +174,12 @@ export declare const SmeltNativeTerminal: (props: {
   searchQuery?: { open: boolean; query: string } | null;
   searchStep?: { seq: number; query: string; backward: boolean } | null;
   style?: StyleProp<ViewStyle>;
-  onStateChange?: (event: unknown) => void;
-  onReconnecting?: (event: unknown) => void;
-  onWriteError?: (event: unknown) => void;
+  onStateChange?: (event: {
+    state: "idle" | "connecting" | "live" | "failed";
+    error: string | null;
+  }) => void;
+  onReconnecting?: (event: { active: boolean }) => void;
+  onWriteError?: (event: { kind: string }) => void;
   onFocusIn?: (event: unknown) => void;
   onSearchOpen?: (event: unknown) => void;
   onSearchStatus?: (event: { current?: number; total?: number }) => void;
@@ -222,6 +225,8 @@ export interface EntryWindow {
   revision: number;
   history_session_id: string | null;
   acp_session_id: string | null;
+  /** 快照的 `entries_reset`：整窗替换，不和手里的窗口拼。 */
+  reset?: boolean;
 }
 /**
  * 合并后的条目 = 手里窗口前 `keep` 条 + 新来的全部（`take_next`）+ 手里从 `resume` 起的，截到 `window.len` 条。
@@ -429,10 +434,9 @@ export declare function onAcpEvent(listener: (event: any) => void): () => void;
 export declare function acpSubscribe(params: {
   subId: string;
   machine: string | null;
-  reuseKey?: string;
   launch: Record<string, unknown>;
 }): Promise<void>;
-export declare function acpUnsubscribe(subId: string, reuseKey?: string): Promise<void>;
+export declare function acpUnsubscribe(subId: string): Promise<void>;
 export declare function acpAction(subId: string, action: unknown, imageRefs?: string[]): Promise<void>;
 export declare function acpHistory(
   machine: string | null,
@@ -594,6 +598,35 @@ export interface ClipboardImageInput {
 export declare function clipboardWriteImage(image: ClipboardImageInput): Promise<void>;
 export declare function clipboardRead(): Promise<string | null>;
 export declare function revealPath(path: string): Promise<void>;
+/** 本机文件交给系统快速查看（macOS Quick Look）；其它系统用默认应用打开。 */
+export declare function quickLook(path: string): Promise<void>;
+/** 本机文件用系统默认应用打开。 */
+export declare function openPath(path: string): Promise<void>;
+/** 一次把文件拉进本机缓存走到哪了。`local` 是下完后本机上的路径。 */
+export interface FileFetchProgress {
+  path: string;
+  size: number;
+  modified: number | null;
+  fetched: number;
+  /** 下一段要多少字节（按上一段的速度定），原样交回。 */
+  chunk: number;
+  done: boolean;
+  local: string;
+}
+/**
+ * 把那台机器上的文件拉进本机缓存（分段下，没下完的下次接着下），给出本机路径，交给
+ * `quickLook` / `openPath`。本机的文件直接给它自己。`cancelled()` 为真时停下，回 null。
+ */
+export declare function fetchFile(
+  machine: string | null,
+  path: string,
+  options?: {
+    onProgress?: (progress: FileFetchProgress) => void;
+    cancelled?: () => boolean;
+    /** 问清大小、还没开始下时问一句要不要下（大文件先确认）；回 false 就不下，回 null。 */
+    confirm?: (progress: FileFetchProgress) => boolean | Promise<boolean>;
+  },
+): Promise<string | null>;
 
 export interface ProcessMemoryBreakdown {
   total: number;
@@ -955,6 +988,13 @@ export declare function SmeltSettingRow(props: {
 
 export declare function SmeltWindowBar(props: { view: string }): JSX.Element;
 
+export interface FileLinkPress {
+  machine: string | null;
+  path: string;
+  line: number | null;
+  modifiers: { control?: boolean; alt?: boolean; shift?: boolean; platform?: boolean };
+}
+
 export declare function SmeltMarkdown(props: {
   /** 二选一：正文，或 blob 里正文的 `blob:` 地址（大文件不进插件的 JS 堆）。 */
   markdown?: string;
@@ -966,6 +1006,10 @@ export declare function SmeltMarkdown(props: {
   style?: StyleProp<ViewStyle>;
   styles?: Record<string, any>;
   onLinkError?: (error: unknown) => void;
+  /**
+   * 接管文件链接的点按（默认交给 `openFile`）。`modifiers` 是按下时按住的键（`platform` 在 macOS 是 ⌘）。
+   */
+  onFileLinkPress?: (link: FileLinkPress) => void;
 }): JSX.Element;
 
 export declare function SmeltEditor(props: {

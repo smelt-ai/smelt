@@ -47,6 +47,7 @@ pub(crate) fn merge(
     merged.entries_offset = plan.window.offset;
     merged.entries_total = plan.window.total;
     merged.entries = entries;
+    merged.entries_reset = false;
     merged.envelope_omitted = false;
     merged
 }

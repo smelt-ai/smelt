@@ -50,7 +50,7 @@ pub enum RuntimePresence {
 
 /// GUI 侧订阅状态通道的镜像（serde 反序列化；多出来的 JSON 字段自动忽略）。
 /// 字段对齐 smeltd `SessionState` 广播——B 路线「语义面板」的数据源。
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DaemonSessionState {
     pub id: String,
     /// daemon runtime generation. A recreated session may restart its revision at a lower value.
@@ -258,16 +258,7 @@ impl DaemonSessionState {
 }
 
 /// 跟 smeltd 的 `Phase`（见 `smeltd::session_state`）对应，同样 `rename_all = "snake_case"`。
-#[derive(
-    Clone,
-    Copy,
-    PartialEq,
-    Debug,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DaemonPhase {
     /// ACP 握手 / 启动进程。侧栏仍算空闲，对话页才展示「启动中」。
@@ -303,9 +294,6 @@ pub enum DaemonStateEvent {
     Workspace(WorkspaceDirectory),
     /// 自动化投影的完整替换。store_id 进一步保护跨 daemon epoch 的迟到响应。
     Automations(AutomationFile),
-    /// 有人要看一段 daemon 里没在跑的对话，请持有启动规格的桌面端把它拉起来。
-    /// 一次性请求，不是投影：没有快照、不参与水位。
-    ConversationWakeRequested { session_id: String },
     /// 关注过的项目目录里有文件变了。
     ProjectChanged { root: String },
     /// 会话里的终端程序发了一条 OSC 9/99/777 通知（会话已有结构化 hook 事件时运行时不会

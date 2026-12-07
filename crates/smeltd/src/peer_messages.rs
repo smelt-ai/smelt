@@ -20,7 +20,9 @@
 //! - 三态权限姿态（[`ApprovalPosture`]）：只有 `FullAccess` 发起方能给 `FullAccess` / `Unknown`
 //!   目标发消息，绝不静默提权；
 //! - 发给对方、还没送到的到 [`INBOX_LIMIT`] 封就拒收；
-//! - 每个对话记一个链预算，发一条减一，减到 0 拒绝；用户在这个对话里说话时复位。
+//! - 信上带发送方这一轮剩的跳数减一，剩 0 就拒绝。这一轮剩几跳由会话归约按回合的输入算
+//!   （`AcpSessionState::peer_hops`）：用户说话给满，来信开的一轮取那封信上的数，一轮里
+//!   后来插进来的信只往下压。跳数跟着因果链走，不按对话记账，旧链剩的不会卡住新链。
 //!
 //! 别的机器上的对话：id 写成 `<runtime_id>/<会话 id>`，`runtime_id` 是本节点的对端节点
 //! （见 `docs/cross-machine.md`）。发过去的信照样先进发件队列，投递线程经节点连接交给对方
@@ -43,8 +45,6 @@ const REMOTE_TIMEOUT: Duration = Duration::from_secs(30);
 /// 记着收到过哪些别的机器上的对话的消息，最多这么多对。
 const CONTACTS_LIMIT: usize = 1024;
 
-/// 用户说过话之后，一条消息链最多再转这么多跳。
-const INITIAL_HOPS: u32 = 8;
 /// 发给一个对话、还没送到的到这么多封就拒收。
 const INBOX_LIMIT: usize = 8;
 const TEXT_LIMIT_CHARS: usize = 32 * 1024;
@@ -58,8 +58,6 @@ const KEEP_SETTLED: usize = 64;
 /// 退信里附的原文开头。
 const BOUNCE_EXCERPT_CHARS: usize = 200;
 
-/// 每个对话当前的链预算。没有记录就是 [`INITIAL_HOPS`]。
-static CHAINS: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
 /// 每个对话起过、还在（或正在建）的新对话。值里出现过的对话不能再起。
 static SPAWNED: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Default::default);
 static OUTBOX: LazyLock<Mutex<Outbox>> = LazyLock::new(Default::default);
@@ -71,12 +69,6 @@ static CONTACTS: LazyLock<Mutex<std::collections::VecDeque<(String, String)>>> =
 
 fn lock_outbox() -> std::sync::MutexGuard<'static, Outbox> {
     OUTBOX
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn lock_chains() -> std::sync::MutexGuard<'static, HashMap<String, u32>> {
-    CHAINS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -265,7 +257,8 @@ impl Outbox {
     }
 }
 
-/// 失败的信退给发送方。退信自己失败了不再退。
+/// 失败的信退给发送方。退信自己失败了不再退。退信带原信剩的跳数：发送方因为它再发，
+/// 照样少一跳，「发 → 退信 → 再发」转不了几圈。
 fn bounce_of(letter: &Letter) -> Option<Letter> {
     let LetterState::Failed(reason) = &letter.state else {
         return None;
@@ -299,7 +292,7 @@ fn bounce_of(letter: &Letter) -> Option<Letter> {
             source_session_id: letter.to.clone(),
             source_title: letter.to_title.clone(),
             kind: PeerMessageKind::Bounce,
-            hops: 0,
+            hops: letter.delivery.hops,
             reply_to: Some(letter.delivery.id.clone()),
             text: format!(
                 "{head}\n\nIt began: {}",
@@ -383,8 +376,13 @@ impl Courier {
                 source_posture == ApprovalPosture::FullAccess,
             );
         }
+        let sessions = SERVER
+            .get()
+            .map(|server| Arc::clone(&server.sessions))
+            .unwrap_or_default();
         let slot = crate::acp_host::ensure_conversation_runtime(
             target,
+            &sessions,
             &self.acp_sessions,
             &workspace_directory(),
             &self.subscribers,
@@ -496,7 +494,6 @@ pub(crate) fn accept_remote(
         title => format!("{title} · {}", machine.name),
     };
     let source = delivery.source_session_id.clone();
-    let hops = delivery.hops;
     let courier = Courier {
         acp_sessions: Arc::clone(acp_sessions),
         subscribers: subscribers.clone(),
@@ -520,7 +517,6 @@ pub(crate) fn accept_remote(
     }
     if !bounce {
         remember_contact(&to, &source);
-        lower_chain(&to, hops);
     }
     Ok(())
 }
@@ -670,11 +666,6 @@ pub(crate) fn awaiting_inbox(target: &str) -> bool {
 /// 还有发给这个对话、没送到的信：它不能挂起，挂起会让交出去的那几封跟着进程一起没了。
 pub(crate) fn has_undelivered(target: &str) -> bool {
     lock_outbox().undelivered(target) > 0
-}
-
-/// 用户在这个对话里说话了：别的对话发来的消息链到这里断开，预算复位。
-pub(crate) fn reset_chain(session_id: &str) {
-    lock_chains().remove(session_id);
 }
 
 /// 本机 `smelt peer` CLI 兜底入口：来源由调用方进程树归属到的 `session_id` 决定，
@@ -1440,7 +1431,7 @@ fn send(
             &target.title,
         ));
     }
-    let budget = chain_budget(source_id);
+    let budget = source.reduced.lock().peer_hops();
     if budget == 0 {
         return Err(with_target(
             rejected(
@@ -1490,7 +1481,6 @@ fn send(
         }
     }
     mark_task_replied(source, &to, kind, reply_to.as_deref());
-    lower_chain(&to, hops);
     Ok(accepted_reply(&id, &to, &target.title, hops))
 }
 
@@ -1546,10 +1536,12 @@ fn auto_complete_body(
 
 /// 非 Pi 对话执行跨对话 `Task` 回合结束但未显式调 `session_send` 回报时，
 /// 由回合结束事件自动把最终结果投回原发起方（只对 `Task` 触发，不防乒乓之外的消息）。
+/// `hops` 是那一轮剩的跳数，和它自己发信一样，信上带它减一。
 pub(crate) fn auto_complete_task(
     session_id: &str,
     sess: &AcpSession,
     task: crate::acp_host::ActivePeerTask,
+    hops: u32,
     reply_text: String,
     outcome: Option<smelt_core::acp_session::AcpTurnOutcome>,
     acp_sessions: &AcpSessions,
@@ -1582,7 +1574,7 @@ pub(crate) fn auto_complete_task(
             source_session_id: session_id.to_string(),
             source_title: title_of(session_id, sess),
             kind: PeerMessageKind::Completion,
-            hops: task.hops.saturating_sub(1),
+            hops: hops.saturating_sub(1),
             reply_to: Some(task.message_id),
             text: truncate_chars(&body, TEXT_LIMIT_CHARS),
         },
@@ -1594,7 +1586,6 @@ pub(crate) fn auto_complete_task(
         spawned: false,
     };
     let _ = courier.post(letter, None);
-    lower_chain(&task.source_session_id, task.hops.saturating_sub(1));
 }
 
 /// 校验 `session_spawn` 显式指定的 `cwd`：必须是绝对路径、已存在目录，且落在当前工作区已打开的某个项目内。
@@ -1663,13 +1654,14 @@ fn spawn(
     if let Some(reply) = replay_reply(&message) {
         return Ok(reply);
     }
+    let budget = source_slot.value.reduced.lock().peer_hops();
     if courier.acp_sessions.get(&id).is_some() {
         // 发件队列随 daemon 重启没了，对话还在：仍然是那一次，不再建。
         return Ok(accepted_reply(
             &message,
             &id,
             &title,
-            chain_budget(source_id).saturating_sub(1),
+            budget.saturating_sub(1),
         ));
     }
     let server = SERVER
@@ -1681,7 +1673,6 @@ fn spawn(
             "A conversation started by another one can't start new conversations. To get help, use session_send to hand work to an existing conversation",
         ));
     }
-    let budget = chain_budget(source_id);
     if budget == 0 {
         return Err(rejected(
             "hops_exhausted",
@@ -1826,7 +1817,6 @@ fn spawn(
         // 同一个 id 已经在 `SPAWNED` 里挡住了，这里只会是新的。
         outbox.accept(letter, None);
     }
-    lower_chain(&id, hops);
 
     let entry = smelt_core::workspace_directory::WorkspaceConversation {
         id: uuid::Uuid::new_v4().to_string(),
@@ -1989,17 +1979,6 @@ fn forget_child(child: &str) {
     }
 }
 
-fn chain_budget(session_id: &str) -> u32 {
-    lock_chains().get(session_id).copied().unwrap_or(INITIAL_HOPS)
-}
-
-/// 收到一条还剩 `hops` 跳的消息，对方往下转最多也就这么多。
-fn lower_chain(session_id: &str, hops: u32) {
-    let mut chains = lock_chains();
-    let current = chains.get(session_id).copied().unwrap_or(INITIAL_HOPS);
-    chains.insert(session_id.to_string(), current.min(hops));
-}
-
 /// SHA-256（各段以 0 分隔）的十六进制。
 fn derived_hex(parts: &[&str]) -> String {
     use sha2::{Digest, Sha256};
@@ -2081,16 +2060,6 @@ mod tests {
             .insert("acp-spawn-parent".into(), vec!["acp-spawn-child".into()]);
         assert!(was_spawned("acp-spawn-child"));
         assert!(!was_spawned("acp-spawn-parent"));
-    }
-
-    #[test]
-    fn chain_budget_starts_full_and_user_input_restores_it() {
-        let id = "acp-chain-test";
-        assert_eq!(chain_budget(id), INITIAL_HOPS);
-        lower_chain(id, 0);
-        assert_eq!(chain_budget(id), 0);
-        reset_chain(id);
-        assert_eq!(chain_budget(id), INITIAL_HOPS);
     }
 
     /// 同一次工具调用重放落到同一条消息、同一个新对话；换一次调用就是新的。
@@ -2201,6 +2170,7 @@ mod tests {
         assert_eq!(bounce.delivery.source_session_id, "acp-b");
         assert_eq!(bounce.delivery.kind, PeerMessageKind::Bounce);
         assert_eq!(bounce.delivery.reply_to.as_deref(), Some("pm-1"));
+        assert_eq!(bounce.delivery.hops, 7, "退信带回原信剩的跳数");
         assert!(bounce.delivery.text.contains("Smelt 桌面没开"));
         assert!(bounce.delivery.text.contains("重跑 flaky e2e"));
 
@@ -2897,6 +2867,157 @@ mod tests {
         }
     }
 
+    /// 等发出去的信真正进了对方的回合，再把对方放回空闲，好接下一封。驱动收到 prompt 时派发
+    /// 还没做完：交给驱动成功之后才把这一轮记进会话，整段在 `turn_completion` 锁里，等这把锁
+    /// 放开才算记完。
+    fn await_turn_input(
+        slot: &AcpSlot<AcpSession>,
+        rx: &smol::channel::Receiver<smelt_core::acp_conn::ConversationCommand>,
+    ) -> String {
+        let text = smol::block_on(smol::future::or(
+            async {
+                match rx.recv().await {
+                    Ok(smelt_core::acp_conn::ConversationCommand::Prompt { text, .. }) => {
+                        Some(text)
+                    }
+                    _ => None,
+                }
+            },
+            async {
+                smol::Timer::after(Duration::from_secs(10)).await;
+                None
+            },
+        ))
+        .expect("对方的驱动应该收到这一轮的输入");
+        drop(slot.value.turn_completion.lock());
+        slot.value.prompt_in_flight.store(false, Ordering::SeqCst);
+        slot.value.reduced.lock().phase = smelt_core::daemon_state::DaemonPhase::Idle;
+        text
+    }
+
+    /// 两个对话来回把一条链的跳数用完；用户在 A 里说话后开的是一条新链，它经过的每个对话
+    /// 都按这条新链算，不被上一条链留在 B 身上的余量卡住。
+    #[test]
+    fn a_new_chain_from_the_user_is_not_capped_by_an_old_one() {
+        let acp_sessions = crate::acp_host::new_test_acp_sessions();
+        let (a, a_rx) = live_agent(
+            &acp_sessions,
+            "acp-hops-a",
+            ConversationAgentKind::Codex,
+            Some("agent-full-access"),
+        );
+        let (b, b_rx) = live_agent(
+            &acp_sessions,
+            "acp-hops-b",
+            ConversationAgentKind::Codex,
+            Some("agent-full-access"),
+        );
+        let hub = crate::new_event_hub();
+        let a_send = bind_peer_handler(
+            "acp-hops-a".into(),
+            Arc::downgrade(&a),
+            Arc::clone(&acp_sessions),
+            hub.clone(),
+        );
+        let b_send = bind_peer_handler(
+            "acp-hops-b".into(),
+            Arc::downgrade(&b),
+            Arc::clone(&acp_sessions),
+            hub.clone(),
+        );
+        let a_to_b = |call: &str| {
+            let reply = a_send(
+                "session_send",
+                &serde_json::json!({"to": "acp-hops-b", "text": "ping", "toolCallId": call}),
+            );
+            if reply["ok"] == true {
+                await_turn_input(&b, &b_rx);
+            }
+            reply
+        };
+        let b_to_a = |call: &str| {
+            let reply = b_send(
+                "session_send",
+                &serde_json::json!({"to": "acp-hops-a", "text": "pong", "toolCallId": call}),
+            );
+            if reply["ok"] == true {
+                await_turn_input(&a, &a_rx);
+            }
+            reply
+        };
+
+        for round in 0..4 {
+            let ping = a_to_b(&format!("tc-hops-ping-{round}"));
+            assert_eq!(ping["ok"], true, "{ping}");
+            let pong = b_to_a(&format!("tc-hops-pong-{round}"));
+            assert_eq!(pong["ok"], true, "{pong}");
+        }
+        let exhausted = a_to_b("tc-hops-ping-4");
+        assert_eq!(exhausted["reason"], "hops_exhausted", "{exhausted}");
+
+        apply_acp_user_action(
+            &a.value,
+            smelt_core::acp_session::AcpUserAction::Prompt {
+                text: "再问问 B".into(),
+                images: Vec::new(),
+                delivery_id: None,
+            },
+            &hub,
+        )
+        .unwrap();
+        assert_eq!(await_turn_input(&a, &a_rx), "再问问 B");
+
+        let ping = a_to_b("tc-hops-fresh-ping-0");
+        assert_eq!(ping["hops"], 7, "{ping}");
+        let pong = b_to_a("tc-hops-fresh-pong-0");
+        assert_eq!(pong["hops"], 6, "{pong}");
+        let ping = a_to_b("tc-hops-fresh-ping-1");
+        assert_eq!(ping["hops"], 5, "{ping}");
+    }
+
+    /// 一直往投不进去的对话发：退信带回原信剩的跳数，收到退信再发就少一跳，重试到头会停，
+    /// 不会「发 → 退信 → 再发」一直转下去。
+    #[test]
+    fn retrying_after_bounces_runs_out_of_hops() {
+        let acp_sessions = crate::acp_host::new_test_acp_sessions();
+        let (a, a_rx) = live_agent(
+            &acp_sessions,
+            "acp-bounce-a",
+            ConversationAgentKind::Codex,
+            Some("agent-full-access"),
+        );
+        // 对方还在、过得了门卫，但驱动已经收不了命令：每封都投不进去。
+        let (_dead, dead_rx) = live_agent(
+            &acp_sessions,
+            "acp-bounce-dead",
+            ConversationAgentKind::Pi,
+            Some("default"),
+        );
+        drop(dead_rx);
+        let hub = crate::new_event_hub();
+        let a_send = bind_peer_handler(
+            "acp-bounce-a".into(),
+            Arc::downgrade(&a),
+            Arc::clone(&acp_sessions),
+            hub,
+        );
+        let send = |call: String| {
+            a_send(
+                "session_send",
+                &serde_json::json!({"to": "acp-bounce-dead", "text": "在吗", "toolCallId": call}),
+            )
+        };
+
+        for attempt in 0..smelt_core::acp_session::PEER_INITIAL_HOPS {
+            let reply = send(format!("tc-retry-{attempt}"));
+            assert_eq!(reply["ok"], true, "第 {attempt} 次：{reply}");
+            let bounce = await_turn_input(&a, &a_rx);
+            assert!(bounce.contains("wasn't delivered"), "{bounce}");
+        }
+        let exhausted = send("tc-retry-last".into());
+        assert_eq!(exhausted["reason"], "hops_exhausted", "{exhausted}");
+    }
+
     #[test]
     fn auto_complete_body_reports_cancellation_and_failures_distinctly() {
         use smelt_core::acp_session::AcpTurnOutcome;
@@ -2932,7 +3053,6 @@ mod tests {
             message_id: "pm-task-1".into(),
             source_session_id: "acp-boss".into(),
             source_title: "Boss".into(),
-            hops: 5,
             replied: false,
         });
         mark_task_replied(&codex.value, "acp-other", PeerMessageKind::Message, None);

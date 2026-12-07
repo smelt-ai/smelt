@@ -652,6 +652,39 @@ class DemoBackend implements Backend {
   Future<OpenedFile> openFile(String runtimeId, String path) async =>
       demoOpenFile(path);
 
+  /// 演示里不真下：一段一段地假装，看得到进度。
+  @override
+  Future<FileDownload> beginDownload(String runtimeId, String path) async =>
+      FileDownload(
+        path: path,
+        size: 48 * 1024 * 1024,
+        fetched: 0,
+        done: false,
+        localPath: path,
+      );
+
+  @override
+  Future<FileDownload> continueDownload(
+    String runtimeId,
+    FileDownload download,
+  ) async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    final fetched = (download.fetched + 4 * 1024 * 1024).clamp(
+      0,
+      download.size,
+    );
+    return FileDownload(
+      path: download.path,
+      size: download.size,
+      fetched: fetched,
+      done: fetched >= download.size,
+      localPath: download.localPath,
+    );
+  }
+
+  @override
+  Future<bool> openDownloaded(String localPath) async => true;
+
   @override
   FileLinkTarget? resolveFileLink(
     String runtimeId, {

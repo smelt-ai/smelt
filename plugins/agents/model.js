@@ -460,6 +460,16 @@ export function resolveNewConversation(agents, storedDefaultId, draftAgentId, en
   };
 }
 
+/**
+ * @returns {{
+ *   intent: { kind: "start", agent: { machine: string | null, id: string } }
+ *     | { kind: "create_agent" }
+ *     | { kind: "pick_agent" },
+ *   default_name: string | null,
+ *   ready: { agent: { machine: string | null, id: string }, name: string }[],
+ *   stale_defaults: (string | null)[],
+ * }}
+ */
 export function planNewConversation(orderedMachines, hostSettingsByKey, draftRef, engineIds) {
   let start = null;
   let defaultName = null;

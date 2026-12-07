@@ -1,12 +1,48 @@
 //! 历史会话的元数据：用户改过的标题，以及「这条历史会话由哪个智能体创建」。
 
-use crate::{HistoryTitleRecord, HistoryTitleSnapshot, StoreError};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use crate::{HistoryTitleRecord, StoreError};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
-pub(crate) fn read_history_title_snapshot(
+/// 一段 provider 对话的名字。
+pub(crate) fn read_history_title(
     connection: &Connection,
-) -> Result<Option<HistoryTitleSnapshot>, StoreError> {
+    agent: &str,
+    profile_id: &str,
+    resume_id: &str,
+) -> Result<Option<String>, StoreError> {
+    connection
+        .query_row(
+            "SELECT custom_title FROM history_title
+             WHERE agent = ?1 AND profile_id = ?2 AND resume_id = ?3",
+            params![agent, profile_id, resume_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(StoreError::from)
+}
+
+/// 某引擎、某 profile 下全部对话的名字：`resume_id` → 名字。
+pub(crate) fn read_history_titles(
+    connection: &Connection,
+    agent: &str,
+    profile_id: &str,
+) -> Result<BTreeMap<String, String>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT resume_id, custom_title FROM history_title
+         WHERE agent = ?1 AND profile_id = ?2",
+    )?;
+    let rows = statement.query_map(params![agent, profile_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    rows.collect::<Result<BTreeMap<_, _>, _>>()
+        .map_err(StoreError::from)
+}
+
+/// 所有引擎、所有 profile 的对话名字。
+pub(crate) fn read_all_history_titles(
+    connection: &Connection,
+) -> Result<Vec<HistoryTitleRecord>, StoreError> {
     let mut statement = connection.prepare(
         "SELECT agent, profile_id, resume_id, custom_title, updated_at_ms
              FROM history_title ORDER BY agent, profile_id, resume_id",
@@ -20,36 +56,8 @@ pub(crate) fn read_history_title_snapshot(
             updated_at_ms: row.get(4)?,
         })
     })?;
-    let sessions = rows.collect::<Result<Vec<_>, _>>()?;
-    if sessions.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(HistoryTitleSnapshot {
-        schema_version: 1,
-        sessions,
-    }))
-}
-
-pub(crate) fn write_history_title_snapshot(
-    transaction: &Transaction<'_>,
-    snapshot: &HistoryTitleSnapshot,
-) -> Result<(), StoreError> {
-    transaction.execute("DELETE FROM history_title", [])?;
-    for session in &snapshot.sessions {
-        transaction.execute(
-            "INSERT INTO history_title(
-                   agent, profile_id, resume_id, custom_title, updated_at_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                session.agent,
-                session.profile_id,
-                session.resume_id,
-                session.custom_title,
-                session.updated_at_ms,
-            ],
-        )?;
-    }
-    Ok(())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StoreError::from)
 }
 
 pub(crate) fn read_history_agent_binding(

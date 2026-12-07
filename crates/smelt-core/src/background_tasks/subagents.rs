@@ -269,6 +269,9 @@ fn record_progress(inner: &Inner, tool_call_id: &str, message: &serde_json::Valu
     if let Some(activity) = text_field(message, "lastActivity") {
         view.last_activity = Some(activity);
     }
+    if let Some(model) = text_field(message, "model") {
+        view.model = Some(model);
+    }
     view.revision = view.revision.saturating_add(1);
     publish_locked(&state, &inner.events);
 }

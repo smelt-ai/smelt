@@ -184,7 +184,7 @@ fn shell_automation_does_not_require_an_agent() {
         enabled: true,
         workspace_dir: Some(existing_workspace()),
         trigger: AutomationTrigger::schedule(AutomationSchedule::EveryMinutes { minutes: 5 }),
-        action: smelt_core::automation::AutomationAction::shell("true", Vec::new()),
+        action: smelt_core::automation::AutomationAction::shell("true"),
         sinks: Vec::new(),
     };
 
@@ -205,11 +205,6 @@ fn shell_automation_does_not_require_an_agent() {
         );
         assert_eq!(args, ["/d", "/c", "true"]);
     }
-    assert_eq!(
-        smelt_core::automation::AutomationAction::shell("echo", vec!["hi".into()])
-            .shell_invocation(),
-        Some(("echo".into(), vec!["hi".into()]))
-    );
 }
 
 #[test]
@@ -338,7 +333,7 @@ fn legacy_run_context_without_action_is_reconstructed() {
     }))
     .unwrap();
 
-    file.validate().unwrap();
+    file.runs[0].validate().unwrap();
     assert_eq!(
         file.runs[0].context.action,
         smelt_core::automation::AutomationAction::Agent {
@@ -551,7 +546,7 @@ fn cancelling_a_shell_run_keeps_runtime_until_released() {
                 trigger: AutomationTrigger::schedule(AutomationSchedule::EveryMinutes {
                     minutes: 5,
                 }),
-                action: AutomationAction::shell("sleep 1", Vec::new()),
+                action: AutomationAction::shell("sleep 1"),
                 sinks: Vec::new(),
             }),
         },
@@ -638,53 +633,17 @@ fn terminal_run_blocks_overlap_until_its_runtime_is_released() {
         .is_ok()
     );
 
-    let history = file.runs_for("automation-1");
+    let history = file
+        .runs
+        .iter()
+        .filter(|run| run.automation_id == "automation-1")
+        .collect::<Vec<_>>();
     assert_eq!(
         history.len(),
         2,
         "完成的 Run 必须留在历史上，不能只保留最近一次"
     );
     assert_ne!(history[0].id, history[1].id);
-    assert_eq!(
-        history[0].id,
-        file.latest_run_for("automation-1").unwrap().id
-    );
-}
-
-#[test]
-fn unreleased_runs_cannot_share_one_runtime_session() {
-    let now = Utc.with_ymd_and_hms(2026, 3, 2, 9, 0, 0).unwrap();
-    let mut file = AutomationFile::default();
-    for id in ["automation-1", "automation-2"] {
-        apply_automation_command(
-            &mut file,
-            AutomationCommand::Upsert {
-                automation: Box::new(automation(id)),
-            },
-            now,
-        )
-        .unwrap();
-        apply_automation_command(
-            &mut file,
-            AutomationCommand::RunOnce {
-                automation_id: id.into(),
-            },
-            now,
-        )
-        .unwrap();
-    }
-    for run in &mut file.runs {
-        run.context.agent_definition_name = Some("Reporter".into());
-        run.context.engine_kind_id = Some("pi".into());
-        run.context.agent_instructions = Some("Report carefully".into());
-        run.session_id = Some("shared-session".into());
-    }
-
-    assert!(
-        file.validate()
-            .unwrap_err()
-            .contains("多个未释放 AutomationRun 共用 ACP 会话")
-    );
 }
 
 #[test]
@@ -1189,7 +1148,7 @@ fn paused_webhook_is_found_but_not_runnable() {
         enabled: false,
         workspace_dir: Some(existing_workspace()),
         trigger: AutomationTrigger::webhook_with_secret("tok_abc"),
-        action: smelt_core::automation::AutomationAction::shell("true", Vec::new()),
+        action: smelt_core::automation::AutomationAction::shell("true"),
         sinks: Vec::new(),
     };
     apply_automation_command(
@@ -1279,7 +1238,7 @@ fn schedule_and_webhook_can_share_one_automation() {
                 enabled: true,
                 workspace_dir: Some(existing_workspace()),
                 trigger: trigger.clone(),
-                action: smelt_core::automation::AutomationAction::shell("true", Vec::new()),
+                action: smelt_core::automation::AutomationAction::shell("true"),
                 sinks: Vec::new(),
             }),
         },
@@ -1340,7 +1299,7 @@ fn one_automation_can_have_two_webhook_addresses() {
                 enabled: true,
                 workspace_dir: Some(existing_workspace()),
                 trigger,
-                action: smelt_core::automation::AutomationAction::shell("true", Vec::new()),
+                action: smelt_core::automation::AutomationAction::shell("true"),
                 sinks: Vec::new(),
             }),
         },

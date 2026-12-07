@@ -1,6 +1,6 @@
-# 插件和宿主之间唯一的接口（设计见 docs/app-plugins.md）。宿主 crate `smelt` 实现它，
-# 过渡期的 Rust 插件 crate（crates/plugins/*）和 NSH 运行时（crates/smelt-nsh）只经这里
-# 和宿主交互：协议类型、运行时客户端、共用界面由这里再导出。
+# 宿主给 NSH 插件运行时（crates/smelt-nsh）和能力 crate（smelt-terminal、smelt-acp、
+# smelt-desktop）的接口（设计见 docs/app-plugins.md）。宿主 crate `smelt` 实现它；
+# 协议类型、运行时客户端、共用界面由这里再导出。
 [package]
 name = "smelt-plugin-api"
 version.workspace = true

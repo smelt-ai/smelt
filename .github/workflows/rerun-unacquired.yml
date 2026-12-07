@@ -1,0 +1,42 @@
+# GitHub 托管的 macOS runner 紧张时，job 排 15 分钟还分不到机器就会被放弃（注释是
+# "The job was not acquired by Runner of type hosted even after multiple attempts"）。
+# 这跟代码无关，重跑就好：2026-11-25～12-03 九天里出现 7 次，2026-12-03 发版时 arm64 连着两次排不到。
+#
+# ci / release 跑完失败时，看有没有 job 是因为没分到机器被放弃的；有就把这次运行里
+# 失败的 job 重跑一遍。同一次运行最多重跑两次，别的失败照常留给人看。
+name: rerun-unacquired
+
+on:
+  workflow_run:
+    workflows: [ci, release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    # 用户取消、被并发取消的运行结论是 cancelled，不是 failure，不会进来。
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          # 没分到机器的 job：被取消、没有 runner、一步都没跑。用户手动取消排队中的 job 也长这样，
+          # 所以再看 GitHub 留的注释，确认是排不到机器。
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "") | .id')
+          for job in $jobs; do
+            messages=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" --jq '.[].message')
+            if grep -q 'was not acquired by Runner' <<<"$messages"; then
+              echo "job $job 没分到机器，重跑运行 $RUN_ID 里失败的 job"
+              gh run rerun "$RUN_ID" --failed --repo "$GITHUB_REPOSITORY"
+              exit 0
+            fi
+          done
+          echo "没有因为排不到机器而失败的 job，不重跑"

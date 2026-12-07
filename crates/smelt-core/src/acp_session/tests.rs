@@ -1,7 +1,7 @@
 use super::apply::recovered_elicitation;
 use super::*;
 use crate::acp_chat::{ToolCallStatus, ToolKind, ToolOutputPart};
-use crate::acp_conn::{ConversationEvent, ElicitFieldKind, ReadyKind};
+use crate::acp_conn::{ConversationEvent, ElicitFieldKind, QueuedPrompt, ReadyKind};
 use agent_client_protocol::v1::schema::{
     StopReason, ToolCall, ToolCallStatus as AcpToolCallStatus, ToolCallUpdate,
     ToolCallUpdateFields, ToolKind as AcpToolKind,
@@ -217,8 +217,6 @@ fn usage_breakdown_is_kept_when_totals_arrive_separately() {
     );
     assert_eq!(s.usage, Some((12_000, 1_000_000)));
     assert_eq!(s.usage_breakdown, Some(breakdown));
-    let aligned = s.usage_breakdown.unwrap().aligned_to_used(12_000);
-    assert_eq!(aligned.occupied(), 12_000);
 }
 
 #[test]
@@ -1194,7 +1192,14 @@ fn turn_ended_clears_pending_cards_and_marks_unread() {
 fn delivery_identity_follows_turn_end_and_handoff_snapshot() {
     let mut state = fresh_state();
     state.accepted_delivery_ids.insert("run-1".into());
-    note_prompt_sent_with_delivery(&mut state, "do it".into(), Vec::new(), Some("run-1".into()));
+    begin_turn(
+        &mut state,
+        TurnInput::User {
+            text: "do it".into(),
+            images: Vec::new(),
+        },
+        Some("run-1".into()),
+    );
     assert_eq!(state.active_delivery_id.as_deref(), Some("run-1"));
     assert!(state.completed_delivery_id.is_none());
 
@@ -1656,7 +1661,8 @@ fn late_permission_event(tool_call_id: &str) -> ConversationEvent {
 #[test]
 fn cancelled_turn_does_not_accept_another_steer() {
     let mut running = fresh_state();
-    running.phase = DaemonPhase::Thinking;
+    note_prompt_sent(&mut running, "问一句".into(), Vec::new());
+    assert_eq!(running.phase, DaemonPhase::Thinking);
     assert!(accepts_mid_turn_steer(&running));
 
     note_cancel_requested(&mut running);
@@ -2515,8 +2521,6 @@ fn force_end_keeps_each_end_kind() {
 #[test]
 fn terminated_sessions_are_never_reconnected() {
     assert!(!AcpEndKind::SessionTerminated.is_transient());
-    assert!(AcpEndKind::SessionTerminated.is_terminated());
-    assert!(!AcpEndKind::TransportDisconnected.is_terminated());
 }
 
 #[test]
@@ -3120,18 +3124,6 @@ fn ready_does_not_overwrite_a_recovered_choice_phase() {
 }
 
 #[test]
-fn should_auto_resume_requires_ended_and_known_session_id() {
-    let mut s = fresh_state();
-    s.phase = DaemonPhase::Dead;
-    s.end_reason = "gone".into();
-    assert!(!should_auto_resume(&s)); // 没有旧 session id
-    s.history_session_id = Some("sid-1".into());
-    assert!(should_auto_resume(&s));
-    s.phase = DaemonPhase::Idle;
-    assert!(!should_auto_resume(&s)); // 还活着，用不上「自动续接」
-}
-
-#[test]
 fn compaction_and_native_queue_events_update_the_snapshot() {
     let mut state = fresh_state();
     apply_event(
@@ -3291,31 +3283,27 @@ fn claimed_queue_text_is_removed_once_and_only_if_returned() {
         "但是我想字数一致".to_string(),
     ];
     let mut images = vec![Vec::new(), vec![image("a")], vec![image("b")]];
-    assert_eq!(
+    assert!(
         take_claimed_queue_text(&mut texts, &mut images, "但是我想字数一致"),
-        Some(vec![image("a")]),
-        "认领的那一条带走自己的附图"
+        "认领的那一条连同自己的附图拿走"
     );
     assert_eq!(
         texts,
         vec!["别的".to_string(), "但是我想字数一致".to_string()]
     );
     assert_eq!(images, vec![Vec::new(), vec![image("b")]]);
-    assert_eq!(
-        take_claimed_queue_text(&mut texts, &mut images, "没有"),
-        None
-    );
+    assert!(!take_claimed_queue_text(&mut texts, &mut images, "没有"));
 
     let mut state = fresh_state();
-    state.queued_steering = vec!["带图".into()];
-    state.queued_steering_images = vec![vec![crate::acp_chat::AcpImage::new("image/png", "aGk=")]];
-    state.queued_follow_up = vec!["下一回合".into()];
+    let shot = crate::acp_chat::AcpImage::new("image/png", "aGk=");
+    state.queued_steering = vec![QueuedPrompt::new("带图", vec![shot.clone()])];
+    state.queued_follow_up = vec![QueuedPrompt::new("下一回合", vec![shot.clone()])];
     let (images, follow_up) = queued_item_images(&state, "带图").unwrap();
     assert!(!follow_up);
-    assert_eq!(images.len(), 1);
+    assert_eq!(images, [shot.clone()]);
     let (images, follow_up) = queued_item_images(&state, "下一回合").unwrap();
     assert!(follow_up);
-    assert!(images.is_empty());
+    assert_eq!(images, [shot]);
     assert!(queued_item_images(&state, "没有").is_none());
 }
 
@@ -3384,7 +3372,7 @@ fn mid_turn_steer_stays_in_queue_until_consumed() {
     );
 
     queue_mid_turn_input(&mut state, "打算".into(), Vec::new());
-    assert_eq!(state.queued_steering, ["打算"]);
+    assert_eq!(queued_texts(&state.queued_steering), ["打算"]);
     assert!(
         !state
             .entries
@@ -3400,7 +3388,7 @@ fn mid_turn_steer_stays_in_queue_until_consumed() {
             follow_up: Vec::new(),
         },
     );
-    assert_eq!(state.queued_steering, ["打算"]);
+    assert_eq!(queued_texts(&state.queued_steering), ["打算"]);
     assert!(
         !state
             .entries
@@ -3423,6 +3411,81 @@ fn mid_turn_steer_stays_in_queue_until_consumed() {
     );
     assert_eq!(outcome.entries_offset, Some(state.entries.len() - 1));
     assert!(outcome.should_persist);
+}
+
+/// Pi 排着的后续消息和插话一样：开始进模型时 Pi 先把它从队列里拿掉、报 `queue_update`，
+/// 再发 `message_start`。这时才写成用户气泡。
+#[test]
+fn a_queued_follow_up_becomes_a_user_bubble_once_pi_takes_it() {
+    let mut state = fresh_state();
+    note_prompt_sent(&mut state, "先做这个".into(), Vec::new());
+    apply_event(
+        &mut state,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: vec!["然后总结".into()],
+        },
+    );
+    assert!(
+        !state
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, AcpEntry::User(text) if text == "然后总结")),
+        "还在排队的后续消息不进会话"
+    );
+
+    let outcome = apply_event(
+        &mut state,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: Vec::new(),
+        },
+    );
+    assert!(state.queued_follow_up.is_empty());
+    assert!(
+        matches!(state.entries.last(), Some(AcpEntry::User(text)) if text == "然后总结"),
+        "Pi 吃掉之后应出现会话气泡"
+    );
+    assert_eq!(outcome.entries_offset, Some(state.entries.len() - 1));
+    assert!(outcome.should_persist);
+}
+
+/// 复现：排着的后续消息带图，Pi 吃掉后实时对话里那条只剩文字，纯图那条只剩空串。
+#[test]
+fn a_queued_follow_up_keeps_its_images_once_pi_takes_it() {
+    let mut state = fresh_state();
+    note_prompt_sent(&mut state, "先做这个".into(), Vec::new());
+    let shot = crate::acp_chat::AcpImage::new("image/png", "aGk=");
+    apply_event(
+        &mut state,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: vec![
+                QueuedPrompt::new("看这张", vec![shot.clone()]),
+                QueuedPrompt::new("", vec![shot.clone()]),
+            ],
+        },
+    );
+    apply_event(
+        &mut state,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: Vec::new(),
+        },
+    );
+
+    let last_two = &state.entries[state.entries.len() - 2..];
+    assert!(
+        matches!(
+            last_two,
+            [
+                AcpEntry::UserWithImages { text: first, images: first_images },
+                AcpEntry::UserWithImages { text: second, images: second_images },
+            ] if first == "看这张" && second.is_empty()
+                && *first_images == [shot.clone()] && *second_images == [shot.clone()]
+        ),
+        "{last_two:?}"
+    );
 }
 
 #[test]
@@ -3465,7 +3528,7 @@ fn consuming_the_first_steering_item_keeps_the_rest_queued() {
         },
     );
 
-    assert_eq!(state.queued_steering, ["再提交"]);
+    assert_eq!(queued_texts(&state.queued_steering), ["再提交"]);
     assert!(matches!(state.entries.last(), Some(AcpEntry::User(text)) if text == "先改测试"));
     assert_eq!(
         state
@@ -4189,10 +4252,12 @@ fn undo_prompt_sent_rolls_back_the_turn_it_opened() {
     let mut state = AcpSessionState::default();
     state.phase = DaemonPhase::Idle;
     let image = crate::acp_chat::AcpImage::new("image/png", "aGk=");
-    crate::acp_session::note_prompt_sent_with_delivery(
+    crate::acp_session::begin_turn(
         &mut state,
-        "发出去了".to_string(),
-        vec![image.clone()],
+        TurnInput::User {
+            text: "发出去了".to_string(),
+            images: vec![image.clone()],
+        },
         Some("delivery-1".to_string()),
     );
     assert_eq!(state.entries().len(), 1);
@@ -4426,7 +4491,7 @@ fn a_new_prompt_clears_the_memory_card() {
 }
 
 #[test]
-fn note_peer_message_sent_records_task_note_instead_of_user_bubble() {
+fn a_letter_starting_a_turn_records_task_note_instead_of_user_bubble() {
     let mut state = fresh_state();
     let delivery = crate::acp_session::PeerDelivery {
         id: "pm-112233445566".into(),
@@ -4437,7 +4502,11 @@ fn note_peer_message_sent_records_task_note_instead_of_user_bubble() {
         reply_to: None,
         text: "实现刷新逻辑".into(),
     };
-    crate::acp_session::note_peer_message_sent(&mut state, &delivery);
+    begin_turn(
+        &mut state,
+        TurnInput::Peer(delivery.clone()),
+        Some(delivery.id.clone()),
+    );
     assert_eq!(state.entries().len(), 1);
     match &state.entries()[0] {
         AcpEntry::TaskNote(note) => {
@@ -4450,6 +4519,148 @@ fn note_peer_message_sent_records_task_note_instead_of_user_bubble() {
     }
     assert_eq!(state.active_delivery_id.as_deref(), Some("pm-112233445566"));
     assert_eq!(state.phase, DaemonPhase::Thinking);
+}
+
+/// Pi 把别的对话的信写成自定义消息，`message_end` 时驱动报这个事件。
+fn pi_letter(id: &str, kind: crate::acp_session::PeerMessageKind, hops: u32) -> ConversationEvent {
+    ConversationEvent::PeerMessage(crate::acp_session::PeerDelivery {
+        id: id.into(),
+        source_session_id: "acp-peer".into(),
+        source_title: "对方".into(),
+        kind,
+        hops,
+        reply_to: None,
+        text: "正文".into(),
+    })
+}
+
+/// 跳数跟着回合的输入走：来信开的一轮取信上的数，上一条链剩多少不管；一轮里后来插进来的
+/// 信只往下压；用户说话给满。
+#[test]
+fn peer_hops_follow_the_input_of_each_turn() {
+    use crate::acp_session::PeerMessageKind;
+    let mut s = fresh_state();
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+
+    // 上一条链快用完时来的信开了一轮。
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    apply_event(&mut s, pi_letter("pm-old", PeerMessageKind::Message, 1));
+    assert_eq!(s.peer_hops(), 1);
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 新链的信开的一轮不被旧链卡住。
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    apply_event(&mut s, pi_letter("pm-new", PeerMessageKind::Task, 6));
+    assert_eq!(s.peer_hops(), 6);
+    // 同一轮里插进来的信只能往下压，剩得多的也不能把预算刷回去。
+    apply_event(&mut s, pi_letter("pm-more", PeerMessageKind::Message, 7));
+    assert_eq!(s.peer_hops(), 6);
+    apply_event(&mut s, pi_letter("pm-less", PeerMessageKind::Message, 3));
+    assert_eq!(s.peer_hops(), 3);
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 用户说话给满；之后插进来的信照样往下压。
+    note_prompt_sent(&mut s, "继续".into(), Vec::new());
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+    apply_event(&mut s, pi_letter("pm-mid", PeerMessageKind::Message, 4));
+    assert_eq!(s.peer_hops(), 4);
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 非 Pi：来信直接开一轮。
+    let delivery = |kind, hops| crate::acp_session::PeerDelivery {
+        id: format!("pm-non-pi-{hops}"),
+        source_session_id: "acp-peer".into(),
+        source_title: "对方".into(),
+        kind,
+        hops,
+        reply_to: None,
+        text: "正文".into(),
+    };
+    let letter = delivery(PeerMessageKind::Message, 5);
+    let id = letter.id.clone();
+    begin_turn(&mut s, TurnInput::Peer(letter), Some(id));
+    assert_eq!(s.peer_hops(), 5);
+}
+
+/// 没有新因果来源的一轮（后台任务、子智能体交回结果）沿用上一轮剩的；退信和别的信一样带着
+/// 原信剩的跳数；用户插话、Pi 排着的后续消息进了模型才算用户说话，还在队列里的不算。
+#[test]
+fn peer_hops_carry_over_without_a_new_source_and_refill_once_the_user_input_is_read() {
+    use crate::acp_session::PeerMessageKind;
+    let mut s = fresh_state();
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    apply_event(&mut s, pi_letter("pm-1", PeerMessageKind::Message, 2));
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 后台任务结束，Pi 自己起了一轮。
+    apply_event(&mut s, ConversationEvent::ProviderTurnStarted);
+    assert_eq!(s.peer_hops(), 2);
+    // 这一轮发出去一封（带 1 跳）没送到：退信带回 1 跳，因为它再发就只能带 0 跳。
+    apply_event(&mut s, pi_letter("pm-0-bounce", PeerMessageKind::Bounce, 1));
+    assert_eq!(s.peer_hops(), 1);
+
+    // 用户插话：进了 Pi 的 steering 队列还不算，被模型读到才算。
+    queue_mid_turn_input(&mut s, "先停一下".into(), Vec::new());
+    apply_event(
+        &mut s,
+        ConversationEvent::PromptQueue {
+            steering: vec!["先停一下".into()],
+            follow_up: Vec::new(),
+        },
+    );
+    assert_eq!(s.peer_hops(), 1);
+    apply_event(
+        &mut s,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: Vec::new(),
+        },
+    );
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+
+    // Pi 自己排着的后续消息同理。
+    apply_event(&mut s, pi_letter("pm-2", PeerMessageKind::Message, 1));
+    apply_event(
+        &mut s,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: vec!["然后总结".into()],
+        },
+    );
+    assert_eq!(s.peer_hops(), 1);
+    apply_event(
+        &mut s,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: Vec::new(),
+        },
+    );
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
+    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
+
+    // 非 Pi：退信开的一轮取退信带回的跳数。
+    let bounce = crate::acp_session::PeerDelivery {
+        id: "pm-4-bounce".into(),
+        source_session_id: "acp-peer".into(),
+        source_title: "对方".into(),
+        kind: PeerMessageKind::Bounce,
+        hops: 5,
+        reply_to: Some("pm-4".into()),
+        text: "没送到".into(),
+    };
+    begin_turn(&mut s, TurnInput::Peer(bounce), Some("pm-4-bounce".into()));
+    assert_eq!(s.peer_hops(), 5);
+}
+
+/// 重放历史里的信是早就处理过的，不能拿来重算这一轮的跳数。
+#[test]
+fn replayed_peer_messages_leave_the_hops_alone() {
+    use crate::acp_session::PeerMessageKind;
+    let mut s = fresh_state();
+    apply_event(&mut s, ConversationEvent::HistoryReplayStarted);
+    apply_event(&mut s, pi_letter("pm-old", PeerMessageKind::Message, 0));
+    apply_event(&mut s, ConversationEvent::HistoryReplayFinished);
+    assert_eq!(s.peer_hops(), PEER_INITIAL_HOPS);
 }
 
 #[test]
@@ -4541,12 +4752,50 @@ fn a_steer_pi_started_as_a_new_turn_moves_from_the_queue_to_one_bubble() {
     );
 
     assert!(state.queued_steering.is_empty());
-    assert!(state.queued_steering_images.is_empty());
     assert_eq!(state.turn_seq, turn_seq + 1);
     let bubbles = state
         .entries()
         .iter()
         .filter(|entry| matches!(entry, AcpEntry::User(text) if text == "补一句"))
+        .count();
+    assert_eq!(bubbles, 1);
+}
+
+/// 排队的后续消息被 Pi 直接开成新一轮：回执先把它撤出队列，之后的队列快照不能再当成
+/// 被吃掉补一个气泡。
+#[test]
+fn a_follow_up_pi_started_as_a_new_turn_leaves_one_bubble() {
+    let mut state = fresh_state();
+    state.phase = DaemonPhase::Thinking;
+    apply_event(
+        &mut state,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: vec!["做完再总结".into()],
+        },
+    );
+
+    apply_event(
+        &mut state,
+        ConversationEvent::QueuedInputSettled {
+            lane: crate::acp_conn::InputLane::FollowUp,
+            text: "做完再总结".into(),
+            images: Vec::new(),
+            outcome: crate::acp_conn::QueuedInputOutcome::StartedTurn,
+        },
+    );
+    apply_event(
+        &mut state,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: Vec::new(),
+        },
+    );
+
+    let bubbles = state
+        .entries()
+        .iter()
+        .filter(|entry| matches!(entry, AcpEntry::User(text) if text == "做完再总结"))
         .count();
     assert_eq!(bubbles, 1);
 }
@@ -4569,4 +4818,177 @@ fn a_rejected_steer_returns_to_the_composer_without_a_bubble() {
     assert!(state.queued_steering.is_empty());
     assert_eq!(state.composer_restore_texts, ["没登录"]);
     assert!(state.entries().is_empty());
+}
+
+// ---- 回合外的卡片：会话恢复出来的提问、后台来的审批。不会有 TurnEnded 来收尾。 ----
+
+fn restored_question_state() -> AcpSessionState {
+    let raw_input = serde_json::json!({
+        "questions": [{"question": "Choose", "options": [{"label": "A"}, {"label": "B"}]}]
+    });
+    let mut state = fresh_state();
+    state.replaying_history = true;
+    state.entries.push(AcpEntry::User("问我".into()));
+    state.entries.push(AcpEntry::ToolCall {
+        id: "ask-1".into(),
+        title: "AskUserQuestion".into(),
+        kind: ToolKind::Other,
+        status: ToolCallStatus::Pending,
+        output: Vec::new(),
+        children: Vec::new(),
+        subagents: Vec::new(),
+        peer: None,
+        asked: None,
+    });
+    state.elicitation = recovered_elicitation("Choose", Some(&raw_input), "ask-1");
+    state.phase = DaemonPhase::WaitingForUser;
+    state.commit_replay();
+    assert!(state.elicitation.is_some());
+    assert_eq!(state.phase, DaemonPhase::WaitingForUser);
+    assert_eq!(state.turn_started_at_ms, None);
+    state
+}
+
+fn idle_state() -> AcpSessionState {
+    let mut state = fresh_state();
+    state.phase = DaemonPhase::Idle;
+    state
+}
+
+/// 恢复出来的提问什么都没选就点「提交」：没有答案可发，卡片留着让用户接着答。
+#[test]
+fn submitting_an_unanswered_restored_question_keeps_the_card() {
+    let mut state = restored_question_state();
+    assert_eq!(recovered_elicitation_answer(&state), None);
+    submit_elicitation(&mut state);
+    assert!(state.elicitation.is_some());
+    assert_eq!(state.phase, DaemonPhase::WaitingForUser);
+}
+
+#[test]
+fn stopping_with_a_restored_question_returns_to_idle() {
+    let mut state = restored_question_state();
+    note_cancel_requested(&mut state);
+    assert!(state.elicitation.is_none());
+    assert_eq!(state.phase, DaemonPhase::Idle);
+}
+
+#[test]
+fn answering_an_out_of_turn_approval_returns_to_idle() {
+    let mut state = idle_state();
+    apply_event(&mut state, late_permission_event("bg-1"));
+    assert_eq!(state.phase, DaemonPhase::AwaitingApproval);
+    select_permission(&mut state, "bg-1", "allow");
+    assert!(state.permissions.is_empty());
+    assert_eq!(state.phase, DaemonPhase::Idle);
+}
+
+#[test]
+fn skipping_an_out_of_turn_question_returns_to_idle() {
+    let mut state = idle_state();
+    apply_event(
+        &mut state,
+        ConversationEvent::Elicitation {
+            message: "后台的提问".into(),
+            fields: Vec::new(),
+            responder: ElicitationResponder::external(|_| {}),
+            raw_request_line: None,
+        },
+    );
+    assert_eq!(state.phase, DaemonPhase::WaitingForUser);
+    dismiss_elicitation(&mut state);
+    assert_eq!(state.phase, DaemonPhase::Idle);
+}
+
+/// 停掉回合外的审批只是收卡片。之后再来一张回合外的审批，照样要显示出来。
+#[test]
+fn stopping_an_out_of_turn_approval_returns_to_idle_and_keeps_later_ones() {
+    let mut state = idle_state();
+    apply_event(&mut state, late_permission_event("bg-1"));
+    note_cancel_requested(&mut state);
+    assert!(state.permissions.is_empty());
+    assert_eq!(state.phase, DaemonPhase::Idle);
+
+    apply_event(&mut state, late_permission_event("bg-2"));
+    assert_eq!(
+        state.permissions.len(),
+        1,
+        "下一张审批被当成取消后的迟到请求丢掉了"
+    );
+    assert_eq!(state.phase, DaemonPhase::AwaitingApproval);
+}
+
+// ---- 几张提问卡同时来（后台任务随时会问）：一张张答，后来的不顶掉先来的 ----
+
+type Answer = std::sync::Arc<std::sync::Mutex<Option<bool>>>;
+
+/// 一道文本题。回执记下是答了（`Some(true)`）还是取消了（`Some(false)`）。
+fn question(message: &str) -> (ConversationEvent, Answer) {
+    let answer = Answer::default();
+    let seen = std::sync::Arc::clone(&answer);
+    let event = ConversationEvent::Elicitation {
+        message: message.into(),
+        fields: vec![ElicitField {
+            key: "a".into(),
+            title: message.into(),
+            required: true,
+            kind: ElicitFieldKind::Text { secret: false },
+            allow_custom_input: false,
+        }],
+        responder: ElicitationResponder::external(move |content| {
+            *seen.lock().unwrap() = Some(content.is_some());
+        }),
+        raw_request_line: None,
+    };
+    (event, answer)
+}
+
+fn answered(answer: &Answer) -> Option<bool> {
+    *answer.lock().unwrap()
+}
+
+fn shown_question(state: &AcpSessionState) -> Option<&str> {
+    state.elicitation.as_ref().map(|card| card.message.as_str())
+}
+
+#[test]
+fn a_second_question_waits_behind_the_first() {
+    let mut state = fresh_state();
+    note_prompt_sent(&mut state, "问两个问题".into(), Vec::new());
+    let (first, first_answer) = question("第一题");
+    let (second, second_answer) = question("第二题");
+    apply_event(&mut state, first);
+    apply_event(&mut state, second);
+    assert_eq!(
+        answered(&first_answer),
+        None,
+        "第一题在用户作答前被回了取消"
+    );
+    assert_eq!(shown_question(&state), Some("第一题"));
+
+    set_elicitation_text(&mut state, 0, "甲".into());
+    submit_elicitation(&mut state);
+    assert_eq!(answered(&first_answer), Some(true));
+    assert_eq!(shown_question(&state), Some("第二题"));
+    assert_eq!(state.phase, DaemonPhase::WaitingForUser);
+
+    dismiss_elicitation(&mut state);
+    assert_eq!(answered(&second_answer), Some(false));
+    assert_eq!(shown_question(&state), None);
+    assert_eq!(state.phase, DaemonPhase::Thinking);
+}
+
+#[test]
+fn stopping_cancels_the_waiting_questions_too() {
+    let mut state = fresh_state();
+    note_prompt_sent(&mut state, "问两个问题".into(), Vec::new());
+    let (first, first_answer) = question("第一题");
+    let (second, second_answer) = question("第二题");
+    apply_event(&mut state, first);
+    apply_event(&mut state, second);
+
+    note_cancel_requested(&mut state);
+    assert_eq!(answered(&first_answer), Some(false));
+    assert_eq!(answered(&second_answer), Some(false));
+    assert_eq!(shown_question(&state), None);
 }

@@ -13,7 +13,7 @@ use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 /// 消息流里的一条。由 agent 会话历史重放，也可随 smeltd 热升级快照交接。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum AcpEntry {
     User(String),
     /// 带图片的用户消息。保留旧的 `User(String)` 变体，兼容已有快照。
@@ -71,7 +71,7 @@ pub enum AcpEntry {
 }
 
 /// 回合失败时运行时认得出、能给出下一步的情况。只放确定能给出动作的：猜错了会把人支到错的地方。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnHint {
     /// 没配 API key。
@@ -175,9 +175,7 @@ pub const SMELT_SUBAGENT_RESULT_CUSTOM_TYPE: &str = "smelt.subagent_result";
 pub const SMELT_PEER_MESSAGE_CUSTOM_TYPE: &str = "smelt.peer_message";
 
 /// 状态行说的是哪一种后台工作。
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TaskNoteKind {
     #[default]
@@ -188,7 +186,7 @@ pub enum TaskNoteKind {
 }
 
 /// Pi 对话里的一次 `session_send`：发给谁、发的是哪类、送出去没有。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PeerSend {
     pub to_id: String,
@@ -212,7 +210,7 @@ pub struct PeerSend {
 
 /// Pi 对话里的一次 `smelt_ask_user`：问了哪些题、人怎么答的。工具还在跑（卡片等人答）时
 /// `answers` 为空。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AskRecord {
     /// 每道题和答案，按提问顺序。跳过时也列出题面，答案为空。
@@ -223,7 +221,7 @@ pub struct AskRecord {
     pub skipped: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AskAnswer {
     pub question: String,
@@ -343,7 +341,7 @@ pub fn peer_send_from_tool(
 }
 
 /// 发来这条消息的对话。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PeerNote {
     pub source_session_id: String,
@@ -533,13 +531,16 @@ fn split_peer_from(from: &str) -> (String, String) {
 
 /// 一次 Pi 子智能体派发里的一个子智能体，按父会话记录里写下的那份。运行中的实时状态
 /// 在会话状态的 `subagents` 里，按 `id` 对上。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubagentRun {
     pub id: String,
     pub title: String,
     #[serde(default)]
     pub agent: String,
+    /// 实际跑的 `provider/model`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub status: crate::acp_session::SubagentStatus,
 }
 
@@ -564,6 +565,7 @@ pub fn subagent_runs_from_value(runs: Option<&serde_json::Value>) -> Vec<Subagen
                 id,
                 title: text("title"),
                 agent: text("agent"),
+                model: Some(text("model")).filter(|model| !model.is_empty()),
                 status: crate::acp_session::SubagentStatus::parse(&text("status")),
             })
         })
@@ -571,7 +573,7 @@ pub fn subagent_runs_from_value(runs: Option<&serde_json::Value>) -> Vec<Subagen
 }
 
 /// 一条后台任务的结束说明。人看到的是状态行；模型另走自定义消息。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskNote {
     /// 旧快照没有这个字段，都是后台任务。
@@ -645,7 +647,6 @@ pub fn task_note_from_pi_custom(message: &serde_json::Value) -> Option<TaskNote>
     {
         SMELT_BACKGROUND_TASK_CUSTOM_TYPE => TaskNoteKind::BackgroundTask,
         SMELT_SUBAGENT_RESULT_CUSTOM_TYPE => TaskNoteKind::Subagent,
-        SMELT_PEER_MESSAGE_CUSTOM_TYPE => TaskNoteKind::PeerMessage,
         _ => return None,
     };
     let details = message.get("details")?;
@@ -653,30 +654,6 @@ pub fn task_note_from_pi_custom(message: &serde_json::Value) -> Option<TaskNote>
         .get("id")
         .and_then(serde_json::Value::as_str)
         .filter(|id| !id.is_empty())?;
-    let text = |key: &str| {
-        details
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-    if kind == TaskNoteKind::PeerMessage {
-        // 正文是对方写的原文，写给模型的框架句只在 `content` 里。
-        return Some(TaskNote {
-            kind,
-            id: id.to_string(),
-            title: String::new(),
-            status: String::new(),
-            exit_code: None,
-            output_tail: text("text"),
-            runs: Vec::new(),
-            peer: Some(PeerNote {
-                source_session_id: text("sourceSessionId"),
-                source_title: text("sourceTitle"),
-                kind: crate::acp_session::PeerMessageKind::parse(&text("kind")),
-            }),
-        });
-    }
     Some(TaskNote {
         kind,
         id: id.to_string(),
@@ -704,6 +681,46 @@ pub fn task_note_from_pi_custom(message: &serde_json::Value) -> Option<TaskNote>
     })
 }
 
+/// 从 Pi 会话里别的对话发来的那条自定义消息还原投递。类型不对或没有消息 id 时返回 None。
+/// 正文是对方写的原文，写给模型的框架句只在 `content` 里。
+pub fn peer_delivery_from_pi_custom(
+    message: &serde_json::Value,
+) -> Option<crate::acp_session::PeerDelivery> {
+    if message
+        .get("customType")
+        .and_then(serde_json::Value::as_str)
+        != Some(SMELT_PEER_MESSAGE_CUSTOM_TYPE)
+    {
+        return None;
+    }
+    let details = message.get("details")?;
+    let text = |key: &str| {
+        details
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let id = text("id");
+    if id.is_empty() {
+        return None;
+    }
+    Some(crate::acp_session::PeerDelivery {
+        id,
+        source_session_id: text("sourceSessionId"),
+        source_title: text("sourceTitle"),
+        kind: crate::acp_session::PeerMessageKind::parse(&text("kind")),
+        // 扩展每条都写；缺了只能是坏消息，按用完算。
+        hops: details
+            .get("hops")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|hops| u32::try_from(hops).ok())
+            .unwrap_or(0),
+        reply_to: Some(text("replyTo")).filter(|id| !id.is_empty()),
+        text: text("text"),
+    })
+}
+
 /// Agent 尚未通过通用 ACP 上报标题时，从首条用户消息生成稳定兜底。桌面侧栏、
 /// 守护状态广播和移动端列表共用这一份规则，避免不同端显示成不同名字。
 pub fn auto_title(entries: &[AcpEntry]) -> Option<String> {
@@ -720,7 +737,7 @@ pub fn auto_title(entries: &[AcpEntry]) -> Option<String> {
 ///
 /// 只能用 [`AcpImage::new`] 构造：摘要缓存是私有字段。构造之后不要原地改
 /// `data_b64`，换图就新建一张，否则缓存的摘要对不上数据。
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AcpImage {
     pub mime: String,
     pub data_b64: String,
@@ -747,7 +764,7 @@ impl PartialEq for AcpImage {
 impl Eq for AcpImage {}
 
 /// 一张没有内联的图在运行时那边的位置。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AcpImageRef {
     /// 图片所在顶层条目的全局下标。子代理嵌套条目里的图算在外层那条工具调用上。
     pub entry: u64,
@@ -878,7 +895,7 @@ pub fn entry_with_image_refs(entry: &AcpEntry, index: u64) -> Cow<'_, AcpEntry> 
 }
 
 /// 工具调用的一段输出：纯文本，文件 diff，或嵌入的 ACP 终端。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ToolOutputPart {
     Text(String),
     Diff {
@@ -978,9 +995,7 @@ pub fn find_tool_call_mut<'a>(
 /// 工具类别，跟 `agent-client-protocol::ToolKind` 的 wire 格式（snake_case）
 /// 对齐，落盘数据能跨协议版本读。`Other` 兜底未来协议新增的分类，不会因为一个
 /// 陌生 tag 就让整条记录反序列化失败。
-#[derive(
-    Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolKind {
     Read,
@@ -1003,9 +1018,7 @@ pub enum ToolKind {
 }
 
 /// 工具调用状态，同上对齐 agent-client-protocol 的 wire 格式。
-#[derive(
-    Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolCallStatus {
     #[default]
@@ -1087,7 +1100,7 @@ pub fn strip_code_fence(text: &str) -> &str {
 
 /// 提问导航里的一问：提问压成一行，加上这一问最后一段回答的开头。对话页左侧的导航条
 /// 用它画刻度和悬停预览；没加载到客户端的那一截由运行时按同一个函数算好发过来。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromptIndexItem {
     /// 提问在整段对话里的条目序号（不是客户端已加载那一截里的下标）。
     pub entry_ix: usize,
@@ -1249,11 +1262,6 @@ pub fn subagent_visible_title(title: &str) -> String {
     }
 }
 
-/// 直接孩子里至少两个协作代理：这是一份名单，不是一条工具轨迹。
-pub fn is_subagent_roster(children: &[AcpEntry]) -> bool {
-    roster_children(children).count() >= 2
-}
-
 /// 子代理卡片的主标题。文案由界面按语言拼。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SubagentCardTitle {
@@ -1261,23 +1269,6 @@ pub enum SubagentCardTitle {
     Count(usize),
     /// 工作名；可能为空，界面自己给个泛称。
     Named(String),
-}
-
-/// 卡片主标题。组头用计数，不用把孩子名字用间隔符焊在一起；旧快照里已经焊好的标题
-/// 在展示时拆掉。单独一条子代理仍用它自己的工作名。
-pub fn subagent_card_title(title: &str, children: &[AcpEntry]) -> SubagentCardTitle {
-    let headline = subagent_visible_title(title);
-    let titles = roster_titles(children);
-    if titles.len() >= 2 {
-        if headline.is_empty() || title_duplicates_roster(&headline, &titles) {
-            return SubagentCardTitle::Count(titles.len());
-        }
-        return SubagentCardTitle::Named(headline);
-    }
-    if headline.is_empty() && titles.len() == 1 {
-        return SubagentCardTitle::Named(titles[0].clone());
-    }
-    SubagentCardTitle::Named(headline)
 }
 
 /// 组头右侧的进度。文案由界面按语言拼。
@@ -1291,62 +1282,6 @@ pub enum SubagentProgress {
     Failed(usize),
     /// 单代理轨迹结束，做了几步。
     Steps(usize),
-}
-
-/// 组头右侧的进度。并行名单跑着时是 `2/4`；结束后不写分数（留给完成勾）。
-/// 单代理轨迹结束后才用「N 步」提示工作量。
-pub fn subagent_progress(status: ToolCallStatus, children: &[AcpEntry]) -> SubagentProgress {
-    let roster: Vec<&AcpEntry> = roster_children(children).collect();
-    let running = matches!(status, ToolCallStatus::Pending | ToolCallStatus::InProgress)
-        || has_unfinished_tool_call(children);
-    if roster.len() >= 2 {
-        let failed = roster
-            .iter()
-            .copied()
-            .filter(|entry| agent_failed(entry))
-            .count();
-        if !running {
-            return if failed > 0 {
-                SubagentProgress::Failed(failed)
-            } else {
-                SubagentProgress::None
-            };
-        }
-        let done = roster
-            .iter()
-            .copied()
-            .filter(|entry| agent_settled(entry))
-            .count();
-        return SubagentProgress::Running {
-            done,
-            total: roster.len(),
-        };
-    }
-    if running {
-        return SubagentProgress::None;
-    }
-    let steps = children
-        .iter()
-        .filter(|child| matches!(child, AcpEntry::ToolCall { .. }))
-        .count();
-    if steps > 0 {
-        SubagentProgress::Steps(steps)
-    } else {
-        SubagentProgress::None
-    }
-}
-
-/// 遍历条目树里所有工具 id（含嵌套子代理），给展开态裁剪用。
-pub fn for_each_tool_id<'a>(entries: &'a [AcpEntry], mut f: impl FnMut(&'a str)) {
-    fn walk<'a>(entries: &'a [AcpEntry], f: &mut impl FnMut(&'a str)) {
-        for entry in entries {
-            if let AcpEntry::ToolCall { id, children, .. } = entry {
-                f(id);
-                walk(children, f);
-            }
-        }
-    }
-    walk(entries, &mut f);
 }
 
 pub fn subagent_title_from_args(args: &serde_json::Value) -> Option<String> {
@@ -1398,73 +1333,6 @@ fn single_subagent_title(args: &serde_json::Value, key: &str) -> Option<String> 
     match args.get(key)?.as_array()?.as_slice() {
         [only] => subagent_title_from_args(only),
         _ => None,
-    }
-}
-
-fn roster_children(children: &[AcpEntry]) -> impl Iterator<Item = &AcpEntry> {
-    children.iter().filter(|child| {
-        matches!(
-            child,
-            AcpEntry::ToolCall {
-                kind: ToolKind::Collaborate,
-                ..
-            }
-        )
-    })
-}
-
-fn roster_titles(children: &[AcpEntry]) -> Vec<String> {
-    roster_children(children)
-        .filter_map(|child| match child {
-            AcpEntry::ToolCall { title, .. } => {
-                let visible = subagent_visible_title(title);
-                Some(if visible.is_empty() {
-                    title.clone()
-                } else {
-                    visible
-                })
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-fn title_duplicates_roster(title: &str, roster: &[String]) -> bool {
-    if roster.len() < 2 {
-        return false;
-    }
-    for sep in [" · ", "、", ", ", " / "] {
-        let parts: Vec<&str> = title
-            .split(sep)
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .collect();
-        if parts.len() == roster.len() && parts.iter().zip(roster).all(|(part, name)| *part == name)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn agent_failed(entry: &AcpEntry) -> bool {
-    matches!(
-        entry,
-        AcpEntry::ToolCall {
-            status: ToolCallStatus::Failed,
-            ..
-        }
-    )
-}
-
-fn agent_settled(entry: &AcpEntry) -> bool {
-    match entry {
-        AcpEntry::ToolCall {
-            status: ToolCallStatus::Completed | ToolCallStatus::Failed,
-            children,
-            ..
-        } => !has_unfinished_tool_call(children),
-        _ => false,
     }
 }
 
@@ -1702,21 +1570,29 @@ mod tests {
                 "text": "重跑 flaky e2e",
             },
         });
-        let note = task_note_from_pi_custom(&message).unwrap();
+        let delivery = peer_delivery_from_pi_custom(&message).unwrap();
+        assert_eq!(delivery.id, "pm-1a2b3c4d5e6f");
+        assert_eq!(delivery.text, "重跑 flaky e2e");
+        assert_eq!(delivery.source_session_id, "acp-a");
+        assert_eq!(delivery.kind, crate::acp_session::PeerMessageKind::Task);
+        assert_eq!(delivery.hops, 7);
+        assert!(
+            task_note_from_pi_custom(&message).is_none(),
+            "来信不是状态行"
+        );
+        let note = task_note_from_peer_delivery(&delivery);
         assert_eq!(note.kind, TaskNoteKind::PeerMessage);
-        assert_eq!(note.id, "pm-1a2b3c4d5e6f");
         assert_eq!(note.output_tail, "重跑 flaky e2e");
-        let peer = note.peer.as_ref().unwrap();
-        assert_eq!(peer.source_session_id, "acp-a");
-        assert_eq!(peer.kind, crate::acp_session::PeerMessageKind::Task);
         assert_eq!(note.summary(), "修登录 sent a task");
 
         let untitled = serde_json::json!({
             "customType": SMELT_PEER_MESSAGE_CUSTOM_TYPE,
-            "details": {"id": "pm-2", "sourceSessionId": "acp-b", "kind": "completion", "text": "好了"},
+            "details": {"id": "pm-2", "sourceSessionId": "acp-b", "kind": "completion", "replyTo": "pm-1", "text": "好了"},
         });
+        let delivery = peer_delivery_from_pi_custom(&untitled).unwrap();
+        assert_eq!(delivery.reply_to.as_deref(), Some("pm-1"));
         assert_eq!(
-            task_note_from_pi_custom(&untitled).unwrap().summary(),
+            task_note_from_peer_delivery(&delivery).summary(),
             "acp-b handed back a result"
         );
 
@@ -1724,12 +1600,12 @@ mod tests {
             "customType": SMELT_PEER_MESSAGE_CUSTOM_TYPE,
             "details": {"id": "pm-3-bounce", "sourceSessionId": "acp-c", "sourceTitle": "部署", "kind": "bounce", "text": "桌面没开"},
         });
-        let note = task_note_from_pi_custom(&bounce).unwrap();
+        let delivery = peer_delivery_from_pi_custom(&bounce).unwrap();
+        assert_eq!(delivery.kind, crate::acp_session::PeerMessageKind::Bounce);
         assert_eq!(
-            note.peer.as_ref().unwrap().kind,
-            crate::acp_session::PeerMessageKind::Bounce
+            task_note_from_peer_delivery(&delivery).summary(),
+            "部署 didn't get your message"
         );
-        assert_eq!(note.summary(), "部署 didn't get your message");
     }
 
     /// 退信只由主 daemon 写：工具参数里写 `bounce` 也只是普通消息。
@@ -2317,133 +2193,6 @@ mod tests {
         assert_eq!(subagent_display_title("subagent", None), "subagent");
         assert!(is_generic_subagent_title("Task"));
         assert!(!is_generic_subagent_title("explorer"));
-    }
-
-    fn collab(id: &str, title: &str, status: ToolCallStatus) -> AcpEntry {
-        AcpEntry::tool_call(id, title, ToolKind::Collaborate, status, Vec::new())
-    }
-
-    #[test]
-    fn subagent_card_title_does_not_weld_roster_names() {
-        let children = vec![
-            collab("a", "smeltd 遗留审查", ToolCallStatus::InProgress),
-            collab("b", "核心存储审查", ToolCallStatus::InProgress),
-            collab("c", "GUI 遗留审查", ToolCallStatus::InProgress),
-            collab("d", "依赖与全局结构审查", ToolCallStatus::InProgress),
-        ];
-        let welded = "smeltd 遗留审查 · 核心存储审查 · GUI 遗留审查 · 依赖与全局结构审查";
-        assert!(is_subagent_roster(&children));
-        let named = |name: &str| SubagentCardTitle::Named(name.to_string());
-        assert_eq!(
-            subagent_card_title(welded, &children),
-            SubagentCardTitle::Count(4)
-        );
-        assert_eq!(
-            subagent_card_title("4 个并行", &children),
-            named("4 个并行")
-        );
-        assert_eq!(
-            subagent_card_title("全面审查", &children),
-            named("全面审查")
-        );
-        assert_eq!(
-            subagent_card_title("subagent", &children),
-            SubagentCardTitle::Count(4)
-        );
-        assert_eq!(
-            subagent_progress(ToolCallStatus::InProgress, &children),
-            SubagentProgress::Running { done: 0, total: 4 }
-        );
-    }
-
-    #[test]
-    fn subagent_roster_progress_counts_settled_children() {
-        let children = vec![
-            collab("a", "UI", ToolCallStatus::Completed),
-            collab("b", "RPC", ToolCallStatus::Completed),
-            collab("c", "GUI", ToolCallStatus::InProgress),
-            collab("d", "存储", ToolCallStatus::Pending),
-        ];
-        assert_eq!(
-            subagent_progress(ToolCallStatus::InProgress, &children),
-            SubagentProgress::Running { done: 2, total: 4 }
-        );
-
-        let done = vec![
-            collab("a", "UI", ToolCallStatus::Completed),
-            collab("b", "RPC", ToolCallStatus::Completed),
-        ];
-        assert_eq!(
-            subagent_progress(ToolCallStatus::Completed, &done),
-            SubagentProgress::None
-        );
-
-        let failed = vec![
-            collab("a", "UI", ToolCallStatus::Completed),
-            collab("b", "RPC", ToolCallStatus::Failed),
-        ];
-        assert_eq!(
-            subagent_progress(ToolCallStatus::Completed, &failed),
-            SubagentProgress::Failed(1)
-        );
-    }
-
-    #[test]
-    fn subagent_single_agent_keeps_job_title_and_step_count() {
-        let mut parent = collab("agent", "Task", ToolCallStatus::Completed);
-        let reads = vec![
-            AcpEntry::tool_call(
-                "r1",
-                "README",
-                ToolKind::Read,
-                ToolCallStatus::Completed,
-                Vec::new(),
-            ),
-            AcpEntry::tool_call(
-                "r2",
-                "lib.rs",
-                ToolKind::Read,
-                ToolCallStatus::Completed,
-                Vec::new(),
-            ),
-        ];
-        if let AcpEntry::ToolCall { children, .. } = &mut parent {
-            *children = reads;
-        }
-        assert!(!is_subagent_roster(parent_children(&parent)));
-        assert_eq!(
-            subagent_card_title("Task", parent_children(&parent)),
-            SubagentCardTitle::Named(String::new())
-        );
-        assert_eq!(
-            subagent_card_title("查登录", parent_children(&parent)),
-            SubagentCardTitle::Named("查登录".to_string())
-        );
-        assert_eq!(
-            subagent_progress(ToolCallStatus::Completed, parent_children(&parent)),
-            SubagentProgress::Steps(2)
-        );
-        assert_eq!(
-            subagent_progress(ToolCallStatus::InProgress, parent_children(&parent)),
-            SubagentProgress::None
-        );
-    }
-
-    #[test]
-    fn subagent_generic_parent_adopts_the_only_child_name() {
-        let children = vec![collab("a", "查登录", ToolCallStatus::InProgress)];
-        assert_eq!(
-            subagent_card_title("subagent", &children),
-            SubagentCardTitle::Named("查登录".to_string())
-        );
-        assert!(!is_subagent_roster(&children));
-    }
-
-    fn parent_children(entry: &AcpEntry) -> &[AcpEntry] {
-        match entry {
-            AcpEntry::ToolCall { children, .. } => children,
-            _ => panic!("expected tool call"),
-        }
     }
 
     /// 一条带大图的工具调用：输出里一张大图一张小图，子代理里再嵌一张大图。

@@ -34,10 +34,3 @@ pub fn daemon_request(request: Value) -> Result<Value, String> {
 pub fn daemon_request_with_timeout(request: Value, timeout: Duration) -> Result<Value, String> {
     local_runtime().request_ok(&request, timeout)
 }
-
-/// 不看 `ok` 字段，原样返回回包。
-pub fn daemon_response_with_timeout(request: Value, timeout: Duration) -> Result<Value, String> {
-    local_runtime()
-        .request(&request, timeout)
-        .map_err(|error| error.to_string())
-}

@@ -110,8 +110,8 @@ pub fn move_runtime(runtime_id: String, to_index: u32) -> Result<(), SmeltError>
     crate::fleet::fleet().move_runtime(&runtime_id, to_index)
 }
 
-/// 忘记一台机器：断开它，删掉它的登记、草稿和离线缓存。运行时那边的设备授权不动
-/// （要撤销在电脑上撤）。
+/// 忘记一台机器：连着的先请它撤销这台手机的配对（推送登记跟着删），再断开它，删掉它的
+/// 登记、草稿和离线缓存。连不上的撤销不了，要到那台机器上移除这台手机。
 pub fn forget_runtime(runtime_id: String) -> Result<(), SmeltError> {
     crate::fleet::fleet().forget(&runtime_id)
 }

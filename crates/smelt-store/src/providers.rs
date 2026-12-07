@@ -440,7 +440,7 @@ mod tests {
             .pragma_update(None, "user_version", 42)
             .unwrap();
         let store = crate::Store::open(&path).unwrap();
-        assert_eq!(crate::Store::schema_version(&path), Some(43));
+        assert_eq!(crate::Store::schema_version(&path), Some(44));
         assert_eq!(
             store.workspace_directory().unwrap().1.sessions[0]
                 .custom_title
@@ -498,7 +498,7 @@ mod tests {
             PRAGMA user_version = 41;").unwrap();
         drop(c);
         let store = crate::Store::open(&path).unwrap();
-        assert_eq!(crate::Store::schema_version(&path), Some(43));
+        assert_eq!(crate::Store::schema_version(&path), Some(44));
         assert_eq!(store.provider_history("s").unwrap(), expected);
         assert_eq!(
             store.workspace_directory().unwrap().1.sessions[0]
@@ -533,6 +533,70 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn preview_v43_keeps_provider_history_and_gains_upstream_automation_constraints() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("smelt.sqlite3");
+        let mut c = Connection::open(&path).unwrap();
+        c.execute_batch(include_str!("../testdata/provider-preview-v43.sql"))
+            .unwrap();
+        c.execute_batch("INSERT INTO session_group(id, position, custom_title) VALUES ('g', 0, 'preview');
+            INSERT INTO session(id, group_id, kind) VALUES ('s', 'g', 'acp');
+            INSERT INTO acp_detail(session_id, agent, launch_command) VALUES ('s', 'codex', 'codex');
+            PRAGMA user_version = 43;").unwrap();
+        let expected = history();
+        let tx = c.transaction().unwrap();
+        write(&tx, "s", &expected).unwrap();
+        tx.commit().unwrap();
+        drop(c);
+        let store = crate::Store::open(&path).unwrap();
+        assert_eq!(crate::Store::schema_version(&path), Some(44));
+        assert_eq!(store.provider_history("s").unwrap(), expected);
+        assert_eq!(
+            store.workspace_directory().unwrap().1.sessions[0]
+                .custom_title
+                .as_deref(),
+            Some("preview")
+        );
+        let c = Connection::open(&path).unwrap();
+        assert_eq!(c.query_row("SELECT count(*) FROM pragma_foreign_key_list('automation_state') WHERE [table] = 'automation_run'", [], |r| r.get::<_, u32>(0)).unwrap(), 1);
+        let backup = Connection::open(temp.path().join("smelt.sqlite3.bak-v43")).unwrap();
+        assert_eq!(
+            backup
+                .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            43
+        );
+        assert_eq!(
+            backup
+                .query_row(
+                    "SELECT history_session_id FROM acp_provider_thread",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "a"
+        );
+    }
+
+    #[test]
+    fn upstream_v43_keeps_new_config_memory_when_adding_provider_tables() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("smelt.sqlite3");
+        old_database(&path, false);
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("INSERT INTO agent_acp_config_memory VALUES ('pi', 'model', 'fresh-choice', 0); PRAGMA user_version = 43;").unwrap();
+        drop(c);
+        let store = crate::Store::open(&path).unwrap();
+        assert_eq!(crate::Store::schema_version(&path), Some(44));
+        assert_eq!(
+            store.provider_history("s").unwrap(),
+            ProviderHistory::default()
+        );
+        let c = Connection::open(&path).unwrap();
+        assert_eq!(c.query_row("SELECT value_id FROM agent_acp_config_memory WHERE engine_kind_id='pi' AND config_id='model'", [], |r| r.get::<_, String>(0)).unwrap(), "fresh-choice");
     }
 
     #[test]

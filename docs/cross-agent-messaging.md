@@ -31,7 +31,7 @@ Smelt 现有的 `session_list` / `session_read` / `session_send` / `session_spaw
 
 ## 2 · 架构总览
 
-现有 `smeltd/src/peer_messages.rs` 的门卫、`Outbox` 发件队列、投递线程 `Courier`、跳数预算 `CHAINS`、防递归 `SPAWNED`、退信 `bounce`、跨机器 `node.peer_*` 全部保留复用，拆成「总线 + 两端适配」：
+现有 `smeltd/src/peer_messages.rs` 的门卫、`Outbox` 发件队列、投递线程 `Courier`、跳数预算（会话归约里的 `peer_hops`）、防递归 `SPAWNED`、退信 `bounce`、跨机器 `node.peer_*` 全部保留复用，拆成「总线 + 两端适配」：
 
 ```text
 发起侧（工具入口）                         总线（smeltd）                        接收侧（消息投递）
@@ -246,7 +246,7 @@ pub enum ApprovalPosture {
 
 ### 6.3 防循环、防风暴与跨机器兼容
 
-- 沿用现有全部护栏：`INITIAL_HOPS = 8`（用户亲自发言复位）、`INBOX_LIMIT = 8`、`SPAWN_LIMIT = 4`、`was_spawned` 禁止二级派生、隔离自动化会话（`acp-automation-*`）。
+- 沿用现有全部护栏：`PEER_INITIAL_HOPS = 8`（跟着回合输入走，用户说的话被读到时给满）、`INBOX_LIMIT = 8`、`SPAWN_LIMIT = 4`、`was_spawned` 禁止二级派生、隔离自动化会话（`acp-automation-*`）。
 - 跨机器（`node.peer_deliver`）保持现有字段兼容：`source_bypasses: bool` 映射为 `source_posture == ApprovalPosture::FullAccess`；接收端对非 `RequiresApproval` 目标在 `!source_bypasses` 时拒绝，无需提升 Control API 版本。
 
 ---
@@ -255,12 +255,12 @@ pub enum ApprovalPosture {
 
 第三方引擎（或无 MCP、无 shell 的自定义 ACP）经常完成任务写出完整回复后直接结束回合，忘记调用 `session_send(kind="completion")`。
 
-- 在 `AcpSession` 记录本轮正在处理的来信任务：`active_peer_task: SessionLock<Option<ActivePeerTask>>`（含 `message_id`、`source_session_id`、`source_title`、`hops`、`replied: bool`）。
+- 在 `AcpSession` 记录本轮正在处理的来信任务：`active_peer_task: SessionLock<Option<ActivePeerTask>>`（含 `message_id`、`source_session_id`、`source_title`、`replied: bool`；这一轮剩几跳看会话归约的 `peer_hops`）。
 - 触发时机：
   - 当一条 `kind == PeerMessageKind::Task` 的来信开始执行本轮时，写入 `active_peer_task`；
   - 若本轮中该会话自己调用了 `session_send` 且 `replyTo == message_id`（或发给 `source_session_id` 且 `kind == Completion`），将 `replied = true`；
-  - 当该回合结束（`TurnEnded` → 落入 `Idle` / `Succeeded` / `Failed`，且无未完成的后台子任务），若 `active_peer_task` 存在且 `!replied` 且 `hops > 0`：
-    - 由回合结束事件直接触发，抓取 `acp_host::last_turn_reply` 与回合结果状态（失败时附上失败原因），自动投递一条 `kind = Completion`、`reply_to = Some(message_id)`、`hops = hops - 1` 的消息回给 `source_session_id`（若原发起方已关掉，退信规则按 `Bounce` 不再递归）。
+  - 当该回合结束（`TurnEnded` → 落入 `Idle` / `Succeeded` / `Failed`，且无未完成的后台子任务），若 `active_peer_task` 存在且 `!replied` 且这一轮剩的跳数 > 0：
+    - 由回合结束事件直接触发，抓取 `acp_host::last_turn_reply` 与回合结果状态（失败时附上失败原因），自动投递一条 `kind = Completion`、`reply_to = Some(message_id)`、`hops = 剩的跳数 - 1` 的消息回给 `source_session_id`（若原发起方已关掉，退信规则按 `Bounce` 不再递归）。
 - **防乒乓边界**：只对 `kind == Task` 启用自动兜底；普通 `kind == Message`、`Completion`、`Bounce` 绝不自动回传。
 
 ---
@@ -298,7 +298,7 @@ pub enum ApprovalPosture {
 | **Phase 1：总线引擎无关化 + 非 Pi 接收侧** | `ApprovalPosture`、`<peer-message>` 历史解析、`peer_messages.rs` 放开非 Pi 与 `session_spawn(agent, cwd)`、`acp_host.rs` `AcpPromptOrigin::Peer` 排队投递与 `Task` 自动兜底回报 | Pi 可以发现、拉起并双向协作控制 Codex / Claude / Antigravity / 自定义 Agent，冷恢复展示正常 |
 | **Phase 2：ACP MCP 注入（第三方发起侧）** | 抽离 `PeerSocket`、`smeltd --peer-mcp` stdio 桥（含 `-32601` 兼容）、`acp_conn.rs` 注入 `mcp_servers` 与降级、UI 识别 MCP 工具名事件行 | Claude Code、Codex、Antigravity (`agy`)、OpenCode 及支持 MCP 的自定义 ACP 之间任意双向互聊 |
 | **Phase 3：CLI 兜底 + 进程树鉴权** | `acp_terminal.rs` 登记终端进程组、Control API `peer.*` + 进程树鉴权、`smelt peer` CLI 子命令、自适应引导语 | 忽略 `mcp_servers` 的自定义 ACP 同样具备完整双向协作能力 |
-| **Phase 4：Pi 扩展与 UI 收口** | `agent/src/session-peers.ts` & `peer-message.ts` 补齐 `agent`/`cwd` 参数与通用文案、`crates/plugins/conversation` 事件行显示引擎标签、更新 `docs/control-api.md` 与 `agent/skills/smelt/SKILL.md` | 桌面 / 手机 / 跨机器全链路一致 |
+| **Phase 4：Pi 扩展与 UI 收口** | `agent/src/session-peers.ts` & `peer-message.ts` 补齐 `agent`/`cwd` 参数与通用文案、`plugins/conversation` 事件行显示引擎标签、更新 `docs/control-api.md` 与 `agent/skills/smelt/SKILL.md` | 桌面 / 手机 / 跨机器全链路一致 |
 
 ---
 

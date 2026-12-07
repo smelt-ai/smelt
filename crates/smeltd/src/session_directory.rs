@@ -4,13 +4,13 @@
 //! 只表示「现在能不能 attach」，不负责展示用身份。
 //!
 //! 崩溃后 PTY / ACP 子进程都接管不了，但标题、目录、最后相位还值得留给 GUI。
-//! 正常 shutdown 只把还能续接的终端留在持久化文档里（哪家 CLI、哪段还在进行的对话，见
+//! 库里一条会话一行：改了哪条写哪条（节流合并），删了哪条删哪条，别的行不碰。
+//! 正常 shutdown 只把还能续接的终端留在库里（哪家 CLI、哪段还在进行的对话，见
 //! `terminal_resume`）。`cli_exited` 的终端 `resume_of` 直接返回 None，跟普通 shell 一样不留。
 //! 对话 id 仍留在内存里给桌面用，只是不再进下次启动的续接名单。桌面会用原来的 id
 //! 重新打开留下的终端，接回原来的对话。
-//! 启动时文档里的条目灌回目录并标 `runtime=false`。
-//! 启动时没读到文档（库打不开、读出错）就不写盘，每次访问补读，读到为止：
-//! 这时内存里缺着上次留下的条目，写下去会把停机留下的续接身份盖掉。
+//! 启动时库里的条目灌回目录并标 `runtime=false`。启动时读不到库，这次就不显示上次
+//! 留下的条目；它们的行没人动，下次启动照样读回来。
 //!
 //! 身份只走两个口：`upsert`（`broadcast_state`）和 `remove`（`forget_session`）。
 
@@ -19,13 +19,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
-
 use super::terminal_resume::{ResumeLaunch, resume_launch};
 use super::{Phase, SessionState};
-
-/// 持久化文档格式版本。结构演进时递增，旧版本文档直接丢弃。
-pub const SESSION_DIRECTORY_VERSION: u32 = 1;
 
 /// 状态变化落盘的节流间隔：hook 事件很密，每次都写盘没必要，1 秒一次足够。
 const PERSIST_INTERVAL: Duration = Duration::from_secs(1);
@@ -36,9 +31,8 @@ pub fn session_directory_persisted() -> bool {
     let path = session_directory_path();
     smelt_core::sqlite_state::open_sqlite_store(&path)
         .ok()
-        .and_then(|store| store.get_published_session_snapshot().ok())
-        .flatten()
-        .is_some_and(|snapshot| !snapshot.sessions.is_empty())
+        .and_then(|store| store.published_sessions().ok())
+        .is_some_and(|sessions| !sessions.is_empty())
 }
 
 pub fn session_directory_path() -> PathBuf {
@@ -51,26 +45,22 @@ pub fn session_directory_path() -> PathBuf {
 }
 
 /// 落盘条目：SessionState 的显式投影，只含恢复 GUI 展示需要的低频字段。
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct SessionRecord {
     pub id: String,
     pub cwd: Option<String>,
     pub launch: Option<String>,
-    #[serde(default)]
     pub provider: Option<String>,
     /// 崩溃前这条会话最后对上的 provider 对话 id。CLI 退出后也留着，桌面继续用它
     /// 对历史标题；能不能续接看 `cli_exited`。
-    #[serde(default)]
     pub conversation_id: Option<String>,
     /// CLI 进程已经退出。崩溃恢复时必须带着，否则退出后留下的对话 id 会被当成还能续接。
-    #[serde(default)]
     pub cli_exited: bool,
     pub title: Option<String>,
     pub phase: Phase,
     pub phase_since: u64,
     pub updated_at: u64,
     pub structured_events: bool,
-    #[serde(default)]
     pub turn_events: bool,
     pub agent_event_version: Option<u32>,
     pub tokens_used: Option<u64>,
@@ -133,6 +123,7 @@ impl SessionRecord {
             turn_events: self.turn_events,
             agent_event_version: self.agent_event_version,
             active_blocker: None,
+            hook_tools_running: Vec::new(),
             program_status: None,
             hook_structured: self.structured_events,
             hook_turn: self.turn_events,
@@ -145,33 +136,26 @@ impl SessionRecord {
     }
 }
 
-/// 读持久化文档。没有文档是空表；库打不开、读出错是 `Err`，和空表分开：
-/// 读不到不等于没有，调用方据此决定不写盘。
 fn load_records() -> Result<Vec<SessionRecord>, String> {
-    let path = session_directory_path();
-    let store = smelt_core::sqlite_state::open_sqlite_store(&path)?;
-    let snapshot = store
-        .get_published_session_snapshot()
-        .map_err(|error| error.to_string())?;
-    Ok(snapshot.map_or_else(Vec::new, |snapshot| {
-        snapshot
-            .sessions
-            .into_iter()
-            .map(record_from_published)
-            .collect()
-    }))
+    let store = smelt_core::sqlite_state::open_sqlite_store(&session_directory_path())?;
+    Ok(store
+        .published_sessions()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(record_from_published)
+        .collect())
 }
 
-fn persist_records(sessions: &[SessionRecord]) -> bool {
-    let path = session_directory_path();
-    let Ok(store) = smelt_core::sqlite_state::open_sqlite_store(&path) else {
+/// 一个事务里写这几行、删那几行。
+fn write_records(upserts: &[SessionRecord], deletes: &[String]) -> bool {
+    let Ok(store) = smelt_core::sqlite_state::open_sqlite_store(&session_directory_path()) else {
         return false;
     };
-    let snapshot = smelt_store::PublishedSessionSnapshot {
-        version: SESSION_DIRECTORY_VERSION,
-        sessions: sessions.iter().map(published_from_record).collect(),
-    };
-    store.put_published_session_snapshot(&snapshot).is_ok()
+    let upserts = upserts
+        .iter()
+        .map(published_from_record)
+        .collect::<Vec<_>>();
+    store.write_published_sessions(&upserts, deletes).is_ok()
 }
 
 fn published_from_record(record: &SessionRecord) -> smelt_store::PublishedSessionRecord {
@@ -232,50 +216,50 @@ pub struct SessionDirectory {
     interval: Duration,
 }
 
-/// 目录内存状态和它的持久化提交点必须共用同一把锁。否则 A 先复制旧快照、B 删除并
+/// 目录内存状态和它的持久化提交点必须共用同一把锁。否则 A 先算好要写的行、B 删除并
 /// 提交后，A 的晚到提交仍会把已删除会话写回持久层。
+#[derive(Default)]
 struct DirectoryState {
     entries: HashMap<String, SessionState>,
     /// 已退休 runtime 实例的最高水位。保留到 daemon 退出，阻止其迟到回调复活条目。
     retired_instances: HashMap<String, u64>,
+    /// 改过、还没写进库的条目。
+    dirty: HashSet<String>,
+    /// 从目录删掉、还没从库里删的条目。
+    removed: HashSet<String>,
     last_persist: Option<Instant>,
-    /// 持久化文档读到了。没读到时内存里缺着上次留下的条目，不能写盘。
-    loaded: bool,
 }
 
 impl DirectoryState {
-    /// 还没读到文档就再读一次，返回现在是否已读到。
-    fn ensure_loaded(&mut self) -> bool {
-        if self.loaded {
-            return true;
-        }
-        let Ok(records) = load_records() else {
-            return false;
-        };
-        let recovered = self.absorb(records);
-        crate::dlog(&format!(
-            "会话目录补读到了，恢复 {recovered} 个上次留下的条目"
-        ));
-        true
+    fn mark_dirty(&mut self, id: &str) {
+        self.removed.remove(id);
+        self.dirty.insert(id.to_string());
     }
 
-    /// 把读到的文档并进内存并标成已读到，返回补进来几条。读到之前起过的会话
-    /// （在 `entries` 里，或已退休留了水位）以内存为准，磁盘上那份是旧的。
-    fn absorb(&mut self, records: Vec<SessionRecord>) -> usize {
-        let now = now_unix();
-        let mut recovered = 0;
-        for record in records {
-            if self.entries.contains_key(&record.id)
-                || self.retired_instances.contains_key(&record.id)
-            {
-                continue;
-            }
-            self.entries
-                .insert(record.id.clone(), record.into_state(now));
-            recovered += 1;
+    fn mark_removed(&mut self, id: &str) {
+        self.dirty.remove(id);
+        self.removed.insert(id.to_string());
+    }
+
+    /// 把攒下的改动在一个事务里写进库。写不进去改动留着，下次一起写。
+    fn flush(&mut self) -> bool {
+        if self.dirty.is_empty() && self.removed.is_empty() {
+            return true;
         }
-        self.loaded = true;
-        recovered
+        let upserts = self
+            .dirty
+            .iter()
+            .filter_map(|id| self.entries.get(id))
+            .map(SessionRecord::from_state)
+            .collect::<Vec<_>>();
+        let deletes = self.removed.iter().cloned().collect::<Vec<_>>();
+        if !write_records(&upserts, &deletes) {
+            return false;
+        }
+        self.dirty.clear();
+        self.removed.clear();
+        self.last_persist = Some(Instant::now());
+        true
     }
 }
 
@@ -292,42 +276,37 @@ impl SessionDirectory {
 
     fn with_interval(interval: Duration) -> Self {
         Self {
-            state: Mutex::new(DirectoryState {
-                entries: HashMap::new(),
-                retired_instances: HashMap::new(),
-                last_persist: None,
-                loaded: true,
-            }),
+            state: Mutex::new(DirectoryState::default()),
             interval,
         }
     }
 
-    /// 从持久化文档恢复。保留最后相位，统一标 `runtime=false`。没有文档 → 空表；
-    /// 读不到 → 空表但不写盘，之后每次访问补读（见 `DirectoryState::ensure_loaded`）。
+    /// 从库里恢复上次留下的条目。保留最后相位，统一标 `runtime=false`。
     pub fn restore_from_disk() -> Self {
-        let mut state = DirectoryState {
-            entries: HashMap::new(),
-            retired_instances: HashMap::new(),
-            last_persist: None,
-            loaded: false,
-        };
-        match load_records() {
-            Ok(records) => {
-                state.absorb(records);
+        let now = now_unix();
+        let entries = match load_records() {
+            Ok(records) => records
+                .into_iter()
+                .map(|record| (record.id.clone(), record.into_state(now)))
+                .collect(),
+            Err(error) => {
+                crate::dlog(&format!(
+                    "读取会话目录失败，这次不显示上次留下的条目：{error}"
+                ));
+                HashMap::new()
             }
-            Err(error) => crate::dlog(&format!("读取会话目录失败，读到之前不写盘：{error}")),
-        }
+        };
         Self {
-            state: Mutex::new(state),
+            state: Mutex::new(DirectoryState {
+                entries,
+                ..DirectoryState::default()
+            }),
             interval: PERSIST_INTERVAL,
         }
     }
 
-    /// 拿目录锁；文档还没读到就先补读。
     fn lock(&self) -> MutexGuard<'_, DirectoryState> {
-        let mut state = self.state.lock().unwrap();
-        state.ensure_loaded();
-        state
+        self.state.lock().unwrap()
     }
 
     /// 状态变化：只接受比当前目录新且未退休的实例/修订，超过节流间隔才落盘。
@@ -379,6 +358,7 @@ impl SessionDirectory {
             }
         };
         if changed {
+            state.mark_dirty(&incoming.id);
             self.maybe_persist_locked(&mut state);
         }
         changed
@@ -406,7 +386,8 @@ impl SessionDirectory {
             state.entries.remove(id).is_some()
         };
         if removed {
-            self.persist_locked(&mut state);
+            state.mark_removed(id);
+            state.flush();
         }
         removed
     }
@@ -430,11 +411,10 @@ impl SessionDirectory {
         }
         let dormant = SessionRecord::from_state(incoming).into_state(now_unix());
         state.entries.insert(incoming.id.clone(), dormant);
-        let records = state.entries.values().map(SessionRecord::from_state).collect::<Vec<_>>();
-        if !state.loaded || !persist_records(&records) {
+        state.mark_dirty(&incoming.id);
+        if !state.flush() {
             return Err("Couldn't save the archived terminal's resume identity".to_string());
         }
-        state.last_persist = Some(Instant::now());
         Ok(())
     }
 
@@ -455,33 +435,27 @@ impl SessionDirectory {
         {
             return;
         }
-        self.persist_locked(state);
+        state.flush();
     }
 
     #[cfg(test)]
     pub fn persist_now(&self) {
-        let mut state = self.lock();
-        self.persist_locked(&mut state);
+        self.lock().flush();
     }
 
-    /// 正常退出时，持久化文档里只留还能续接的终端：`terminal_ids` 是停机前还开着的终端，
-    /// 再加上上次留下、这次还没被重新打开的。其余（对话、普通 shell、认不出的 CLI）清空。
-    /// 写入和所有提交持有同一把状态锁，避免写完后被一个已在飞行中的旧快照覆盖。
+    /// 正常退出时，库里只留还能续接的终端：`terminal_ids` 是停机前还开着的终端，
+    /// 再加上上次留下、这次还没被重新打开的。目录里其余的（对话、普通 shell、认不出的
+    /// CLI）删行；启动时没读到的旧行不在目录里，原样留着。
+    /// 写入和所有提交持有同一把状态锁，避免写完后被一个已在飞行中的旧提交覆盖。
     ///
-    /// 只改快照，不碰文件本身：`session_directory_path()` 返回的是承载全部用户数据的主库，
+    /// 只删行，不碰文件本身：`session_directory_path()` 返回的是承载全部用户数据的主库，
     /// 删掉它等于抹掉所有项目与会话组。
     pub(crate) fn keep_resumable_terminals(&self, terminal_ids: &HashSet<String>) {
-        let state = self.lock();
-        if !state.loaded {
-            crate::dlog("会话目录一直没读到，停机不写，库里上次留下的续接名单原样留着");
-            return;
-        }
-        let sessions = state
-            .entries
-            .values()
-            .filter(|entry| terminal_ids.contains(&entry.id) || !entry.runtime)
-            .filter(|entry| resume_of(entry).is_some())
-            .collect::<Vec<_>>();
+        let mut state = self.lock();
+        let (sessions, dropped): (Vec<&SessionState>, Vec<&SessionState>) =
+            state.entries.values().partition(|entry| {
+                (terminal_ids.contains(&entry.id) || !entry.runtime) && resume_of(entry).is_some()
+            });
         let kept = sessions
             .iter()
             .map(|entry| {
@@ -498,16 +472,20 @@ impl SessionDirectory {
             terminal_ids.len(),
             kept.join(", ")
         ));
-        let sessions = sessions
+        let upserts = sessions
             .into_iter()
-            .map(|entry| published_from_record(&SessionRecord::from_state(entry)))
-            .collect();
-        let path = session_directory_path();
-        if let Ok(store) = smelt_core::sqlite_state::store_beside_json(&path) {
-            let _ = store.put_published_session_snapshot(&smelt_store::PublishedSessionSnapshot {
-                version: SESSION_DIRECTORY_VERSION,
-                sessions,
-            });
+            .map(SessionRecord::from_state)
+            .collect::<Vec<_>>();
+        let deletes = dropped
+            .into_iter()
+            .map(|entry| entry.id.clone())
+            .chain(state.removed.iter().cloned())
+            .collect::<Vec<_>>();
+        if write_records(&upserts, &deletes) {
+            state.dirty.clear();
+            state.removed.clear();
+        } else {
+            crate::dlog("停机写会话目录失败");
         }
     }
 
@@ -520,20 +498,6 @@ impl SessionDirectory {
             .get(id)
             .filter(|entry| !entry.runtime)
             .and_then(resume_of)
-    }
-
-    fn persist_locked(&self, state: &mut DirectoryState) {
-        if !state.loaded {
-            return;
-        }
-        let sessions = state
-            .entries
-            .values()
-            .map(SessionRecord::from_state)
-            .collect::<Vec<_>>();
-        if persist_records(&sessions) {
-            state.last_persist = Some(Instant::now());
-        }
     }
 }
 
@@ -572,7 +536,8 @@ mod tests {
             let mut state = self.lock();
             let removed = state.entries.remove(id).is_some();
             if removed {
-                self.persist_locked(&mut state);
+                state.mark_removed(id);
+                state.flush();
             }
             removed
         }
@@ -625,6 +590,7 @@ mod tests {
                 agent_id: None,
                 tool_name: None,
             }),
+            hook_tools_running: Vec::new(),
             program_status: None,
             hook_structured: true,
             hook_turn: true,
@@ -637,7 +603,7 @@ mod tests {
     fn persist_then_load_roundtrips_low_frequency_fields() {
         with_test_dir(|| {
             let record = SessionRecord::from_state(&sample_state("s1"));
-            persist_records(std::slice::from_ref(&record));
+            assert!(write_records(std::slice::from_ref(&record), &[]));
             assert_eq!(
                 session_directory_path()
                     .file_name()
@@ -653,19 +619,6 @@ mod tests {
             assert_eq!(loaded[0].cwd.as_deref(), Some("/work/project"));
             assert_eq!(loaded[0].launch.as_deref(), Some("claude"));
             assert_eq!(loaded[0].provider.as_deref(), Some("claude"));
-        });
-    }
-
-    #[test]
-    fn leftover_json_is_ignored() {
-        with_test_dir(|| {
-            let json_path = session_directory_path()
-                .parent()
-                .unwrap()
-                .join("sessions.json");
-            std::fs::write(&json_path, r#"{"version":1,"sessions":[{"id":"ghost"}]}"#).unwrap();
-            assert!(load_records().unwrap().is_empty());
-            assert!(json_path.is_file());
         });
     }
 
@@ -704,10 +657,10 @@ mod tests {
             .unwrap();
     }
 
-    /// 启动时库读不到：停机不拿缺了条目的内存去写；库能读之后第一次访问就补读，
-    /// 重新打开终端时接回上次留下的对话，之后写盘也带着它。
+    /// 启动时库读不到：这次不显示上次留下的条目，但写入只碰目录里有的行，停机也不会
+    /// 把库里那条续接身份删掉，下次启动照样接回原来的对话。
     #[test]
-    fn an_unreadable_store_is_not_overwritten_and_is_read_once_it_recovers() {
+    fn rows_unread_at_startup_survive_writes_and_shutdown() {
         with_test_dir(|| {
             let directory = SessionDirectory::with_interval(Duration::ZERO);
             directory.upsert(&sample_state("s1"));
@@ -715,14 +668,9 @@ mod tests {
             set_store_version(smelt_store::STORE_SCHEMA_VERSION + 1);
 
             let restarted = SessionDirectory::restore_from_disk();
-            restarted.keep_resumable_terminals(&HashSet::new());
             set_store_version(smelt_store::STORE_SCHEMA_VERSION);
+            assert!(restarted.snapshot().is_empty());
 
-            assert_eq!(
-                restarted.resume_launch("s1").map(|resume| resume.run),
-                Some("claude --resume conv-1".to_string()),
-                "库恢复后第一次访问就该补读到停机留下的续接身份"
-            );
             let mut fresh = sample_state("s2");
             fresh.conversation_id = Some("conv-2".to_string());
             restarted.upsert(&fresh);
@@ -740,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_snapshot_loads_empty() {
+    fn empty_store_loads_empty() {
         with_test_dir(|| {
             assert!(load_records().unwrap().is_empty());
         });
@@ -749,7 +697,10 @@ mod tests {
     #[test]
     fn restore_from_disk_recovers_disconnected_sessions() {
         with_test_dir(|| {
-            persist_records(&[SessionRecord::from_state(&sample_state("s1"))]);
+            assert!(write_records(
+                &[SessionRecord::from_state(&sample_state("s1"))],
+                &[]
+            ));
 
             let directory = SessionDirectory::restore_from_disk();
             let snap = directory.snapshot();
@@ -782,18 +733,13 @@ mod tests {
     }
 
     fn persisted_titles() -> Vec<Option<String>> {
-        let store = smelt_core::sqlite_state::store_beside_json(&session_directory_path()).unwrap();
+        let store = smelt_core::sqlite_state::open_sqlite_store(&session_directory_path()).unwrap();
         store
-            .get_published_session_snapshot()
+            .published_sessions()
             .unwrap()
-            .map(|snapshot| {
-                snapshot
-                    .sessions
-                    .into_iter()
-                    .map(|session| session.title)
-                    .collect()
-            })
-            .unwrap_or_default()
+            .into_iter()
+            .map(|session| session.title)
+            .collect()
     }
 
     #[test]
@@ -921,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn clear_empties_the_directory_document() {
+    fn clean_shutdown_deletes_rows_that_cannot_resume() {
         with_test_dir(|| {
             let directory = SessionDirectory::with_interval(Duration::ZERO);
             directory.upsert(&sample_state("s1"));
@@ -988,7 +934,7 @@ mod tests {
                 assert_eq!(directory.resume_launch(&state.id), None, "{id}");
             }
 
-            // 崩溃不走 keep_resumable，整份快照还在。退出标记必须跟着落盘，
+            // 崩溃不走 keep_resumable，落盘的行都还在。退出标记必须跟着落盘，
             // 否则恢复出来的对话 id 又会被当成还能续接。
             let crashed = SessionDirectory::restore_from_disk();
             let ghost = crashed
@@ -1124,6 +1070,7 @@ mod tests {
             let directory = std::sync::Arc::new(SessionDirectory::with_interval(Duration::ZERO));
             let mut state = directory.state.lock().unwrap();
             state.entries.insert("s1".to_string(), sample_state("s1"));
+            state.mark_dirty("s1");
 
             let (started_tx, started_rx) = std::sync::mpsc::channel();
             let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -1145,7 +1092,7 @@ mod tests {
                 done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
                 "清理不能绕过进行中的目录持久化"
             );
-            directory.persist_locked(&mut state);
+            assert!(state.flush());
             assert!(session_directory_persisted());
             drop(state);
 

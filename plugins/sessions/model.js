@@ -143,6 +143,7 @@ export function contextRoot(directory, fact, joinFn) {
   return null;
 }
 
+/** @returns {{ session_id: string, kind: "conversation" | "terminal" } | null} */
 export function leadPane(conversation) {
   if (conversation?.acp?.sid) {
     return { session_id: conversation.acp.sid, kind: "conversation" };
@@ -155,6 +156,11 @@ export function leadPane(conversation) {
   return null;
 }
 
+/**
+ * @param {string | null} machine
+ * @param {object | null} [start] 新开对话的首条消息等，只给对话格子
+ * @returns {{ session_id: string, kind: "conversation" | "terminal", view: null, args: Record<string, unknown> }[]}
+ */
 export function paneSpecs(machine, conversation, start = null) {
   const out = [];
   const m = machine ?? null;
@@ -217,6 +223,10 @@ export function idToCopy(directory, states, sessionId) {
   return trimmed || sessionId;
 }
 
+/**
+ * @param {string} id
+ * @param {string | null} [worksetId]
+ */
 export function blankConversation(id, worksetId = null) {
   return {
     id,

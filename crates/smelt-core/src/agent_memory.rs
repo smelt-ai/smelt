@@ -50,44 +50,6 @@ fn memory_disk_path(dir: &Path, file_name: &str) -> PathBuf {
     dir.join(file_name)
 }
 
-/// 注入进 `<smelt_memory>` 之前，把可能被当成围栏的标签转义掉。
-///
-/// 匹配 `<` + 可选空白 + 可选 `/` + 可选空白 + `smelt_memory`（ASCII 大小写不敏感），
-/// 只把开头的 `<` 换成 `<\/`，正文其余部分保持原样。
-pub fn escape_memory_fence(content: &str) -> String {
-    let mut out = String::with_capacity(content.len());
-    let mut rest = content;
-    while let Some(index) = rest.find('<') {
-        out.push_str(&rest[..index]);
-        if fence_tag_at(&rest[index..]) {
-            out.push_str("<\\/");
-            rest = &rest[index + 1..];
-        } else {
-            out.push('<');
-            rest = &rest[index + 1..];
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn fence_tag_at(text: &str) -> bool {
-    let Some(mut rest) = text.strip_prefix('<') else {
-        return false;
-    };
-    rest = trim_ascii_ws(rest);
-    if let Some(stripped) = rest.strip_prefix('/') {
-        rest = trim_ascii_ws(stripped);
-    }
-    let needle = "smelt_memory";
-    rest.get(..needle.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(needle))
-}
-
-fn trim_ascii_ws(text: &str) -> &str {
-    text.trim_start_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
-}
-
 /// 拆出 frontmatter 和正文；没有 frontmatter 时返回 None。
 fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
     let rest = content.strip_prefix("---")?.trim_start_matches('\r');
@@ -1182,26 +1144,5 @@ mod tests {
             None,
             "普通来源仍有 5 秒余量"
         );
-    }
-
-    #[test]
-    fn memory_fences_are_escaped_regardless_of_case_and_whitespace() {
-        let escaped = escape_memory_fence(
-            "keep <b> and </SMELT_MEMORY> plus </ smelt_memory > and < /smelt_memory attr>",
-        );
-        assert!(escaped.contains("<b>"));
-        assert!(!escaped.contains("</SMELT_MEMORY>"));
-        // 只替换开头的 `<`。`</SMELT_MEMORY>` 变成 `<\//SMELT_MEMORY>`，空白和多余的 `/` 留在原处。
-        assert_eq!(escape_memory_fence("</SMELT_MEMORY>"), "<\\//SMELT_MEMORY>");
-        assert_eq!(
-            escape_memory_fence("</ smelt_memory >"),
-            "<\\// smelt_memory >"
-        );
-        assert_eq!(escape_memory_fence("< /smelt_memory"), "<\\/ /smelt_memory");
-        assert!(escaped.contains("<\\//SMELT_MEMORY>"));
-        assert!(escaped.contains("<\\// smelt_memory >"));
-        assert!(escaped.contains("<\\/ /smelt_memory attr>"));
-        assert!(!escaped.to_ascii_lowercase().contains("</smelt_memory"));
-        assert_eq!(escape_memory_fence("plain"), "plain");
     }
 }

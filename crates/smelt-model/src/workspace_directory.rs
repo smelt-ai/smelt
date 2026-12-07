@@ -13,7 +13,7 @@ use crate::daemon_state::DaemonSessionState;
 use crate::runtime_path::PathStyle;
 
 /// 整份目录。`revision` 每次有改动加一，只在同一个 `epoch` 里能比，见 [`WorkspaceRevision`]。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceDirectory {
     /// 运行时这份库的随机身份。库换过（删了重建）就不同，版本号从头数。
     #[serde(default)]
@@ -33,7 +33,7 @@ pub struct WorkspaceDirectory {
     pub conversations: Vec<WorkspaceConversation>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceProjectRepository {
     pub project_root: String,
     pub name: String,
@@ -43,13 +43,13 @@ pub struct WorkspaceProjectRepository {
     pub managed_link: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceProjectRepositoryActionParams {
     pub project_root: String,
     pub action: WorkspaceProjectRepositoryAction,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WorkspaceProjectRepositoryAction {
     Discover,
@@ -58,7 +58,7 @@ pub enum WorkspaceProjectRepositoryAction {
     Remove { name: String },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorkset {
     pub id: String,
     pub project_root: String,
@@ -72,14 +72,9 @@ impl WorkspaceWorkset {
     pub fn task_root(&self, style: PathStyle) -> String {
         style.join(&style.join(&self.project_root, "worktrees"), &self.task)
     }
-
-    pub fn contains_cwd(&self, style: PathStyle, cwd: &str) -> bool {
-        style.is_absolute(cwd)
-            && style.starts_with(&style.clean(cwd), &style.clean(&self.task_root(style)))
-    }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetRepository {
     pub name: String,
     pub root: String,
@@ -90,7 +85,7 @@ pub struct WorkspaceWorksetRepository {
 }
 
 /// 一段对话：侧栏里的一条。要么是一段 ACP 对话，要么是一组终端。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceConversation {
     /// 新建它的客户端生成，之后不再变。
     pub id: String,
@@ -162,7 +157,7 @@ impl WorkspaceConversation {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceTerminal {
     /// 守护里的终端会话 id。没起过的终端没有，运行时用对话 id 派生一个占位。
     #[serde(default)]
@@ -178,7 +173,7 @@ pub struct WorkspaceTerminal {
 }
 
 /// ACP 对话的启动参数和尚未交付的状态。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceAcp {
     pub cwd: Option<String>,
     /// 守护托管用的会话 id。写入时必填。
@@ -206,12 +201,12 @@ pub struct WorkspaceAcp {
     pub automation_id: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceConversationIdParams {
     pub conversation_id: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceConversationArchiveParams {
     pub conversation_id: String,
     pub archived: bool,
@@ -221,7 +216,7 @@ pub struct WorkspaceConversationArchiveParams {
 
 /// `workspace.rename` 的参数。带 `terminal_id` 是给这段对话里的这一格终端改名，不带是给
 /// 整段对话改名。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceRenameParams {
     pub conversation_id: String,
     #[serde(default)]
@@ -230,12 +225,12 @@ pub struct WorkspaceRenameParams {
     pub title: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceProjectParams {
     pub root: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetCreateParams {
     pub project_root: String,
     pub task: String,
@@ -261,13 +256,13 @@ fn default_workset_branch_prefix() -> String {
     "feat".to_string()
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetRenameParams {
     pub workset_id: String,
     pub task: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetFinishParams {
     pub workset_id: String,
     /// 判断不了分支是否已合并（合进基线有冲突）的仓库也照关。有未提交改动、确实没合并的
@@ -276,13 +271,13 @@ pub struct WorkspaceWorksetFinishParams {
     pub allow_unconfirmed_merge: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetInspectParams {
     pub workset_id: String,
 }
 
 /// 工作树分支上的改动进没进基线。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceWorksetMerge {
     Merged,
@@ -292,7 +287,7 @@ pub enum WorkspaceWorksetMerge {
     Unconfirmed,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetRepositoryState {
     pub name: String,
     /// 有未提交的改动或未跟踪的文件。
@@ -303,7 +298,7 @@ pub struct WorkspaceWorksetRepositoryState {
 }
 
 /// 关闭工作树前的检查：先 fetch 各仓库的基线，再看每个仓库干不干净、分支合没合进去。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetInspectResult {
     pub repositories: Vec<WorkspaceWorksetRepositoryState>,
     /// fetch 失败的说明；这时合并情况按本地已有的远端分支算。
@@ -311,20 +306,10 @@ pub struct WorkspaceWorksetInspectResult {
     pub refresh_failures: Vec<String>,
 }
 
-impl WorkspaceWorksetInspectResult {
-    /// 每个仓库都干净、分支都已合并（或已经不在），可以直接关。
-    pub fn ready_to_finish(&self) -> bool {
-        self.repositories.iter().all(|repository| {
-            !repository.dirty
-                && repository
-                    .merge
-                    .is_none_or(|merge| merge == WorkspaceWorksetMerge::Merged)
-        })
-    }
-}
+impl WorkspaceWorksetInspectResult {}
 
 /// 新建工作树的回执。目录版本平铺在顶层，和以前只回 `WorkspaceRevision` 时同一个形状。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetCreateResult {
     #[serde(flatten)]
     pub revision: WorkspaceRevision,
@@ -333,7 +318,7 @@ pub struct WorkspaceWorksetCreateResult {
     pub setup: Vec<WorkspaceWorksetSetupResult>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetSetupResult {
     pub repository: String,
     pub success: bool,
@@ -342,7 +327,7 @@ pub struct WorkspaceWorksetSetupResult {
     pub output: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceWorksetFinishResult {
     pub revision: WorkspaceRevision,
     pub retained_branches: Vec<String>,
@@ -353,7 +338,7 @@ pub struct WorkspaceWorksetFinishResult {
 ///
 /// 版本号只在同一个 `epoch` 里能比。`epoch` 不同说明运行时的库换过，版本号从头数，
 /// 新的那份不能因为数小就被当成旧的扔掉。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceRevision {
     #[serde(default)]
     pub epoch: String,
@@ -361,11 +346,6 @@ pub struct WorkspaceRevision {
 }
 
 impl WorkspaceRevision {
-    /// 同一份目录里比 `other` 旧。不同份之间谈不上新旧。
-    pub fn is_older_than(&self, other: &Self) -> bool {
-        self.epoch == other.epoch && self.revision < other.revision
-    }
-
     /// 收到它时该不该替换手上的 `current`：换了一份，或同一份里更新。
     pub fn supersedes(&self, current: &Self) -> bool {
         self.epoch != current.epoch || self.revision > current.revision
@@ -501,38 +481,6 @@ mod workset_tests {
             r"C:\projects\app\worktrees\task"
         );
     }
-
-    #[test]
-    fn workset_directory_accepts_root_and_children_but_not_siblings_or_escape() {
-        let workset = WorkspaceWorkset {
-            project_root: "/project".into(),
-            task: "task".into(),
-            ..Default::default()
-        };
-        for cwd in [
-            "/project/worktrees/task",
-            "/project/worktrees/task/backend/src",
-        ] {
-            assert!(workset.contains_cwd(PathStyle::Posix, cwd));
-        }
-        for cwd in [
-            "/project",
-            "/project/worktrees/task-other",
-            "/project/worktrees/task/../other",
-            "project/worktrees/task",
-        ] {
-            assert!(!workset.contains_cwd(PathStyle::Posix, cwd), "{cwd}");
-        }
-        let windows = WorkspaceWorkset {
-            project_root: r"C:\projects\app".into(),
-            ..workset
-        };
-        assert!(windows.contains_cwd(PathStyle::Windows, r"c:\projects\app\worktrees\task\api"));
-        assert!(!windows.contains_cwd(
-            PathStyle::Windows,
-            r"C:\projects\app\worktrees\task\..\other"
-        ));
-    }
 }
 
 #[cfg(test)]
@@ -618,31 +566,6 @@ mod conversation_tests {
         assert_eq!(conversation.states_in(&states).count(), 2);
         assert_eq!(conversation.status(&states), AgentStatus::NeedsYou);
         assert_eq!(conversation.status(&[]), AgentStatus::Idle);
-    }
-}
-
-#[cfg(test)]
-mod revision_tests {
-    use super::WorkspaceRevision;
-
-    fn at(epoch: &str, revision: u64) -> WorkspaceRevision {
-        WorkspaceRevision {
-            epoch: epoch.into(),
-            revision,
-        }
-    }
-
-    /// 同一份里按版本号比；库换过之后版本号从头数，新的那份不是旧的。
-    #[test]
-    fn revisions_compare_only_within_one_epoch() {
-        assert!(at("a", 3).is_older_than(&at("a", 4)));
-        assert!(!at("a", 4).is_older_than(&at("a", 4)));
-        assert!(!at("b", 1).is_older_than(&at("a", 40)), "换了库");
-
-        assert!(at("a", 5).supersedes(&at("a", 4)));
-        assert!(!at("a", 4).supersedes(&at("a", 4)), "同一份不重复收");
-        assert!(!at("a", 3).supersedes(&at("a", 4)));
-        assert!(at("b", 1).supersedes(&at("a", 40)), "换了库就收新的");
     }
 }
 

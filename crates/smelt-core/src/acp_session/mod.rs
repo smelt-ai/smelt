@@ -17,7 +17,7 @@
 
 pub use smelt_model::acp_session::*;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use agent_client_protocol::v1::schema::{ElicitationContentValue, Plan};
 
@@ -137,6 +137,9 @@ pub struct AcpSessionState {
     pub completed_delivery_id: Option<String>,
     pub permissions: Vec<LivePermission>,
     pub elicitation: Option<LiveElicitation>,
+    /// 显示中的那张提问卡后面排着的。后台任务随时会问（`background_tasks::ask`），几张同时
+    /// 来时一张张答：后来的顶掉先来的，被顶掉的回执 Drop 回取消，问的那一方当成用户取消了。
+    queued_elicitations: VecDeque<LiveElicitation>,
     pub completed_unread: bool,
     pub turn_outcome: Option<AcpTurnOutcome>,
     pub status_line: Option<String>,
@@ -186,10 +189,10 @@ pub struct AcpSessionState {
     /// smeltd 回合闸门后面那条队列的展示投影。队列本体（附图、投递 id）在 smeltd，
     /// 它每次改队列都整份重写这里；归约器不碰。
     pub pending_prompts: Vec<PendingPromptView>,
-    pub queued_steering: Vec<String>,
-    /// 与 `queued_steering` 对齐的附图。快照只发文本，活体状态用来在真正插入时还原。
-    pub queued_steering_images: Vec<Vec<crate::acp_chat::AcpImage>>,
-    pub queued_follow_up: Vec<String>,
+    /// Provider 队列里排着的插话 / 后续消息，每条带着附图。快照只发文字，附图留在活体
+    /// 状态里，被吃掉时连图写进会话。
+    pub queued_steering: Vec<crate::acp_conn::QueuedPrompt>,
+    pub queued_follow_up: Vec<crate::acp_conn::QueuedPrompt>,
     pub composer_restore_revision: u64,
     pub composer_restore_texts: Vec<String>,
     pub composer_restore_images: Vec<crate::acp_chat::AcpImage>,
@@ -211,6 +214,61 @@ pub struct AcpSessionState {
     cancel_requested: bool,
     /// `terminal/create` 的输出可能早于引用它的 tool_call 到达。
     terminal_buffers: BTreeMap<String, crate::acp_terminal::TerminalSnapshot>,
+    /// 这一轮发给别的对话的消息还能转几跳。只在内存里，见 [`PeerHops`]。
+    peer_hops: PeerHops,
+}
+
+/// 用户说过话之后，一条跨对话消息链最多转这么多跳。
+pub const PEER_INITIAL_HOPS: u32 = 8;
+
+/// 一个对话这一轮发出去的消息还能转几跳。跳数跟着回合的输入走，和网络包的 TTL 一样
+/// 属于那条因果链，不属于对话：
+///
+/// - 用户说话（开一轮或插进正在跑的一轮）给满 [`PEER_INITIAL_HOPS`]；
+/// - 来信开的一轮就是那封信剩的跳数，上一条链剩多少不管；
+/// - 一轮里后来插进来的信只能往下压：一轮的输出分不清是答哪封信的，取大的话两个对话能在
+///   一轮里互相把预算刷回去，永远转不完；
+/// - 退信也是信，带的是原信剩的跳数：因为它再发照样少一跳；
+/// - 别的原因开的一轮（后台任务、子智能体交回结果）没有新的因果来源，沿用上一轮。
+///
+/// 只在回合输入真正进了会话时改（归约时按事件先后），不在发件时改：还没被读到的信不该
+/// 影响对方手上这一轮。
+#[derive(Clone, Copy, Debug)]
+struct PeerHops {
+    budget: u32,
+    /// 这一轮还没进过来信或用户输入：第一封来信直接定预算。
+    turn_fresh: bool,
+}
+
+impl Default for PeerHops {
+    fn default() -> Self {
+        Self {
+            budget: PEER_INITIAL_HOPS,
+            turn_fresh: true,
+        }
+    }
+}
+
+impl PeerHops {
+    fn user_spoke(&mut self) {
+        *self = Self {
+            budget: PEER_INITIAL_HOPS,
+            turn_fresh: false,
+        };
+    }
+
+    fn turn_started(&mut self) {
+        self.turn_fresh = true;
+    }
+
+    fn letter_arrived(&mut self, hops: u32) {
+        self.budget = if self.turn_fresh {
+            hops
+        } else {
+            self.budget.min(hops)
+        };
+        self.turn_fresh = false;
+    }
 }
 
 impl Default for AcpSessionState {
@@ -231,6 +289,7 @@ impl Default for AcpSessionState {
             completed_delivery_id: None,
             permissions: Vec::new(),
             elicitation: None,
+            queued_elicitations: VecDeque::new(),
             completed_unread: false,
             turn_outcome: None,
             status_line: None,
@@ -262,7 +321,6 @@ impl Default for AcpSessionState {
             memory_changes: None,
             pending_prompts: Vec::new(),
             queued_steering: Vec::new(),
-            queued_steering_images: Vec::new(),
             queued_follow_up: Vec::new(),
             composer_restore_revision: 0,
             composer_restore_texts: Vec::new(),
@@ -275,6 +333,7 @@ impl Default for AcpSessionState {
             tool_turn_seq: BTreeMap::new(),
             cancel_requested: false,
             terminal_buffers: BTreeMap::new(),
+            peer_hops: PeerHops::default(),
         }
     }
 }
@@ -330,6 +389,7 @@ impl AcpSessionState {
             completed_delivery_id: snap.completed_delivery_id,
             permissions: Vec::new(),
             elicitation: None,
+            queued_elicitations: VecDeque::new(),
             completed_unread: snap.completed_unread,
             turn_outcome: snap.turn_outcome,
             status_line: snap.status_line,
@@ -361,9 +421,8 @@ impl AcpSessionState {
             memory_changes: snap.memory_changes,
             // 队列本体不随进程交接（交接会等队列先清空），新进程从空队列开始。
             pending_prompts: Vec::new(),
-            queued_steering: snap.queued_steering,
-            queued_steering_images: Vec::new(),
-            queued_follow_up: snap.queued_follow_up,
+            queued_steering: queued_without_images(snap.queued_steering),
+            queued_follow_up: queued_without_images(snap.queued_follow_up),
             composer_restore_revision: snap.composer_restore_revision,
             composer_restore_texts: snap.composer_restore_texts,
             composer_restore_images: snap.composer_restore_images,
@@ -375,6 +434,7 @@ impl AcpSessionState {
             tool_turn_seq: BTreeMap::new(),
             cancel_requested: false,
             terminal_buffers: BTreeMap::new(),
+            peer_hops: PeerHops::default(),
         };
         // 上一段连接已经消失，它欠的工具终态不会再来了。回合已结束却留着
         // 未结束工具时，工具卡会一直停在「执行中」，所以在进程边界上一并收尾。
@@ -400,6 +460,7 @@ impl AcpSessionState {
         let ConversationSnapshot {
             entries_offset,
             entries_total,
+            entries_reset: _,
             snapshot_revision: _,
             session_title,
             replaying_history,
@@ -551,9 +612,8 @@ impl AcpSessionState {
             self.notice = notice;
             self.memory_changes = memory_changes;
             self.pending_prompts = pending_prompts;
-            self.queued_steering = queued_steering;
-            self.queued_steering_images.clear();
-            self.queued_follow_up = queued_follow_up;
+            self.queued_steering = queued_without_images(queued_steering);
+            self.queued_follow_up = queued_without_images(queued_follow_up);
             self.composer_restore_revision = composer_restore_revision;
             self.composer_restore_texts = composer_restore_texts;
             self.composer_restore_images = composer_restore_images;
@@ -603,19 +663,6 @@ impl AcpSessionState {
         self.entries.drain(0..keep_from);
         self.entries.shrink_to_fit();
         self.entries_base += keep_from;
-    }
-
-    /// 当前有没有一张卡（权限/选择题）正等着人处理，有就带上它原始请求那行。
-    /// 同一时刻协议上只会有一张卡挂起（agent 等到上一个请求有回应才会发下一个）。
-    pub fn pending_raw_request_line(&self) -> Option<&str> {
-        self.permissions
-            .iter()
-            .find_map(|p| p.raw_request_line.as_deref())
-            .or_else(|| {
-                self.elicitation
-                    .as_ref()
-                    .and_then(|e| e.raw_request_line.as_deref())
-            })
     }
 
     /// 协议标题优先；Agent 尚未上报或明确清空时，用首条用户消息兜底。
@@ -668,15 +715,15 @@ impl AcpSessionState {
         self.entries_base
     }
 
-    /// 重启宿主前把整段正文放回父镜像，作为新宿主的种子。下一帧合并会再裁掉。
-    pub fn install_resident_entries(&mut self, entries: Vec<AcpEntry>) {
-        self.entries = entries;
-        self.entries_base = 0;
-    }
-
     /// 绝对历史长度。父镜像即使只留着当前回合，这个数仍是宿主那边的总长度。
     pub fn entries_total(&self) -> usize {
         self.entries_base + self.entries().len()
+    }
+
+    /// 这一轮发给别的对话的消息还能转几跳，见 [`PeerHops`]。发一封，信上带这个数减一；
+    /// 是 0 就不能再发。
+    pub fn peer_hops(&self) -> u32 {
+        self.peer_hops.budget
     }
 
     /// 测试搭场景用：直接改工作缓冲，绕过归约器。正式代码不得启用。
@@ -829,6 +876,7 @@ impl AcpSessionState {
         ConversationSnapshot {
             entries_offset,
             entries_total,
+            entries_reset: false,
             snapshot_revision: 0,
             session_title: include_envelope
                 .then(|| self.resolved_session_title())
@@ -936,12 +984,12 @@ impl AcpSessionState {
                 Vec::new()
             },
             queued_steering: if include_envelope {
-                self.queued_steering.clone()
+                queued_texts(&self.queued_steering)
             } else {
                 Vec::new()
             },
             queued_follow_up: if include_envelope {
-                self.queued_follow_up.clone()
+                queued_texts(&self.queued_follow_up)
             } else {
                 Vec::new()
             },
@@ -1108,7 +1156,7 @@ fn end_with(
     detail: String,
 ) {
     state.permissions.clear();
-    state.elicitation = None;
+    drop_elicitations(state);
     state.phase = DaemonPhase::Dead;
     state.end_reason = detail;
     state.end_kind = kind;
@@ -1123,7 +1171,7 @@ pub fn reset_for_restart(state: &mut AcpSessionState) {
     state.abandon_replay_scratch();
     state.permissions.clear();
     state.runtime_debug = RuntimeDebug::default();
-    state.elicitation = None;
+    drop_elicitations(state);
     state.plan = None;
     state.model = None;
     state.usage = None;
@@ -1148,15 +1196,26 @@ pub fn reset_for_restart(state: &mut AcpSessionState) {
     state.end_code = None;
 }
 
-/// 用户发的一条 prompt（本地立即回显 + 打开等回声窗口），跟旧版 `send_prompt`
-/// 里非 I/O 的那部分对应（`h.cmd_tx.try_send` 由调用方在成功后自己做，因为
-/// 这个函数不持有 `ConversationHandle`）。
+/// 进了会话的一条回合输入。用户的话和别的对话的信只经 [`begin_turn`] / [`take_input`]
+/// 进会话：写进正文和定这一轮还剩几跳（[`PeerHops`]）在同一处，加新的输入路径时漏不掉。
+/// 后台任务、子智能体交回的结果不是新的因果来源，走状态行（`BackgroundNotice`）。
+pub enum TurnInput {
+    /// 用户说的话。Control API 带投递 id 发来的任务也算：是用户让它来的。
+    User {
+        text: String,
+        images: Vec<crate::acp_chat::AcpImage>,
+    },
+    /// 别的对话的信，含退信。
+    Peer(PeerDelivery),
+}
+
+/// 用户发的一条 prompt 开了新一轮。见 [`begin_turn`]。
 pub fn note_prompt_sent(
     state: &mut AcpSessionState,
     text: String,
     images: Vec<crate::acp_chat::AcpImage>,
 ) {
-    note_prompt_sent_with_delivery(state, text, images, None);
+    begin_turn(state, TurnInput::User { text, images }, None);
 }
 
 /// 回合中途插入：先进入 steering 队列，不写消息流。
@@ -1168,57 +1227,27 @@ pub fn queue_mid_turn_input(
     text: String,
     images: Vec<crate::acp_chat::AcpImage>,
 ) {
-    state.queued_steering.push(text);
-    state.queued_steering_images.push(images);
+    state
+        .queued_steering
+        .push(crate::acp_conn::QueuedPrompt::new(text, images));
 }
 
-/// 把一条**已经插入当前回合**的用户消息记进消息流。只在 steering 队列把这条
-/// 交出去之后调用。不开新回合：不 bump `turn_seq`、不收尾未完成工具、不重置
-/// 计时与 delivery。这些字段属于正在跑的那一轮，改了会让回合归约和时长统计错乱。
-pub fn note_mid_turn_input(
-    state: &mut AcpSessionState,
-    text: String,
-    images: Vec<crate::acp_chat::AcpImage>,
-) {
-    if images.is_empty() {
-        state.entries.push(AcpEntry::User(text));
-    } else {
-        state
-            .entries
-            .push(AcpEntry::UserWithImages { text, images });
-    }
+fn queued_texts(queue: &[crate::acp_conn::QueuedPrompt]) -> Vec<String> {
+    queue.iter().map(|item| item.text.clone()).collect()
 }
 
-/// 与 [`note_prompt_sent`] 相同，但把外部任务的稳定投递 id 绑定到本回合。
-pub fn note_prompt_sent_with_delivery(
-    state: &mut AcpSessionState,
-    text: String,
-    images: Vec<crate::acp_chat::AcpImage>,
-    delivery_id: Option<String>,
-) {
-    let entry = if images.is_empty() {
-        AcpEntry::User(text)
-    } else {
-        AcpEntry::UserWithImages { text, images }
-    };
-    begin_turn_with_entry(state, entry, delivery_id);
+/// 快照只带文字；从快照接上的队列没有附图。
+fn queued_without_images(texts: Vec<String>) -> Vec<crate::acp_conn::QueuedPrompt> {
+    texts
+        .into_iter()
+        .map(|text| crate::acp_conn::QueuedPrompt::new(text, Vec::new()))
+        .collect()
 }
 
-/// 非 Pi ACP 收到一条跨对话来信并开始新回合：写入 `TaskNote(PeerMessage)` 事件行（而不是
-/// 普通用户气泡），其余回合状态、历史身份升级与计时与 [`note_prompt_sent_with_delivery`] 对齐。
-pub fn note_peer_message_sent(state: &mut AcpSessionState, delivery: &PeerDelivery) {
-    begin_turn_with_entry(
-        state,
-        AcpEntry::TaskNote(crate::acp_chat::task_note_from_peer_delivery(delivery)),
-        Some(delivery.id.clone()),
-    );
-}
-
-fn begin_turn_with_entry(
-    state: &mut AcpSessionState,
-    entry: AcpEntry,
-    delivery_id: Option<String>,
-) {
+/// 一条输入开了新一轮（本地立即回显 + 打开等回声窗口），跟旧版 `send_prompt` 里非 I/O 的
+/// 那部分对应（`h.cmd_tx.try_send` 由调用方在成功后自己做，因为这个函数不持有
+/// `ConversationHandle`）。`delivery_id` 是外部投递的稳定 id，绑到这一轮。
+pub fn begin_turn(state: &mut AcpSessionState, input: TurnInput, delivery_id: Option<String>) {
     // 空白会话在 Ready 时不会登记 history_session_id；首条 prompt 真正发出
     // 后，运行时 id 才升级为可跨进程恢复的历史身份。若 prompt 早于 Ready
     // 排队，则由 Ready 分支在看到本地回显后补上。
@@ -1240,7 +1269,8 @@ fn begin_turn_with_entry(
     // 之后到达的 ToolFinished 仍可按 tool id 改写（未取消的条目）。
     let _ = finalize_dangling_tool_calls(state);
     state.turn_seq = state.turn_seq.saturating_add(1);
-    state.entries.push(entry);
+    state.peer_hops.turn_started();
+    take_input(state, input);
     state.awaiting_user_echo = true;
     state.phase = DaemonPhase::Thinking;
     state.end_reason.clear();
@@ -1261,7 +1291,32 @@ fn begin_turn_with_entry(
     });
 }
 
-/// 撤回 [`note_prompt_sent_with_delivery`] 刚写下的那条用户消息。
+/// 一条输入进了会话：写进正文，定这一轮还剩几跳。开新一轮时经 [`begin_turn`]；进正在跑的
+/// 一轮（Pi 吃掉的插话和排队后续消息、Pi 收到的信）直接调，不碰回合序号、计时和投递
+/// 这些属于那一轮的字段。重放出来的是早就处理过的，不改跳数。
+fn take_input(state: &mut AcpSessionState, input: TurnInput) {
+    let entry = match input {
+        TurnInput::User { text, images } => {
+            if !state.replaying_history {
+                state.peer_hops.user_spoke();
+            }
+            if images.is_empty() {
+                AcpEntry::User(text)
+            } else {
+                AcpEntry::UserWithImages { text, images }
+            }
+        }
+        TurnInput::Peer(delivery) => {
+            if !state.replaying_history {
+                state.peer_hops.letter_arrived(delivery.hops);
+            }
+            AcpEntry::TaskNote(crate::acp_chat::task_note_from_peer_delivery(&delivery))
+        }
+    };
+    state.entries.push(entry);
+}
+
+/// 撤回 [`begin_turn`] 刚写下的那条用户消息。
 ///
 /// 只用在这条 prompt 最终没能进模型、正文要还给输入框的场景（Pi 预检失败 /
 /// 用户取消）——正文回了输入框，消息流里就不能再留着它，否则同一句话会在
@@ -1301,6 +1356,81 @@ pub fn undo_prompt_sent(
     state.active_delivery_id = None;
     state.phase = DaemonPhase::Idle;
     Some(taken)
+}
+
+/// Pi 没收下刚发出的这一句，它退回了守护的队列，等 Pi 空下来重发。气泡留着，但这条投递
+/// 先从回合上摘下：Pi 拒收是因为它还在跑别的（后台结果自己起的一轮、压缩），那一轮的
+/// 结束会收掉现在这个回合，不能把那一轮的回答记成这条投递的结果。重发时再挂回来。
+pub fn note_prompt_refused(state: &mut AcpSessionState) {
+    state.active_delivery_id = None;
+}
+
+/// 被 Pi 拒收、退回队列的那一句重新发出。气泡第一次发出时已经写过，这里只重新开回合：
+/// 拒收后界面收回了占位的转圈（或被 Pi 之前那一轮的结束收掉），不重开的话 Pi 在答这一句，
+/// 界面却是空闲——不转圈、不能停，答完也没有完成提示。
+///
+/// 气泡被挪动过时返回它原来的位置（消息流从这里起变了）。
+pub fn note_prompt_resent(
+    state: &mut AcpSessionState,
+    delivery_id: Option<String>,
+) -> Option<usize> {
+    state.active_delivery_id = delivery_id;
+    let moved = move_resent_bubble_to_end(state);
+    // 计时挂在这条气泡上，从用户第一次发出算起；被之前那一轮的结束收过尾的，重新打开。
+    let last_index = state.entries_total().saturating_sub(1);
+    if let Some(timing) = state.turn_timings.last_mut()
+        && timing.user_index == last_index
+    {
+        timing.ended_at_ms = None;
+    }
+    if state.turn_started_at_ms.is_some() {
+        return moved;
+    }
+    // 与 [`begin_turn`] 相同的回合起点，只是不写条目、不记新的计时。
+    state.cancel_requested = false;
+    let _ = finalize_dangling_tool_calls(state);
+    state.turn_seq = state.turn_seq.saturating_add(1);
+    state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Thinking);
+    state.end_reason.clear();
+    state.end_code = None;
+    state.completed_delivery_id = None;
+    state.completed_unread = false;
+    state.turn_outcome = None;
+    state.provider_retry = None;
+    state.turn_started_at_ms = Some(unix_time_ms());
+    moved
+}
+
+/// 拒收到重发之间，挡住它的那一轮（Pi 自己起的）可能已经把输出接在这条气泡后面。重发时
+/// 把气泡挪到末尾，跟 Pi 自己的会话记录同序：那一轮在前，这一句和它的回答在后。不挪的话，
+/// 这一句的回答会接在那一轮的正文上拼成一段，投递结果取到的也是拼起来的那段。
+fn move_resent_bubble_to_end(state: &mut AcpSessionState) -> Option<usize> {
+    if state.replaying_history || state.replay_baseline.is_some() {
+        return None;
+    }
+    let local = state
+        .turn_timings
+        .last()?
+        .user_index
+        .checked_sub(state.entries_base)?;
+    if local + 1 >= state.entries.len()
+        || !matches!(
+            state.entries[local],
+            AcpEntry::User(_) | AcpEntry::UserWithImages { .. }
+        )
+        || state.entries[local + 1..]
+            .iter()
+            .any(|entry| matches!(entry, AcpEntry::User(_) | AcpEntry::UserWithImages { .. }))
+    {
+        return None;
+    }
+    let bubble = state.entries.remove(local);
+    state.entries.push(bubble);
+    let moved_to = state.entries_base + state.entries.len() - 1;
+    if let Some(timing) = state.turn_timings.last_mut() {
+        timing.user_index = moved_to;
+    }
+    Some(state.entries_base + local)
 }
 
 /// 换上一条新的用户提示。id 取毫秒时间且严格大于上一条：进程重启后也不会撞上
@@ -1437,26 +1567,27 @@ fn apply_compaction(
 ///
 /// 待批卡片立刻丢掉：responder Drop 会回 Cancelled，agent 不会继续卡在审批上。
 /// 「立即发送」尤其依赖这一点——旧审批若留到下一回合，用户一点就把新对话带偏。
+///
+/// 没有开着的回合时，停的只是挂在外面的卡片（回合外来的审批、会话恢复出来的提问）：
+/// 不会有 `TurnEnded` 来收尾，卡片收掉就回 `Idle`；也不留取消标记，否则下一张回合外的
+/// 审批会被当成取消窗口里的迟到请求直接拒掉。
 pub fn note_cancel_requested(state: &mut AcpSessionState) {
-    state.cancel_requested = true;
     state.permissions.clear();
-    state.elicitation = None;
-    if matches!(
+    drop_elicitations(state);
+    let waiting = matches!(
         state.phase,
         DaemonPhase::AwaitingApproval | DaemonPhase::WaitingForUser
-    ) && state.turn_started_at_ms.is_some()
-    {
+    );
+    if state.turn_started_at_ms.is_none() {
+        if waiting {
+            state.phase = DaemonPhase::Idle;
+        }
+        return;
+    }
+    state.cancel_requested = true;
+    if waiting {
         state.phase = DaemonPhase::Thinking;
     }
-}
-
-/// 中途插入只对还在跑的回合有意义。
-///
-/// 取消会先把界面收成 Idle，Pi 的闸门却要等 provider 真正空闲才放开。
-/// 这段窗口里再 steer，消息会回到「当前回合」队列；用户再点一次立即发送，
-/// 下一条 prompt 会把队列里那份和自己一起送进对话。
-pub fn is_cancel_requested(state: &AcpSessionState) -> bool {
-    state.cancel_requested
 }
 
 pub fn accepts_mid_turn_steer(state: &AcpSessionState) -> bool {
@@ -1542,13 +1673,21 @@ pub fn set_elicitation_text(state: &mut AcpSessionState, field_ix: usize, value:
 /// 提交选择题：把 `chosen` 翻译回 `ElicitationContentValue` 传给 responder。
 /// 跟旧版 `submit_elicitation` 一致；字段没有选择就跳过（agent 那边按 schema
 /// 自己决定必填与否，这里不做客户端校验）。
+///
+/// 会话恢复出来的提问没有 responder，只能经 [`recovered_elicitation_answer`] 转成一句话
+/// 发出；这里不碰它，答不全时卡片留着让用户接着答。
 pub fn submit_elicitation(state: &mut AcpSessionState) {
-    let Some(mut card) = state.elicitation.take() else {
+    let Some(responder) = state
+        .elicitation
+        .as_mut()
+        .and_then(|card| card.responder.take())
+    else {
         return;
     };
-    let Some(responder) = card.responder.take() else {
+    let Some(card) = state.elicitation.take() else {
         return;
     };
+    advance_elicitation(state);
     let mut content = BTreeMap::new();
     for (ix, field) in card.raw_fields.iter().enumerate() {
         // 选项之外自己写的答案：非空即作为该字段的值；多选时追加到末尾。
@@ -1615,22 +1754,19 @@ pub fn submit_elicitation(state: &mut AcpSessionState) {
 /// 「跳过」：丢卡片，responder Drop 自动回 Cancel（见 `ElicitationResponder`
 /// 的 Drop 实现）。
 pub fn dismiss_elicitation(state: &mut AcpSessionState) {
-    let recovered = state
-        .elicitation
-        .as_ref()
-        .is_some_and(|card| card.responder.is_none());
-    state.elicitation = None;
-    if recovered {
-        state.phase = pending_action_phase(state).unwrap_or(DaemonPhase::Idle);
-    } else {
-        resume_running(state);
-    }
+    advance_elicitation(state);
+    resume_running(state);
 }
 
-/// 一份 turn 结束/连接终止后要不要自动续接（冷恢复占位第一次被访问时）：
-/// 有旧 session id 才值得——没有 id 只能开全新会话，交给用户手动决定。
-pub fn should_auto_resume(state: &AcpSessionState) -> bool {
-    matches!(state.phase, DaemonPhase::Dead) && state.history_session_id.is_some()
+/// 显示中的提问卡处理完了，换上排着的下一张。
+fn advance_elicitation(state: &mut AcpSessionState) {
+    state.elicitation = state.queued_elicitations.pop_front();
+}
+
+/// 停止、回合收尾、进程结束、重启：提问一起作废，回执 Drop 回取消。
+fn drop_elicitations(state: &mut AcpSessionState) {
+    state.elicitation = None;
+    state.queued_elicitations.clear();
 }
 
 /// 活状态头。`history_len == None`，正文仍由快照 `entries` 携带。

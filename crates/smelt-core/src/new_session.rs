@@ -12,23 +12,13 @@ pub use smelt_model::new_session::*;
 use crate::acp_conn::AcpRuntimeDiagnostics;
 use crate::session_control::AcpAgentOption;
 
-/// 落盘的启动项（无 GUI 进程也能读）。库里没有这份快照时退回出厂默认，
-/// 否则守护侧会在用户第一次改设置之前把终端分组渲染成空的。
-pub fn stored_launch_entries() -> Vec<LaunchEntry> {
-    crate::sqlite_state::default_sqlite_store()
-        .map(|store| stored_launch_entries_on(&store))
-        .unwrap_or_else(|_| default_launch_entries())
-}
-
 fn stored_launch_entries_on(store: &smelt_store::Store) -> Vec<LaunchEntry> {
     crate::launch_settings::load_on(store).entries
 }
 
-fn conversation_options_with(
-    snapshot: Option<&smelt_store::AgentUiSnapshot>,
-) -> Vec<AcpAgentOption> {
-    let mut options = crate::session_control::agent_definition_options_with(snapshot);
-    options.extend(crate::session_control::agent_options_with(snapshot));
+fn conversation_options_with(config: Option<&smelt_store::AgentConfig>) -> Vec<AcpAgentOption> {
+    let mut options = crate::session_control::agent_definition_options_with(config);
+    options.extend(crate::session_control::agent_options_with(config));
     options
 }
 
@@ -68,20 +58,20 @@ pub fn toggle_pin(params: PinParams) -> NewSessionPreferences {
     preferences
 }
 
-/// 在给定 `store` 上一次性读完 UI 快照（智能体定义 + env + profile）、启动项与 Pin 偏好，
+/// 在给定 `store` 上一次性读完智能体配置（定义 + env + profile）、启动项与 Pin 偏好，
 /// 拼出完整的对话选项与新建目录分段（只拿一次 SQLite 连接锁）。
 pub fn stored_catalog_on(
     store: &smelt_store::Store,
     diagnostics: Option<&AcpRuntimeDiagnostics>,
 ) -> (Vec<AcpAgentOption>, NewSessionSections) {
-    let snapshot = match store.get_agent_ui_snapshot() {
-        Ok(snapshot) => snapshot,
+    let config = match store.agent_config() {
+        Ok(config) => Some(config),
         Err(error) => {
-            eprintln!("[new-session] 读取智能体快照失败，使用默认值: {error}");
+            eprintln!("[new-session] 读取智能体配置失败，使用默认值: {error}");
             None
         }
     };
-    let agents = conversation_options_with(snapshot.as_ref());
+    let agents = conversation_options_with(config.as_ref());
     let entries = stored_launch_entries_on(store);
     let preferences = load_preferences_on(store);
     let actions = new_session_actions(&agents, &entries, diagnostics);
@@ -90,18 +80,18 @@ pub fn stored_catalog_on(
 }
 
 /// 无 GUI 进程时的对话入口清单（产品智能体在前，裸引擎与 profile 在后），和新建菜单同序。
-/// 只要选项、不要分段时用；要两样时用 [`stored_catalog`]，两者出自同一份快照。
+/// 只要选项、不要分段时用；要两样时用 [`stored_catalog`]，两者出自同一份配置。
 pub fn stored_conversation_options() -> Vec<AcpAgentOption> {
-    let snapshot = crate::sqlite_state::default_sqlite_store()
+    let config = crate::sqlite_state::default_sqlite_store()
         .ok()
-        .and_then(|store| match store.get_agent_ui_snapshot() {
-            Ok(snapshot) => snapshot,
+        .and_then(|store| match store.agent_config() {
+            Ok(config) => Some(config),
             Err(error) => {
-                eprintln!("[new-session] 读取智能体快照失败，使用默认值: {error}");
+                eprintln!("[new-session] 读取智能体配置失败，使用默认值: {error}");
                 None
             }
         });
-    conversation_options_with(snapshot.as_ref())
+    conversation_options_with(config.as_ref())
 }
 
 /// 同 [`stored_catalog_on`]，使用当前进程默认 SQLite 库；测试未启用 SQLite 时退回出厂默认。
@@ -125,9 +115,9 @@ pub fn stored_catalog(
 pub fn resolve_stored_action(key: &str) -> Option<(NewSessionAction, Option<AcpAgentOption>)> {
     let (agents, entries) = match crate::sqlite_state::default_sqlite_store() {
         Ok(store) => {
-            let snapshot = store.get_agent_ui_snapshot().ok().flatten();
+            let config = store.agent_config().ok();
             (
-                conversation_options_with(snapshot.as_ref()),
+                conversation_options_with(config.as_ref()),
                 stored_launch_entries_on(&store),
             )
         }
@@ -153,11 +143,6 @@ fn resolve_action_from(
         NewSessionTarget::Terminal { .. } | NewSessionTarget::BlankTerminal => None,
     };
     Some((action, option))
-}
-
-/// 按 key 找一条启动动作（仅返回动作元数据）。
-pub fn find_stored_action(key: &str) -> Option<NewSessionAction> {
-    resolve_stored_action(key).map(|(action, _)| action)
 }
 
 #[cfg(test)]

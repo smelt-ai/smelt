@@ -250,13 +250,12 @@ pub(crate) struct AcpSession {
     pub(crate) peer_mcp_connected: Arc<AtomicBool>,
 }
 
-/// 正在处理的跨对话 `Task` 来信上下文。
+/// 正在处理的跨对话 `Task` 来信上下文。这一轮剩几跳看会话归约（`peer_hops`）。
 #[derive(Clone, Debug)]
 pub(crate) struct ActivePeerTask {
     pub(crate) message_id: String,
     pub(crate) source_session_id: String,
     pub(crate) source_title: String,
-    pub(crate) hops: u32,
     pub(crate) replied: bool,
 }
 
@@ -775,30 +774,6 @@ pub(crate) fn acp_pending_request(
         reduced.permissions.first().map(|p| p.id.as_str()),
         reduced.elicitation.as_ref().map(|e| e.id.as_str()),
     )
-}
-
-/// 一份历史身份该怎么落到 `acp_detail.history_session_id`。
-/// 有确认过的 id 就记住，哪怕同时还带着放弃标志（新身份胜出）。
-/// 没有 id、也没有放弃，就不能动库：重新开始会先把内存清掉，崩溃后仍要回到旧对话。
-/// 同进程里确认 id 直接写、放弃走 `clear_durable_history_id`；这张表留给这个决定本身。
-#[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) enum DurableHistoryWrite {
-    Remember(String),
-    Clear,
-    Leave,
-}
-
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn durable_history_write(
-    history_id: Option<String>,
-    abandoned: bool,
-) -> DurableHistoryWrite {
-    match normalize_resume_id(history_id) {
-        Some(id) => DurableHistoryWrite::Remember(id),
-        None if abandoned => DurableHistoryWrite::Clear,
-        None => DurableHistoryWrite::Leave,
-    }
 }
 
 fn persist_confirmed_history_id(sess: &AcpSession, subscribers: &EventHubHandle) {
@@ -1533,11 +1508,16 @@ pub(crate) fn encode_acp_snapshot(
                 include_envelope,
             )
         };
+        // 只订阅当前一轮的窗口：从 0 记脏是整份正文换过（回放完、回退），增量接不上时也只能
+        // 从 0 补。对方窗口已不从 0 起时不把整段历史推过去（长对话一帧就能撑爆插件 VM），
+        // 改发整窗替换：和刚连上一样只带当前一轮，更早的由对方自己往前翻页。
+        let window_start = mirror.window_start();
+        let resets = |from: usize| !include_history && from == 0 && window_start > 0;
         // 条目不进快照，只发相对对方镜像的变化。已收尾的回合不会再长，
         // 双方都不必再为它留镜像。
         // 要图片引用的连接，镜像记的是替换后的条目：只有含大图的条目才克隆替换，
         // 摘要缓存在原图上，同一张图不会每帧重算。
-        let delta = if full || sess.provider_timeline.lock().is_some() {
+        let delta = if full || resets(from) || sess.provider_timeline.lock().is_some() {
             None
         } else {
             let encoded = mirror.encode_entries_with(
@@ -1578,22 +1558,27 @@ pub(crate) fn encode_acp_snapshot(
             None => {
                 // 增量补不上时不知道对方停在哪，从头要：起点会被抬到父镜像还留着的
                 // 前缀，能给的都给，窗口再按漏帧接上最新的后缀。
-                let from = if full || sess.provider_timeline.lock().is_some() {
+                let from = if full || resets(from) || sess.provider_timeline.lock().is_some() {
                     from
                 } else {
                     0
                 };
+                let reset = resets(from);
                 // 窗口只订阅当前一轮，但收尾那一步改到的条目已经划进历史。从记脏的
                 // `from` 起一起带上，窗口才接得上，不会当成漏帧把对话清空。
                 let start = if include_history {
                     from
+                } else if reset {
+                    history_len
                 } else {
                     from.min(history_len)
                 };
                 if image_refs {
                     prepare_image_refs(&reduced, start, window_end);
                 }
-                (range(start), None)
+                let mut snapshot = range(start);
+                snapshot.entries_reset = reset;
+                (snapshot, None)
             }
         };
         if let Some(runtime_debug) =
@@ -1714,7 +1699,7 @@ fn push_acp_snapshot_since_with_runtime_debug(
 }
 
 /// 对方要了完整快照：各连接下一帧改发整段帧，发送方镜像跟着重建。
-fn request_full_snapshot_frames(sess: &AcpSession) {
+pub(crate) fn request_full_snapshot_frames(sess: &AcpSession) {
     let out = sess.out.lock();
     for link in out.clients.iter().chain(out.watchers.iter()) {
         link.request_full_frame();
@@ -1890,6 +1875,7 @@ pub(crate) fn start_acp_event_drain(
                     let mut ready = false;
                     let mut provider_idle = false;
                     let mut prompt_refused = false;
+                    let mut refused_ours = false;
                     let mut applied = false;
                     let mut stop = false;
                     // 重试的回退落地后要原样再发的那条。截断先归约进投影，放闸前再排进队列。
@@ -1923,7 +1909,7 @@ pub(crate) fn start_acp_event_drain(
                             &ev,
                             smelt_core::acp_conn::ConversationEvent::PromptNotAccepted
                         ) {
-                            requeue_unaccepted_prompt(sess);
+                            refused_ours |= requeue_unaccepted_prompt(sess);
                             prompt_refused = true;
                             applied = true;
                             continue;
@@ -1945,6 +1931,16 @@ pub(crate) fn start_acp_event_drain(
                             smelt_core::acp_conn::ConversationEvent::TurnFailed(_)
                         ) {
                             restore_unaccepted_to_composer(sess);
+                        } else if matches!(
+                            &ev,
+                            smelt_core::acp_conn::ConversationEvent::TurnEnded(_)
+                        ) && sess.unaccepted_prompt.lock().is_some()
+                        {
+                            // Pi 还没收下刚发出的这一句，这条结束只能属于它之前的那一轮：后台结果
+                            // 自己起的一轮刚结束，事件还在通道里没轮到，用户就发了这一句。收下它
+                            // 会把这一句的回合收掉、放开闸门，Pi 在答，界面却是空闲。驱动先报
+                            // `PromptAccepted` 才会有这一句自己的结束。
+                            continue;
                         }
                         handoff_received |= matches!(
                             &ev,
@@ -2050,9 +2046,11 @@ pub(crate) fn start_acp_event_drain(
                     if handoff_received {
                         crate::provider_switch::acknowledge(sess);
                     }
-                    if prompt_refused && !provider_idle {
-                        // 同一批里如果已经空闲，不能先把相位改成思考中，否则这条空闲信号放不出队。
-                        remember_provider_hold(sess);
+                    // 同一批里已经空闲：空闲界面不能先拉成思考中，否则这条空闲信号放不出队。
+                    // 被拒的是自己发的那一句时照样记 hold：它的回合发出时就开了，要靠紧接着的
+                    // release 收回，下面的 settle 才放得了闸。
+                    if prompt_refused && (refused_ours || !provider_idle) {
+                        remember_provider_hold(sess, refused_ours);
                         applied = true;
                     }
                     if provider_idle {
@@ -2104,6 +2102,7 @@ pub(crate) fn start_acp_event_drain(
                                 sess.active_peer_task.lock().take().map(|task| {
                                     (
                                         task,
+                                        reduced.peer_hops(),
                                         last_turn_reply(reduced.entries()),
                                         reduced.turn_outcome,
                                     )
@@ -2122,14 +2121,15 @@ pub(crate) fn start_acp_event_drain(
                             provider_idle,
                             &subscribers,
                         );
-                        if let Some((task, reply_text, outcome)) = auto_complete
+                        if let Some((task, hops, reply_text, outcome)) = auto_complete
                             && !task.replied
-                            && task.hops > 0
+                            && hops > 0
                         {
                             crate::peer_messages::auto_complete_task(
                                 &session_id,
                                 sess,
                                 task,
+                                hops,
                                 reply_text,
                                 outcome,
                                 &acp_sessions,
@@ -2548,13 +2548,17 @@ pub(crate) fn make_acp_session(
 }
 
 /// Pi 还在跑。空闲界面拉回转圈，好接住迟到的输出；这不是一条新回合。
-pub(crate) fn remember_provider_hold(sess: &AcpSession) {
+///
+/// `refused_ours`：被拒的是我们刚发的那一句（已退回队列）。它发出时就开了回合，所以这时
+/// 界面不是空闲，但这个回合 Pi 并没有收下，同样只是占位：Pi 空下来时要收回，闸门才放得开、
+/// 那一句才重发得出去。只认空闲时，压缩结束只来一个 `ProviderIdle` 的那条路会永远转圈。
+pub(crate) fn remember_provider_hold(sess: &AcpSession, refused_ours: bool) {
     let mut state = sess.reduced.lock();
     let was_idle = matches!(state.phase, smelt_core::daemon_state::DaemonPhase::Idle)
         && state.turn_started_at_ms.is_none();
     smelt_core::acp_session::note_provider_still_running(&mut state);
     drop(state);
-    if was_idle {
+    if was_idle || refused_ours {
         sess.provider_hold.store(true, Ordering::SeqCst);
     }
 }
@@ -2576,15 +2580,18 @@ fn take_unaccepted_prompt(sess: &AcpSession) -> Option<QueuedAcpPrompt> {
     sess.unaccepted_prompt.lock().take()
 }
 
-pub(crate) fn requeue_unaccepted_prompt(sess: &AcpSession) {
+/// 退回了一条就返回 true。
+pub(crate) fn requeue_unaccepted_prompt(sess: &AcpSession) -> bool {
     let Some(mut prompt) = take_unaccepted_prompt(sess) else {
-        return;
+        return false;
     };
     // 「Pi 还在跑」不是用户没说过这句话，只是还没送进去：气泡留在原地，
     // provider 空下来重发同一条，不能再写第二个气泡。
     prompt.echoed = true;
+    smelt_core::acp_session::note_prompt_refused(&mut sess.reduced.lock());
     sess.prompt_in_flight.store(true, Ordering::SeqCst);
     edit_pending_prompts(sess, |queue| queue.push_front(prompt));
+    true
 }
 
 /// 用户撤回还在 daemon 队列里的一条：从队列拿掉，正文和附图回输入框。
@@ -2718,6 +2725,7 @@ pub(crate) fn send_acp_prompt_reserved(
         }
     };
     let is_peer = matches!(origin, AcpPromptOrigin::Peer { .. });
+    let resent_delivery = echoed.then(|| delivery_id.clone());
     // 用户消息先记下再发：驱动发现回合在跑会立刻报拒收，回执不能抢在 `unaccepted_prompt` 之前。
     // 非 Pi 跨对话来信不走 `unaccepted_prompt`，等真正入队成功后再落盘和结算 `peer_inbox`。
     let mut peer_pending = None;
@@ -2746,7 +2754,17 @@ pub(crate) fn send_acp_prompt_reserved(
         } else {
             wrote_echo
         };
-        if wrote_echo {
+        // 被拒收后重发：气泡上次写过，这次只重开回合。发出去之后才开，发不出去就还在队列里，
+        // 界面保持空闲，下次放闸再发。
+        if let Some(delivery_id) = resent_delivery {
+            let moved_from =
+                smelt_core::acp_session::note_prompt_resent(&mut sess.reduced.lock(), delivery_id);
+            match moved_from {
+                Some(offset) => push_acp_snapshot_since(sess, false, Some(offset)),
+                None => push_acp_snapshot(sess, false),
+            }
+            update_acp_daemon_state(sess, subscribers);
+        } else if wrote_echo {
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
         }
@@ -2792,15 +2810,19 @@ fn remember_outgoing_prompt(
     }
     match origin {
         AcpPromptOrigin::User => {
-            smelt_core::acp_session::note_prompt_sent_with_delivery(
+            smelt_core::acp_session::begin_turn(
                 &mut sess.reduced.lock(),
-                text,
-                images,
+                smelt_core::acp_session::TurnInput::User { text, images },
                 delivery_id,
             );
         }
         AcpPromptOrigin::Peer { delivery, .. } => {
-            smelt_core::acp_session::note_peer_message_sent(&mut sess.reduced.lock(), &delivery);
+            // 非 Pi 的信写成事件行、自成一轮，不画成用户气泡。
+            smelt_core::acp_session::begin_turn(
+                &mut sess.reduced.lock(),
+                smelt_core::acp_session::TurnInput::Peer(delivery.clone()),
+                Some(delivery.id.clone()),
+            );
             mark_non_pi_peer_delivered(sess, &delivery);
         }
     }
@@ -2862,7 +2884,6 @@ fn mark_non_pi_peer_delivered(
             message_id: delivery.id.clone(),
             source_session_id: delivery.source_session_id.clone(),
             source_title: delivery.source_title.clone(),
-            hops: delivery.hops,
             replied: false,
         });
     }
@@ -2991,7 +3012,6 @@ pub(crate) fn send_acp_mid_turn_input(
         in_flight_rpc.fetch_sub(1, Ordering::SeqCst);
         let mut state = sess.reduced.lock();
         let _ = state.queued_steering.pop();
-        let _ = state.queued_steering_images.pop();
         return Err("ACP command channel is busy or closed");
     }
     push_acp_snapshot(sess, false);
@@ -3081,6 +3101,8 @@ fn send_acp_compact(sess: &AcpSession) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// 调用方必须持有 `turn_completion`：发出 Cancel 和记下取消要在同一段里做完，否则 drain
+/// 可能在两步之间收掉这一轮、放出下一条，取消标记就落在下一轮头上。
 fn request_acp_cancel(sess: &AcpSession, subscribers: &EventHubHandle) -> Result<(), &'static str> {
     let result = {
         let handle = sess.handle.lock();
@@ -3170,13 +3192,10 @@ pub(crate) fn note_immediate_queue_restore(
         return;
     }
     delivery.awaiting_clear = false;
-    let claimed = smelt_core::acp_session::take_claimed_queue_text(texts, images, &delivery.text);
-    delivery.send = claimed.is_some();
-    match claimed {
-        // 驱动按发出时的原样记着附图；follow-up 的图只有这里有。
-        Some(restored) if !restored.is_empty() => delivery.images = restored,
-        Some(_) => {}
-        None => *slot = None,
+    if smelt_core::acp_session::take_claimed_queue_text(texts, images, &delivery.text) {
+        delivery.send = true;
+    } else {
+        *slot = None;
     }
 }
 
@@ -3539,16 +3558,6 @@ pub(crate) fn apply_acp_user_action(
     if let Some(error) = crate::provider_switch::reject_action(sess, &action) {
         return Err(error);
     }
-    // 用户在这个对话里说话了，别的对话发来的消息链断在这里。
-    if matches!(
-        action,
-        AcpUserAction::Prompt { .. }
-            | AcpUserAction::FollowUp { .. }
-            | AcpUserAction::DeliverQueuedNow { .. }
-    ) {
-        let id = sess.state.lock().id.clone();
-        crate::peer_messages::reset_chain(&id);
-    }
     // 回复、批准、回答、停下、重试：用户看过这段对话了。带投递 id 的是任务、自动化送来的。
     if matches!(
         action,
@@ -3794,7 +3803,12 @@ fn apply_acp_user_action_inner(
             send_acp_rewind(sess, Some(entry_index), false)
         }
         AcpUserAction::RetryLastTurn => send_acp_rewind(sess, None, true),
-        AcpUserAction::Cancel => request_acp_cancel(sess, subscribers),
+        AcpUserAction::Cancel => {
+            let _turn = sess.turn_completion.lock();
+            request_acp_cancel(sess, subscribers)?;
+            flush_after_cards_cleared_locked(sess, subscribers);
+            Ok(())
+        }
         AcpUserAction::SetConfigOption {
             config_id,
             value_id,
@@ -3843,6 +3857,7 @@ fn apply_acp_user_action_inner(
             tool_call_id,
             option_id,
         } => {
+            let _turn = sess.turn_completion.lock();
             let mut reduced = sess.reduced.lock();
             let exists = reduced.permissions.iter().any(|card| {
                 card.tool_call_id == tool_call_id
@@ -3858,6 +3873,7 @@ fn apply_acp_user_action_inner(
             drop(reduced);
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
+            flush_after_cards_cleared_locked(sess, subscribers);
             Ok(())
         }
         AcpUserAction::ElicitationChoose { field_ix, opt_ix } => {
@@ -3884,9 +3900,11 @@ fn apply_acp_user_action_inner(
         }
         AcpUserAction::ElicitationSubmit => submit_acp_elicitation(sess, subscribers),
         AcpUserAction::ElicitationDismiss => {
+            let _turn = sess.turn_completion.lock();
             smelt_core::acp_session::dismiss_elicitation(&mut sess.reduced.lock());
             push_acp_snapshot(sess, false);
             update_acp_daemon_state(sess, subscribers);
+            flush_after_cards_cleared_locked(sess, subscribers);
             Ok(())
         }
     }
@@ -3896,11 +3914,19 @@ pub(crate) fn submit_acp_elicitation(
     sess: &AcpSession,
     subscribers: &EventHubHandle,
 ) -> Result<(), &'static str> {
+    // 会话恢复出来的提问没有回执，答案只能当一句话发出去；答不全就不发、卡片留着。
     let recovered_answer = {
         let reduced = sess.reduced.lock();
-        smelt_core::acp_session::recovered_elicitation_answer(&reduced)
+        reduced
+            .elicitation
+            .as_ref()
+            .filter(|card| card.responder.is_none())
+            .map(|_| smelt_core::acp_session::recovered_elicitation_answer(&reduced))
     };
-    if let Some(text) = recovered_answer {
+    if let Some(answer) = recovered_answer {
+        let Some(text) = answer else {
+            return Err("the restored question is not fully answered");
+        };
         smelt_core::acp_session::dismiss_elicitation(&mut sess.reduced.lock());
         // 卡片撤掉了就同步会话状态：答案转成的提示可能只是排队，那条路不同步，客户端会
         // 一直以为还在等这道题。
@@ -3917,10 +3943,26 @@ pub(crate) fn submit_acp_elicitation(
         );
     }
 
+    let _turn = sess.turn_completion.lock();
     smelt_core::acp_session::submit_elicitation(&mut sess.reduced.lock());
     push_acp_snapshot(sess, false);
     update_acp_daemon_state(sess, subscribers);
+    flush_after_cards_cleared_locked(sess, subscribers);
     Ok(())
+}
+
+/// 回合外的卡片（后台来的审批、会话恢复出来的提问）挂着时，界面不是空闲，用户发的消息
+/// 进了队列；这种卡片收掉后没有 `TurnEnded` 来放闸，队列就一直不动。卡片收掉、界面回到
+/// 空闲时在这里放一条，之后照常由那一轮的结束接着放。调用方必须持有 `turn_completion`。
+fn flush_after_cards_cleared_locked(sess: &AcpSession, subscribers: &EventHubHandle) {
+    let idle = {
+        let reduced = sess.reduced.lock();
+        matches!(reduced.phase, smelt_core::daemon_state::DaemonPhase::Idle)
+            && reduced.turn_started_at_ms.is_none()
+    };
+    if idle {
+        flush_pending_acp_prompt_locked(sess, subscribers);
+    }
 }
 
 /// 用户输入与 Task/Peer/Automation delivery 的分界。Direct 绑定进入 ACP；
@@ -4080,6 +4122,7 @@ fn apply_submit_config_values(
 pub(crate) fn handle_acp_submit_input<C: ClientSocket>(
     mut conn: C,
     v: &serde_json::Value,
+    sessions: &Sessions,
     acp_sessions: &AcpSessions,
     workspace_directory: &WorkspaceDirectoryReader,
     subscribers: &EventHubHandle,
@@ -4121,10 +4164,9 @@ pub(crate) fn handle_acp_submit_input<C: ClientSocket>(
                 "automation Run input is daemon-owned",
             ));
         }
-        // 用户在这个对话里说话了，别的对话发来的消息链断在这里，提醒也算看过。
-        crate::peer_messages::reset_chain(id);
+        // 用户在这个对话里说话了，提醒也算看过。
         subscribers.mark_attention_read(id);
-        let slot = conversation_slot(id, acp_sessions, workspace_directory, subscribers)
+        let slot = conversation_slot(id, sessions, acp_sessions, workspace_directory, subscribers)
             .and_then(|slot| {
                 crate::acp_idle::launch_for_user_input(id, &slot, acp_sessions, subscribers)?;
                 Ok(slot)
@@ -4749,6 +4791,7 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
     mut conn: C,
     mut reader: BufReader<C>,
     v: &serde_json::Value,
+    sessions: &Sessions,
     acp_sessions: AcpSessions,
     workspace_directory: &WorkspaceDirectoryReader,
     subscribers: &EventHubHandle,
@@ -4760,8 +4803,14 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
     let include_debug = request_includes_debug(v);
     let image_refs = request_image_refs(v);
     let entry_version = request_entry_version(v);
-    // 旁观不唤醒挂起的 runtime：镜像够看。
-    let slot = match conversation_slot(&id, &acp_sessions, workspace_directory, subscribers) {
+    // 注册表里没有的按目录拉起；挂起的不唤醒：镜像够看。
+    let slot = match conversation_slot(
+        &id,
+        sessions,
+        &acp_sessions,
+        workspace_directory,
+        subscribers,
+    ) {
         Ok(slot) => slot,
         Err(reason) => {
             let _ = smelt_runtime_client::protocol::write_json_line(
@@ -4856,14 +4905,12 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
         .retain(|w| w.fd != attached_fd);
 }
 
-/// 桌面端收到唤醒请求后立刻 `acp_open`，slot 在它接上时就已占住；等的只是事件
-/// 投递和 GUI 主线程的一拍。宽裕到覆盖 GUI 刚起、对话占位还在恢复的窗口。
-const ACP_WAKE_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// 这段对话的注册表槽：在就直接给；不在但在工作区目录里（daemon 冷启动后桌面只放了
-/// 占位），请桌面打开再等它出现。错误串直接给人看：手机上的提示、peer 发送方收到的退信。
+/// 这段对话的注册表槽：在就直接给；不在但在工作区目录里（daemon 重启、进程被回收后
+/// 只剩目录那一条），按目录记的启动方式拉起来。错误串直接给人看：手机上的提示、peer
+/// 发送方收到的退信。
 pub(crate) fn conversation_slot(
     id: &str,
+    sessions: &Sessions,
     acp_sessions: &AcpSessions,
     workspace_directory: &WorkspaceDirectoryReader,
     subscribers: &EventHubHandle,
@@ -4871,12 +4918,14 @@ pub(crate) fn conversation_slot(
     if let Some(slot) = acp_sessions.get(id) {
         return Ok(slot);
     }
-    wake_dormant_conversation(
-        id,
+    let acp = workspace_directory
+        .acp(id)
+        .ok_or_else(|| "This conversation is no longer running.".to_string())?;
+    ensure_acp_session(
+        &dormant_open_request(acp),
+        sessions,
         acp_sessions,
-        workspace_directory,
         subscribers,
-        ACP_WAKE_TIMEOUT,
     )
 }
 
@@ -4884,43 +4933,56 @@ pub(crate) fn conversation_slot(
 /// 投递都走这里，不各写一套拉起。
 pub(crate) fn ensure_conversation_runtime(
     id: &str,
+    sessions: &Sessions,
     acp_sessions: &AcpSessions,
     workspace_directory: &WorkspaceDirectoryReader,
     subscribers: &EventHubHandle,
 ) -> Result<Arc<AcpSlot<AcpSession>>, String> {
-    let slot = conversation_slot(id, acp_sessions, workspace_directory, subscribers)?;
+    let slot = conversation_slot(id, sessions, acp_sessions, workspace_directory, subscribers)?;
     crate::acp_idle::wake_suspended_acp_session(id, &slot, acp_sessions, subscribers)?;
     Ok(slot)
 }
 
-/// 把一段桌面端拥有、当前没在跑的对话拉起来，等到 runtime slot 出现。
-fn wake_dormant_conversation(
-    id: &str,
-    acp_sessions: &AcpSessions,
-    workspace_directory: &WorkspaceDirectoryReader,
-    subscribers: &EventHubHandle,
-    timeout: Duration,
-) -> Result<Arc<AcpSlot<AcpSession>>, String> {
-    if !workspace_directory.has_acp(id) {
-        return Err("This conversation is no longer running.".to_string());
+/// 目录里一段没在跑的对话重新拉起时的打开请求，和桌面点开它发的 `acp_open` 一致
+/// （`plugins/conversation` 的 `buildAcpLaunchPayload`）：启动规格按恢复补齐智能体定义，
+/// 续接目录记的 provider 对话，写回最后生效的配置。
+pub(crate) fn dormant_open_request(
+    acp: smelt_core::workspace_directory::WorkspaceAcp,
+) -> AcpOpenRequest {
+    let provider_key = Some(smelt_core::provider_switch::provider_key(&acp));
+    let launch = smelt_core::agent_definition_store::prepare_launch(
+        smelt_core::agent_definition_store::LaunchPrepareParams {
+            launch: acp.launch,
+            prep: smelt_core::agent_definition_store::LaunchPrep {
+                agent_definition_id: acp.agent_definition_id,
+                restore: true,
+                restart: None,
+            },
+        },
+    )
+    .launch;
+    AcpOpenRequest {
+        provider_key,
+        id: acp.sid,
+        cwd: acp.cwd,
+        launch,
+        ephemeral_env: BTreeMap::new(),
+        resume_id: normalize_resume_id(acp.history_session_id),
+        fork_id: None,
+        fork_cut: None,
+        conversation_binding: Some(smelt_core::conversation::ConversationBinding::Direct),
+        pending_agent_preset: acp.pending_agent_preset,
+        omit_history: false,
+        initial_config: acp.config_values,
+        initial_prompt: acp
+            .pending_prompt
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| smelt_core::acp_session::AcpInitialPrompt {
+                text,
+                images: Vec::new(),
+            }),
+        disallowed_tools: Vec::new(),
     }
-    match subscribers.request_conversation_wake(id) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(
-                "Smelt is not open on the computer, so this conversation can't be resumed."
-                    .to_string(),
-            );
-        }
-        Err(error) => {
-            eprintln!("[acp] 唤醒对话 {id} 失败：{error}");
-            return Err("Could not ask the computer to resume this conversation.".to_string());
-        }
-    }
-    // 登记时就醒，超时只是上限。
-    acp_sessions
-        .wait_for(id, timeout)
-        .ok_or_else(|| "The computer did not resume this conversation in time.".to_string())
 }
 
 /// 请求没写就照旧带调试 sidecar：桌面的调试面板靠它。

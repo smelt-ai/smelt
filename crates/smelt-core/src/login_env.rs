@@ -572,14 +572,19 @@ fn apply_environment<'a>(
     for (key, value) in &login.vars {
         command.env(key, value);
     }
-    if let Some(registry) = crate::mirrors::npm_registry_fallback() {
+    // 系统代理读一次，选不选镜像和补不补代理看同一份，免得中途开关代理两边对不上。
+    let system_proxy = read_system_proxy();
+    let system_https_proxy = system_proxy
+        .as_ref()
+        .is_some_and(|proxy| proxy.https.is_some());
+    if let Some(registry) = crate::mirrors::npm_registry_fallback(system_https_proxy) {
         command.env("NPM_CONFIG_REGISTRY", registry);
     }
     command.env("PATH", &login.path);
     for (key, value) in overrides {
         command.env(key, value);
     }
-    crate::system_proxy::apply_system_proxy_fallback(command, read_system_proxy);
+    crate::system_proxy::apply_system_proxy_fallback(command, || system_proxy);
     command
 }
 

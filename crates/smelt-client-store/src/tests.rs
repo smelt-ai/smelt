@@ -702,8 +702,6 @@ fn records_round_trip_and_start_empty() {
     let (store, path) = temp_store();
     assert_eq!(store.appearance().unwrap(), None);
     assert_eq!(store.workspace_ui().unwrap(), None);
-    assert!(!store.runtime_migrated().unwrap());
-
     store.put_appearance(&appearance()).unwrap();
     assert_eq!(store.appearance().unwrap(), Some(appearance()));
 
@@ -715,9 +713,6 @@ fn records_round_trip_and_start_empty() {
     store.put_workspace_ui(&moved).unwrap();
     assert_eq!(store.workspace_ui().unwrap(), Some(moved));
 
-    store.mark_runtime_migrated().unwrap();
-    store.mark_runtime_migrated().unwrap();
-    assert!(store.runtime_migrated().unwrap());
     cleanup(&path);
 }
 
@@ -900,7 +895,6 @@ fn legacy_preference_rows_move_into_tables_once() {
         })
     );
     assert_eq!(store.workspace_ui().unwrap(), Some(workspace_ui()));
-    assert!(store.runtime_migrated().unwrap());
     drop(store);
 
     let connection = Connection::open(&path).unwrap();

@@ -133,6 +133,21 @@ function emptyUsage(): Usage {
 }
 
 /** 单任务和并行默认在后台跑。chain 要吃上一步输出，必须挡住这一轮。 */
+/**
+ * 模型常把没用到的可选字符串参数填成 `""`。空串要按「没传」处理，否则 `model: ""`
+ * 会挡住继承父会话模型，子进程不带 `--model`，落到 Pi 自己按服务商顺序挑的默认模型。
+ */
+export function omitBlankStrings<T extends { tasks?: object[]; chain?: object[] }>(params: T): T {
+  const strip = <V extends object>(value: V): V =>
+    Object.fromEntries(
+      Object.entries(value).filter(([, field]) => !(typeof field === "string" && field.trim() === "")),
+    ) as V;
+  const result = strip(params);
+  if (params.tasks) result.tasks = params.tasks.map(strip);
+  if (params.chain) result.chain = params.chain.map(strip);
+  return result;
+}
+
 export function subagentShouldBackground(input: { background?: boolean; chain?: readonly unknown[] }): boolean {
 	if ((input.chain?.length ?? 0) > 0) return false;
 	return input.background !== false;
@@ -528,7 +543,9 @@ async function runAgentProcess(
           current.usage.cost += usage.cost?.total || 0;
           current.usage.contextTokens = usage.totalTokens || current.usage.contextTokens;
         }
-        if (!current.model && event.message.model) current.model = event.message.model;
+        if (event.message.provider && event.message.model) {
+          current.model = `${event.message.provider}/${event.message.model}`;
+        }
         if (event.message.stopReason) current.stopReason = event.message.stopReason;
         if (event.message.errorMessage) current.errorMessage = event.message.errorMessage;
         const output = extractAssistantText(event.message);
@@ -725,7 +742,8 @@ function registerSmeltSubagentTool(pi: ExtensionAPI): void {
       ),
     }),
 
-    async execute(toolCallId, params, signal, onUpdate, ctx) {
+    async execute(toolCallId, rawParams, signal, onUpdate, ctx) {
+      const params = omitBlankStrings(rawParams);
       liveContext = ctx;
       const agentScope: AgentScope = params.agentScope ?? "user";
       const discovery = discoverAgents(ctx.cwd, agentScope);
@@ -797,7 +815,10 @@ function registerSmeltSubagentTool(pi: ExtensionAPI): void {
               parentSessionId,
               title: subagentTitle(spec),
               agent: spec.agent || spec.label || "ad-hoc",
-              ...(spec.model ? { model: spec.model } : {}),
+              // 先报预计的模型；子进程第一条回复带着实际的 provider/model，由 progress 更正。
+              ...(spec.model || (!spec.agent && parentModel)
+                ? { model: spec.model || parentModel }
+                : {}),
             });
             id = registered.id;
             sessionFile = registered.sessionFile;
@@ -817,6 +838,7 @@ function registerSmeltSubagentTool(pi: ExtensionAPI): void {
                 turns: partial.usage.turns,
                 toolCalls: partial.toolCalls,
                 ...(partial.lastActivity ? { lastActivity: partial.lastActivity } : {}),
+                ...(partial.model ? { model: partial.model } : {}),
               }),
             )
           : undefined;

@@ -3,8 +3,6 @@
 //! 对话存在 SQLite 表 `automation_run_transcript`，随 `automation_run` 级联删除。
 //! 不进 JSON 文件，也不进 Pi 的交互 session 库。
 
-use std::collections::HashSet;
-
 use smelt_store::Store;
 
 use crate::acp_chat::{AcpEntry, AcpImage, ToolOutputPart};
@@ -25,12 +23,6 @@ pub fn save_run_transcript_on(
 pub fn load_run_transcript_on(store: &Store, run_id: &str) -> Option<Vec<AcpEntry>> {
     let raw = store.get_automation_run_transcript(run_id.trim()).ok()??;
     serde_json::from_slice(&raw).ok()
-}
-
-pub fn retain_run_transcripts_on(store: &Store, keep: &HashSet<String>) -> Result<(), String> {
-    store
-        .retain_automation_run_transcripts(keep)
-        .map_err(Into::into)
 }
 
 /// GUI 详情页用：读出结构化条目，由界面逐条渲染。不拼成 Markdown——工具输出里的
@@ -111,7 +103,7 @@ mod tests {
             "automation_name": "A",
             "cwd": "/",
             "permission_mode": "full_access",
-            "action": {"type": "shell", "command": "true", "args": []}
+            "action": {"type": "shell", "command": "true"}
         }))
         .unwrap();
         let runs = run_ids
@@ -138,12 +130,8 @@ mod tests {
             })
             .collect();
         store
-            .put_automation_snapshot(&smelt_store::AutomationSnapshot {
-                schema_version: 1,
-                store_id: "s".into(),
-                revision: 1,
-                timezone_fingerprint: "UTC".into(),
-                automations: vec![smelt_store::AutomationRecord {
+            .apply_automation_change(&smelt_store::AutomationChange {
+                put_automations: vec![smelt_store::AutomationRecord {
                     id: "auto-1".into(),
                     name: "A".into(),
                     enabled: true,
@@ -151,14 +139,13 @@ mod tests {
                     trigger_json: b"{}".to_vec(),
                     action_json: serde_json::to_vec(&serde_json::json!({
                         "type": "shell",
-                        "command": "true",
-                        "args": []
+                        "command": "true"
                     }))
                     .unwrap(),
                     sinks_json: b"[]".to_vec(),
                 }],
-                states: Vec::new(),
-                runs,
+                put_runs: runs,
+                ..Default::default()
             })
             .unwrap();
     }
@@ -228,18 +215,6 @@ mod tests {
         .unwrap();
         let loaded = load_run_transcript_on(&store, "schedule:auto-1:1710000000").unwrap();
         assert!(matches!(loaded.as_slice(), [AcpEntry::User(text)] if text == "tick"));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn retain_deletes_pruned_runs_only() {
-        let (dir, store) = temp_store("retain");
-        seed_runs(&store, &["keep", "drop"]);
-        save_run_transcript_on(&store, "keep", &[AcpEntry::User("a".into())]).unwrap();
-        save_run_transcript_on(&store, "drop", &[AcpEntry::User("b".into())]).unwrap();
-        retain_run_transcripts_on(&store, &HashSet::from(["keep".to_string()])).unwrap();
-        assert!(load_run_transcript_on(&store, "keep").is_some());
-        assert!(load_run_transcript_on(&store, "drop").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

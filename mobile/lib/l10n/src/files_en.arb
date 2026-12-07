@@ -23,5 +23,17 @@
   "filesPathCopied": "Path copied",
   "filesPlain": "Plain text · too large to highlight",
   "filesLines": "{count} lines",
-  "@filesLines": {"placeholders": {"count": {"type": "int"}}}
+  "@filesLines": {"placeholders": {"count": {"type": "int"}}},
+  "filesSystemOnly": "Opens in the system viewer",
+  "filesSystemOnlyBody": "Videos, PDFs and documents like this one are downloaded to this phone and opened by the system.",
+  "filesFetchOpen": "Download and open · {size}",
+  "@filesFetchOpen": {"placeholders": {"size": {"type": "String"}}},
+  "filesOpenDownloaded": "Open",
+  "filesFetchProgress": "Downloading {done} of {total}",
+  "@filesFetchProgress": {"placeholders": {"done": {"type": "String"}, "total": {"type": "String"}}},
+  "filesPartial": "Showing only the beginning of this {total} file",
+  "@filesPartial": {"placeholders": {"total": {"type": "String"}}},
+  "filesOpenInSystem": "Open in another app",
+  "filesFetchFailed": "Download failed",
+  "filesSystemOpenFailed": "No app on this phone can open this file"
 }

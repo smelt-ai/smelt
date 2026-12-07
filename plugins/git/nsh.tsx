@@ -4,7 +4,7 @@
 //           + 右 <ResizablePanelGroup> 多仓分组改动树 & 每仓独立提交框
 // - 历史页：三栏 <ResizablePanelGroup>（分支树 + <SmeltVector> 矢量贝塞尔分支图/提交列表 + 提交详情/单文件 Diff）
 // - 全事件驱动（project.watch / project_changed / reconnected / window_activated），仅前台可见时 60s 自动 fetch。
-import { computed, effect, List, Overlay, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, List, Overlay, Scroll, type Signal, signal, Text, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import type { SmeltIconPath } from "smelt/sdk";
 import {
@@ -248,7 +248,7 @@ const branchCache = new Map<string, { value: BranchList; stale: boolean; fetched
 const branchGeneration = new Map<string, number>();
 const branchInflight = new Set<string>();
 
-const commitMessages = new Map<string, ReturnType<typeof signal<string>>>();
+const commitMessages = new Map<string, Signal<string>>();
 
 function commitMessageSignal(repoKey: string) {
   let sig = commitMessages.get(repoKey);
@@ -264,7 +264,8 @@ const indexPending = new Map<string, { completed: boolean }>();
 const repoCollapsed = new Set<string>();
 const treeCollapsed = new Set<string>();
 const collapsedDiffFiles = new Set<string>();
-const watches = new Set<string>();
+/** 在监听的项目 → 这次 project.watch 请求的标记；重连后重开监听会换一个新标记。 */
+const watches = new Map<string, object>();
 const failedWatches = new Set<string>();
 const parked = new Map<string, ParkedUi>();
 const autofetchAt = new Map<string, number>();
@@ -346,8 +347,11 @@ function syncBadge() {
 function ensureWatch(project: ProjectRef) {
   const k = projectKey(project.machine, project.root);
   if (watches.has(k) || failedWatches.has(k)) return;
-  watches.add(k);
+  const attempt = {};
+  watches.set(k, attempt);
   void call(project.machine, "project.watch", { root: project.root }).catch((err) => {
+    // 请求在路上时已经重连、重开了监听：这次失败不作数，别动新开的那份。
+    if (watches.get(k) !== attempt) return;
     watches.delete(k);
     failedWatches.add(k);
     console.error(`[git] project.watch(${project.root}) failed:`, err);
@@ -562,6 +566,11 @@ function ensureBranches(repo: ProjectRef) {
     })
     .catch((err) => {
       branchInflight.delete(k);
+      // 请求在路上时已经重连或失效过：这次失败不作数，按新状态再取。
+      if ((branchGeneration.get(k) ?? 0) !== reqGen) {
+        ensureBranches(repo);
+        return;
+      }
       console.error(`[git] branches(${repo.root}) failed:`, err);
       const existing = branchCache.get(k);
       if (existing) {
@@ -1534,7 +1543,7 @@ onEvent(
           statusInflight.delete(k);
         }
       }
-      for (const k of [...watches]) {
+      for (const k of [...watches.keys()]) {
         const [m] = splitProjectKey(k);
         if (m === machine) watches.delete(k);
       }
@@ -1711,7 +1720,7 @@ function LeftOutEntry(props: { entry: any; onOpen: () => void }) {
         {props.entry.path}
       </Text>
       <Text
-        class="shrink-0 text-(length:--type-small) text-muted-foreground"
+        class="shrink-0 text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
       >
         {reason() === "directory"
           ? t("diff.left_out_directory")
@@ -2459,7 +2468,7 @@ export function Main() {
                           style={{ paddingHorizontal: 8, height: 24 }}
                         >
                           <Text
-                            class="text-(length:--type-small) text-foreground"
+                            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                             style={{
                               numberOfLines: 1,
                             }}
@@ -2475,7 +2484,7 @@ export function Main() {
                           style={{ paddingHorizontal: 8, height: 24 }}
                         >
                           <Text
-                            class="text-(length:--type-small) text-foreground"
+                            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
                             style={{
                               numberOfLines: 1,
                             }}
@@ -2539,7 +2548,7 @@ export function Main() {
                                   </If>
                                 </View>
                                 <Text
-                                  class="text-(length:--type-small)"
+                                  class="text-(length:--type-ui) leading-(--leading-ui)"
                                   style={{
                                     flex: 1,
                                     minWidth: 0,
@@ -2611,7 +2620,7 @@ export function Main() {
                       }}
                     >
                       <Text
-                        class="text-(length:--type-small) text-muted-foreground"
+                        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                         style={{
                           flex: 1,
                           minWidth: 0,
@@ -2921,7 +2930,7 @@ export function Main() {
                           }}
                         >
                           <Text
-                            class="text-(length:--type-small) text-muted-foreground"
+                            class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                             style={{
                               flex: 1,
                               minWidth: 0,
@@ -2984,7 +2993,7 @@ export function Main() {
                           >
                             <View style={{ paddingVertical: 4 }}>
                               <Text
-                                class="text-(length:--type-small) text-muted-foreground"
+                                class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-muted-foreground"
                                 style={{
                                   paddingHorizontal: 12,
                                   height: 22,
@@ -3221,7 +3230,7 @@ export function Main() {
                                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                                   <SmeltIcon path="icons/bot.svg" size={14} color={look().palette.text} />
                                   <Text
-                                    class="text-(length:--type-small) font-[530] text-foreground"
+                                    class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
                                   >
                                     {t("comment.title")}
                                   </Text>
@@ -3414,7 +3423,7 @@ export function Main() {
       >
         <If when={Boolean(dangerDialog()?.warning)}>
           <Text
-            class="text-(length:--type-small) leading-(--leading-small) text-bad"
+            class="text-(length:--type-ui) leading-(--leading-ui) text-bad"
           >
             {dangerDialog()?.warning ?? ""}
           </Text>

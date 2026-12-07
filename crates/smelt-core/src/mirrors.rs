@@ -35,13 +35,14 @@ pub(crate) fn reachable(host: &str, port: u16) -> bool {
 }
 
 /// 给拉 npm 包的子进程（MCP 预设的 `bun x`、agent 跑的 npm）补的源：
-/// 官方源连不上、用户又没自己配源或代理时是镜像地址，否则 `None`。进程存活期只探一次。
-/// 只在系统设置里配了代理也算配过：子进程会被补上 `HTTPS_PROXY`（见 `system_proxy`），
-/// 走代理连官方源，不该再被改到镜像。
+/// 官方源连不上、用户又没自己配源或代理时是镜像地址，否则 `None`。
+/// 系统设置里开着 HTTPS 代理也算配过：子进程会被补上 `HTTPS_PROXY`（见 `system_proxy`），
+/// 走代理连官方源，不该再被改到镜像。代理随时会开关，由调用方每次起进程现读、和补代理
+/// 用同一份读数传进来；其余（用户配置、官方源通不通）进程存活期只探一次。
 /// Bun 和 npm 都认 `NPM_CONFIG_REGISTRY`。
-pub(crate) fn npm_registry_fallback() -> Option<&'static str> {
-    static FALLBACK: OnceLock<Option<&'static str>> = OnceLock::new();
-    *FALLBACK.get_or_init(|| {
+pub(crate) fn npm_registry_fallback(system_https_proxy: bool) -> Option<&'static str> {
+    static PROBED: OnceLock<Option<&'static str>> = OnceLock::new();
+    unless_proxied(system_https_proxy, &PROBED, || {
         let login = crate::login_env::login_environment();
         let lookup = |name: &str| {
             std::env::var(name)
@@ -50,13 +51,22 @@ pub(crate) fn npm_registry_fallback() -> Option<&'static str> {
                 .filter(|value| !value.is_empty())
         };
         let home = dirs::home_dir();
-        if user_configured_network(lookup, home.as_deref())
-            || crate::system_proxy::has_system_https_proxy()
-        {
+        if user_configured_network(lookup, home.as_deref()) {
             return None;
         }
         (!reachable(NPM_REGISTRY_HOST, 443)).then_some(NPM_MIRROR)
     })
+}
+
+fn unless_proxied(
+    system_https_proxy: bool,
+    probed: &OnceLock<Option<&'static str>>,
+    probe: impl FnOnce() -> Option<&'static str>,
+) -> Option<&'static str> {
+    if system_https_proxy {
+        return None;
+    }
+    *probed.get_or_init(probe)
 }
 
 /// 用户自己配过源或代理：环境变量（小写、大写两种写法都认），或者 `~/.npmrc`、
@@ -151,6 +161,20 @@ mod tests {
             &home
         ));
         std::fs::remove_dir_all(home).ok();
+    }
+
+    /// 复现：第一次起进程时开着系统代理，之后关掉；关掉后官方源连不上就该用镜像，
+    /// 再打开又该回到官方源。
+    #[test]
+    fn system_proxy_is_judged_on_every_call() {
+        let probed = OnceLock::new();
+        let unreachable = || Some(NPM_MIRROR);
+        assert_eq!(unless_proxied(true, &probed, unreachable), None);
+        assert_eq!(
+            unless_proxied(false, &probed, unreachable),
+            Some(NPM_MIRROR)
+        );
+        assert_eq!(unless_proxied(true, &probed, unreachable), None);
     }
 
     // 只用本机回环：不碰 DNS 和外网。fake-ip 代理（Clash / Surge 的 TUN 模式）会把

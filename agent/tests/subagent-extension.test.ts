@@ -13,6 +13,7 @@ import smeltSubagentExtension, {
 	SMELT_SUBAGENT_STOP_TOOL_NAME,
 	SMELT_SUBAGENT_TOOL_NAME,
 	dispatchTitle,
+	omitBlankStrings,
 	stopSubagents,
 	subagentShouldBackground,
 } from "../src/subagent/index.ts";
@@ -122,5 +123,22 @@ describe("Smelt Pi subagent extension", () => {
 		expect(subagentShouldBackground({ task: "查日志" } as never)).toBe(true);
 		expect(subagentShouldBackground({ background: false } as never)).toBe(false);
 		expect(subagentShouldBackground({ chain: [{ task: "先查" }, { task: "再改" }] })).toBe(false);
+	});
+
+	test("treats blank optional strings as omitted so the child inherits the parent model", () => {
+		const params = omitBlankStrings({
+			task: "查日志",
+			model: "",
+			agent: " ",
+			label: "",
+			cwd: "",
+			tasks: [{ task: "并行", model: "", agent: "" }],
+			chain: [{ task: "先查", model: "github-copilot/claude-opus-5.5" }],
+		});
+		expect(params).toEqual({
+			task: "查日志",
+			tasks: [{ task: "并行" }],
+			chain: [{ task: "先查", model: "github-copilot/claude-opus-5.5" }],
+		} as unknown as typeof params);
 	});
 });

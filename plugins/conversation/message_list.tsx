@@ -1,6 +1,6 @@
 // 对话消息流列表：自然时间序虚拟列表（initialScrollAtEnd + maintainVisibleContentPosition 自动粘底，
 // 零 inverted 空闲唤醒）、局部流式信号、跨气泡选区、折叠过程行、差异弹窗入口、子智能体卡片与右键菜单。
-import { cleanup, computed, Image, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, Image, List, Scroll, type Signal, signal, Text, untracked, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import {
   clipboardWrite,
@@ -13,10 +13,10 @@ import {
   SmeltDisclosure,
   SmeltDisclosureChevron,
   SmeltIcon,
-  SmeltMarkdown,
   SmeltRow,
   theme,
 } from "smelt/sdk";
+import { LinkedMarkdown } from "./file_preview.tsx";
 import type { EditDiffDialogState, EditFileItem } from "./edit_diff_dialog.tsx";
 import { ct } from "./i18n.ts";
 import {
@@ -394,7 +394,7 @@ function ToolCallRow(props: {
         <SmeltIcon spin={props.visible()} size={12} color={look().palette.muted} />
       </If>
       <Text
-        class="text-(length:--type-small)"
+        class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall)"
         style={{
           flex: 1,
           minWidth: 0,
@@ -445,7 +445,7 @@ function ToolCallRow(props: {
                       {ans().question}
                     </Text>
                     <If when={(ans().answer?.length ?? 0) > 0}>
-                      <Text class="text-(length:--type-small) text-foreground">
+                      <Text class="text-(length:--type-text-small) leading-(--leading-text-small) text-foreground">
                         {(ans().answer ?? []).join(", ")}
                       </Text>
                     </If>
@@ -580,13 +580,13 @@ function ToolCallRow(props: {
                   {(child) => (
                     <View>
                       <If when={Boolean(child()?.Assistant)}>
-                        <SmeltMarkdown
+                        <LinkedMarkdown
                           markdown={child().Assistant.text ?? ""}
                           cwd={props.cwd()}
                           machine={props.machine()}
                           styles={
                             child().Assistant.thought
-                              ? { root: { color: look().palette.muted, fontSize: look().type.small.size } }
+                              ? { root: { color: look().palette.muted, fontSize: look().type.text_xsmall.size, lineHeight: look().type.text_xsmall.line_height } }
                               : undefined
                           }
                         />
@@ -664,7 +664,7 @@ function ToolCallRow(props: {
                         <SmeltIcon spin={props.visible()} size={12} color={look().palette.muted} />
                       </If>
                       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-                        <Text class="text-(length:--type-small) text-foreground" style={{ numberOfLines: 1 }}>
+                        <Text class="text-(length:--type-text-xsmall) leading-(--leading-text-xsmall) text-foreground" style={{ numberOfLines: 1 }}>
                           {runItem().title || runItem().id}
                         </Text>
                         <If when={Boolean(liveMatch()?.lastActivity)}>
@@ -721,7 +721,6 @@ export function MessageList(props: {
   hasOlderHistory: () => boolean;
   loadingOlder: () => boolean;
   atLatest: () => boolean;
-  turnActive: () => boolean;
   /** 连上且没在跑：分叉、编辑重发、重试这些动历史的操作只在这时可用。 */
   settled: () => boolean;
   streamingGlobalIndex: () => number | null;
@@ -746,12 +745,21 @@ export function MessageList(props: {
   onOpenConversation?: (sid: string) => void;
   listRef?: (api: any) => void;
   topPadding?: () => number;
+  /** 展开了哪些工具调用、思考、任务说明：放在会话模型里，列表卸下再挂上还是展开的。 */
+  expandedTools: Signal<Set<string>>;
+  expandedThoughts: Signal<Set<string>>;
+  expandedTaskNotes: Signal<Set<string>>;
+  /** 挂上时从这一行开始显示（上次翻上去时视口里的第一行）；没有或已不在手里就贴底。 */
+  initialScrollKey?: string | null;
 }) {
   const look = theme;
   const isVisible = () => (props.visible ? props.visible() : true);
-  const expandedTools = signal<Set<string>>(new Set());
-  const expandedThoughts = signal<Set<string>>(new Set());
-  const expandedTaskNotes = signal<Set<string>>(new Set());
+  const { expandedTools, expandedThoughts, expandedTaskNotes } = props;
+  const initialIndex = (() => {
+    const key = props.initialScrollKey;
+    if (!key) return -1;
+    return untracked(props.rows).findIndex((r: any) => r.key === key);
+  })();
   const copiedKey = signal<string | null>(null);
   const selectedText = signal("");
   let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -787,7 +795,7 @@ export function MessageList(props: {
     }
   });
 
-  const toggleSet = (sig: ReturnType<typeof signal<Set<string>>>, key: string) => {
+  const toggleSet = (sig: Signal<Set<string>>, key: string) => {
     const next = new Set(sig());
     if (!next.delete(key)) next.add(key);
     sig.set(next);
@@ -796,8 +804,8 @@ export function MessageList(props: {
   const thoughtMarkdownStyles = computed(() => ({
     root: {
       color: look().palette.muted,
-      fontSize: look().type.small.size,
-      lineHeight: look().type.small.line_height,
+      fontSize: look().type.text_xsmall.size,
+      lineHeight: look().type.text_xsmall.line_height,
     },
   }));
 
@@ -816,7 +824,8 @@ export function MessageList(props: {
         }}
         each={props.rows()}
         keyExtractor={(r: any) => r.key}
-        initialScrollAtEnd
+        initialScrollAtEnd={initialIndex < 0}
+        initialScrollIndex={initialIndex < 0 ? undefined : initialIndex}
         alignment="bottom"
         maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 96 }}
         estimatedItemSize={100}
@@ -1065,8 +1074,7 @@ export function MessageList(props: {
                   {/* 3b. Assistant (thought 或 正文) */}
                   <If when={Boolean(entry()?.Assistant)}>
                     {(() => {
-                      const isStreamingCell = () =>
-                        props.turnActive() && props.streamingGlobalIndex() === r().globalIndex;
+                      const isStreamingCell = () => props.streamingGlobalIndex() === r().globalIndex;
                       const bodyText = () =>
                         isStreamingCell()
                           ? props.streamingText()
@@ -1094,7 +1102,7 @@ export function MessageList(props: {
                                       borderLeftWidth: 2,
                                     }}
                                   >
-                                    <SmeltMarkdown
+                                    <LinkedMarkdown
                                       markdown={bodyText()}
                                       streaming={isStreamingCell()}
                                       cwd={props.cwd()}
@@ -1134,7 +1142,7 @@ export function MessageList(props: {
                             onEditResend={() => {}}
                           >
                             <View style={{ width: "100%", paddingVertical: 4, gap: 4 }}>
-                              <SmeltMarkdown
+                              <LinkedMarkdown
                                 markdown={bodyText()}
                                 streaming={isStreamingCell()}
                                 cwd={props.cwd()}
@@ -1236,7 +1244,7 @@ export function MessageList(props: {
                           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                             <SmeltIcon path="icons/circle-x.svg" size={14} color={look().palette.bad} />
                             <Text
-                              class="flex-1 text-(length:--type-small) font-[530] text-bad"
+                              class="flex-1 text-(length:--type-text-small) leading-(--leading-text-small) font-medium text-bad"
                             >
                               {ct("entry.turn_failed")}
                             </Text>
@@ -1256,7 +1264,7 @@ export function MessageList(props: {
                             </If>
                           </View>
                           <If when={Boolean(tf()?.detail)}>
-                            <Text class="text-(length:--type-small) text-foreground">
+                            <Text class="text-(length:--type-text-small) leading-(--leading-text-small) text-foreground">
                               {tf()?.detail ?? ""}
                             </Text>
                           </If>

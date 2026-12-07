@@ -184,6 +184,8 @@ export interface EntryWindow {
   revision: number;
   history_session_id: string | null;
   acp_session_id: string | null;
+  /** 快照的 `entries_reset`：整窗替换，不和手里的窗口拼。 */
+  reset?: boolean;
 }
 
 /**
@@ -892,21 +894,18 @@ export function onAcpEvent(listener: (event: any) => void): () => void {
 export function acpSubscribe(params: {
   subId: string;
   machine: string | null;
-  reuseKey?: string;
   launch: Record<string, unknown>;
 }): Promise<void> {
   return host.call("acp.subscribe", {
     sub_id: params.subId,
     machine: params.machine ?? null,
-    reuse_key: params.reuseKey ?? null,
     launch: params.launch,
   });
 }
 
-export function acpUnsubscribe(subId: string, reuseKey?: string): Promise<void> {
+export function acpUnsubscribe(subId: string): Promise<void> {
   return host.call("acp.unsubscribe", {
     sub_id: subId,
-    reuse_key: reuseKey ?? null,
   });
 }
 
@@ -1339,6 +1338,50 @@ export function clipboardRead(): Promise<string | null> {
 
 export function revealPath(path: string): Promise<void> {
   return host.call("fs.reveal_path", { path });
+}
+
+export function quickLook(path: string): Promise<void> {
+  return host.call("fs.quick_look", { path });
+}
+
+export function openPath(path: string): Promise<void> {
+  return host.call("fs.open_path", { path });
+}
+
+export interface FileFetchProgress {
+  path: string;
+  size: number;
+  modified: number | null;
+  fetched: number;
+  /** 下一段要多少字节（按上一段的速度定），原样交回。 */
+  chunk: number;
+  done: boolean;
+  local: string;
+}
+
+export async function fetchFile(
+  machine: string | null,
+  path: string,
+  options?: {
+    onProgress?: (progress: FileFetchProgress) => void;
+    cancelled?: () => boolean;
+    /** 问清大小、还没开始下时问一句要不要下（大文件先确认）；回 false 就不下，回 null。 */
+    confirm?: (progress: FileFetchProgress) => boolean | Promise<boolean>;
+  },
+): Promise<string | null> {
+  let state: FileFetchProgress = await host.call("fs.fetch_begin", { machine, path });
+  options?.onProgress?.(state);
+  if (!state.done && options?.confirm && !(await options.confirm(state))) return null;
+  while (!state.done) {
+    if (options?.cancelled?.()) return null;
+    const { size, modified, fetched, chunk } = state;
+    state = await host.call("fs.fetch_step", {
+      machine,
+      state: { path: state.path, size, modified, fetched, chunk },
+    });
+    options?.onProgress?.(state);
+  }
+  return state.local;
 }
 
 export interface ProcessMemoryBreakdown {
@@ -2321,8 +2364,8 @@ export function SmeltSegmented<T extends string>(props: {
               <Text
                 class={
                   on()
-                    ? "text-(length:--type-small) leading-(--leading-small) font-[530] text-foreground"
-                    : "text-(length:--type-small) leading-(--leading-small) font-[440] text-muted-foreground"
+                    ? "text-(length:--type-ui) leading-(--leading-ui) font-[440] text-foreground"
+                    : "text-(length:--type-ui) leading-(--leading-ui) font-[440] text-muted-foreground"
                 }
                 style={{ numberOfLines: 1 }}
               >
@@ -2768,6 +2811,13 @@ const DEFAULT_MARKDOWN_STYLE = { width: "100%", minWidth: 0 };
 const renderMermaidCustom = (node: any) =>
   node?.name === "mermaid" ? <MermaidDiagramBlock source={node.text ?? ""} /> : null;
 
+export interface FileLinkPress {
+  machine: string | null;
+  path: string;
+  line: number | null;
+  modifiers: { control?: boolean; alt?: boolean; shift?: boolean; platform?: boolean };
+}
+
 export function SmeltMarkdown(props: {
   /** 二选一：正文，或 blob 里正文的 `blob:` 地址（大文件不进插件的 JS 堆）。 */
   markdown?: string;
@@ -2779,6 +2829,10 @@ export function SmeltMarkdown(props: {
   style?: any;
   styles?: Record<string, any>;
   onLinkError?: (error: unknown) => void;
+  /**
+   * 接管文件链接的点按（默认交给 `openFile`）。`modifiers` 是按下时按住的键（`platform` 在 macOS 是 ⌘）。
+   */
+  onFileLinkPress?: (link: FileLinkPress) => void;
 }) {
   const look = theme;
   const tvStyles = computed(() => {
@@ -2834,12 +2888,19 @@ export function SmeltMarkdown(props: {
       renderCustom={renderMermaidCustom}
       styles={tvStyles()}
       style={rootStyle()}
-      onLinkPress={(event: { url?: string }) => {
+      onLinkPress={(event: { url?: string; modifiers?: FileLinkPress["modifiers"] }) => {
         const url = event?.url ?? "";
         if (!url || url.startsWith("#")) return;
         const machine = props.machine ?? null;
         const parsed = parseFileLink(pathStyle(machine), url, props.cwd ?? null);
-        if (parsed) {
+        if (parsed && props.onFileLinkPress) {
+          props.onFileLinkPress({
+            machine,
+            path: parsed.path,
+            line: parsed.line ?? null,
+            modifiers: event?.modifiers ?? {},
+          });
+        } else if (parsed) {
           openFile({ machine, path: parsed.path, line: parsed.line }).catch((error) => {
             if (props.onLinkError) props.onLinkError(error);
             else console.error("[smelt/sdk] openFile failed:", error);

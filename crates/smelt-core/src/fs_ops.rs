@@ -259,13 +259,34 @@ fn move_paths(params: &FsMoveParams) -> Result<(&Path, &Path), FsError> {
         }
     }
     std::fs::symlink_metadata(from).map_err(|e| io_error(&params.from, e))?;
-    if to != from && to.starts_with(from) {
+    if holds(from, to) {
         return Err(FsError::Invalid(format!(
             "can't put {} inside itself",
             params.from
         )));
     }
+    // 覆盖要先删掉目标；目标若是装着来源的目录，来源和同目录的东西会一起没了。
+    if holds(to, from) {
+        return Err(FsError::Invalid(format!(
+            "can't replace {} with something inside it",
+            params.to
+        )));
+    }
     Ok((from, to))
+}
+
+/// `outer` 是 `inner` 的上级目录。经链接走到 `inner` 的写法也算，所以再按解开链接后的
+/// 真实位置比一次；最后一段不跟，链接本身就是那个条目（删它只删链接）。
+fn holds(outer: &Path, inner: &Path) -> bool {
+    fn real_location(path: &Path) -> Option<std::path::PathBuf> {
+        let parent = dunce::canonicalize(path.parent()?).ok()?;
+        Some(parent.join(path.file_name()?))
+    }
+    let below = |outer: &Path, inner: &Path| outer != inner && inner.starts_with(outer);
+    below(outer, inner)
+        || real_location(outer)
+            .zip(real_location(inner))
+            .is_some_and(|(outer, inner)| below(&outer, &inner))
 }
 
 pub fn rename(params: &FsMoveParams) -> Result<(), FsError> {
@@ -281,15 +302,33 @@ pub fn rename(params: &FsMoveParams) -> Result<(), FsError> {
         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
             clear_target(to, params, false)?;
             copy_tree(from, to).map_err(|e| io_error(&params.to, e))?;
-            let meta = std::fs::symlink_metadata(from).map_err(|e| io_error(&params.from, e))?;
-            let removed = if meta.is_dir() {
-                std::fs::remove_dir_all(from)
-            } else {
-                std::fs::remove_file(from)
-            };
-            removed.map_err(|e| io_error(&params.from, e))
+            remove_entry(from).map_err(|e| io_error(&params.from, e))
         }
         Err(error) => Err(io_error(&params.from, error)),
+    }
+}
+
+/// 把 `from` 挪到 `to`。跨卷改名不了时复制一份（链接照链接复制）再删掉原处；复制到一半
+/// 失败就删掉复制出来的半份，原处不动。`to` 必须原本不存在：失败时删的就是它。
+pub fn move_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            if let Err(error) = copy_tree(from, to) {
+                let _ = remove_entry(to);
+                return Err(error);
+            }
+            remove_entry(from)
+        }
+        moved => moved,
+    }
+}
+
+/// 删掉一个文件、链接（不碰它指着的）或整个目录。
+pub(crate) fn remove_entry(path: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
     }
 }
 
@@ -302,9 +341,9 @@ pub fn copy(params: &FsMoveParams) -> Result<(), FsError> {
     copy_tree(from, to).map_err(|e| io_error(&params.to, e))
 }
 
-/// 复制一个文件、符号链接或整个目录。目标不能已经存在。macOS 上 `std::fs::copy` 在 APFS
-/// 上是克隆，不占新空间。
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+/// 复制一个文件、符号链接或整个目录，里面的链接照链接复制（同 `cp -R`）。目标不能已经
+/// 存在。macOS 上 `std::fs::copy` 在 APFS 上是克隆，不占新空间。
+pub fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
         return copy_symlink(from, to);
@@ -727,6 +766,58 @@ mod tests {
             copy(&moving(&dir, &inner, false)),
             Err(FsError::Invalid(_))
         ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn overwriting_a_folder_that_holds_the_source_is_refused_and_deletes_nothing() {
+        let root = temp_dir("over-parent");
+        let dir = root.join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("a.txt");
+        std::fs::write(&source, "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+
+        for result in [
+            copy(&moving(&source, &dir, true)),
+            rename(&moving(&source, &dir, true)),
+            copy(&moving(&source, &root, true)),
+            rename(&moving(&source, &root, true)),
+        ] {
+            assert!(matches!(result, Err(FsError::Invalid(_))), "{result:?}");
+            assert_eq!(std::fs::read_to_string(&source).unwrap(), "a");
+            assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_source_reached_through_a_link_still_counts_as_inside_the_target() {
+        let root = temp_dir("over-parent-link");
+        let dir = root.join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::os::unix::fs::symlink(&dir, root.join("alias")).unwrap();
+        let source = root.join("alias/a.txt");
+
+        for result in [
+            copy(&moving(&source, &dir, true)),
+            rename(&moving(&source, &dir, true)),
+        ] {
+            assert!(matches!(result, Err(FsError::Invalid(_))), "{result:?}");
+            assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a");
+        }
+
+        // 反过来，经链接把目录放进它自己里面也不行。
+        let inner = root.join("alias/inner");
+        for result in [
+            copy(&moving(&dir, &inner, false)),
+            rename(&moving(&dir, &inner, false)),
+        ] {
+            assert!(matches!(result, Err(FsError::Invalid(_))), "{result:?}");
+        }
+        assert!(!dir.join("inner").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

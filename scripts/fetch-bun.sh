@@ -7,8 +7,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# canary：Bun 自报的 Node 版本要 26.12.1 以上，REA 6.8 起才跑得起来（1.4.4 报 26.3.0）。
-# 1.4.4 之后的正式版发出来就换回正式版。
+# canary：Bun 自报的 Node 版本要 26.12.1 以上，REA 6.8 起才跑得起来（正式版 1.4.4、1.4.5 都报 26.3.0）。
+# 等自报版本够的正式版发出来再换回正式版。
 BUN_VERSION=1.4.4-canary.20261117.1
 # 这个版本对应的提交，第三方许可证清单链到它的 LICENSE.md。
 BUN_REVISION=67d1f55fb37905fca35379daa7a2ca07595c552d

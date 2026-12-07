@@ -204,7 +204,7 @@ mod tests {
             enabled: true,
             workspace_dir: Some(std::env::temp_dir().to_string_lossy().into_owned()),
             trigger: AutomationTrigger::webhook_with_secret(token),
-            action: AutomationAction::shell("true", Vec::new()),
+            action: AutomationAction::shell("true"),
             sinks: Vec::new(),
         };
         store

@@ -25,7 +25,7 @@ pub enum StoreError {
     OpenFailed {
         path: PathBuf,
         #[source]
-        source: OpenSource,
+        source: Box<rusqlite::Error>,
     },
 
     #[error("The database connection lock is poisoned: {path}")]
@@ -58,15 +58,6 @@ pub enum StoreError {
 
     #[error("An agent definition's id can't change in an update: {from} -> {to}")]
     AgentDefinitionIdChanged { from: String, to: String },
-
-    #[error("Duplicate automation id: {id}")]
-    DuplicateAutomationId { id: String },
-
-    #[error("Duplicate run id: {id}")]
-    DuplicateRunId { id: String },
-
-    #[error("delivery_attempts can't be negative")]
-    NegativeDeliveryAttempts,
 
     #[error("The root of KV scope {scope} isn't an object")]
     KvRootNotObject { scope: String },
@@ -123,9 +114,6 @@ pub enum StoreError {
         source: serde_json::Error,
     },
 
-    #[error("This mobile build doesn't include the SQLite store")]
-    SqliteDisabledOnMobile,
-
     #[error(
         "The database isn't initialized (empty file or empty schema); refusing to create an empty one. If this is left over from a lost database, restore it from a backup."
     )]
@@ -142,17 +130,6 @@ pub enum StoreError {
 
     // rusqlite::Error 本身就超过 Result 的体积阈值，留在枚举里会让每个
     // 返回 StoreError 的函数都触发 result_large_err。
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    #[error(transparent)]
-    Sqlite(Box<rusqlite::Error>),
-}
-
-/// 打开数据库文件时的底层失败。移动端没有 rusqlite，用 io 兜住 Display。
-#[derive(Debug, thiserror::Error)]
-pub enum OpenSource {
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[error(transparent)]
     Sqlite(Box<rusqlite::Error>),
 }
@@ -195,15 +172,7 @@ impl StoreError {
     }
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl From<rusqlite::Error> for StoreError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::Sqlite(Box::new(error))
-    }
-}
-
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-impl From<rusqlite::Error> for OpenSource {
     fn from(error: rusqlite::Error) -> Self {
         Self::Sqlite(Box::new(error))
     }

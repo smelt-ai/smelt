@@ -44,7 +44,10 @@ remote="$(git remote -v | awk '$2 ~ /github\.com[:\/]smelt-ai\/smelt(\.git)?$/ &
 
 [[ "$(git rev-parse --abbrev-ref HEAD)" == main ]] || die "只在 main 上发版"
 git fetch --quiet --tags "$remote" main
-git merge-base --is-ancestor "$remote/main" HEAD || die "本地 main 落后于 $remote/main，先 pull"
+# 只在 GitHub 上 main 已有的提交上发版：main 只经 PR 进提交（规则集要求 ci-ok 通过，谁都不能绕过），
+# 本地领先的提交推不上去，也没跑过 ci。
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse "$remote/main")" ]] \
+  || die "本地 main 和 $remote/main 不一致：落后就先 pull，领先的提交先经 PR 合进 main"
 
 # 只认发版 tag（v 加数字开头），plugin-sdk-v0.1.0 这类不算。
 current="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null)" \
@@ -84,9 +87,4 @@ if ((dry_run)); then exit 0; fi
 
 git tag -a "v$version" -m "v$version"
 echo "✓ 已打 tag v${version}。确认无误后推送："
-if [[ "$(git rev-parse HEAD)" == "$(git rev-parse "$remote/main")" ]]; then
-  echo "  git push $remote v$version"
-else
-  # 本地 main 领先：tag 指向的提交要和 main 一起上去。
-  echo "  git push --atomic $remote main v$version"
-fi
+echo "  git push $remote v$version"

@@ -21,6 +21,8 @@ import {
   onCommand,
   onEvent,
   onSlices,
+  fetchFile,
+  openPath,
   openUrl,
   pathFileName,
   pathJoin,
@@ -28,6 +30,7 @@ import {
   pathStartsWith,
   pathStripPrefix,
   pathStyle,
+  quickLook,
   registerCommands,
   registerFileOpener,
   registerViews,
@@ -65,6 +68,7 @@ import {
   fileTreeRowId,
   fileTreeRowPath,
   flattenSearchTree,
+  formatSize,
   isHtmlPath,
   isMarkdownPath,
   MAX_TREE_WIDTH,
@@ -91,6 +95,7 @@ const FILE_OPEN_TIMEOUT_MS = 120_000;
 /** `file.open` 回复里的正文和图片字节以 Blob 交来，不进插件的 JS 堆：插件只是转交给原生组件。 */
 const FILE_OPEN_BLOBS: BlobAt[] = [
   "/content/text",
+  "/content/head",
   { at: "/content/data", base64: true, mime_at: "/content/mime" },
 ];
 
@@ -147,6 +152,8 @@ interface OpenFileState {
   reloadAgain: boolean;
   preview: boolean;
   pendingGotoLine: number | null;
+  /** 文件太大、只读到了开头：整个文件多少字节。 */
+  partial: number | null;
 }
 
 interface ParkedProjectUi {
@@ -213,7 +220,8 @@ const gitMarks = new Map<string, GitCacheEntry>();
 const gitInflight = new Set<string>();
 const gitGeneration = new Map<string, number>();
 
-const watches = new Set<string>();
+/** 在监听的项目 → 这次 project.watch 请求的标记；重连后重开监听会换一个新标记。 */
+const watches = new Map<string, object>();
 const parked = new Map<string, ParkedProjectUi>();
 let focusEditorOnMount = false;
 /** 打开过的文本 / 图片内容，跨项目、跨切换复用。 */
@@ -271,6 +279,7 @@ function withText(of: OpenFileState, text: Blob, version: string | null): OpenFi
     image: null,
     readable: true,
     saveError: null,
+    partial: null,
   };
 }
 
@@ -365,8 +374,11 @@ function clearFailedWhere(set: Set<string>, predicate: (machine: string | null, 
 function ensureWatch(machine: string | null, root: string) {
   const key = projectKey(machine, root);
   if (watches.has(key) || failedWatches.has(key)) return;
-  watches.add(key);
+  const attempt = {};
+  watches.set(key, attempt);
   void call(machine, "project.watch", { root }).catch((error) => {
+    // 请求在路上时已经重连、重开了监听：这次失败不作数，别动新开的那份。
+    if (watches.get(key) !== attempt) return;
     watches.delete(key);
     failedWatches.add(key);
     console.error(`[files] project.watch(${root}) failed:`, error);
@@ -414,7 +426,7 @@ function markGitMarksStaleWhere(predicate: (machine: string | null, root: string
 function markEverythingStale(machineFilter: string | null | undefined) {
   const matchesMachine = (m: string | null) => machineFilter === undefined || m === machineFilter;
   clearFailedWhere(failedWatches, (m) => matchesMachine(m));
-  for (const key of watches) {
+  for (const key of watches.keys()) {
     const sep = key.indexOf("\0");
     const m = sep > 0 ? key.slice(0, sep) : null;
     const root = sep >= 0 ? key.slice(sep + 1) : key;
@@ -451,16 +463,18 @@ function ensureDir(machine: string | null, dir: string) {
   void callDetail(machine, "fs.read_dir", { path: dir })
     .then((outcome) => {
       dirInflight.delete(key);
-      // 目录没了、没权限读：当空目录显示。连不上之类的失败等重连后再取。
+      const stale = (dirGeneration.get(key) ?? 0) !== gen;
+      // 目录没了、没权限读：当空目录显示。连不上之类的失败等重连后再取；请求在路上时
+      // 已经重连或失效过，这次失败就不作数，按新状态再取。
       const unreadable =
         !outcome.ok && (outcome.code === "not_found" || outcome.code === "permission_denied");
       if (!outcome.ok && !unreadable) {
-        failedDirs.add(key);
+        if (!stale) failedDirs.add(key);
+        else if (viewShown(VIEW_ID)) refreshVisible();
         return;
       }
       failedDirs.delete(key);
       const entries = outcome.ok ? treeEntries(outcome.value?.entries) : [];
-      const stale = (dirGeneration.get(key) ?? 0) !== gen;
       getDirMap(machine).set(dir, { entries, stale });
       bumpCache();
       tryFlushReveal();
@@ -495,7 +509,9 @@ function ensureGitStatus(machine: string | null, root: string) {
     })
     .catch(() => {
       gitInflight.delete(key);
-      failedGitMarks.add(key);
+      // 请求在路上时已经重连或失效过：这次失败不作数，按新状态再取。
+      if ((gitGeneration.get(key) ?? 0) === gen) failedGitMarks.add(key);
+      else if (viewShown(VIEW_ID)) ensureGitStatus(machine, root);
     });
 }
 
@@ -732,6 +748,7 @@ function openFileNow(machine: string | null, path: string, gotoLine: number | nu
     reloadAgain: false,
     preview: defaultPreview,
     pendingGotoLine: gotoLine,
+    partial: null,
   });
   persistCurrentProject();
 
@@ -822,6 +839,17 @@ function openFileNow(machine: string | null, path: string, gotoLine: number | nu
         image,
         savedVersion: version,
         readable: false,
+      }));
+      return;
+    }
+    // 太大的文本：只读地看开头（日志这类够用），整个文件交给系统。
+    if (content.kind === "too_large" && content.head instanceof Blob) {
+      const head = content.head;
+      const size = Number(content.size ?? 0);
+      patchOpenFileById(id, (of) => ({
+        ...withText(of, head, null),
+        readable: false,
+        partial: size,
       }));
       return;
     }
@@ -992,6 +1020,70 @@ function openFileInBrowser() {
       openFile.set({ ...latest, saveError: error?.message ?? String(error) });
     }
   });
+}
+
+/** 大过这个的远程文件，下之前先问一句。 */
+const CONFIRM_DOWNLOAD_BYTES = 500 * 1024 * 1024;
+
+/**
+ * 正往本机拉的远程文件（同一时刻一个），进度画在查看器顶上。`confirm` 有值时是大文件
+ * 在等用户点「下载」。
+ */
+const systemFetch = signal<{
+  machine: string;
+  path: string;
+  fetched: number;
+  size: number;
+  confirm: ((ok: boolean) => void) | null;
+} | null>(null);
+let systemFetchSeq = 0;
+
+/** 交给系统看：远程的先拉进本机缓存（大文件先确认），本机的直接开。 */
+function openWithSystem(machine: string | null, path: string, how: "quick_look" | "default") {
+  const open = (local: string) => (how === "quick_look" ? quickLook(local) : openPath(local));
+  if (machine == null) {
+    void open(path).catch((error: any) => notifyError(error?.message ?? String(error)));
+    return;
+  }
+  const seq = ++systemFetchSeq;
+  const live = () => seq === systemFetchSeq;
+  systemFetch.set({ machine, path, fetched: 0, size: 0, confirm: null });
+  fetchFile(machine, path, {
+    onProgress: (p) => {
+      if (live()) systemFetch.set({ machine, path, fetched: p.fetched, size: p.size, confirm: null });
+    },
+    cancelled: () => !live(),
+    confirm: (p) =>
+      p.size - p.fetched <= CONFIRM_DOWNLOAD_BYTES ||
+      new Promise<boolean>((resolve) => {
+        if (!live()) return resolve(false);
+        systemFetch.set({ machine, path, fetched: p.fetched, size: p.size, confirm: resolve });
+      }),
+  })
+    .then((local) => {
+      if (!live()) return;
+      systemFetch.set(null);
+      if (local != null) return open(local);
+    })
+    .catch((error: any) => {
+      if (live()) systemFetch.set(null);
+      notifyError(error?.message ?? String(error));
+    });
+}
+
+function cancelSystemFetch() {
+  systemFetch()?.confirm?.(false);
+  systemFetchSeq += 1;
+  systemFetch.set(null);
+}
+
+/** 文件树里对一个文件「快速查看」：远程的先在查看器里打开，进度画在那里。 */
+function quickLookFromTree(machine: string | null, path: string) {
+  if (machine != null) {
+    const cur = openFile();
+    if (!cur || cur.machine !== machine || cur.path !== path) viewFileOn(machine, path);
+  }
+  openWithSystem(machine, path, localOs() === "darwin" ? "quick_look" : "default");
 }
 
 // ---- 发送到会话 / 删除 ----
@@ -1201,7 +1293,8 @@ function handleTreeKeyDown(e: any) {
     key !== "ArrowDown" &&
     key !== "ArrowLeft" &&
     key !== "ArrowRight" &&
-    key !== "Enter"
+    key !== "Enter" &&
+    key !== " "
   ) {
     return;
   }
@@ -1260,6 +1353,11 @@ function handleTreeKeyDown(e: any) {
     } else if (row.kind === "entry") {
       viewFileOn(treeMachine(), path, null);
     }
+    return;
+  }
+  // 空格和 Finder 一样快速查看选中的文件；远程的先下到本机。
+  if (key === " ") {
+    if (row.kind === "entry" && !row.isDir) quickLookFromTree(treeMachine(), path);
     return;
   }
   if (key === "Enter") {
@@ -1363,7 +1461,7 @@ onEvent(
     if (event.type === "reconnected") {
       const machine = event.machine ?? null;
       markEverythingStale(machine);
-      for (const key of [...watches]) {
+      for (const key of [...watches.keys()]) {
         const sep = key.indexOf("\0");
         const m = sep > 0 ? key.slice(0, sep) : null;
         if (m === machine) watches.delete(key);
@@ -1517,8 +1615,112 @@ function FileImage() {
 }
 
 /** 读不出来：居中说明，传输或运行时出错时给重试。 */
+/** 查看器里开着的文件。系统查看的按钮和下载进度都对着它。 */
+const openTarget = computed(() => {
+  const of = openFile();
+  return of ? { machine: of.machine ?? null, path: of.path } : null;
+});
+const openTargetFetch = computed(() => {
+  const f = systemFetch();
+  const cur = openTarget();
+  return f && cur && f.machine === cur.machine && f.path === cur.path ? f : null;
+});
+
+/** 「快速查看」「用默认应用打开」；远程的写「下载并……」。下载中不显示。 */
+function SystemOpenButtons(props: { quiet?: boolean }) {
+  const remote = () => openTarget()?.machine != null;
+  const variant = props.quiet ? "quiet" : "secondary";
+  return (
+    <If when={openTarget() != null && openTargetFetch() == null}>
+      <If when={localOs() === "darwin"}>
+        <SmeltButton
+          size="sm"
+          variant={variant}
+          icon="icons/eye.svg"
+          label={remote() ? t("fetch.quick_look") : t("quick_look")}
+          onPress={() => openWithSystem(openTarget()!.machine, openTarget()!.path, "quick_look")}
+        />
+      </If>
+      <SmeltButton
+        size="sm"
+        variant={variant}
+        icon="icons/external-link.svg"
+        label={remote() ? t("fetch.open_default") : t("open_default")}
+        onPress={() => openWithSystem(openTarget()!.machine, openTarget()!.path, "default")}
+      />
+    </If>
+  );
+}
+
+/** 查看器顶上一条：下载进度 + 取消；大文件先问要不要下。 */
+function SystemFetchBar() {
+  const percent = () => {
+    const f = openTargetFetch();
+    return f && f.size > 0 ? Math.min(100, Math.round((f.fetched / f.size) * 100)) : 0;
+  };
+  const label = () => {
+    const f = openTargetFetch();
+    if (!f) return "";
+    if (f.confirm) return t("fetch.confirm", { size: formatSize(f.size - f.fetched) });
+    return f.size > 0
+      ? t("fetch.progress", { done: formatSize(f.fetched), total: formatSize(f.size) })
+      : t("fetch.starting");
+  };
+  return (
+    <If when={openTargetFetch() != null}>
+      <View
+        class="border-b border-b-border"
+        style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, height: 36, flexShrink: 0 }}
+      >
+        <Text
+          class="text-(length:--type-text-xsmall) text-muted-foreground tabular-nums"
+          style={{ flexShrink: 1, numberOfLines: 1 }}
+        >
+          {label()}
+        </Text>
+        <If
+          when={openTargetFetch()?.confirm != null}
+          else={
+            <View class="bg-muted rounded-full overflow-hidden" style={{ flex: 1, height: 4 }}>
+              <View class="bg-primary rounded-full" style={{ width: `${percent()}%`, height: 4 }} />
+            </View>
+          }
+        >
+          <View style={{ flex: 1 }} />
+          <SmeltButton size="sm" label={t("fetch.download")} onPress={() => openTargetFetch()?.confirm?.(true)} />
+        </If>
+        <SmeltButton size="sm" variant="quiet" label={t("fetch.cancel")} onPress={cancelSystemFetch} />
+      </View>
+    </If>
+  );
+}
+
+/** 只读到开头的大文本：说明只显示了多少，整个文件交给系统。 */
+function PartialBanner() {
+  const label = () => {
+    const of = openFile();
+    if (of?.partial == null) return "";
+    return t("partial.notice", { shown: formatSize(of.text?.size ?? 0), total: formatSize(of.partial) });
+  };
+  return (
+    <If when={openFile()?.partial != null && openTargetFetch() == null}>
+      <View
+        class="border-b border-b-border"
+        style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, height: 36, flexShrink: 0 }}
+      >
+        <Text
+          class="text-(length:--type-text-xsmall) text-muted-foreground"
+          style={{ flex: 1, minWidth: 0, numberOfLines: 1 }}
+        >
+          {label()}
+        </Text>
+        <SystemOpenButtons quiet={true} />
+      </View>
+    </If>
+  );
+}
+
 function UnreadableBody() {
-  const look = currentTheme;
   const status = computed(() => {
     const st = openFile()?.status;
     return st?.kind === "unreadable" ? st : null;
@@ -1544,9 +1746,13 @@ function UnreadableBody() {
       >
         {status()?.message ?? ""}
       </Text>
-      <If when={Boolean(status()?.canRetry)}>
-        <SmeltButton size="sm" label={t("retry")} onPress={retryOpenFile} />
-      </If>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <If when={Boolean(status()?.canRetry)}>
+          <SmeltButton size="sm" label={t("retry")} onPress={retryOpenFile} />
+        </If>
+        {/* 视频、超大文件这类这里看不了的：交给系统看，远程的先下到本机。 */}
+        <SystemOpenButtons />
+      </View>
     </View>
   );
 }
@@ -1857,6 +2063,8 @@ export function Main() {
                 overflow: "hidden",
               }}
             >
+              <SystemFetchBar />
+              <PartialBanner />
               <If when={openFile() != null} else={<Placeholder text={t("title")} />}>
                 <If when={openFile()?.status.kind !== "loading"} else={<Placeholder text={t("loading")} />}>
                   <If when={openFile()?.status.kind !== "unreadable"} else={<UnreadableBody />}>
@@ -2113,6 +2321,21 @@ export function Main() {
                                               label={t("copy_path")}
                                               onSelect={() => void clipboardWrite(row().path)}
                                             />
+                                            <If when={!row().isDir}>
+                                              <If when={isMac}>
+                                                <SmeltMenuItem
+                                                  label={isLocalTree() ? t("quick_look") : t("fetch.quick_look")}
+                                                  onSelect={() => quickLookFromTree(treeMachine(), row().path)}
+                                                />
+                                              </If>
+                                              <SmeltMenuItem
+                                                label={isLocalTree() ? t("open_default") : t("fetch.open_default")}
+                                                onSelect={() => {
+                                                  if (!isLocalTree()) viewFileOn(treeMachine(), row().path);
+                                                  openWithSystem(treeMachine(), row().path, "default");
+                                                }}
+                                              />
+                                            </If>
                                             <If when={isLocalTree()}>
                                               <SmeltMenuItem
                                                 label={isMac ? t("reveal.finder") : t("reveal.file_manager")}

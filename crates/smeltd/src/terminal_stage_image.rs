@@ -1,5 +1,7 @@
-//! `terminal.stage_image`：把移动端 / 远程客户端传来的图片落盘到运行时临时目录，
+//! `terminal.stage_image`：把移动端 / 远程客户端传来的图片落盘到 `~/.smelt/cache/terminal-images/`，
 //! 返回本机绝对路径供 PTY 里的 CLI（如 agy、claude、codex）读取。
+//!
+//! 放在 Smelt 自己的目录里，不放系统临时目录：那里路径固定、别的用户能抢先建同名链接或目录。
 //!
 //! 没有常驻定时器：仅在守护启动和每次暂存图片时惰性清理过期或超量文件。
 
@@ -20,27 +22,20 @@ const MAX_FILES: usize = 100;
 const MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
 const FILE_PREFIX: &str = "img-";
 
-pub(crate) fn staging_dir() -> PathBuf {
-    #[cfg(unix)]
-    {
-        std::env::temp_dir().join(format!("smelt-terminal-images-{}", unsafe {
-            libc::geteuid()
-        }))
-    }
-    #[cfg(not(unix))]
-    {
-        std::env::temp_dir().join("smelt-terminal-images")
-    }
+fn staging_dir() -> Option<PathBuf> {
+    smelt_paths::smelt_home().map(|home| home.join("cache").join("terminal-images"))
 }
 
 pub(crate) fn cleanup_expired_images() {
-    cleanup_in(
-        &staging_dir(),
-        SystemTime::now(),
-        MAX_AGE,
-        MAX_FILES,
-        MAX_TOTAL_BYTES,
-    );
+    if let Some(root) = staging_dir() {
+        cleanup_in(
+            &root,
+            SystemTime::now(),
+            MAX_AGE,
+            MAX_FILES,
+            MAX_TOTAL_BYTES,
+        );
+    }
 }
 
 pub(crate) fn stage_image(
@@ -59,12 +54,13 @@ pub(crate) fn stage_image(
             "No such terminal session",
         ));
     }
-    let path = stage_image_in(
-        &staging_dir(),
-        &params.mime,
-        &params.data.0,
-        SystemTime::now(),
-    )?;
+    let root = staging_dir().ok_or_else(|| {
+        ControlError::new(
+            ControlErrorCode::OperationFailed,
+            "couldn't find the Smelt home directory",
+        )
+    })?;
+    let path = stage_image_in(&root, &params.mime, &params.data.0, SystemTime::now())?;
     Ok(TerminalStageImageResult {
         path: path.to_string_lossy().into_owned(),
     })
@@ -102,39 +98,6 @@ fn detect_extension(mime: &str, bytes: &[u8]) -> Result<&'static str, ControlErr
     }
 }
 
-fn ensure_private_dir(root: &Path) -> Result<(), ControlError> {
-    fs::create_dir_all(root).map_err(|error| {
-        ControlError::new(
-            ControlErrorCode::OperationFailed,
-            format!("couldn't prepare staging directory: {error}"),
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-        let meta = fs::symlink_metadata(root).map_err(|error| {
-            ControlError::new(
-                ControlErrorCode::OperationFailed,
-                format!("couldn't inspect staging directory: {error}"),
-            )
-        })?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(ControlError::new(
-                ControlErrorCode::OperationFailed,
-                "staging directory path is not a directory",
-            ));
-        }
-        if meta.uid() != unsafe { libc::geteuid() } {
-            return Err(ControlError::new(
-                ControlErrorCode::OperationFailed,
-                "staging directory is owned by another user",
-            ));
-        }
-        let _ = fs::set_permissions(root, fs::Permissions::from_mode(0o700));
-    }
-    Ok(())
-}
-
 fn stage_image_in(
     root: &Path,
     mime: &str,
@@ -154,7 +117,12 @@ fn stage_image_in(
         ));
     }
     let ext = detect_extension(mime, bytes)?;
-    ensure_private_dir(root)?;
+    fs::create_dir_all(root).map_err(|error| {
+        ControlError::new(
+            ControlErrorCode::OperationFailed,
+            format!("couldn't prepare staging directory: {error}"),
+        )
+    })?;
     cleanup_in(
         root,
         now,

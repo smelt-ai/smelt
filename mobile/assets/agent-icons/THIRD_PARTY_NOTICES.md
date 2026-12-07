@@ -1,6 +1,6 @@
 # 第三方图标资源
 
-这些 SVG 与桌面的 `crates/smelt/assets/icons/` 是同一份源文件。两边各存一份是因为
+这些 SVG 与桌面的 `crates/smelt-ui/assets/icons/` 是同一份源文件。两边各存一份是因为
 gpui 和 Flutter 的打包器只认自己目录下的文件；声明在这里重复一遍，是为了让移动端
 分发物自带完整出处。
 

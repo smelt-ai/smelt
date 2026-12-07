@@ -851,8 +851,16 @@ type CallHandler = Arc<dyn Fn(Caller<'_>, HostCall) + Send + Sync>;
 /// 插件 VM 生命周期事件（在引擎线程触发，经 channel 转主线程处理）。
 #[derive(Clone, Debug)]
 pub enum PluginLifecycle {
-    Ready { plugin: String, views: Vec<String> },
-    Fatal { plugin: String, message: String },
+    Ready {
+        plugin: String,
+        views: Vec<String>,
+    },
+    /// `vm` 是它所在的 VM：独立插件就是自己，内置插件共用 [`BUILTINS_VM_ID`]。
+    Fatal {
+        plugin: String,
+        vm: String,
+        message: String,
+    },
 }
 
 type LifecycleObserver = Arc<dyn Fn(PluginLifecycle) + Send + Sync>;
@@ -903,11 +911,6 @@ impl PluginHost {
         self.lock().plugin_limits = Some(limits);
     }
 
-    /// 覆写 Guest 插件 1 秒滚动 CPU 配额（`None` 关闭滚动窗）。
-    pub fn set_cpu_window_budget(&self, budget: Option<Duration>) {
-        self.lock().cpu_window_budget = budget;
-    }
-
     /// 登记一条给所有插件调的宿主函数；`handler` 在引擎线程上跑，第一个参数是不可伪造的插件 id。
     pub fn handle(
         &self,
@@ -934,24 +937,6 @@ impl PluginHost {
             .values()
             .map(|entry| entry.channel.clone())
             .collect();
-        for channel in channels {
-            if let Err(error) = channel.send(event, data.clone()) {
-                eprintln!("[nsh-plugins] 广播 {event} 失败：{error}");
-            }
-        }
-    }
-
-    /// 把一条宿主事件广播给外壳和此刻存活的全部插件 VM。
-    pub fn broadcast_all(&self, event: &str, data: Value) {
-        let channels: Vec<HostChannel> = {
-            let inner = self.lock();
-            inner
-                .shell_channel
-                .iter()
-                .cloned()
-                .chain(inner.plugins.values().map(|entry| entry.channel.clone()))
-                .collect()
-        };
         for channel in channels {
             if let Err(error) = channel.send(event, data.clone()) {
                 eprintln!("[nsh-plugins] 广播 {event} 失败：{error}");
@@ -1143,6 +1128,7 @@ impl PluginHost {
             if let Some(observer) = observer.as_ref() {
                 observer(PluginLifecycle::Fatal {
                     plugin: member,
+                    vm: vm_id.to_owned(),
                     message: message.clone(),
                 });
             }
@@ -1558,23 +1544,31 @@ fn bundle(
     })
 }
 
-/// 打包失败的摘要，几行：缺 SDK 导出的合成一句（插件比这个 App 新，最常见），其余每条一行。
+/// 打包失败的摘要，几行：缺 SDK 导出的合成一句（插件比这个 App 新，最常见），
+/// 没列进 requires 的共享模块说清楚该怎么改，其余每条一行。
 fn summarize_bundle_error(problems: &[nsh_bundler::BundleProblem], sdk: &Path) -> String {
     const SHOWN: usize = 3;
     let sdk = dunce::canonicalize(sdk).ok();
     let mut missing_sdk: Vec<&str> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
     for problem in problems {
-        match &problem.missing_export {
-            Some((exporter, name))
+        let line = match (&problem.missing_export, &problem.unresolved) {
+            (Some((exporter, name)), _)
                 if sdk.is_some() && dunce::canonicalize(exporter).ok() == sdk =>
             {
                 if !missing_sdk.contains(&name.as_str()) {
                     missing_sdk.push(name);
                 }
+                continue;
             }
-            _ if !lines.contains(&problem.message) => lines.push(problem.message.clone()),
-            _ => {}
+            // 共享模块只按清单 requires 打包，没列的打包器解析不到。
+            (_, Some(spec)) if valid_module_specifier(spec) => {
+                format!("引了 {spec}，但清单 requires 里没列：共享模块要列进 requires 才会打包进来")
+            }
+            _ => problem.message.clone(),
+        };
+        if !lines.contains(&line) {
+            lines.push(line);
         }
     }
     if !missing_sdk.is_empty() {
@@ -1708,16 +1702,9 @@ fn validate_imports(id: &str, code: &str, served: &[String]) -> Result<(), Strin
         let Statement::ImportDeclaration(import) = statement else {
             continue;
         };
-        // 按包里剩下的 import 查，不按 `Bundle::natives`：打包时认不得的模块当外部依赖原样留着，
-        // 不在那张表里。
+        // 打包器认得、宿主却不提供的模块（标准库那几个等）留成了 import。
         let source = import.source.value.as_str();
         if !served.iter().any(|name| name == source) {
-            // 共享模块只按清单 requires 打包，没列的就留成了这里认不得的外部 import。
-            if valid_module_specifier(source) {
-                return Err(format!(
-                    "{id} 引了 {source}，但清单 requires 里没列：共享模块要列进 requires 才会打包进来"
-                ));
-            }
             return Err(format!("{id} 引了宿主没给的模块：{source}"));
         }
     }

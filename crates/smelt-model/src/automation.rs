@@ -10,7 +10,7 @@ use crate::runtime_path::PathStyle;
 
 pub use smelt_runtime_client::protocol::reason::{AutomationProblem, AutomationRunFailure};
 
-/// v2：删掉从未投递过的飞书 / Webhook 通知 sink，旧数据在载入时迁移。
+/// 自动化快照的格式版本，随快照发给客户端。v2 删掉了从未投递过的飞书 / Webhook 通知 sink。
 pub const AUTOMATION_FILE_SCHEMA_VERSION: u32 = 2;
 pub const MAX_RUNS_PER_AUTOMATION: usize = 50;
 pub const MAX_RUN_OUTPUT_BYTES: usize = 16 * 1024;
@@ -20,7 +20,7 @@ pub const MAX_EVENT_ID_BYTES: usize = 128;
 pub const DEFAULT_WEBHOOK_PORT: u16 = 17827;
 pub const DEFAULT_WEBHOOK_BASE_URL: &str = "http://127.0.0.1:17827";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AutomationAction {
     Agent {
@@ -29,14 +29,10 @@ pub enum AutomationAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
-    Shell {
-        command: String,
-        #[serde(default)]
-        args: Vec<String>,
-    },
+    /// 一段脚本，交给本机 shell 跑。
+    Shell { command: String },
 }
 
-/// 没有参数的 Shell 动作是一段脚本，不自己选解释器。
 fn inline_shell(script: &str) -> (String, Vec<String>) {
     #[cfg(unix)]
     {
@@ -70,19 +66,16 @@ impl AutomationAction {
         }
     }
 
-    pub fn shell(command: impl Into<String>, args: Vec<String>) -> Self {
+    pub fn shell(command: impl Into<String>) -> Self {
         Self::Shell {
             command: command.into(),
-            args,
         }
     }
 
-    /// 单行命令交给本机 shell：Unix 是 `bash -lc`，Windows 是 `cmd.exe /d /c`。
-    /// 带 args 时按原命令直接启动。
+    /// 脚本交给本机 shell：Unix 是 `bash -lc`，Windows 是 `cmd.exe /d /c`。
     pub fn shell_invocation(&self) -> Option<(String, Vec<String>)> {
         match self {
-            Self::Shell { command, args } if args.is_empty() => Some(inline_shell(command)),
-            Self::Shell { command, args } => Some((command.clone(), args.clone())),
+            Self::Shell { command } => Some(inline_shell(command)),
             Self::Agent { .. } => None,
         }
     }
@@ -127,7 +120,7 @@ impl AutomationAction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AutomationSink {
     /// 跑完在 App 里弹通知。
@@ -210,7 +203,7 @@ impl AutomationNotify {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WebhookIngress {
     #[serde(default)]
     pub endpoint: String,
@@ -218,7 +211,7 @@ pub struct WebhookIngress {
     pub secret: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventIngress {
     pub topic: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -226,7 +219,7 @@ pub struct EventIngress {
 }
 
 /// 一条自动化是一份时机列表：到点、间隔、HTTP、内部事件可混排，共享同一个忙时槽位。
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct AutomationTrigger {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schedules: Vec<AutomationSchedule>,
@@ -236,7 +229,7 @@ pub struct AutomationTrigger {
     pub events: Vec<EventIngress>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum AutomationTriggerLegacyWire {
     Schedule {
@@ -258,7 +251,7 @@ enum AutomationTriggerLegacyWire {
     },
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
 struct AutomationTriggerFieldsWire {
     #[serde(default)]
     schedules: Vec<AutomationSchedule>,
@@ -272,7 +265,7 @@ struct AutomationTriggerFieldsWire {
     events: Vec<EventIngress>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum AutomationTriggerWire {
     Legacy(AutomationTriggerLegacyWire),
@@ -486,7 +479,7 @@ impl WebhookIngress {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Automation {
     pub id: String,
     pub name: String,
@@ -500,7 +493,7 @@ pub struct Automation {
     pub sinks: Vec<AutomationSink>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
 struct AutomationWire {
     id: String,
     name: String,
@@ -637,12 +630,9 @@ impl Automation {
 
     pub fn validate_execution_context(&self) -> Result<(), AutomationProblem> {
         self.validate()?;
-        let workspace_dir = self
-            .workspace_dir
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or_default();
-        if workspace_dir.is_empty() {
+        // 空白只用来判断没选；存在与否查原样的路径，和运行时用的是同一条。
+        let workspace_dir = self.workspace_dir.as_deref().unwrap_or_default();
+        if workspace_dir.trim().is_empty() {
             return Err(AutomationProblem::WorkspaceNotReady);
         }
         if !std::path::Path::new(workspace_dir).is_dir() {
@@ -696,7 +686,7 @@ pub const SCHEDULE_WEEKDAYS_MASK: u8 =
     SCHEDULE_DAY_MON | SCHEDULE_DAY_TUE | SCHEDULE_DAY_WED | SCHEDULE_DAY_THU | SCHEDULE_DAY_FRI;
 pub const SCHEDULE_ALL_DAYS_MASK: u8 = SCHEDULE_WEEKDAYS_MASK | SCHEDULE_DAY_SAT | SCHEDULE_DAY_SUN;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AutomationSchedule {
     Daily {
@@ -725,7 +715,7 @@ pub enum AutomationSchedule {
     },
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum AutomationScheduleWire {
     Weekdays {
@@ -809,19 +799,6 @@ impl AutomationSchedule {
         matches!(
             self,
             Self::Daily { .. } | Self::Weekly { .. } | Self::During { .. }
-        )
-    }
-
-    /// 墙钟时刻：每天 / 每周某天的某一分。
-    pub fn is_clock(&self) -> bool {
-        matches!(self, Self::Daily { .. } | Self::Weekly { .. })
-    }
-
-    /// 间隔重复：每隔 N 分/小时，或在时段内按间隔对齐。
-    pub fn is_interval(&self) -> bool {
-        matches!(
-            self,
-            Self::EveryMinutes { .. } | Self::EveryHours { .. } | Self::During { .. }
         )
     }
 
@@ -996,7 +973,7 @@ where
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationState {
     pub automation_id: String,
     #[serde(default)]
@@ -1005,7 +982,7 @@ pub struct AutomationState {
     pub last_run_id: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationRunSource {
     Manual,
@@ -1014,7 +991,7 @@ pub enum AutomationRunSource {
     Event,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationRunStatus {
     Starting,
@@ -1047,7 +1024,7 @@ impl AutomationRunStatus {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AutomationRunContext {
     pub automation_name: String,
     pub action: AutomationAction,
@@ -1064,7 +1041,7 @@ pub struct AutomationRunContext {
     pub agent_instructions: Option<String>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Deserialize)]
 struct AutomationRunContextWire {
     automation_name: String,
     #[serde(default)]
@@ -1181,7 +1158,7 @@ impl AutomationRunContext {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRun {
     pub id: String,
     pub automation_id: String,
@@ -1216,6 +1193,47 @@ pub struct AutomationRun {
 }
 
 impl AutomationRun {
+    /// 这一条 Run 自己要满足的。Run 之间的约束（id 不重、同一会话只挂一个未释放的 Run、
+    /// 引用的自动化存在）在库表上，不在这里查。
+    pub fn validate(&self) -> Result<(), String> {
+        if self.context.cwd.trim().is_empty() {
+            return Err(format!("AutomationRun 执行上下文不完整: {}", self.id));
+        }
+        match &self.context.action {
+            AutomationAction::Agent {
+                agent_definition_id,
+                ..
+            } if agent_definition_id.trim().is_empty() => {
+                return Err(format!("AutomationRun 缺少智能体标识: {}", self.id));
+            }
+            AutomationAction::Shell { command, .. } if command.trim().is_empty() => {
+                return Err(format!("AutomationRun 缺少 Shell 命令: {}", self.id));
+            }
+            _ => {}
+        }
+        if self
+            .output
+            .as_ref()
+            .is_some_and(|value| value.len() > MAX_RUN_OUTPUT_BYTES)
+            || self
+                .error
+                .as_ref()
+                .is_some_and(|value| value.len() > MAX_RUN_ERROR_BYTES)
+        {
+            return Err(format!("AutomationRun 结果文本超过存储上限: {}", self.id));
+        }
+        let blank = |value: Option<&str>| value.map(str::trim).unwrap_or_default().is_empty();
+        if self.blocks_overlap()
+            && matches!(self.context.action, AutomationAction::Agent { .. })
+            && (blank(self.context.agent_definition_name.as_deref())
+                || blank(self.context.engine_kind_id.as_deref())
+                || self.context.agent_instructions.is_none())
+        {
+            return Err(format!("活跃 AutomationRun 缺少智能体快照: {}", self.id));
+        }
+        Ok(())
+    }
+
     /// 给人看的报错：有种类按当前语言说并接上细节，没有种类原样给 `error`。
     pub fn error_text(&self) -> Option<String> {
         match self.error_code {
@@ -1237,7 +1255,7 @@ impl AutomationRun {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationFile {
     pub schema_version: u32,
     #[serde(default)]
@@ -1329,144 +1347,9 @@ impl AutomationFile {
             .filter(|run| run.automation_id == automation_id)
             .max_by_key(|run| (run.created_at, run.id.as_str()))
     }
-
-    pub fn runs_for(&self, automation_id: &str) -> Vec<&AutomationRun> {
-        let mut runs = self
-            .runs
-            .iter()
-            .filter(|run| run.automation_id == automation_id)
-            .collect::<Vec<_>>();
-        runs.sort_by_key(|run| std::cmp::Reverse((run.created_at, run.id.as_str())));
-        runs
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        if self.store_id.trim().is_empty() {
-            return Err("自动化存储缺少 store_id".to_string());
-        }
-        if self.schema_version > AUTOMATION_FILE_SCHEMA_VERSION {
-            return Err(format!(
-                "自动化存储版本 {} 高于当前支持版本 {}",
-                self.schema_version, AUTOMATION_FILE_SCHEMA_VERSION
-            ));
-        }
-        let mut ids = HashSet::new();
-        for automation in &self.automations {
-            automation
-                .validate()
-                .map_err(|problem| format!("自动化 {} 不合法：{problem}", automation.id))?;
-            if !ids.insert(automation.id.as_str()) {
-                return Err(format!("自动化 id 重复: {}", automation.id));
-            }
-        }
-        let automation_ids = self
-            .automations
-            .iter()
-            .map(|automation| automation.id.as_str())
-            .collect::<HashSet<_>>();
-        let mut state_ids = HashSet::new();
-        for state in &self.states {
-            if !automation_ids.contains(state.automation_id.as_str()) {
-                return Err(format!(
-                    "自动化运行态引用了不存在的定义: {}",
-                    state.automation_id
-                ));
-            }
-            if !state_ids.insert(state.automation_id.as_str()) {
-                return Err(format!("自动化运行态重复: {}", state.automation_id));
-            }
-            if let Some(last_run_id) = state.last_run_id.as_deref()
-                && !self
-                    .runs
-                    .iter()
-                    .any(|run| run.id == last_run_id && run.automation_id == state.automation_id)
-            {
-                return Err(format!("自动化运行态引用了不存在的 Run: {last_run_id}"));
-            }
-        }
-        let mut run_ids = HashSet::new();
-        let mut unreleased_session_ids = HashSet::new();
-        for run in &self.runs {
-            if !run_ids.insert(run.id.as_str()) {
-                return Err(format!("AutomationRun id 重复: {}", run.id));
-            }
-            if !automation_ids.contains(run.automation_id.as_str()) {
-                return Err(format!("AutomationRun 引用了不存在的自动化: {}", run.id));
-            }
-            if let Some(session_id) = run
-                .session_id
-                .as_deref()
-                .filter(|_| run.runtime_released_at.is_none())
-                && !unreleased_session_ids.insert(session_id)
-            {
-                return Err(format!(
-                    "多个未释放 AutomationRun 共用 ACP 会话: {session_id}"
-                ));
-            }
-            if run.context.cwd.trim().is_empty() {
-                return Err(format!("AutomationRun 执行上下文不完整: {}", run.id));
-            }
-            if let AutomationAction::Agent {
-                agent_definition_id,
-                ..
-            } = &run.context.action
-            {
-                if agent_definition_id.trim().is_empty() {
-                    return Err(format!("AutomationRun 缺少智能体标识: {}", run.id));
-                }
-            } else if let AutomationAction::Shell { command, .. } = &run.context.action
-                && command.trim().is_empty()
-            {
-                return Err(format!("AutomationRun 缺少 Shell 命令: {}", run.id));
-            }
-            if run
-                .output
-                .as_ref()
-                .is_some_and(|value| value.len() > MAX_RUN_OUTPUT_BYTES)
-                || run
-                    .error
-                    .as_ref()
-                    .is_some_and(|value| value.len() > MAX_RUN_ERROR_BYTES)
-            {
-                return Err(format!("AutomationRun 结果文本超过存储上限: {}", run.id));
-            }
-            if run.blocks_overlap()
-                && let AutomationAction::Agent { .. } = &run.context.action
-                && (run
-                    .context
-                    .agent_definition_name
-                    .as_deref()
-                    .map(str::trim)
-                    .unwrap_or_default()
-                    .is_empty()
-                    || run
-                        .context
-                        .engine_kind_id
-                        .as_deref()
-                        .map(str::trim)
-                        .unwrap_or_default()
-                        .is_empty()
-                    || run.context.agent_instructions.is_none())
-            {
-                return Err(format!("活跃 AutomationRun 缺少智能体快照: {}", run.id));
-            }
-        }
-        for automation_id in automation_ids {
-            if self
-                .runs
-                .iter()
-                .filter(|run| run.automation_id == automation_id && run.blocks_overlap())
-                .count()
-                > 1
-            {
-                return Err(format!("自动化 {automation_id} 存在多个活跃 Run"));
-            }
-        }
-        Ok(())
-    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum AutomationCommand {
     Upsert {
@@ -1493,7 +1376,7 @@ pub enum AutomationCommand {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "result", content = "value", rename_all = "snake_case")]
 pub enum AutomationCommandResult {
     Applied(bool),
@@ -1674,7 +1557,7 @@ where
 }
 
 /// 外部程序投递的通用事件。自动化按 topic / filter 订阅，不点名自动化 id。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationInboundEvent {
     pub topic: String,
     pub event_id: String,
@@ -2258,7 +2141,7 @@ mod workspace_tests {
             enabled: true,
             workspace_dir: dir.map(str::to_owned),
             trigger: AutomationTrigger::default(),
-            action: AutomationAction::shell("true", Vec::new()),
+            action: AutomationAction::shell("true"),
             sinks: Vec::new(),
         }
     }
@@ -2306,6 +2189,33 @@ mod workspace_tests {
             Some("/work/repo")
         );
     }
+
+    /// 校验看的必须是运行时会用的同一条路径：末尾空格是文件名的一部分。
+    #[cfg(unix)]
+    #[test]
+    fn execution_check_uses_the_path_as_written() {
+        let with_dir = |dir: Option<&str>| Automation {
+            trigger: AutomationTrigger::schedule(AutomationSchedule::daily_morning()),
+            ..with_dir(dir)
+        };
+        let root = tempfile::tempdir().unwrap();
+        let spaced = root.path().join("job ");
+        std::fs::create_dir_all(&spaced).unwrap();
+        let spaced = spaced.to_str().unwrap().to_owned();
+        assert_eq!(with_dir(Some(&spaced)).validate_execution_context(), Ok(()));
+
+        let bare = root.path().join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        let missing = format!("{} ", bare.to_str().unwrap());
+        assert!(matches!(
+            with_dir(Some(&missing)).validate_execution_context(),
+            Err(AutomationProblem::WorkspaceMissing { path }) if path == missing
+        ));
+        assert!(matches!(
+            with_dir(Some("  ")).validate_execution_context(),
+            Err(AutomationProblem::WorkspaceNotReady)
+        ));
+    }
 }
 
 #[cfg(test)]
@@ -2329,7 +2239,7 @@ mod notify_tests {
             serde_json::json!({ "type": "local", "failures_only": true })
         );
 
-        #[derive(Debug, PartialEq, Deserialize, schemars::JsonSchema)]
+        #[derive(Debug, PartialEq, Deserialize)]
         #[serde(tag = "type", rename_all = "snake_case")]
         enum OldSink {
             Local,

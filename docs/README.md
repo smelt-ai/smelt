@@ -13,7 +13,7 @@ How the product works today.
 - [`iroh-relay-deployment.md`](iroh-relay-deployment.md) — When and how to run a private iroh relay.
 - [`push-relay-deployment.md`](push-relay-deployment.md) — Running the push relay that forwards iOS notifications to APNs.
 - [`release.md`](release.md) — Tags, release artifacts, and stable versus pre-release.
-- [`ui-design-language.md`](ui-design-language.md) — Desktop visual language: theme tokens, surfaces, copy restraint, and snapshots.
+- [`ui-design-language.md`](ui-design-language.md) — Desktop visual language: theme tokens, surfaces, and copy restraint.
 - [`i18n.md`](i18n.md) — Desktop, runtime, CLI, mobile, and JS plugin localization.
 - [`plugins/README.md`](plugins/README.md) — Plugin developer guide: getting started, views, commands, layouts, host state, runtime calls, storage, UI, themes, and the `smelt/sdk` reference.
 - [`windows-support.md`](windows-support.md) — Windows desktop, native `smeltd` (named pipe), Inno Setup installer, and in-app updater.
@@ -25,7 +25,7 @@ How the product works today.
 
 Current behavior. Keep these in sync with the code.
 
-- [`app-plugins.md`](app-plugins.md) — The whole app as NSH JS/TSX plugins: host/capability boundaries, NSH A2 runtime, migrated plugins, and remaining migration order.
+- [`app-plugins.md`](app-plugins.md) — The whole app as NSH JS/TSX plugins: host/capability boundaries, and the NSH A2 runtime.
 - [`control-api.md`](control-api.md) — `smeltd` Control API v3, the short request protocol shared by desktop, mobile, and CLI.
 - [`notification-architecture.md`](notification-architecture.md) — Status, attention, and notification model.
 - [`event-bus-architecture.md`](event-bus-architecture.md) — In-process ephemeral event bus (`smelt-event-protocol` v7) and `event_subscribe`.

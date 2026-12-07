@@ -47,7 +47,7 @@ smelt-fps = { path = "../smelt-fps" }
 libc = "0.2"
 smol = "2"  # 定时器、channel
 # 盯着 App 里的 smeltd：重编译、覆盖安装后查一次守护是否落后（见 Workspace::start_daemon_outdated_watch）。
-notify = "8"
+notify = "9"
 # 菜单栏图标按颜色重新着色与 SVG 栅格化（见 src/status_item.rs）。
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 resvg = { version = "0.46", default-features = false }
@@ -92,6 +92,6 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 # 构建脚本编给主机。图标只在 Windows 目标上嵌（见 build.rs），清单不在这里，
-# gpui-pre 的 windows-manifest 已经嵌了一份。
+# gpui-fast 默认开的 windows-manifest 特性已经嵌了一份。
 [build-dependencies]
 embed-resource = "=3.0.12"
