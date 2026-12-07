@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::agents::{self, AGENTS, Agent};
 use super::fsx::{self, Kind};
 use super::scan::{
-    self, BrokenLink, Frontmatter, LEGACY, Placement, Places, Skill, UNIVERSAL, bridge_agents,
+    self, BrokenLink, Frontmatter, Level, Placement, Places, Skill, UNIVERSAL, bridge_agents,
     installed_agents, skill_roots,
 };
 
@@ -55,38 +55,35 @@ fn io_error(error: std::io::Error) -> String {
     error.to_string()
 }
 
-fn agent_root(base: &Path, agent: &Agent, project_scope: bool) -> Result<PathBuf, String> {
-    agent
-        .dir(project_scope)
-        .map(|dir| base.join(dir))
-        .ok_or_else(|| {
-            format!(
-                "{} only reads {UNIVERSAL} and has no folder of its own. Use Universal instead",
-                agent.label
-            )
-        })
+fn agent_root(level: Level, agent: &Agent) -> Result<PathBuf, String> {
+    level.agent_dir(agent).ok_or_else(|| {
+        format!(
+            "{} only reads {UNIVERSAL} and has no folder of its own. Use Universal instead",
+            agent.label
+        )
+    })
 }
 
-fn destination_for(base: &Path, name: &str, request: &NormalizedScope) -> Result<PathBuf, String> {
+fn destination_for(level: Level, name: &str, request: &NormalizedScope) -> Result<PathBuf, String> {
     if request.universal {
-        return Ok(base.join(UNIVERSAL).join(name));
+        return Ok(level.universal().join(name));
     }
     let primary = request
         .labels
         .first()
         .and_then(|label| agents::find(label))
         .ok_or_else(|| "Unknown agent".to_owned())?;
-    Ok(agent_root(base, primary, request.project_scope)?.join(name))
+    Ok(agent_root(level, primary)?.join(name))
 }
 
 fn references_for(
     installed: &BTreeSet<&'static str>,
-    base: &Path,
+    level: Level,
     name: &str,
     request: &NormalizedScope,
 ) -> Result<Vec<PathBuf>, String> {
     let wanted: Vec<&Agent> = if request.universal {
-        bridge_agents(installed, request.project_scope)
+        bridge_agents(installed, level)
     } else {
         AGENTS
             .iter()
@@ -96,22 +93,22 @@ fn references_for(
             })
             .collect()
     };
-    let destination = destination_for(base, name, request)?;
-    let destination_root = fsx::canonical(destination.parent().unwrap_or(base));
+    let destination = destination_for(level, name, request)?;
+    let destination_root = fsx::canonical(destination.parent().unwrap_or(level.base));
     let mut out = Vec::new();
     for agent in wanted {
-        let at = agent_root(base, agent, request.project_scope)?.join(name);
-        if fsx::canonical(at.parent().unwrap_or(base)) != destination_root {
+        let at = agent_root(level, agent)?.join(name);
+        if fsx::canonical(at.parent().unwrap_or(level.base)) != destination_root {
             out.push(at);
         }
     }
     Ok(out)
 }
 
-fn references_to(base: &Path, project_scope: bool, target: &Path) -> Vec<PathBuf> {
+fn references_to(level: Level, target: &Path) -> Vec<PathBuf> {
     let wanted = fsx::canonical(target);
     let mut found = Vec::new();
-    for root in skill_roots(base, project_scope) {
+    for root in skill_roots(level) {
         let Ok(entries) = fsx::entries(&root.path) else {
             continue;
         };
@@ -149,7 +146,7 @@ fn write_link(at: &Path, target: &Path) -> Result<(), String> {
 
 fn trash_root(places: &Places) -> PathBuf {
     let stamp = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S").to_string();
-    places.trash.join(stamp)
+    places.trash().join(stamp)
 }
 
 pub fn execute(places: &Places, actions: &[Action]) -> Result<(), String> {
@@ -186,19 +183,20 @@ pub fn repair_bridges(places: &Places, skill: &Skill) -> Result<(), String> {
     if matches!(skill.placement, Placement::Agent(_)) {
         return Err("Agent-specific skills have no compatibility links to repair".into());
     }
-    let installed = installed_agents(&places.home);
-    for agent in bridge_agents(&installed, skill.project_scope) {
+    let level = places.level(skill.project_scope)?;
+    let installed = installed_agents(places);
+    for agent in bridge_agents(&installed, level) {
         if skill.bridges.contains(&agent.label) {
             continue;
         }
-        let root = agent_root(&skill.base, agent, skill.project_scope)?;
+        let root = agent_root(level, agent)?;
         write_link(&root.join(&skill.name), &skill.dir)?;
     }
     Ok(())
 }
 
 pub fn trash_skill(places: &Places, skill: &Skill) -> Result<(), String> {
-    for at in references_to(&skill.base, skill.project_scope, &skill.dir) {
+    for at in references_to(places.level(skill.project_scope)?, &skill.dir) {
         fsx::remove_link(&at).map_err(io_error)?;
     }
     if fsx::kind(&skill.dir) == Some(Kind::Symlink) {
@@ -235,21 +233,21 @@ fn plan_scope_change(
         return Err("This skill has copies with the same name. Resolve the conflict first".into());
     }
     let request = request.normalized()?;
-    let destination_base = places.base(request.project_scope)?;
-    let destination = destination_for(destination_base, &entry.name, &request)?;
+    let destination_level = places.level(request.project_scope)?;
+    let destination = destination_for(destination_level, &entry.name, &request)?;
     let occupant = fsx::kind(&destination);
     let settled = destination == entry.dir
         || (occupant.is_some_and(|kind| kind != Kind::Symlink)
             && fsx::canonical(&destination) == fsx::canonical(&entry.dir));
 
-    let mut stale = references_to(&entry.base, entry.project_scope, &entry.dir);
-    for path in references_to(destination_base, request.project_scope, &entry.dir) {
+    let mut stale = references_to(places.level(entry.project_scope)?, &entry.dir);
+    for path in references_to(destination_level, &entry.dir) {
         if !stale.contains(&path) {
             stale.push(path);
         }
     }
-    let installed = installed_agents(&places.home);
-    let wanted = references_for(&installed, destination_base, &entry.name, &request)?;
+    let installed = installed_agents(places);
+    let wanted = references_for(&installed, destination_level, &entry.name, &request)?;
 
     let mut actions = Vec::new();
     for path in &stale {
@@ -299,7 +297,7 @@ pub fn apply_scope(places: &Places, dir: &Path, request: &ScopeRequest) -> Resul
     let actions = plan_scope_change(places, &entry, request)?;
     execute(places, &actions)?;
     let request = request.normalized()?;
-    destination_for(places.base(request.project_scope)?, &entry.name, &request)
+    destination_for(places.level(request.project_scope)?, &entry.name, &request)
 }
 
 pub fn resolve_conflict(places: &Places, dir: &Path, keep: &Path) -> Result<(), String> {
@@ -313,9 +311,10 @@ pub fn resolve_conflict(places: &Places, dir: &Path, keep: &Path) -> Result<(), 
     if !copies.iter().any(|copy| copy == keep) {
         return Err("The chosen copy doesn't exist".into());
     }
+    let level = places.level(entry.project_scope)?;
     let mut actions = Vec::new();
     for copy in copies.iter().filter(|copy| *copy != keep) {
-        for at in references_to(&entry.base, entry.project_scope, copy) {
+        for at in references_to(level, copy) {
             actions.push(Action::Unlink { at });
         }
         actions.push(Action::Trash { from: copy.clone() });
@@ -367,9 +366,9 @@ pub fn migrate_legacy(places: &Places) -> Result<Migration, String> {
             outcome.skipped.push(entry.name);
         }
     }
-    fsx::remove_empty_dir(&places.home.join(LEGACY));
-    if let Some(project) = &places.project {
-        fsx::remove_empty_dir(&project.join(LEGACY));
+    fsx::remove_empty_dir(&places.user_level().legacy());
+    if let Ok(project) = places.level(true) {
+        fsx::remove_empty_dir(&project.legacy());
     }
     Ok(outcome)
 }
@@ -418,9 +417,8 @@ pub fn inspect_import(places: &Places, source: &Path) -> Result<SourceInfo, Stri
     let (name, description) = read_source(source)?;
     let mut user = Vec::new();
     scan::scan_scope(
-        &installed_agents(&places.home),
-        &places.home,
-        false,
+        places.user_level(),
+        &installed_agents(places),
         &mut user,
         &mut Vec::new(),
     );
@@ -451,8 +449,8 @@ pub fn plan_import(
 ) -> Result<ImportPlan, String> {
     let (name, _) = read_source(source)?;
     let request = request.normalized()?;
-    let base = places.base(request.project_scope)?;
-    let destination = destination_for(base, &name, &request)?;
+    let level = places.level(request.project_scope)?;
+    let destination = destination_for(level, &name, &request)?;
     let occupant = fsx::kind(&destination);
     if occupant.is_some_and(|kind| kind != Kind::Dir) {
         return Err(format!(
@@ -465,13 +463,13 @@ pub fn plan_import(
             "The chosen folder is already where it would be installed; no need to import it".into(),
         );
     }
-    let installed = installed_agents(&places.home);
+    let installed = installed_agents(places);
     let mut actions = vec![Action::Install {
         from: source.to_path_buf(),
         to: destination.clone(),
     }];
     actions.extend(
-        references_for(&installed, base, &name, &request)?
+        references_for(&installed, level, &name, &request)?
             .into_iter()
             .map(|at| Action::Link {
                 at,
@@ -555,15 +553,16 @@ fn install_tree(
 }
 
 /// 路径落在哪家 agent 的技能目录里（用于界面按 agent 说话）。
-pub fn agent_of_path(path: &Path) -> Option<&'static str> {
-    let text = path.to_string_lossy();
+pub fn agent_of_path(places: &Places, path: &Path) -> Option<&'static str> {
+    let parent = path.parent()?;
+    let levels = [Some(places.user_level()), places.level(true).ok()];
     AGENTS
         .iter()
         .find(|agent| {
-            [agent.user_dir, agent.project_dir]
-                .into_iter()
+            levels
+                .iter()
                 .flatten()
-                .any(|dir| text.contains(&format!("/{dir}/")))
+                .any(|level| level.agent_dir(agent).as_deref() == Some(parent))
         })
         .map(|agent| agent.label)
 }

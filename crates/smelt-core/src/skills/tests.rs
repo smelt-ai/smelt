@@ -26,9 +26,10 @@ impl Home {
         let home = fsx::canonical(&raw);
         fs::create_dir(home.join(".claude")).unwrap();
         let places = Places {
-            trash: home.join(".smelt/trash/skills"),
+            smelt_home: home.join(".smelt"),
             home: home.clone(),
             project: None,
+            agent_homes: Vec::new(),
         };
         Self { root: home, places }
     }
@@ -158,6 +159,72 @@ fn missing_bridge_is_reported_and_repaired() {
     assert!(skill.conflicts.is_empty());
 }
 
+/// Claude Code 的配置目录被 `CLAUDE_CONFIG_DIR` 改到别处时，扫描和补链接都去那里，
+/// 不碰主目录下的 `.claude`。
+#[test]
+fn a_moved_claude_config_dir_is_where_links_go() {
+    let mut home = Home::new();
+    let claude = home.path("work/claude-alt");
+    fs::create_dir_all(&claude).unwrap();
+    home.places
+        .agent_homes
+        .push(("Claude Code", claude.clone()));
+    write_skill(&home.path(".agents/skills/demo"), "demo");
+    write_skill(&claude.join("skills/own"), "own");
+
+    let skills = scan::scan(&home.places).skills;
+    let own = skills.iter().find(|skill| skill.name == "own").unwrap();
+    assert_eq!(own.placement, Placement::Agent("Claude Code"));
+    let demo = skills.iter().find(|skill| skill.name == "demo").unwrap();
+    assert_eq!(demo.missing_bridges, vec!["Claude Code"]);
+
+    ops::repair_bridges(&home.places, demo).unwrap();
+
+    assert!(is_link(&claude.join("skills/demo")));
+    assert!(fsx::kind(&home.path(".claude/skills/demo")).is_none());
+}
+
+/// Pi 自己的目录（`~/.pi/agent/skills`）是 Pi 专属位置，不是旧位置；Pi 本来就读通用目录，
+/// 不用替它补链接。
+#[test]
+fn pis_own_folder_is_a_pi_only_place() {
+    let home = Home::new();
+    fs::create_dir_all(home.path(".pi/agent")).unwrap();
+    write_skill(&home.path(".pi/agent/skills/mine"), "mine");
+    write_skill(&home.path(".agents/skills/shared"), "shared");
+
+    let skills = scan::scan(&home.places).skills;
+    let mine = skills.iter().find(|skill| skill.name == "mine").unwrap();
+    assert_eq!(mine.placement, Placement::Agent("Pi"));
+    assert!(mine.coverage.contains(&Coverage {
+        agent: "Pi",
+        access: Access::Owner,
+    }));
+    let shared = skills.iter().find(|skill| skill.name == "shared").unwrap();
+    assert!(shared.coverage.contains(&Coverage {
+        agent: "Pi",
+        access: Access::Reads,
+    }));
+    assert!(!shared.missing_bridges.contains(&"Pi"));
+}
+
+/// 用户级旧位置跟着 Smelt 目录走（`SMELT_HOME`），迁移也从那里搬。
+#[test]
+fn the_old_smelt_folder_follows_the_smelt_home() {
+    let mut home = Home::new();
+    home.places.smelt_home = home.path("work/smelt-home");
+    write_skill(&home.path("work/smelt-home/skills/old"), "old");
+
+    let skill = scan::scan(&home.places).skills.remove(0);
+    assert_eq!(skill.placement, Placement::Legacy);
+
+    let outcome = ops::migrate_legacy(&home.places).unwrap();
+
+    assert_eq!(outcome.migrated, vec!["old".to_owned()]);
+    assert!(home.path(".agents/skills/old/SKILL.md").is_file());
+    assert!(fsx::kind(&home.path("work/smelt-home/skills")).is_none());
+}
+
 #[test]
 fn scope_change_round_trip_moves_the_body_and_its_links() {
     let home = Home::new();
@@ -244,7 +311,7 @@ fn import_copies_links_and_replaces_into_trash() {
     assert!(source.join("SKILL.md").is_file());
     assert!(is_link(&home.path(".claude/skills/demo")));
     assert!(fsx::kind(&home.path(".agents/skills/.staging")).is_none());
-    let trashed: Vec<PathBuf> = fs::read_dir(&home.places.trash)
+    let trashed: Vec<PathBuf> = fs::read_dir(home.places.trash())
         .unwrap()
         .map(|entry| entry.unwrap().path().join("demo/notes.md"))
         .collect();
@@ -282,8 +349,8 @@ fn a_replacement_whose_old_copy_cant_be_trashed_keeps_the_old_copy() {
     write_skill(&existing, "demo");
     fs::write(existing.join("notes.md"), "v1").unwrap();
     // 回收目录的位置被一个文件占着，建不了目录。
-    fs::create_dir_all(home.places.trash.parent().unwrap()).unwrap();
-    fs::write(&home.places.trash, "").unwrap();
+    fs::create_dir_all(home.places.trash().parent().unwrap()).unwrap();
+    fs::write(home.places.trash(), "").unwrap();
 
     assert!(ops::import(&home.places, &universal(false), &source).is_err());
 
