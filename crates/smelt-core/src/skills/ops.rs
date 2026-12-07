@@ -170,7 +170,7 @@ pub fn execute(places: &Places, actions: &[Action]) -> Result<(), String> {
                     std::fs::create_dir_all(parent).map_err(io_error)?;
                 }
                 // 用户级和项目级可能不在一个卷上。
-                smelt_core::fs_ops::move_entry(from, to).map_err(io_error)?;
+                crate::fs_ops::move_entry(from, to).map_err(io_error)?;
             }
             Action::Link { at, to } => write_link(at, to)?,
             Action::Trash { from } => {
@@ -526,7 +526,7 @@ fn install_tree(
     let mut old_in_staging = false;
     let result = (|| {
         // 选中的文件夹本身可能是链接，复制它指着的那份；里面的链接是技能内容，照链接复制。
-        smelt_core::fs_ops::copy_tree(&fsx::canonical(source), &staged).map_err(io_error)?;
+        crate::fs_ops::copy_tree(&fsx::canonical(source), &staged).map_err(io_error)?;
         if !staged.join("SKILL.md").is_file() {
             return Err("SKILL.md is missing after copying".into());
         }

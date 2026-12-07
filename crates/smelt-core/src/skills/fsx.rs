@@ -1,5 +1,5 @@
 //! 磁盘小工具：不跟随软链的类型、真实路径、建删软链、原子交换、移进回收目录。整树复制和
-//! 跨卷移动用 `smelt_core::fs_ops` 的。
+//! 跨卷移动用 `crate::fs_ops` 的。
 
 use std::fs;
 use std::io;
@@ -133,7 +133,7 @@ pub fn move_into(root: &Path, from: &Path, name: &str) -> io::Result<PathBuf> {
         destination = root.join(format!("{name}-{sequence}"));
         sequence += 1;
     }
-    smelt_core::fs_ops::move_entry(from, &destination)?;
+    crate::fs_ops::move_entry(from, &destination)?;
     Ok(destination)
 }
 

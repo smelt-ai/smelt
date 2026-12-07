@@ -1,14 +1,9 @@
-//! `skills.*` 控制方法分发：在目标机器上执行技能扫描、导入校验、计划预览与写盘操作。
-
-mod agents;
-mod fsx;
-mod ops;
-mod scan;
-#[cfg(all(test, unix))]
-mod tests;
+//! `skills.*` 控制方法分发：在目标机器上执行技能扫描、导入校验、计划预览与写盘操作。磁盘逻辑
+//! 在 `smelt_core::skills`。
 
 use std::path::Path;
 
+use smelt_core::skills::{agents, ops, scan};
 use smelt_runtime_client::protocol::control::{
     ControlCall, ControlError, ControlErrorCode, ControlMethod, decode_params,
 };
