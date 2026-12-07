@@ -25,7 +25,7 @@
 - **功能和界面在 JS，Rust 只提供能力**：功能逻辑与界面（何时做、做什么、写什么字、菜单里列什么）一律写在 JS 插件（`plugins/<name>/`）、共享模块（`module`）及零 VM 的声明式主题/布局插件；宿主（`crates/smelt/src/`）只给能力（系统通知、菜单栏、Dock 角标这类系统服务，运行时数据镜像，几个功能共用、或须与运行时协议同一份的规则）和宿主自身机制。例外只限背后能力只有那一页用（拆出去就得开单一调用方接口）或须首帧前生效的：外观/快捷键/插件管理页、CLI 安装与清理、更新与退出守卫、界面语言、终端字号。删掉任意插件 Rust 不改一行。
 - **SQLite 持久化、单一权威、改表先确认**：业务数据按字段存 SQLite、不用 JSON、只存一处；改表结构或升 `SCHEMA_VERSION` 前先列清单等确认。
 - **Rust 运行时**：`render` 只读内存不做 IO；等待一律事件驱动，禁止轮询与空闲周期唤醒。
-- **编译与格式化**：改 Rust 自己分批串行跑 `cargo check/test -j 2 -p <crate>`（别跑全 workspace、别 `-j 4+` 防 OOM 137，核对 `passed > 0`）；不跑 `cargo fmt`，只单文件 `rustfmt` diff。
+- **编译与格式化**：改 Rust 自己分批串行跑 `cargo check -j 2 -p <crate>`、`cargo nextest run --build-jobs 2 -p <crate>`（别跑全 workspace、别 `-j 4+` 防 OOM 137；测试用 nextest 不用 `cargo test`：过滤写错一个都没跑到时 nextest 报错，`cargo test` 照样退出 0）；不跑 `cargo fmt`，只单文件 `rustfmt` diff。
 
 ## 按需必读
 
@@ -36,7 +36,7 @@
 | 改 `crates/` Rust 代码（crate 分层、`render_guard`、事件驱动例外、测试与 `rustfmt` 细则） | `.agents/skills/smelt-rust/SKILL.md` |
 | 新增/拆分功能、Rust/JS 分工三问、宿主边界 | `docs/app-plugins.md` |
 | SQLite 库分工、原则、插件库路径与迁移历史 | `docs/local-storage.md` |
-| 桌面视觉语言、文案克制原则、主题令牌与 `smelt-ui` snapshots | `docs/ui-design-language.md` |
+| 桌面视觉语言、文案克制原则、主题令牌 | `docs/ui-design-language.md` |
 | Control API、通知模型、事件总线 | `docs/control-api.md`、`docs/notification-architecture.md`、`docs/event-bus-architecture.md` |
 | 发版流程、`scripts/release.sh` 与版本号规则 | `docs/release.md` |
 | 其余文档索引 | `docs/README.md` |

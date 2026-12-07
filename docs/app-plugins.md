@@ -102,7 +102,7 @@
 
 ## 终态：插件接口
 
-插件在 NSH A2 运行时中导入 `"nsh"`、`"nsh/base"`、`"smelt/sdk"`、`"smelt/host"`。Rust 侧的 `crates/smelt-plugin-api` 是能力 crate 登记用的接口，NSH 宿主桥接在 `crates/smelt-nsh/src/`（`host.rs`、`module.rs`、`plugins/sdk.tsx`）。只有主壳内部使用 `smelt/slots` 挂载顶层插件面板；插件不能互相嵌套其它插件。
+插件在 NSH A2 运行时中导入 `"nsh"`、`"nsh/base"`、`"smelt/sdk"`、`"smelt/host"`。Rust 侧的 `crates/smelt-plugin-api` 是能力 crate 登记用的接口，NSH 宿主桥接在 `crates/smelt-nsh/src/host.rs`、`crates/smelt-nsh/src/module.rs` 和 `crates/smelt-nsh/src/plugins/sdk.tsx`。只有主壳内部使用 `smelt/slots` 挂载顶层插件面板；插件不能互相嵌套其它插件。
 
 ### 读、变化、动作分开走
 
