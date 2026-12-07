@@ -948,8 +948,10 @@ fn ordered_remotes(
     Ok((ordered, upstream))
 }
 
+/// 带 `--prune`：远端删掉的分支，本地的跟踪引用跟着删，`refs/remotes/<远端>/` 才和远端
+/// 一致，下面按它挑基线时不会挑到远端早没了的旧提交。
 fn fetch_remote(root: &Path, name: &str, remote: &str) -> Result<(), WorktreeError> {
-    let fetched = git_output(root, &["fetch", remote]).map_err(|error| {
+    let fetched = git_output(root, &["fetch", "--prune", remote]).map_err(|error| {
         WorktreeError::new(format!(
             "repository {name} couldn't fetch {remote}: {error}"
         ))

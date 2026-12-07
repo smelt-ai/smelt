@@ -8738,7 +8738,8 @@ mod tests {
         );
         assert!(matches!(
             event_rx.try_recv(),
-            Ok(ConversationEvent::PromptQueue { steering, .. }) if steering == [String::new()]
+            Ok(ConversationEvent::PromptQueue { steering, .. })
+                if steering.len() == 1 && steering[0].text.is_empty()
         ));
 
         // Pi 交给模型，但因为文字是空串，不出队也不报 queue_update。
@@ -8775,7 +8776,7 @@ mod tests {
         assert!(matches!(
             event_rx.try_recv(),
             Ok(ConversationEvent::PromptQueue { steering, .. })
-                if steering == ["再补一句".to_string()]
+                if steering == [crate::acp_conn::QueuedPrompt::new("再补一句", Vec::new())]
         ));
     }
 
@@ -8843,7 +8844,8 @@ mod tests {
         assert!(matches!(
             event_rx.try_recv(),
             Ok(ConversationEvent::PromptQueue { steering, follow_up })
-                if steering == ["先改测试".to_string()] && follow_up == ["再提交".to_string()]
+                if steering == [crate::acp_conn::QueuedPrompt::new("先改测试", Vec::new())]
+                    && follow_up == [crate::acp_conn::QueuedPrompt::new("再提交", Vec::new())]
         ));
     }
 

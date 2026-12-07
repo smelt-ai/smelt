@@ -637,12 +637,9 @@ impl Automation {
 
     pub fn validate_execution_context(&self) -> Result<(), AutomationProblem> {
         self.validate()?;
-        let workspace_dir = self
-            .workspace_dir
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or_default();
-        if workspace_dir.is_empty() {
+        // 空白只用来判断没选；存在与否查原样的路径，和运行时用的是同一条。
+        let workspace_dir = self.workspace_dir.as_deref().unwrap_or_default();
+        if workspace_dir.trim().is_empty() {
             return Err(AutomationProblem::WorkspaceNotReady);
         }
         if !std::path::Path::new(workspace_dir).is_dir() {
@@ -2198,6 +2195,33 @@ mod workspace_tests {
             with_dir(Some("/work/repo")).custom_workspace(),
             Some("/work/repo")
         );
+    }
+
+    /// 校验看的必须是运行时会用的同一条路径：末尾空格是文件名的一部分。
+    #[cfg(unix)]
+    #[test]
+    fn execution_check_uses_the_path_as_written() {
+        let with_dir = |dir: Option<&str>| Automation {
+            trigger: AutomationTrigger::schedule(AutomationSchedule::daily_morning()),
+            ..with_dir(dir)
+        };
+        let root = tempfile::tempdir().unwrap();
+        let spaced = root.path().join("job ");
+        std::fs::create_dir_all(&spaced).unwrap();
+        let spaced = spaced.to_str().unwrap().to_owned();
+        assert_eq!(with_dir(Some(&spaced)).validate_execution_context(), Ok(()));
+
+        let bare = root.path().join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        let missing = format!("{} ", bare.to_str().unwrap());
+        assert!(matches!(
+            with_dir(Some(&missing)).validate_execution_context(),
+            Err(AutomationProblem::WorkspaceMissing { path }) if path == missing
+        ));
+        assert!(matches!(
+            with_dir(Some("  ")).validate_execution_context(),
+            Err(AutomationProblem::WorkspaceNotReady)
+        ));
     }
 }
 

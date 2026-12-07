@@ -40,34 +40,29 @@ pub fn parse_file_link(target: &str, cwd: Option<&str>, style: PathStyle) -> Opt
     }
     // 先按原始字符串拆 `#fragment`，再解码路径里的 `%23`，免得文件名里的 `#` 被误拆。
     let (raw_path, fragment) = target.split_once('#').unwrap_or((target, ""));
-    let path_str = if let Some(rest) = strip_file_scheme(raw_path) {
+
+    // Agent 引用文件常写成 grep / 编译器诊断那种 `path:行号` 或 `path:行号:列号`
+    // （不是 `#L行号` 片段）。没有 `#` 片段时才从冒号后缀里抠行号，不然 `:2765`
+    // 会被当成文件名的一部分拼进路径。和 `#` 一样按解码前的字符串拆：URI 里转义成
+    // `%3A` 的冒号是文件名的一部分。
+    let (raw_path, fragment) = match extract_trailing_line_number(raw_path) {
+        Some((base, line)) if fragment.is_empty() => (base, format!("L{line}")),
+        _ => (raw_path, fragment.to_string()),
+    };
+    let base_path = if let Some(rest) = strip_file_scheme(raw_path) {
         parse_file_uri(rest, style)?
     } else if raw_path.contains("://") {
-        return None;
-    } else if raw_path.is_empty() {
         return None;
     } else {
         raw_path.to_string()
     };
-
-    // Agent 引用文件常写成 grep / 编译器诊断那种 `path:行号` 或 `path:行号:列号`
-    // （不是 `#L行号` 片段）。没有 `#` 片段时才从冒号后缀里抠行号，不然 `:2765`
-    // 会被当成文件名的一部分拼进路径。
-    let (base_path, fragment) = if fragment.is_empty() {
-        match extract_trailing_line_number(&path_str) {
-            Some((base, line)) => (base, format!("L{line}")),
-            None => (path_str.as_str(), String::new()),
-        }
-    } else {
-        (path_str.as_str(), fragment.to_string())
-    };
     if base_path.is_empty() {
         return None;
     }
-    let absolute = if style.is_absolute(base_path) {
-        base_path.to_string()
+    let absolute = if style.is_absolute(&base_path) {
+        base_path
     } else {
-        style.join(cwd?, base_path)
+        style.join(cwd?, &base_path)
     };
     Some(FileLink {
         path: style.clean(&absolute),
@@ -352,6 +347,19 @@ mod tests {
         assert_eq!(
             parse_file_link("file://localhost/etc/hosts:12", None, PathStyle::Posix),
             link("/etc/hosts", "L12")
+        );
+        // 转义过的冒号是文件名的一部分，不是行号；没转义的才是。
+        assert_eq!(
+            parse_file_link("file:///tmp/report%3A12", None, PathStyle::Posix),
+            link("/tmp/report:12", "")
+        );
+        assert_eq!(
+            parse_file_link("file:///tmp/report%3A12:3", None, PathStyle::Posix),
+            link("/tmp/report:12", "L3")
+        );
+        assert_eq!(
+            parse_file_link("file:///E%3A/a.md:7", None, PathStyle::Windows),
+            link(r"E:\a.md", "L7")
         );
         assert_eq!(
             parse_file_link("file://other-host/etc/hosts", None, PathStyle::Posix),

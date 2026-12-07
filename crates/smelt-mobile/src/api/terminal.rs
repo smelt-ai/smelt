@@ -174,7 +174,7 @@ pub fn terminal_input_segments(
         .input_segments(&session_id, segments)
 }
 
-/// 把一张图片上传暂存到运行时临时目录，返回那台机器上的绝对路径。
+/// 把一张图片上传暂存到运行时那台机器上，返回它在那里的绝对路径。
 ///
 /// 会阻塞网络 IO，放到 FRB 工作线程池执行（不能标 `#[frb(sync)]`）。
 pub fn terminal_stage_image(

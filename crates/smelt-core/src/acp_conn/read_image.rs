@@ -155,8 +155,7 @@ fn paths_from_raw_input(raw_input: &serde_json::Value) -> Vec<PathBuf> {
     RAW_INPUT_PATH_KEYS
         .iter()
         .filter_map(|key| object.get(*key).and_then(serde_json::Value::as_str))
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
+        .filter(|path| !path.trim().is_empty())
         .map(|path| PathBuf::from(crate::workspace_override::expand_tilde(path)))
         .collect()
 }
@@ -309,6 +308,27 @@ mod tests {
             .kind(ToolKind::Read)
             .status(ToolCallStatus::Completed)
             .raw_input(json!({"Path": "rel.png"}));
+        hydrator.hydrate_tool_call(&mut call);
+
+        let expected = base64::engine::general_purpose::STANDARD.encode(PNG_BYTES);
+        assert_eq!(
+            extract_images(&call.content),
+            vec![("image/png", expected.as_str())]
+        );
+    }
+
+    /// 首尾空白是文件名的一部分：` a.png` 和 `a.png` 是两张图，回填的得是 agent 读的那张。
+    #[test]
+    fn raw_input_paths_keep_surrounding_spaces() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write_file(dir.path(), " a.png", PNG_BYTES);
+        write_file(dir.path(), "a.png", JPEG_BYTES);
+        let mut hydrator = ReadImageHydrator::new(dir.path().to_path_buf());
+
+        let mut call = ToolCall::new("t-space", "File  a.png")
+            .kind(ToolKind::Read)
+            .status(ToolCallStatus::Completed)
+            .raw_input(json!({"Path": " a.png"}));
         hydrator.hydrate_tool_call(&mut call);
 
         let expected = base64::engine::general_purpose::STANDARD.encode(PNG_BYTES);

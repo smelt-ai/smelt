@@ -3,6 +3,10 @@ use smelt_core::acp_chat::{AcpEntry, ToolCallStatus, ToolKind};
 use smelt_core::acp_session::AcpSessionState;
 use smelt_core::daemon_state::DaemonPhase;
 
+fn queued_texts(queue: &[smelt_core::acp_conn::QueuedPrompt]) -> Vec<&str> {
+    queue.iter().map(|item| item.text.as_str()).collect()
+}
+
 fn make_acp_session(id: &str, reduced: AcpSessionState) -> Arc<AcpSession> {
     Arc::new(make_acp_session_value(id, reduced))
 }
@@ -931,7 +935,7 @@ fn enter_during_a_pi_started_turn_steers_instead_of_holding_the_gate() {
     assert!(slot.value.unaccepted_prompt.lock().is_none());
     assert!(slot.value.pending_prompts.lock().is_empty());
     let state = slot.value.reduced.lock();
-    assert_eq!(state.queued_steering, ["要这么久吗"]);
+    assert_eq!(queued_texts(&state.queued_steering), ["要这么久吗"]);
     assert!(
         state.entries().is_empty(),
         "气泡等 Pi 吃掉这条时再写，不能提前写一遍"
@@ -2248,7 +2252,7 @@ fn prompt_submitted_while_turn_active_is_steered_when_driver_supports_it() {
     let state = slot.value.reduced.lock();
     assert_eq!(state.turn_started_at_ms, Some(1));
     assert!(matches!(state.phase, DaemonPhase::Thinking));
-    assert_eq!(state.queued_steering, ["换个方向"]);
+    assert_eq!(queued_texts(&state.queued_steering), ["换个方向"]);
     assert!(
         !state
             .entries()
@@ -2266,7 +2270,12 @@ fn prompt_after_cancel_waits_for_provider_idle_instead_of_reentering_the_queue()
     let mut reduced = AcpSessionState::default();
     reduced.phase = DaemonPhase::Idle;
     reduced.turn_outcome = Some(smelt_core::acp_session::AcpTurnOutcome::Cancelled);
-    reduced.queued_steering.push("但是我想字数一致".into());
+    reduced
+        .queued_steering
+        .push(smelt_core::acp_conn::QueuedPrompt::new(
+            "但是我想字数一致",
+            Vec::new(),
+        ));
     let (slot, _) = acp_sessions.reserve_with("acp-immediate-after-cancel", || {
         make_acp_session_value("acp-immediate-after-cancel", reduced)
     });
@@ -2307,8 +2316,8 @@ fn prompt_after_cancel_waits_for_provider_idle_instead_of_reentering_the_queue()
         "要停在 daemon 队列，等 provider 空闲再发一次"
     );
     assert_eq!(
-        slot.value.reduced.lock().queued_steering,
-        ["但是我想字数一致".to_string()]
+        queued_texts(&slot.value.reduced.lock().queued_steering),
+        ["但是我想字数一致"]
     );
 
     let _turn_completion = slot.value.turn_completion.lock();
@@ -2330,10 +2339,12 @@ fn deliver_queued_now_sends_the_claimed_item_once_after_the_provider_is_idle() {
     reduced.phase = DaemonPhase::Thinking;
     reduced.turn_started_at_ms = Some(1);
     reduced.supports_native_queue = true;
-    reduced.queued_steering = vec!["但是我想字数一致".into(), "别的".into()];
-    reduced.queued_steering_images = vec![
-        vec![smelt_core::acp_chat::AcpImage::new("image/png", "aGk=")],
-        Vec::new(),
+    reduced.queued_steering = vec![
+        smelt_core::acp_conn::QueuedPrompt::new(
+            "但是我想字数一致",
+            vec![smelt_core::acp_chat::AcpImage::new("image/png", "aGk=")],
+        ),
+        smelt_core::acp_conn::QueuedPrompt::new("别的", Vec::new()),
     ];
     let (slot, _) = acp_sessions.reserve_with("acp-deliver-now", || {
         let session = make_acp_session_value("acp-deliver-now", reduced);
@@ -2416,7 +2427,10 @@ fn deliver_queued_now_does_not_resend_when_the_provider_already_took_the_item() 
     let mut reduced = AcpSessionState::default();
     reduced.phase = DaemonPhase::Thinking;
     reduced.supports_native_queue = true;
-    reduced.queued_steering = vec!["但是我想字数一致".into()];
+    reduced.queued_steering = vec![smelt_core::acp_conn::QueuedPrompt::new(
+        "但是我想字数一致",
+        Vec::new(),
+    )];
     let (slot, _) = acp_sessions.reserve_with("acp-deliver-consumed", || {
         let session = make_acp_session_value("acp-deliver-consumed", reduced);
         *session.launch_spec.lock() = Some(pi_launch());
@@ -2457,7 +2471,11 @@ fn deliver_queued_now_while_idle_waits_for_the_queue_clear_before_sending() {
     let mut reduced = AcpSessionState::default();
     reduced.phase = DaemonPhase::Idle;
     reduced.supports_native_queue = true;
-    reduced.queued_follow_up = vec!["总结".into()];
+    let shot = smelt_core::acp_chat::AcpImage::new("image/png", "aGk=");
+    reduced.queued_follow_up = vec![smelt_core::acp_conn::QueuedPrompt::new(
+        "总结",
+        vec![shot.clone()],
+    )];
     let (slot, _) = acp_sessions.reserve_with("acp-deliver-idle", || {
         make_acp_session_value("acp-deliver-idle", reduced)
     });
@@ -2484,14 +2502,15 @@ fn deliver_queued_now_while_idle_waits_for_the_queue_clear_before_sending() {
     assert!(!slot.value.prompt_in_flight.load(Ordering::SeqCst));
 
     let mut texts = vec!["总结".to_string()];
-    let mut images = vec![Vec::new()];
+    let mut images = vec![vec![shot.clone()]];
     note_immediate_queue_restore(&slot.value, &mut texts, &mut images);
     assert!(texts.is_empty());
-    assert!(images.is_empty());
+    assert!(images.is_empty(), "附图随这一条发出，不还回输入框");
     try_flush_immediate_delivery(&slot.value, &subscribers);
     assert!(matches!(
         cmd_rx.try_recv(),
-        Ok(smelt_core::acp_conn::ConversationCommand::Prompt { text, .. }) if text == "总结"
+        Ok(smelt_core::acp_conn::ConversationCommand::Prompt { text, images })
+            if text == "总结" && images == [shot]
     ));
     assert!(cmd_rx.try_recv().is_err(), "只能发一次");
 }

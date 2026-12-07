@@ -124,6 +124,36 @@ fn creates_from_a_named_remote_base_branch() {
     assert!(repository.worktree.join("big.txt").exists());
 }
 
+/// 远端删掉的分支，本地留下的跟踪引用已经过期，不能再当基线；应退回本地同名分支。
+#[test]
+fn a_branch_deleted_on_the_remote_is_not_used_as_the_base() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path();
+    let api = repo(project, "api");
+    git(&api.root, &["checkout", "-b", "iter/big"]);
+    fs::write(api.root.join("stale.txt"), "stale\n").unwrap();
+    git(&api.root, &["add", "stale.txt"]);
+    git(&api.root, &["commit", "-m", "stale"]);
+    git(&api.root, &["push", "origin", "iter/big"]);
+    // 远端删掉这个分支，本地没 prune，refs/remotes/origin/iter/big 还在。
+    let remote = project.join("remotes/api.git");
+    git(&remote, &["branch", "-D", "iter/big"]);
+    // 本地分支往前走了。
+    git(&api.root, &["rm", "-q", "stale.txt"]);
+    fs::write(api.root.join("fresh.txt"), "fresh\n").unwrap();
+    git(&api.root, &["add", "fresh.txt"]);
+    git(&api.root, &["commit", "-m", "fresh"]);
+    git(&api.root, &["checkout", "main"]);
+
+    let mut request = request(project, vec![api]);
+    request.base = Some("iter/big".into());
+    let workset = create_workset(request).unwrap();
+    let repository = &workset.repositories[0];
+    assert_eq!(repository.base_ref, "refs/heads/iter/big");
+    assert!(repository.worktree.join("fresh.txt").exists());
+    assert!(!repository.worktree.join("stale.txt").exists());
+}
+
 #[test]
 fn creates_from_a_local_only_base_branch() {
     let temp = tempfile::tempdir().unwrap();

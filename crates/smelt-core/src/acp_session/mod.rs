@@ -189,10 +189,10 @@ pub struct AcpSessionState {
     /// smeltd 回合闸门后面那条队列的展示投影。队列本体（附图、投递 id）在 smeltd，
     /// 它每次改队列都整份重写这里；归约器不碰。
     pub pending_prompts: Vec<PendingPromptView>,
-    pub queued_steering: Vec<String>,
-    /// 与 `queued_steering` 对齐的附图。快照只发文本，活体状态用来在真正插入时还原。
-    pub queued_steering_images: Vec<Vec<crate::acp_chat::AcpImage>>,
-    pub queued_follow_up: Vec<String>,
+    /// Provider 队列里排着的插话 / 后续消息，每条带着附图。快照只发文字，附图留在活体
+    /// 状态里，被吃掉时连图写进会话。
+    pub queued_steering: Vec<crate::acp_conn::QueuedPrompt>,
+    pub queued_follow_up: Vec<crate::acp_conn::QueuedPrompt>,
     pub composer_restore_revision: u64,
     pub composer_restore_texts: Vec<String>,
     pub composer_restore_images: Vec<crate::acp_chat::AcpImage>,
@@ -321,7 +321,6 @@ impl Default for AcpSessionState {
             memory_changes: None,
             pending_prompts: Vec::new(),
             queued_steering: Vec::new(),
-            queued_steering_images: Vec::new(),
             queued_follow_up: Vec::new(),
             composer_restore_revision: 0,
             composer_restore_texts: Vec::new(),
@@ -422,9 +421,8 @@ impl AcpSessionState {
             memory_changes: snap.memory_changes,
             // 队列本体不随进程交接（交接会等队列先清空），新进程从空队列开始。
             pending_prompts: Vec::new(),
-            queued_steering: snap.queued_steering,
-            queued_steering_images: Vec::new(),
-            queued_follow_up: snap.queued_follow_up,
+            queued_steering: queued_without_images(snap.queued_steering),
+            queued_follow_up: queued_without_images(snap.queued_follow_up),
             composer_restore_revision: snap.composer_restore_revision,
             composer_restore_texts: snap.composer_restore_texts,
             composer_restore_images: snap.composer_restore_images,
@@ -614,9 +612,8 @@ impl AcpSessionState {
             self.notice = notice;
             self.memory_changes = memory_changes;
             self.pending_prompts = pending_prompts;
-            self.queued_steering = queued_steering;
-            self.queued_steering_images.clear();
-            self.queued_follow_up = queued_follow_up;
+            self.queued_steering = queued_without_images(queued_steering);
+            self.queued_follow_up = queued_without_images(queued_follow_up);
             self.composer_restore_revision = composer_restore_revision;
             self.composer_restore_texts = composer_restore_texts;
             self.composer_restore_images = composer_restore_images;
@@ -987,12 +984,12 @@ impl AcpSessionState {
                 Vec::new()
             },
             queued_steering: if include_envelope {
-                self.queued_steering.clone()
+                queued_texts(&self.queued_steering)
             } else {
                 Vec::new()
             },
             queued_follow_up: if include_envelope {
-                self.queued_follow_up.clone()
+                queued_texts(&self.queued_follow_up)
             } else {
                 Vec::new()
             },
@@ -1230,8 +1227,21 @@ pub fn queue_mid_turn_input(
     text: String,
     images: Vec<crate::acp_chat::AcpImage>,
 ) {
-    state.queued_steering.push(text);
-    state.queued_steering_images.push(images);
+    state
+        .queued_steering
+        .push(crate::acp_conn::QueuedPrompt::new(text, images));
+}
+
+fn queued_texts(queue: &[crate::acp_conn::QueuedPrompt]) -> Vec<String> {
+    queue.iter().map(|item| item.text.clone()).collect()
+}
+
+/// 快照只带文字；从快照接上的队列没有附图。
+fn queued_without_images(texts: Vec<String>) -> Vec<crate::acp_conn::QueuedPrompt> {
+    texts
+        .into_iter()
+        .map(|text| crate::acp_conn::QueuedPrompt::new(text, Vec::new()))
+        .collect()
 }
 
 /// 一条输入开了新一轮（本地立即回显 + 打开等回声窗口），跟旧版 `send_prompt` 里非 I/O 的

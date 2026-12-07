@@ -71,7 +71,10 @@ fn work_in_progress_blocks_suspension() {
         ),
         (
             "queued follow-up",
-            quiet_with(|state| state.queued_follow_up = vec!["next".into()]),
+            quiet_with(|state| {
+                state.queued_follow_up =
+                    vec![smelt_core::acp_conn::QueuedPrompt::new("next", Vec::new())]
+            }),
         ),
     ];
     for (name, state) in cases {
