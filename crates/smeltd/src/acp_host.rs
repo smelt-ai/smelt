@@ -2967,7 +2967,6 @@ pub(crate) fn send_acp_mid_turn_input(
         in_flight_rpc.fetch_sub(1, Ordering::SeqCst);
         let mut state = sess.reduced.lock();
         let _ = state.queued_steering.pop();
-        let _ = state.queued_steering_images.pop();
         return Err("ACP command channel is busy or closed");
     }
     push_acp_snapshot(sess, false);
@@ -3148,13 +3147,10 @@ pub(crate) fn note_immediate_queue_restore(
         return;
     }
     delivery.awaiting_clear = false;
-    let claimed = smelt_core::acp_session::take_claimed_queue_text(texts, images, &delivery.text);
-    delivery.send = claimed.is_some();
-    match claimed {
-        // 驱动按发出时的原样记着附图；follow-up 的图只有这里有。
-        Some(restored) if !restored.is_empty() => delivery.images = restored,
-        Some(_) => {}
-        None => *slot = None,
+    if smelt_core::acp_session::take_claimed_queue_text(texts, images, &delivery.text) {
+        delivery.send = true;
+    } else {
+        *slot = None;
     }
 }
 

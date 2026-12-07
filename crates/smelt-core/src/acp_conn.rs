@@ -54,6 +54,29 @@ use agent_client_protocol::v1::{
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, Lines};
 
 pub use crate::acp_chat::AcpImage as PromptImage;
+
+/// Provider 队列里排着的一条输入。
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedPrompt {
+    pub text: String,
+    pub images: Vec<PromptImage>,
+}
+
+impl QueuedPrompt {
+    pub fn new(text: impl Into<String>, images: Vec<PromptImage>) -> Self {
+        Self {
+            text: text.into(),
+            images,
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for QueuedPrompt {
+    fn from(text: &str) -> Self {
+        Self::new(text, Vec::new())
+    }
+}
 use crate::acp_chat::TurnHint;
 use crate::acp_session::{RuntimeNote, SignInAgent};
 use crate::agent_kind::{
@@ -443,10 +466,11 @@ pub enum ConversationEvent {
     },
     /// Provider 开始（`Some`）或结束（`None`）自动重试这一轮的模型请求。
     ProviderRetry(Option<crate::acp_session::ProviderRetryView>),
-    /// Provider 侧 steering / follow-up 队列快照。
+    /// Provider 侧 steering / follow-up 队列快照，每条带着随它发出的附图：Pi 只报文字，
+    /// 附图由驱动按文字认回来。被吃掉的那条要连图写进会话。
     PromptQueue {
-        steering: Vec<String>,
-        follow_up: Vec<String>,
+        steering: Vec<QueuedPrompt>,
+        follow_up: Vec<QueuedPrompt>,
     },
     /// 一条 `Steer` / `FollowUp` 没进 provider 的队列，宿主要把输入框上方那条撤掉，
     /// 按 `outcome` 落到别处。

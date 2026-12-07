@@ -1,7 +1,7 @@
 use super::apply::recovered_elicitation;
 use super::*;
 use crate::acp_chat::{ToolCallStatus, ToolKind, ToolOutputPart};
-use crate::acp_conn::{ConversationEvent, ElicitFieldKind, ReadyKind};
+use crate::acp_conn::{ConversationEvent, ElicitFieldKind, QueuedPrompt, ReadyKind};
 use agent_client_protocol::v1::schema::{
     StopReason, ToolCall, ToolCallStatus as AcpToolCallStatus, ToolCallUpdate,
     ToolCallUpdateFields, ToolKind as AcpToolKind,
@@ -3283,31 +3283,27 @@ fn claimed_queue_text_is_removed_once_and_only_if_returned() {
         "但是我想字数一致".to_string(),
     ];
     let mut images = vec![Vec::new(), vec![image("a")], vec![image("b")]];
-    assert_eq!(
+    assert!(
         take_claimed_queue_text(&mut texts, &mut images, "但是我想字数一致"),
-        Some(vec![image("a")]),
-        "认领的那一条带走自己的附图"
+        "认领的那一条连同自己的附图拿走"
     );
     assert_eq!(
         texts,
         vec!["别的".to_string(), "但是我想字数一致".to_string()]
     );
     assert_eq!(images, vec![Vec::new(), vec![image("b")]]);
-    assert_eq!(
-        take_claimed_queue_text(&mut texts, &mut images, "没有"),
-        None
-    );
+    assert!(!take_claimed_queue_text(&mut texts, &mut images, "没有"));
 
     let mut state = fresh_state();
-    state.queued_steering = vec!["带图".into()];
-    state.queued_steering_images = vec![vec![crate::acp_chat::AcpImage::new("image/png", "aGk=")]];
-    state.queued_follow_up = vec!["下一回合".into()];
+    let shot = crate::acp_chat::AcpImage::new("image/png", "aGk=");
+    state.queued_steering = vec![QueuedPrompt::new("带图", vec![shot.clone()])];
+    state.queued_follow_up = vec![QueuedPrompt::new("下一回合", vec![shot.clone()])];
     let (images, follow_up) = queued_item_images(&state, "带图").unwrap();
     assert!(!follow_up);
-    assert_eq!(images.len(), 1);
+    assert_eq!(images, [shot.clone()]);
     let (images, follow_up) = queued_item_images(&state, "下一回合").unwrap();
     assert!(follow_up);
-    assert!(images.is_empty());
+    assert_eq!(images, [shot]);
     assert!(queued_item_images(&state, "没有").is_none());
 }
 
@@ -3376,7 +3372,7 @@ fn mid_turn_steer_stays_in_queue_until_consumed() {
     );
 
     queue_mid_turn_input(&mut state, "打算".into(), Vec::new());
-    assert_eq!(state.queued_steering, ["打算"]);
+    assert_eq!(queued_texts(&state.queued_steering), ["打算"]);
     assert!(
         !state
             .entries
@@ -3392,7 +3388,7 @@ fn mid_turn_steer_stays_in_queue_until_consumed() {
             follow_up: Vec::new(),
         },
     );
-    assert_eq!(state.queued_steering, ["打算"]);
+    assert_eq!(queued_texts(&state.queued_steering), ["打算"]);
     assert!(
         !state
             .entries
@@ -3454,6 +3450,44 @@ fn a_queued_follow_up_becomes_a_user_bubble_once_pi_takes_it() {
     assert!(outcome.should_persist);
 }
 
+/// 复现：排着的后续消息带图，Pi 吃掉后实时对话里那条只剩文字，纯图那条只剩空串。
+#[test]
+fn a_queued_follow_up_keeps_its_images_once_pi_takes_it() {
+    let mut state = fresh_state();
+    note_prompt_sent(&mut state, "先做这个".into(), Vec::new());
+    let shot = crate::acp_chat::AcpImage::new("image/png", "aGk=");
+    apply_event(
+        &mut state,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: vec![
+                QueuedPrompt::new("看这张", vec![shot.clone()]),
+                QueuedPrompt::new("", vec![shot.clone()]),
+            ],
+        },
+    );
+    apply_event(
+        &mut state,
+        ConversationEvent::PromptQueue {
+            steering: Vec::new(),
+            follow_up: Vec::new(),
+        },
+    );
+
+    let last_two = &state.entries[state.entries.len() - 2..];
+    assert!(
+        matches!(
+            last_two,
+            [
+                AcpEntry::UserWithImages { text: first, images: first_images },
+                AcpEntry::UserWithImages { text: second, images: second_images },
+            ] if first == "看这张" && second.is_empty()
+                && *first_images == [shot.clone()] && *second_images == [shot.clone()]
+        ),
+        "{last_two:?}"
+    );
+}
+
 #[test]
 fn withdrawing_steering_does_not_leave_a_user_bubble() {
     let mut state = fresh_state();
@@ -3494,7 +3528,7 @@ fn consuming_the_first_steering_item_keeps_the_rest_queued() {
         },
     );
 
-    assert_eq!(state.queued_steering, ["再提交"]);
+    assert_eq!(queued_texts(&state.queued_steering), ["再提交"]);
     assert!(matches!(state.entries.last(), Some(AcpEntry::User(text)) if text == "先改测试"));
     assert_eq!(
         state
@@ -4718,7 +4752,6 @@ fn a_steer_pi_started_as_a_new_turn_moves_from_the_queue_to_one_bubble() {
     );
 
     assert!(state.queued_steering.is_empty());
-    assert!(state.queued_steering_images.is_empty());
     assert_eq!(state.turn_seq, turn_seq + 1);
     let bubbles = state
         .entries()
