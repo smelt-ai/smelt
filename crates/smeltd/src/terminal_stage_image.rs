@@ -34,13 +34,15 @@ pub(crate) fn staging_dir() -> PathBuf {
 }
 
 pub(crate) fn cleanup_expired_images() {
-    cleanup_in(
-        &staging_dir(),
-        SystemTime::now(),
-        MAX_AGE,
-        MAX_FILES,
-        MAX_TOTAL_BYTES,
-    );
+    cleanup_staging_root(&staging_dir(), SystemTime::now());
+}
+
+/// 启动时清过期图片。路径是固定的，没上传过时可能是别人放的链接或目录：
+/// 和上传前一样先验它是自己的真目录，不是就不碰。
+fn cleanup_staging_root(root: &Path, now: SystemTime) {
+    if verify_private_dir(root).is_ok() {
+        cleanup_in(root, now, MAX_AGE, MAX_FILES, MAX_TOTAL_BYTES);
+    }
 }
 
 pub(crate) fn stage_image(
@@ -109,21 +111,27 @@ fn ensure_private_dir(root: &Path) -> Result<(), ControlError> {
             format!("couldn't prepare staging directory: {error}"),
         )
     })?;
+    verify_private_dir(root)
+}
+
+/// 暂存目录本身不是链接、是目录、归本人，并收紧到 0700。系统临时目录带粘滞位，
+/// 验过归本人之后别的用户换不掉它。
+fn verify_private_dir(root: &Path) -> Result<(), ControlError> {
+    let meta = fs::symlink_metadata(root).map_err(|error| {
+        ControlError::new(
+            ControlErrorCode::OperationFailed,
+            format!("couldn't inspect staging directory: {error}"),
+        )
+    })?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(ControlError::new(
+            ControlErrorCode::OperationFailed,
+            "staging directory path is not a directory",
+        ));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-        let meta = fs::symlink_metadata(root).map_err(|error| {
-            ControlError::new(
-                ControlErrorCode::OperationFailed,
-                format!("couldn't inspect staging directory: {error}"),
-            )
-        })?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(ControlError::new(
-                ControlErrorCode::OperationFailed,
-                "staging directory path is not a directory",
-            ));
-        }
         if meta.uid() != unsafe { libc::geteuid() } {
             return Err(ControlError::new(
                 ControlErrorCode::OperationFailed,
@@ -314,6 +322,29 @@ mod tests {
         let bad_magic =
             stage_image_in(&dir.0, "image/png", b"not-actually-a-png", now).unwrap_err();
         assert_eq!(bad_magic.code, ControlErrorCode::InvalidParams);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_cleanup_leaves_a_linked_staging_root_alone() {
+        let dir = TempDirGuard::new();
+        let photos = dir.0.join("photos");
+        fs::create_dir(&photos).unwrap();
+        let old = photos.join("img-old.png");
+        fs::write(&old, PNG_BYTES).unwrap();
+        let root = dir.0.join("staging");
+        std::os::unix::fs::symlink(&photos, &root).unwrap();
+
+        let later = SystemTime::now() + MAX_AGE * 2;
+        cleanup_staging_root(&root, later);
+        assert!(old.exists(), "暂存目录是链接时不该清它指向的目录");
+
+        let real = dir.0.join("real");
+        fs::create_dir(&real).unwrap();
+        let staged = real.join("img-staged.png");
+        fs::write(&staged, PNG_BYTES).unwrap();
+        cleanup_staging_root(&real, later);
+        assert!(!staged.exists(), "自己的暂存目录照常清过期图片");
     }
 
     #[test]
