@@ -302,15 +302,33 @@ pub fn rename(params: &FsMoveParams) -> Result<(), FsError> {
         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
             clear_target(to, params, false)?;
             copy_tree(from, to).map_err(|e| io_error(&params.to, e))?;
-            let meta = std::fs::symlink_metadata(from).map_err(|e| io_error(&params.from, e))?;
-            let removed = if meta.is_dir() {
-                std::fs::remove_dir_all(from)
-            } else {
-                std::fs::remove_file(from)
-            };
-            removed.map_err(|e| io_error(&params.from, e))
+            remove_entry(from).map_err(|e| io_error(&params.from, e))
         }
         Err(error) => Err(io_error(&params.from, error)),
+    }
+}
+
+/// 把 `from` 挪到 `to`。跨卷改名不了时复制一份（链接照链接复制）再删掉原处；复制到一半
+/// 失败就删掉复制出来的半份，原处不动。`to` 必须原本不存在：失败时删的就是它。
+pub fn move_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::rename(from, to) {
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            if let Err(error) = copy_tree(from, to) {
+                let _ = remove_entry(to);
+                return Err(error);
+            }
+            remove_entry(from)
+        }
+        moved => moved,
+    }
+}
+
+/// 删掉一个文件、链接（不碰它指着的）或整个目录。
+fn remove_entry(path: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
     }
 }
 
@@ -323,9 +341,9 @@ pub fn copy(params: &FsMoveParams) -> Result<(), FsError> {
     copy_tree(from, to).map_err(|e| io_error(&params.to, e))
 }
 
-/// 复制一个文件、符号链接或整个目录。目标不能已经存在。macOS 上 `std::fs::copy` 在 APFS
-/// 上是克隆，不占新空间。
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+/// 复制一个文件、符号链接或整个目录，里面的链接照链接复制（同 `cp -R`）。目标不能已经
+/// 存在。macOS 上 `std::fs::copy` 在 APFS 上是克隆，不占新空间。
+pub fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
         return copy_symlink(from, to);

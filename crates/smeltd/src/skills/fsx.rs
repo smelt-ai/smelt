@@ -1,4 +1,5 @@
-//! 磁盘小工具：不跟随软链的类型、真实路径、建删软链、整树复制、原子交换、移进回收目录。
+//! 磁盘小工具：不跟随软链的类型、真实路径、建删软链、原子交换、移进回收目录。整树复制和
+//! 跨卷移动用 `smelt_core::fs_ops` 的。
 
 use std::fs;
 use std::io;
@@ -80,23 +81,6 @@ pub fn remove_link(path: &Path) -> io::Result<()> {
     }
 }
 
-/// 整树复制。跳过软链：软链是别人的引用，不是技能的内容。
-pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-    fs::create_dir_all(to)?;
-    for (name, kind) in entries(from)? {
-        let source = from.join(&name);
-        let destination = to.join(&name);
-        match kind {
-            Kind::Dir => copy_tree(&source, &destination)?,
-            Kind::File => {
-                fs::copy(&source, &destination)?;
-            }
-            Kind::Symlink | Kind::Other => {}
-        }
-    }
-    Ok(())
-}
-
 /// 交换两个都存在的目录。macOS、Linux 是原子的：已经指着 `right` 的链接全程不悬空。
 pub fn exchange(left: &Path, right: &Path) -> io::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -139,7 +123,8 @@ pub fn exchange(left: &Path, right: &Path) -> io::Result<()> {
     }
 }
 
-/// 把 `from` 移进 `root`，名字叫 `name`，重名时加序号。
+/// 把 `from` 移进 `root`，名字叫 `name`，重名时加序号。回收目录在 Smelt home，项目级技能
+/// 可能在别的卷上，跨卷时复制过去再删。
 pub fn move_into(root: &Path, from: &Path, name: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(root)?;
     let mut destination = root.join(name);
@@ -148,7 +133,7 @@ pub fn move_into(root: &Path, from: &Path, name: &str) -> io::Result<PathBuf> {
         destination = root.join(format!("{name}-{sequence}"));
         sequence += 1;
     }
-    fs::rename(from, &destination)?;
+    smelt_core::fs_ops::move_entry(from, &destination)?;
     Ok(destination)
 }
 

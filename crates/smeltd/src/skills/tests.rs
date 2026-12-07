@@ -252,6 +252,46 @@ fn import_copies_links_and_replaces_into_trash() {
     assert_eq!(fs::read_to_string(&trashed[0]).unwrap(), "v1");
 }
 
+/// 复现 #357：技能目录里的相对链接是内容的一部分，导入后要原样在、指得到。
+#[test]
+fn import_keeps_links_inside_the_skill() {
+    let home = Home::new();
+    let source = home.path("Downloads/demo");
+    write_skill(&source, "demo");
+    fs::create_dir_all(source.join("scripts")).unwrap();
+    fs::write(source.join("scripts/real.py"), "print(1)").unwrap();
+    symlink("real.py", source.join("scripts/run.py")).unwrap();
+
+    let installed = ops::import(&home.places, &universal(false), &source).unwrap();
+
+    let run = installed.join("scripts/run.py");
+    assert!(is_link(&run));
+    assert_eq!(fs::read_link(&run).unwrap(), Path::new("real.py"));
+    assert_eq!(fs::read_to_string(&run).unwrap(), "print(1)");
+}
+
+/// 复现 #371：新版已经换上去、旧版进不了回收目录时，旧版不能被删掉：退回交换，
+/// 原处还是旧版，导入报错。
+#[test]
+fn a_replacement_whose_old_copy_cant_be_trashed_keeps_the_old_copy() {
+    let home = Home::new();
+    let source = home.path("Downloads/demo");
+    write_skill(&source, "demo");
+    fs::write(source.join("notes.md"), "v2").unwrap();
+    let existing = home.path(".agents/skills/demo");
+    write_skill(&existing, "demo");
+    fs::write(existing.join("notes.md"), "v1").unwrap();
+    // 回收目录的位置被一个文件占着，建不了目录。
+    fs::create_dir_all(home.places.trash.parent().unwrap()).unwrap();
+    fs::write(&home.places.trash, "").unwrap();
+
+    assert!(ops::import(&home.places, &universal(false), &source).is_err());
+
+    assert_eq!(fs::read_to_string(existing.join("notes.md")).unwrap(), "v1");
+    assert!(source.join("notes.md").is_file());
+    assert!(fsx::kind(&home.path(".agents/skills/.staging")).is_none());
+}
+
 #[test]
 fn import_rejects_bad_names_and_flags_user_level_shadowing() {
     let home = Home::new().with_project();

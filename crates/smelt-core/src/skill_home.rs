@@ -146,13 +146,10 @@ impl SkillHome {
             .map_err(|error| format!("couldn't create the directory: {error}"))?;
         let token = uuid::Uuid::new_v4().simple().to_string();
         let staged = root.join(format!(".import-{token}"));
-        let copied = if source.is_dir() {
-            copy_dir(source, &staged)
-        } else {
-            std::fs::copy(source, &staged)
-                .map(|_| ())
-                .map_err(|error| format!("copy failed: {error}"))
-        };
+        // 选中的本身可能是链接，复制它指着的那份；里面的链接是技能内容，照链接复制。
+        let source = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+        let copied = crate::fs_ops::copy_tree(&source, &staged)
+            .map_err(|error| format!("copy failed: {error}"));
         if let Err(error) = copied {
             let _ = remove_entry(&staged);
             return Err(error);
@@ -175,8 +172,14 @@ impl SkillHome {
             let _ = remove_entry(&staged);
             return Err(format!("couldn't install {}: {error}", target.display()));
         }
-        if let Some(aside) = replaced {
-            self.trash(&aside, name)?;
+        if let Some(aside) = replaced
+            && let Err(error) = self.trash(&aside, name)
+        {
+            // 旧版进不了回收目录就换回去：原处仍是旧版，刚装的新版删掉，导入算失败。
+            let _ = std::fs::rename(&target, &staged);
+            let _ = std::fs::rename(&aside, &target);
+            let _ = remove_entry(&staged);
+            return Err(error);
         }
         Ok(target)
     }
@@ -217,7 +220,7 @@ impl SkillHome {
                 symlink_dir(&points_at, &target)?;
                 remove_entry(keep)?;
             } else {
-                std::fs::rename(keep, &target).map_err(|error| {
+                crate::fs_ops::move_entry(keep, &target).map_err(|error| {
                     format!(
                         "couldn't move {} to {}: {error}",
                         keep.display(),
@@ -231,7 +234,7 @@ impl SkillHome {
         Ok(target)
     }
 
-    /// 移进 `trash/<时间>-<随机>/<name>`。跨卷改名不了时复制过去再删。
+    /// 移进 `trash/<时间>-<随机>/<name>`。跨卷改名不了时复制过去再删（见 [`crate::fs_ops::move_entry`]）。
     fn trash(&self, path: &Path, name: &std::ffi::OsStr) -> Result<(), String> {
         let bin = self.trash.join(format!(
             "{}-{}",
@@ -241,15 +244,8 @@ impl SkillHome {
         std::fs::create_dir_all(&bin)
             .map_err(|error| format!("couldn't create {}: {error}", bin.display()))?;
         let to = bin.join(name);
-        if std::fs::rename(path, &to).is_ok() {
-            return Ok(());
-        }
-        if path.is_dir() {
-            copy_dir(path, &to)?;
-        } else {
-            std::fs::copy(path, &to).map_err(|error| format!("copy failed: {error}"))?;
-        }
-        remove_entry(path)
+        crate::fs_ops::move_entry(path, &to)
+            .map_err(|error| format!("couldn't move {} to the trash: {error}", path.display()))
     }
 
     /// 各处指着 `path` 的链接（本体已经不在原处了）。
@@ -336,30 +332,6 @@ fn remove_entry(path: &Path) -> Result<(), String> {
         std::fs::remove_file(path)
     };
     result.map_err(|error| format!("couldn't delete {}: {error}", path.display()))
-}
-
-/// 复制目录，跳过软链：软链是别人的引用，不是技能的内容。
-pub(crate) fn copy_dir(source: &Path, target: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(target)
-        .map_err(|error| format!("couldn't create the directory: {error}"))?;
-    let entries = std::fs::read_dir(source)
-        .map_err(|error| format!("couldn't read the directory: {error}"))?;
-    for entry in entries.flatten() {
-        let from = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&from) else {
-            continue;
-        };
-        let to = target.join(entry.file_name());
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            copy_dir(&from, &to)?;
-        } else {
-            std::fs::copy(&from, &to).map_err(|error| format!("copy failed: {error}"))?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -500,7 +472,9 @@ mod tests {
         let Fixture { _dir, home } = fixture();
         let source_dir = tempfile::tempdir().unwrap();
         let source = skill(source_dir.path(), "review", "new");
-        symlink("/nowhere", source.join("stray")).unwrap();
+        std::fs::create_dir(source.join("scripts")).unwrap();
+        std::fs::write(source.join("scripts/real.py"), "print(1)").unwrap();
+        symlink("real.py", source.join("scripts/run.py")).unwrap();
         skill(&home.shared, "review", "old");
         std::fs::create_dir_all(&home.claude_home).unwrap();
         home.sync_bridges().unwrap();
@@ -509,12 +483,40 @@ mod tests {
         assert_eq!(installed, home.shared.join("review"));
         let text = std::fs::read_to_string(installed.join("SKILL.md")).unwrap();
         assert!(text.contains("new"));
-        assert!(!installed.join("stray").exists(), "软链不复制");
+        let run = installed.join("scripts/run.py");
+        assert_eq!(
+            std::fs::read_link(&run).unwrap(),
+            Path::new("real.py"),
+            "技能里的链接是内容，照链接复制"
+        );
+        assert_eq!(std::fs::read_to_string(&run).unwrap(), "print(1)");
         assert!(
             home.claude_skills().join("review/SKILL.md").is_file(),
             "桥一直指着同一个路径"
         );
         assert_eq!(trashed(&home), vec!["review"]);
+        let leftovers: Vec<_> = std::fs::read_dir(&home.shared)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(leftovers, vec![std::ffi::OsString::from("review")]);
+    }
+
+    #[test]
+    fn a_replacement_whose_old_copy_cant_be_trashed_keeps_the_old_copy() {
+        let Fixture { _dir, home } = fixture();
+        let source_dir = tempfile::tempdir().unwrap();
+        let source = skill(source_dir.path(), "review", "new");
+        let existing = skill(&home.shared, "review", "old");
+        // 回收目录的位置被一个文件占着，建不了目录。
+        std::fs::create_dir_all(home.trash.parent().unwrap()).unwrap();
+        std::fs::write(&home.trash, "").unwrap();
+
+        assert!(home.install(&home.shared, &source).is_err());
+
+        let text = std::fs::read_to_string(existing.join("SKILL.md")).unwrap();
+        assert!(text.contains("old"), "原处还是旧版");
         let leftovers: Vec<_> = std::fs::read_dir(&home.shared)
             .unwrap()
             .flatten()

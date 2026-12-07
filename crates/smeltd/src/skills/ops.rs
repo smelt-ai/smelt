@@ -169,7 +169,8 @@ pub fn execute(places: &Places, actions: &[Action]) -> Result<(), String> {
                 if let Some(parent) = to.parent() {
                     std::fs::create_dir_all(parent).map_err(io_error)?;
                 }
-                std::fs::rename(from, to).map_err(io_error)?;
+                // 用户级和项目级可能不在一个卷上。
+                smelt_core::fs_ops::move_entry(from, to).map_err(io_error)?;
             }
             Action::Link { at, to } => write_link(at, to)?,
             Action::Trash { from } => {
@@ -521,22 +522,32 @@ fn install_tree(
     let millis = chrono::Utc::now().timestamp_millis();
     let staged = staging.join(format!("import-{millis}"));
     let name = fsx::file_name(destination);
+    // 暂存处装的是不是换下来的旧版。是的话出错也不能删。
+    let mut old_in_staging = false;
     let result = (|| {
-        fsx::copy_tree(source, &staged).map_err(io_error)?;
+        // 选中的文件夹本身可能是链接，复制它指着的那份；里面的链接是技能内容，照链接复制。
+        smelt_core::fs_ops::copy_tree(&fsx::canonical(source), &staged).map_err(io_error)?;
         if !staged.join("SKILL.md").is_file() {
-            fsx::move_into(trash, &staged, &name).map_err(io_error)?;
             return Err("SKILL.md is missing after copying".into());
         }
         if occupant.is_none() {
-            std::fs::rename(&staged, destination).map_err(io_error)
-        } else {
-            fsx::exchange(&staged, destination).map_err(io_error)?;
-            fsx::move_into(trash, &staged, &name)
-                .map(|_| ())
-                .map_err(io_error)
+            return std::fs::rename(&staged, destination).map_err(io_error);
         }
+        fsx::exchange(&staged, destination).map_err(io_error)?;
+        // 换下来的旧版进不了回收目录就换回去：原处仍是旧版，暂存处又是刚复制的新版。
+        let Err(error) = fsx::move_into(trash, &staged, &name) else {
+            return Ok(());
+        };
+        if fsx::exchange(&staged, destination).is_err() {
+            old_in_staging = true;
+            return Err(format!(
+                "Couldn't move the old version to the trash ({error}); it was kept at {}",
+                places.pretty(&staged)
+            ));
+        }
+        Err(io_error(error))
     })();
-    if result.is_err() {
+    if result.is_err() && !old_in_staging {
         let _ = std::fs::remove_dir_all(&staged);
     }
     let _ = std::fs::remove_dir(&staging);
