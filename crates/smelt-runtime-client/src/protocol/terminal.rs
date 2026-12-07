@@ -1,7 +1,7 @@
 //! 终端相关的控制方法。
 //!
 //! 字节流与 resize 仍走 `watch` / `input`；图片无法直接塞进 PTY 字节流，因此先经
-//! [`TerminalStageImageCall`] 把图片落盘到运行时临时目录，再把路径贴进 PTY。
+//! [`TerminalStageImageCall`] 把图片落盘到运行时的暂存目录，再把路径贴进 PTY。
 
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +24,7 @@ pub struct TerminalStageImageResult {
     pub path: String,
 }
 
-/// 把一张客户端图片暂存到运行时机器的临时目录，供终端会话的 CLI 读取。
+/// 把一张客户端图片暂存到运行时机器上，供终端会话的 CLI 读取。
 pub enum TerminalStageImageCall {}
 
 impl ControlCall for TerminalStageImageCall {
