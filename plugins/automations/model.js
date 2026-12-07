@@ -235,11 +235,7 @@ export function isShellAction(action) {
 }
 
 export function formatShellCommand(action) {
-  if (!isShellAction(action)) return "";
-  const cmd = typeof action.command === "string" ? action.command : "";
-  const args = Array.isArray(action.args) ? action.args.filter((a) => typeof a === "string") : [];
-  if (args.length === 0) return cmd;
-  return [cmd, ...args].filter((part) => part.length > 0).join(" ");
+  return isShellAction(action) && typeof action.command === "string" ? action.command : "";
 }
 
 export function isRunStatusActive(status) {
@@ -451,7 +447,7 @@ export function normalizeAutomation(raw) {
     enabled: raw.enabled !== false,
     workspace_dir: typeof raw.workspace_dir === "string" ? raw.workspace_dir : null,
     trigger: normalizeTrigger(raw.trigger),
-    action: raw.action ?? { type: "shell", command: "", args: [] },
+    action: raw.action ?? { type: "shell", command: "" },
     sinks: Array.isArray(raw.sinks) ? raw.sinks : [],
   };
 }
@@ -1172,11 +1168,7 @@ export function actionFromDraft(draft) {
     if (prompt.length > 0) out.prompt = prompt;
     return out;
   }
-  return {
-    type: "shell",
-    command: String(draft.command ?? "").trim(),
-    args: [],
-  };
+  return { type: "shell", command: String(draft.command ?? "").trim() };
 }
 
 export function countUnfilledPlaceholders(placeholders, prompt) {

@@ -5037,7 +5037,7 @@ CREATE TABLE published_session (
     }
 
     fn shell_action_json() -> Vec<u8> {
-        json_bytes(json!({"type": "shell", "command": "true", "args": []}))
+        json_bytes(json!({"type": "shell", "command": "true"}))
     }
 
     fn run_record(
@@ -5069,7 +5069,7 @@ CREATE TABLE published_session (
                 "automation_name": name,
                 "cwd": "/",
                 "permission_mode": "full_access",
-                "action": {"type": "shell", "command": "true", "args": []}
+                "action": {"type": "shell", "command": "true"}
             })),
         }
     }

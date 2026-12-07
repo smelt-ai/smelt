@@ -872,7 +872,7 @@ export function addAutomationForAgent(machine: string | null, agentId: string) {
   catalogTab.set("tasks");
   const action =
     agentId.trim().length === 0
-      ? { type: "shell", command: "", args: [] }
+      ? { type: "shell", command: "" }
       : { type: "agent", agent_definition_id: agentId };
   const automation = {
     id: newSessionId(),

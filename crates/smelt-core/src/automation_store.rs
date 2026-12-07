@@ -1504,7 +1504,7 @@ mod tests {
         );
         let mut definition = automation();
         definition.workspace_dir = None;
-        definition.action = crate::automation::AutomationAction::shell("true", Vec::new());
+        definition.action = crate::automation::AutomationAction::shell("true");
 
         owner
             .apply(

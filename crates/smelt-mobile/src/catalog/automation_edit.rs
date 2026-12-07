@@ -63,15 +63,11 @@ pub(crate) fn draft_of(automation: &Automation) -> AutomationDraft {
             prompt.clone().unwrap_or_default(),
             String::new(),
         ),
-        // 和桌面一样把命令和参数拼成一行编辑。
-        AutomationAction::Shell { command, args } => (
+        AutomationAction::Shell { command } => (
             AutomationActionKind::Shell,
             String::new(),
             String::new(),
-            std::iter::once(command.as_str())
-                .chain(args.iter().map(String::as_str))
-                .collect::<Vec<_>>()
-                .join(" "),
+            command.clone(),
         ),
     };
     AutomationDraft {
@@ -104,7 +100,7 @@ pub(crate) fn apply_draft(
         enabled: true,
         workspace_dir: None,
         trigger: AutomationTrigger::default(),
-        action: AutomationAction::shell(String::new(), Vec::new()),
+        action: AutomationAction::shell(String::new()),
         sinks: Vec::new(),
     });
     automation.name = draft.name.trim().to_string();
@@ -113,9 +109,7 @@ pub(crate) fn apply_draft(
             agent_definition_id: draft.agent_definition_id.trim().to_string(),
             prompt: Some(draft.prompt.trim().to_string()).filter(|prompt| !prompt.is_empty()),
         },
-        AutomationActionKind::Shell => {
-            AutomationAction::shell(draft.command.trim().to_string(), Vec::new())
-        }
+        AutomationActionKind::Shell => AutomationAction::shell(draft.command.trim().to_string()),
     };
     automation.trigger.schedules = draft.schedules.iter().map(model_schedule).collect();
     // 已有的 webhook 带着被隐去的令牌，运行时按位置换回真令牌，不能重建。
@@ -196,6 +190,17 @@ mod tests {
         }
     }
 
+    /// 只改名字保存，Shell 动作原样留下。
+    #[test]
+    fn renaming_keeps_the_shell_action() {
+        let mut base = apply_draft(None, || "a".into(), &draft());
+        base.action = AutomationAction::shell(r#"rm -rf 'old backups'; echo "$HOME""#);
+        let mut edited = draft_of(&base);
+        edited.name = "改名".into();
+        let saved = apply_draft(Some(base.clone()), || unreachable!(), &edited);
+        assert_eq!(saved.action, base.action);
+    }
+
     #[test]
     fn schedules_round_trip_through_the_form() {
         for schedule in [
@@ -245,7 +250,7 @@ mod tests {
         assert!(automation.enabled);
         assert_eq!(
             automation.action,
-            AutomationAction::shell("rm -rf tmp".to_string(), Vec::new())
+            AutomationAction::shell("rm -rf tmp".to_string())
         );
         let webhook = &automation.trigger.webhooks[0];
         assert_eq!(webhook.secret.as_deref(), Some(webhook.endpoint.as_str()));

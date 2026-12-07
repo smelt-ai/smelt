@@ -103,7 +103,7 @@ mod tests {
             "automation_name": "A",
             "cwd": "/",
             "permission_mode": "full_access",
-            "action": {"type": "shell", "command": "true", "args": []}
+            "action": {"type": "shell", "command": "true"}
         }))
         .unwrap();
         let runs = run_ids
@@ -139,8 +139,7 @@ mod tests {
                     trigger_json: b"{}".to_vec(),
                     action_json: serde_json::to_vec(&serde_json::json!({
                         "type": "shell",
-                        "command": "true",
-                        "args": []
+                        "command": "true"
                     }))
                     .unwrap(),
                     sinks_json: b"[]".to_vec(),
