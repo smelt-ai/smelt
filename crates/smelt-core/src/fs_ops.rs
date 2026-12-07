@@ -265,7 +265,28 @@ fn move_paths(params: &FsMoveParams) -> Result<(&Path, &Path), FsError> {
             params.from
         )));
     }
+    // 覆盖要先删掉目标；目标若是装着来源的目录，来源和同目录的东西会一起没了。
+    if holds(to, from) {
+        return Err(FsError::Invalid(format!(
+            "can't replace {} with something inside it",
+            params.to
+        )));
+    }
     Ok((from, to))
+}
+
+/// `outer` 是 `inner` 的上级目录。经链接走到 `inner` 的写法也算，所以再按解开链接后的
+/// 真实位置比一次；最后一段不跟，链接本身就是那个条目（删它只删链接）。
+fn holds(outer: &Path, inner: &Path) -> bool {
+    fn real_location(path: &Path) -> Option<std::path::PathBuf> {
+        let parent = dunce::canonicalize(path.parent()?).ok()?;
+        Some(parent.join(path.file_name()?))
+    }
+    let below = |outer: &Path, inner: &Path| outer != inner && inner.starts_with(outer);
+    below(outer, inner)
+        || real_location(outer)
+            .zip(real_location(inner))
+            .is_some_and(|(outer, inner)| below(&outer, &inner))
 }
 
 pub fn rename(params: &FsMoveParams) -> Result<(), FsError> {
@@ -727,6 +748,48 @@ mod tests {
             copy(&moving(&dir, &inner, false)),
             Err(FsError::Invalid(_))
         ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn overwriting_a_folder_that_holds_the_source_is_refused_and_deletes_nothing() {
+        let root = temp_dir("over-parent");
+        let dir = root.join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("a.txt");
+        std::fs::write(&source, "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+
+        for result in [
+            copy(&moving(&source, &dir, true)),
+            rename(&moving(&source, &dir, true)),
+            copy(&moving(&source, &root, true)),
+            rename(&moving(&source, &root, true)),
+        ] {
+            assert!(matches!(result, Err(FsError::Invalid(_))), "{result:?}");
+            assert_eq!(std::fs::read_to_string(&source).unwrap(), "a");
+            assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_source_reached_through_a_link_still_counts_as_inside_the_target() {
+        let root = temp_dir("over-parent-link");
+        let dir = root.join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::os::unix::fs::symlink(&dir, root.join("alias")).unwrap();
+        let source = root.join("alias/a.txt");
+
+        for result in [
+            copy(&moving(&source, &dir, true)),
+            rename(&moving(&source, &dir, true)),
+        ] {
+            assert!(matches!(result, Err(FsError::Invalid(_))), "{result:?}");
+            assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 
