@@ -15,7 +15,8 @@ pub use smelt_model::pi_plugin_catalog::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::skill_home::SkillHome;
+use crate::skills::scan::{self, Placement, Places, SkillCopy};
+use crate::skills::{agents, ops};
 
 /// Pi 会话命令列表（`get_commands`）里技能条目的名字前缀：技能 `foo` 的命令是 `/skill:foo`。
 /// 会话实际加载了哪些技能，以这份列表为准。
@@ -49,24 +50,13 @@ pub fn workspace_skill_args(roots: &[PathBuf]) -> Vec<String> {
     args
 }
 
-/// 扫描全部全局位置。技能以通用目录 `~/.agents/skills` 为准，旧位置照扫；同名的合成一条，
-/// 别的副本记在 `duplicates` 里（见 [`SkillHome::merge`]）。同一份被多处引用（软链）时按
-/// 真实路径去重，只保留先发现的那个。
+/// 扫描 Pi 能用的全局技能和扩展。技能来自技能目录的统一扫描（见 [`crate::skills`]）：只列
+/// Pi 读得到的几处（通用目录、旧位置、Pi 自己的目录）里的，同名的别的副本不管在哪都记进
+/// `duplicates`，用哪份要用户挑。同一份被多处引用（软链）时按真实路径去重。
 pub fn discover_plugins() -> Vec<PiPlugin> {
     let mut plugins = Vec::new();
-    match SkillHome::current() {
-        Some(home) => {
-            let mut skills = Vec::new();
-            for root in home.roots() {
-                collect_skills(root, &mut skills);
-            }
-            plugins.extend(home.merge(skills));
-        }
-        None => {
-            for root in global_skill_roots() {
-                collect_skills(&root, &mut plugins);
-            }
-        }
+    if let Ok(places) = Places::resolve(None) {
+        collect_skills(&places, &mut plugins);
     }
     collect_extensions(&global_extension_root(), &mut plugins);
     dedupe(plugins)
@@ -81,13 +71,19 @@ pub fn selectable_plugins() -> Vec<PiPlugin> {
 }
 
 fn builtin_skills_in(dir: &Path) -> Vec<PiPlugin> {
-    let mut skills = Vec::new();
-    collect_skills(dir, &mut skills);
-    for skill in &mut skills {
-        skill.builtin = true;
-        skill.origin = "Smelt".to_string();
-    }
-    skills
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let origin = display_path(dir);
+    entries
+        .flatten()
+        .filter_map(|entry| scan::read_copy(&entry.path(), Placement::Universal))
+        .map(|copy| PiPlugin {
+            builtin: true,
+            origin: "Smelt".to_string(),
+            ..skill_plugin(copy, origin.clone(), Vec::new())
+        })
+        .collect()
 }
 
 /// 同名时内置的算数：以前同步进 `~/.agents/skills` 的旧副本没清掉时会撞名，智能体勾的
@@ -116,79 +112,143 @@ fn dedupe(plugins: Vec<PiPlugin>) -> Vec<PiPlugin> {
     out
 }
 
-fn collect_skills(root: &Path, out: &mut Vec<PiPlugin>) {
+/// Pi 读得到的技能：在它会扫的那几处里有一份就算。
+fn pi_reads(placement: Placement) -> bool {
+    match placement {
+        Placement::Universal | Placement::Legacy => true,
+        Placement::Agent(label) => label == PI,
+    }
+}
+
+/// 能力表里 Pi 的名字。
+const PI: &str = "Pi";
+
+fn collect_skills(places: &Places, out: &mut Vec<PiPlugin>) {
+    let level = places.user_level();
+    let mut skills = Vec::new();
+    let mut broken = Vec::new();
+    scan::scan_scope(
+        level,
+        &scan::installed_agents(places),
+        &mut skills,
+        &mut broken,
+    );
+    for skill in skills {
+        let primary = SkillCopy {
+            name: skill.name,
+            description: skill.description,
+            dir: skill.dir,
+            placement: skill.placement,
+            modified: skill.modified,
+        };
+        let mut copies: Vec<SkillCopy> = std::iter::once(primary).chain(skill.conflicts).collect();
+        let Some(index) = copies.iter().position(|copy| pi_reads(copy.placement)) else {
+            continue;
+        };
+        let chosen = copies.remove(index);
+        let origin = display_path(chosen.dir.parent().unwrap_or(&chosen.dir));
+        let duplicates = copies.into_iter().map(|copy| copy.dir).collect();
+        out.push(skill_plugin(chosen, origin, duplicates));
+    }
+    let roots: Vec<PathBuf> = [Some(level.universal()), Some(level.legacy())]
+        .into_iter()
+        .chain([agents::find(PI).and_then(|pi| level.agent_dir(pi))])
+        .flatten()
+        .collect();
+    // 断了的链接列出来让用户能删，而不是静默藏起来。
+    for link in broken {
+        let Some(parent) = link
+            .path
+            .parent()
+            .filter(|parent| roots.iter().any(|root| root == parent))
+        else {
+            continue;
+        };
+        let name = link
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        out.push(PiPlugin {
+            id: plugin_id(PiPluginKind::Skill, &name),
+            kind: PiPluginKind::Skill,
+            name,
+            description: String::new(),
+            origin: display_path(parent),
+            path: link.path,
+            broken: Some("the link target doesn't exist".to_string()),
+            builtin: false,
+            legacy_location: false,
+            duplicates: Vec::new(),
+        });
+    }
+    for root in &roots {
+        collect_markdown_skills(root, out);
+    }
+}
+
+fn skill_plugin(copy: SkillCopy, origin: String, duplicates: Vec<PathBuf>) -> PiPlugin {
+    let dir_name = copy
+        .dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| copy.name.clone());
+    PiPlugin {
+        id: plugin_id(PiPluginKind::Skill, &dir_name),
+        kind: PiPluginKind::Skill,
+        legacy_location: copy.placement == Placement::Legacy,
+        name: copy.name,
+        description: copy.description,
+        path: copy.dir,
+        origin,
+        broken: None,
+        builtin: false,
+        duplicates,
+    }
+}
+
+/// 技能目录根下的 `.md` 是 Pi 独有的单文件技能，别的 agent 不认，所以不在技能目录的统一扫描
+/// 里。Pi 只把带 description 的当技能。
+fn collect_markdown_skills(root: &Path, out: &mut Vec<PiPlugin>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
     let origin = display_path(root);
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(dir_name) = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
+        if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+            continue;
+        }
+        let Some(stem) = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .filter(|stem| !stem.starts_with('.'))
         else {
             continue;
         };
-        if dir_name.starts_with('.') {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let frontmatter = scan::Frontmatter::parse(&text);
+        let description = frontmatter.description.unwrap_or_default();
+        if description.trim().is_empty() {
             continue;
         }
-        // 软链断了时 `path.is_dir()` 是 false，但条目确实存在，必须报出来。
-        if !path.exists() {
-            out.push(PiPlugin {
-                id: plugin_id(PiPluginKind::Skill, &dir_name),
-                kind: PiPluginKind::Skill,
-                name: dir_name,
-                description: String::new(),
-                path,
-                origin: origin.clone(),
-                broken: Some("the link target doesn't exist".to_string()),
-                builtin: false,
-                legacy_location: false,
-                duplicates: Vec::new(),
-            });
-            continue;
-        }
-        if path.is_dir() {
-            let manifest = path.join("SKILL.md");
-            if !manifest.is_file() {
-                continue;
-            }
-            let (name, description) = read_skill_manifest(&manifest, &dir_name);
-            out.push(PiPlugin {
-                id: plugin_id(PiPluginKind::Skill, &dir_name),
-                kind: PiPluginKind::Skill,
-                name,
-                description,
-                path,
-                origin: origin.clone(),
-                broken: None,
-                builtin: false,
-                legacy_location: false,
-                duplicates: Vec::new(),
-            });
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-            // Pi 只把带合法 frontmatter 的根 md 当技能，没有 description 的忽略。
-            let stem = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_else(|| dir_name.clone());
-            let (name, description) = read_skill_manifest(&path, &stem);
-            if description.is_empty() {
-                continue;
-            }
-            out.push(PiPlugin {
-                id: plugin_id(PiPluginKind::Skill, &stem),
-                kind: PiPluginKind::Skill,
-                name,
-                description,
-                path,
-                origin: origin.clone(),
-                broken: None,
-                builtin: false,
-                legacy_location: false,
-                duplicates: Vec::new(),
-            });
-        }
+        out.push(PiPlugin {
+            id: plugin_id(PiPluginKind::Skill, &stem),
+            kind: PiPluginKind::Skill,
+            name: frontmatter
+                .name
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| stem.clone()),
+            description,
+            path,
+            origin: origin.clone(),
+            broken: None,
+            builtin: false,
+            legacy_location: false,
+            duplicates: Vec::new(),
+        });
     }
 }
 
@@ -291,122 +351,19 @@ fn display_path(path: &Path) -> String {
     text.into_owned()
 }
 
-/// 读 `SKILL.md` 的 YAML frontmatter。只需要 `name` 和 `description` 两个标量，
-/// 不值得为此拉一个 YAML 依赖，但必须覆盖块标量，实际技能大量用 `description: |`。
-fn read_skill_manifest(path: &Path, fallback_name: &str) -> (String, String) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return (fallback_name.to_string(), String::new());
-    };
-    let fields = parse_frontmatter(&text);
-    let name = fields
-        .get("name")
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(fallback_name)
-        .to_string();
-    let description = fields
-        .get("description")
-        .map(String::as_str)
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_string();
-    (name, description)
-}
-
-/// 极小的 frontmatter 解析：顶层标量 + `|`/`>` 块标量 + 引号剥离。
-/// 嵌套结构直接跳过——技能清单里用不到，硬撑只会引入误判。
-pub fn parse_frontmatter(text: &str) -> BTreeMap<String, String> {
-    let mut fields = BTreeMap::new();
-    let mut lines = text.lines();
-    // frontmatter 必须是文件第一行的 `---`，否则当作没有。
-    if lines.next().map(str::trim) != Some("---") {
-        return fields;
-    }
-    let body: Vec<&str> = lines.collect();
-    let mut ix = 0;
-    while ix < body.len() {
-        let line = body[ix];
-        if line.trim() == "---" {
-            break;
-        }
-        let Some((key, rest)) = split_key(line) else {
-            ix += 1;
-            continue;
-        };
-        let rest = rest.trim();
-        if rest == "|" || rest == ">" || rest == "|-" || rest == ">-" {
-            let fold = rest.starts_with('>');
-            let mut block = Vec::new();
-            ix += 1;
-            while ix < body.len() {
-                let candidate = body[ix];
-                if candidate.trim() == "---" {
-                    break;
-                }
-                // 块标量靠缩进界定；回到零缩进的非空行就说明块结束了。
-                let indented = candidate.starts_with(' ') || candidate.starts_with('\t');
-                if !candidate.trim().is_empty() && !indented {
-                    break;
-                }
-                block.push(candidate.trim());
-                ix += 1;
-            }
-            let joined = if fold {
-                block.join(" ")
-            } else {
-                block.join("\n")
-            };
-            fields.insert(key, joined.trim().to_string());
-            continue;
-        }
-        fields.insert(key, strip_quotes(rest));
-        ix += 1;
-    }
-    fields
-}
-
-/// 只认零缩进的 `key:`，避免把块标量正文里的冒号行误当成新字段。
-fn split_key(line: &str) -> Option<(String, &str)> {
-    if line.starts_with(' ') || line.starts_with('\t') || line.trim().is_empty() {
-        return None;
-    }
-    let (key, rest) = line.split_once(':')?;
-    let key = key.trim();
-    if key.is_empty()
-        || !key
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-    {
-        return None;
-    }
-    Some((key.to_string(), rest))
-}
-
-fn strip_quotes(value: &str) -> String {
-    let value = value.trim();
-    for quote in ['\'', '"'] {
-        if value.len() >= 2 && value.starts_with(quote) && value.ends_with(quote) {
-            return value[1..value.len() - 1].to_string();
-        }
-    }
-    value.to_string()
-}
-
-/// 从本地路径导入一个插件：技能装进通用目录 `~/.agents/skills`，扩展装进 Pi 的扩展目录。
-/// 已有同名的整个换掉，旧的进回收目录（见 [`SkillHome::install`]）。返回新插件的 id。
+/// 从本地路径导入一个插件：技能装进通用目录 `~/.agents/skills` 并补上兼容链接（同技能面板的
+/// 导入），扩展装进 Pi 的扩展目录。已有同名的整个换掉，旧的进回收目录。返回新插件的 id。
 pub fn import_plugin(kind: PiPluginKind, source: &Path) -> Result<String, String> {
-    if !source.exists() {
-        return Err(format!("the path doesn't exist: {}", source.display()));
-    }
+    let places = Places::resolve(None)?;
     match kind {
         PiPluginKind::Skill => {
-            if !source.is_dir() {
-                return Err("A skill must be a directory that contains SKILL.md".to_string());
-            }
-            if !source.join("SKILL.md").is_file() {
-                return Err("The directory has no SKILL.md, so it isn't a valid skill".to_string());
-            }
+            let request = ops::ScopeRequest {
+                universal: true,
+                labels: Vec::new(),
+                project_scope: false,
+            };
+            let installed = ops::import(&places, &request, source)?;
+            Ok(plugin_id(PiPluginKind::Skill, &name_of(&installed)?))
         }
         PiPluginKind::Extension => {
             let ok = (source.is_file()
@@ -418,34 +375,62 @@ pub fn import_plugin(kind: PiPluginKind, source: &Path) -> Result<String, String
                         .to_string(),
                 );
             }
+            let destination = global_extension_root().join(name_of(source)?);
+            ops::install_copy(&places, &ops::trash_root(&places), source, &destination)?;
+            let name = if destination.is_file() {
+                destination.file_stem()
+            } else {
+                destination.file_name()
+            };
+            let name = name
+                .map(|name| name.to_string_lossy().into_owned())
+                .ok_or_else(|| "can't determine the plugin name".to_string())?;
+            Ok(plugin_id(PiPluginKind::Extension, &name))
         }
     }
-    let home = SkillHome::current().ok_or_else(|| "can't find the home directory".to_string())?;
-    let root = match kind {
-        PiPluginKind::Skill => home.shared.clone(),
-        PiPluginKind::Extension => global_extension_root(),
-    };
-    let target = home.install(&root, source)?;
-    if kind == PiPluginKind::Skill {
-        home.sync_bridges()?;
-    }
-    let name = if target.is_file() {
-        target.file_stem()
-    } else {
-        target.file_name()
-    }
-    .map(|name| name.to_string_lossy().into_owned())
-    .ok_or_else(|| "can't determine the plugin name".to_string())?;
-    Ok(plugin_id(kind, &name))
 }
 
-/// 删掉一个插件的全部副本：本体进回收目录，指着它的链接一起清掉。调用方先做二次确认。
-pub fn remove_plugin(plugin: &PiPlugin) -> Result<(), String> {
-    let home = SkillHome::current().ok_or_else(|| "can't find the home directory".to_string())?;
-    for copy in crate::skill_home::copies(plugin) {
-        home.remove(&copy)?;
+fn name_of(path: &Path) -> Result<String, String> {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .ok_or_else(|| "can't determine the plugin name".to_string())
+}
+
+/// 同名几份里以 `keep` 那份为准：别的进回收目录（同技能面板的「以哪份为准」）。留下的那份
+/// Pi 读不到（在别家 agent 自己的目录里）或在旧位置，就移到通用目录，Pi 和别的 agent 都读得到。
+/// 只有一份时就是把它移到通用目录。
+pub fn adopt_skill(plugin: &PiPlugin, keep: &Path) -> Result<(), String> {
+    adopt_skill_in(&Places::resolve(None)?, plugin, keep)
+}
+
+fn adopt_skill_in(places: &Places, plugin: &PiPlugin, keep: &Path) -> Result<(), String> {
+    if plugin.path != keep && !plugin.duplicates.iter().any(|copy| copy == keep) {
+        return Err(format!("{} isn't a copy of this skill", keep.display()));
+    }
+    let skill = ops::locate(places, keep)?;
+    if !skill.conflicts.is_empty() {
+        ops::resolve_conflict(places, &skill.dir, keep)?;
+    }
+    let placement = ops::locate(places, keep)?.placement;
+    if placement == Placement::Legacy || !pi_reads(placement) {
+        let request = ops::ScopeRequest {
+            universal: true,
+            labels: Vec::new(),
+            project_scope: false,
+        };
+        ops::apply_scope(places, keep, &request)?;
     }
     Ok(())
+}
+
+/// 删掉一个插件。技能删掉同名的每一份、清掉指着它们的链接（同技能面板的删除）；断了的链接
+/// 只删链接；单文件技能和扩展进回收目录。调用方先做二次确认。
+pub fn remove_plugin(plugin: &PiPlugin) -> Result<(), String> {
+    let places = Places::resolve(None)?;
+    if plugin.kind == PiPluginKind::Skill && plugin.broken.is_none() && plugin.path.is_dir() {
+        return ops::trash_skill(&places, &ops::locate(&places, &plugin.path)?);
+    }
+    ops::discard_path(&places, &plugin.path)
 }
 
 /// 把勾选结果翻译成 Pi 启动参数。
@@ -531,61 +516,144 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    #[test]
-    fn quoted_and_block_descriptions_both_parse() {
-        let quoted =
-            parse_frontmatter("---\nname: fund\ndescription: '查询基金: 档案'\n---\n# x\n");
-        assert_eq!(quoted.get("name").unwrap(), "fund");
-        assert_eq!(quoted.get("description").unwrap(), "查询基金: 档案");
-
-        // 真实技能大量用块标量，正文里还带冒号，不能被当成新字段。
-        let block = parse_frontmatter(
-            "---\nname: meegle\ndescription: |\n  飞书项目操作工具。\n  关键词：工作项、排期。\n---\n# x\n",
-        );
-        assert_eq!(block.get("name").unwrap(), "meegle");
-        assert_eq!(
-            block.get("description").unwrap(),
-            "飞书项目操作工具。\n关键词：工作项、排期。"
-        );
+    /// 测试用的主目录：真实路径，Smelt 目录在它下面，各家 agent 都在默认位置。
+    fn places(root: &Path) -> Places {
+        let home = dunce::canonicalize(root).unwrap();
+        Places {
+            smelt_home: home.join(".smelt"),
+            home,
+            project: None,
+            agent_homes: Vec::new(),
+        }
     }
 
-    #[test]
-    fn frontmatter_must_start_the_file() {
-        assert!(parse_frontmatter("# 标题\n---\nname: x\n---\n").is_empty());
+    /// 同 `discover_plugins` 里技能那部分。
+    fn listed(places: &Places) -> Vec<PiPlugin> {
+        let mut out = Vec::new();
+        collect_skills(places, &mut out);
+        dedupe(out)
     }
 
     #[test]
     fn skill_directories_need_a_manifest() {
-        let temp = std::env::temp_dir().join(format!("smelt-skills-{}", uuid::Uuid::new_v4()));
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
         write(
-            &temp.join("good/SKILL.md"),
+            &places.home.join(".agents/skills/good/SKILL.md"),
             "---\nname: good\ndescription: 有效技能\n---\n",
         );
-        std::fs::create_dir_all(temp.join("nomanifest")).unwrap();
+        std::fs::create_dir_all(places.home.join(".agents/skills/nomanifest")).unwrap();
 
-        let mut found = Vec::new();
-        collect_skills(&temp, &mut found);
+        let found = listed(&places);
         let ids: Vec<_> = found.iter().map(|plugin| plugin.id.as_str()).collect();
         assert_eq!(ids, vec!["skill:good"]);
         assert_eq!(found[0].description, "有效技能");
+    }
 
-        std::fs::remove_dir_all(&temp).ok();
+    /// 只列 Pi 读得到的：通用目录、旧位置、Pi 自己的目录。同名的别的副本不管在哪都算重复，
+    /// 只在别家 agent 目录里的不列。
+    #[test]
+    fn only_skills_pi_can_read_are_listed_with_every_other_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
+        let home = &places.home;
+        write(
+            &home.join(".agents/skills/demo/SKILL.md"),
+            &skill_manifest("demo", "通用"),
+        );
+        write(
+            &home.join(".claude/skills/demo/SKILL.md"),
+            &skill_manifest("demo", "Claude 那份"),
+        );
+        write(
+            &home.join(".cursor/skills/cur/SKILL.md"),
+            &skill_manifest("cur", "只给 Cursor"),
+        );
+        write(
+            &home.join(".pi/agent/skills/mine/SKILL.md"),
+            &skill_manifest("mine", "Pi 的"),
+        );
+        write(
+            &home.join(".smelt/skills/old/SKILL.md"),
+            &skill_manifest("old", "旧位置"),
+        );
+
+        let found = listed(&places);
+        let ids: Vec<_> = found.iter().map(|plugin| plugin.id.as_str()).collect();
+        assert_eq!(ids, vec!["skill:demo", "skill:mine", "skill:old"]);
+        assert_eq!(found[0].path, home.join(".agents/skills/demo"));
+        assert_eq!(found[0].duplicates, vec![home.join(".claude/skills/demo")]);
+        assert!(!found[1].legacy_location);
+        assert!(found[2].legacy_location);
+    }
+
+    /// 技能目录根下带 description 的 `.md` 是 Pi 的单文件技能，id 取文件名。
+    #[test]
+    fn root_markdown_skills_keep_their_stem_as_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
+        write(
+            &places.home.join(".agents/skills/note.md"),
+            &skill_manifest("Note", "单文件"),
+        );
+        write(
+            &places.home.join(".agents/skills/readme.md"),
+            "# 没有 frontmatter\n",
+        );
+
+        let found = listed(&places);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "skill:note");
+        assert_eq!(found[0].name, "Note");
     }
 
     #[cfg(unix)]
     #[test]
-    fn broken_symlinks_are_listed_so_they_can_be_removed() {
-        let temp = std::env::temp_dir().join(format!("smelt-broken-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&temp).unwrap();
-        std::os::unix::fs::symlink(temp.join("missing-target"), temp.join("dangling")).unwrap();
+    fn broken_symlinks_pi_would_read_are_listed_so_they_can_be_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
+        std::fs::create_dir_all(places.home.join(".agents/skills")).unwrap();
+        std::fs::create_dir_all(places.home.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink("/nowhere", places.home.join(".agents/skills/dangling"))
+            .unwrap();
+        std::os::unix::fs::symlink("/nowhere", places.home.join(".claude/skills/other")).unwrap();
 
-        let mut found = Vec::new();
-        collect_skills(&temp, &mut found);
+        let found = listed(&places);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "skill:dangling");
         assert!(!found[0].is_usable());
+    }
 
-        std::fs::remove_dir_all(&temp).ok();
+    /// 在能力库里留下别家 agent 目录里那份：别的进回收目录，留下的移到通用目录，Pi 才读得到。
+    #[test]
+    fn keeping_a_copy_pi_cant_read_moves_it_to_the_shared_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
+        let home = &places.home;
+        write(
+            &home.join(".agents/skills/demo/SKILL.md"),
+            &skill_manifest("demo", "通用"),
+        );
+        write(
+            &home.join(".claude/skills/demo/SKILL.md"),
+            &skill_manifest("demo", "留这份"),
+        );
+        let plugin = listed(&places).remove(0);
+        let keep = home.join(".claude/skills/demo");
+
+        adopt_skill_in(&places, &plugin, &keep).unwrap();
+
+        let shared = home.join(".agents/skills/demo/SKILL.md");
+        assert!(std::fs::read_to_string(&shared).unwrap().contains("留这份"));
+        assert!(
+            std::fs::symlink_metadata(&keep)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let found = listed(&places);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].duplicates.is_empty());
     }
 
     #[test]
@@ -690,15 +758,30 @@ mod tests {
     /// 内置技能可以勾选、勾了就按它的路径传；全局目录里同名的旧副本让给它。
     #[test]
     fn builtin_skills_are_selectable_and_win_over_a_global_copy() {
-        let temp = std::env::temp_dir().join(format!("smelt-builtin-skills-{}", uuid::Uuid::new_v4()));
-        write(&temp.join("bundle/skills/smelt/SKILL.md"), &skill_manifest("smelt", "内置"));
-        write(&temp.join("global/smelt/SKILL.md"), &skill_manifest("smelt", "旧副本"));
-        write(&temp.join("global/other/SKILL.md"), &skill_manifest("other", "别的"));
-        let mut global = Vec::new();
-        collect_skills(&temp.join("global"), &mut global);
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let temp = places.home.clone();
+        write(
+            &temp.join("bundle/skills/smelt/SKILL.md"),
+            &skill_manifest("smelt", "内置"),
+        );
+        write(
+            &temp.join(".agents/skills/smelt/SKILL.md"),
+            &skill_manifest("smelt", "旧副本"),
+        );
+        write(
+            &temp.join(".agents/skills/other/SKILL.md"),
+            &skill_manifest("other", "别的"),
+        );
 
-        let plugins = with_builtin(builtin_skills_in(&temp.join("bundle/skills")), global);
-        let smelt: Vec<_> = plugins.iter().filter(|plugin| plugin.id == "skill:smelt").collect();
+        let plugins = with_builtin(
+            builtin_skills_in(&temp.join("bundle/skills")),
+            listed(&places),
+        );
+        let smelt: Vec<_> = plugins
+            .iter()
+            .filter(|plugin| plugin.id == "skill:smelt")
+            .collect();
         assert_eq!(smelt.len(), 1);
         assert!(smelt[0].builtin);
         assert_eq!(smelt[0].description, "内置");
@@ -713,6 +796,5 @@ mod tests {
             temp.join("bundle/skills/smelt").as_path(),
             "{args:?}"
         );
-        std::fs::remove_dir_all(&temp).ok();
     }
 }

@@ -138,6 +138,24 @@ fn trashing_a_referenced_skill_only_removes_the_link() {
     assert!(home.path("elsewhere/ext/SKILL.md").is_file());
 }
 
+/// 删一个技能是删掉这一层级里同名的每一份：只删排第一的那份，下一份会顶上来。
+#[test]
+fn trashing_a_skill_removes_every_same_name_copy() {
+    let home = Home::new();
+    let shared = home.path(".agents/skills/demo");
+    let own = home.path(".claude/skills/demo");
+    write_skill(&shared, "demo");
+    write_skill(&own, "demo");
+    let skill = scan::scan(&home.places).skills.remove(0);
+    assert_eq!(skill.conflicts.len(), 1);
+
+    ops::trash_skill(&home.places, &skill).unwrap();
+
+    assert!(fsx::kind(&shared).is_none());
+    assert!(fsx::kind(&own).is_none());
+    assert!(scan::scan(&home.places).skills.is_empty());
+}
+
 #[test]
 fn missing_bridge_is_reported_and_repaired() {
     let home = Home::new();
@@ -441,6 +459,22 @@ fn frontmatter_reads_plain_quoted_and_block_scalars() {
         Some("folded text")
     );
     assert_eq!(Frontmatter::parse("no frontmatter"), Frontmatter::default());
+    // frontmatter 必须从第一行开始。
+    assert_eq!(
+        Frontmatter::parse("# 标题\n---\nname: x\n---\n"),
+        Frontmatter::default()
+    );
+    // 引号里的冒号、块标量正文里像 `键: 值` 的行都是值的一部分。
+    let quoted = Frontmatter::parse("---\nname: fund\ndescription: '查询基金: 档案'\n---\n");
+    assert_eq!(quoted.description.as_deref(), Some("查询基金: 档案"));
+    let block = Frontmatter::parse(
+        "---\nname: meegle\ndescription: |\n  飞书项目。\n  关键词: 排期\n---\n",
+    );
+    assert_eq!(
+        block.description.as_deref(),
+        Some("飞书项目。\n关键词: 排期")
+    );
+    assert_eq!(block.name.as_deref(), Some("meegle"));
 }
 
 #[test]

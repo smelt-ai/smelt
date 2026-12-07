@@ -28,9 +28,10 @@ pub fn kind(path: &Path) -> Option<Kind> {
     })
 }
 
-/// 解开软链后的真实路径；不存在或读不了时退回原路径。
+/// 解开软链后的真实路径；不存在或读不了时退回原路径。Windows 上不带 `\\?\` 前缀：带了
+/// 以后 `/` 不再算分隔符，再拼 `.agents/skills` 这类相对路径就找不到了。
 pub fn canonical(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// 目录里的条目，按名字排好。

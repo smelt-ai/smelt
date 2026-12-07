@@ -293,7 +293,8 @@ pub fn skill_roots(level: Level) -> Vec<Root> {
     roots
 }
 
-fn read_copy(path: &Path, placement: Placement) -> Option<SkillCopy> {
+/// 读一份技能目录：有 `SKILL.md` 才算，名字取 frontmatter 的 `name`，没有就用目录名。
+pub fn read_copy(path: &Path, placement: Placement) -> Option<SkillCopy> {
     let skill_md = path.join("SKILL.md");
     let text = std::fs::read_to_string(&skill_md).ok()?;
     let frontmatter = Frontmatter::parse(&text);
@@ -344,7 +345,7 @@ fn scan_root(
         let path = root.path.join(&name);
         match kind {
             Kind::Symlink => {
-                let target = match std::fs::canonicalize(&path) {
+                let target = match dunce::canonicalize(&path) {
                     Ok(target) => target,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                         broken.push(BrokenLink {

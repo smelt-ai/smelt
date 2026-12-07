@@ -78,7 +78,7 @@ pub const DECLARED_ENTRIES: &[&str] = &[
     "subagents",
     // 新对话、自动化的托管工作目录。
     "workspaces",
-    // 旧位置的技能，技能列表还在扫（smelt-core `skill_home`）。
+    // 旧位置的技能，技能面板和能力库还在扫（smelt-core `skills`）。
     "skills",
     // 删掉的插件和技能先挪到这里。
     "trash",

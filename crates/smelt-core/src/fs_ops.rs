@@ -324,7 +324,7 @@ pub fn move_entry(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// 删掉一个文件、链接（不碰它指着的）或整个目录。
-fn remove_entry(path: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_entry(path: &Path) -> std::io::Result<()> {
     if std::fs::symlink_metadata(path)?.is_dir() {
         std::fs::remove_dir_all(path)
     } else {

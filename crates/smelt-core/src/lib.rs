@@ -78,7 +78,6 @@ pub mod session_control;
 pub use smelt_model::session_handoff;
 pub mod session_history;
 pub mod session_metadata;
-pub mod skill_home;
 pub mod skills;
 pub use smelt_model::session_title;
 pub mod sqlite_state;
