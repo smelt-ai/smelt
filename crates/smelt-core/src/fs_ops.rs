@@ -259,7 +259,7 @@ fn move_paths(params: &FsMoveParams) -> Result<(&Path, &Path), FsError> {
         }
     }
     std::fs::symlink_metadata(from).map_err(|e| io_error(&params.from, e))?;
-    if to != from && to.starts_with(from) {
+    if holds(from, to) {
         return Err(FsError::Invalid(format!(
             "can't put {} inside itself",
             params.from
@@ -790,6 +790,16 @@ mod tests {
             assert!(matches!(result, Err(FsError::Invalid(_))), "{result:?}");
             assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a");
         }
+
+        // 反过来，经链接把目录放进它自己里面也不行。
+        let inner = root.join("alias/inner");
+        for result in [
+            copy(&moving(&dir, &inner, false)),
+            rename(&moving(&dir, &inner, false)),
+        ] {
+            assert!(matches!(result, Err(FsError::Invalid(_))), "{result:?}");
+        }
+        assert!(!dir.join("inner").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
