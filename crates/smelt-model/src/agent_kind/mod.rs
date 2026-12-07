@@ -1391,8 +1391,10 @@ pub fn default_acp_cmd() -> String {
     // 回归测试都对着这个版本做，升级是主动行为。启动层把本机 `claude` 注入
     // CLAUDE_CODE_EXECUTABLE；本机没有 CLI 时直接请用户安装。
     //
-    // 0.100.0 已用 Bun 1.4.4 + 本机 Claude CLI 实测 initialize：协议版本 1、
-    // 图片与 MCP 能力正常，`agentCapabilities.loadSession: true`。0.77 删掉的
+    // 0.115.0 已用受管 Bun canary + 本机 Claude CLI 2.1.337 实测 initialize 和带 MCP 的
+    // session/new：协议版本 1、图片与 MCP 能力正常，`agentCapabilities.loadSession: true`。
+    // 0.114 起会话的 MCP 和设置一律经 stdin 交给 CLAUDE_CODE_EXECUTABLE，本机 CLI 要
+    // 2.1.328 以上，更旧的开会话时由适配器报版本过低。0.77 删掉的
     // agent-picker / `claudeCode.options.agent` Smelt 没用；不要广告
     // native subagent / session fork，适配器声明了却没实现。
     CLAUDE_ADAPTER_COMMAND.legacy.to_string()
@@ -1411,7 +1413,7 @@ pub fn default_acp_codex_cmd() -> String {
     // 逻辑名，见 `BuiltinAdapterCommand`。标准 ACP 通道：运行时跑 smelt-agent 里编进去的
     // 官方 `@agentclientprotocol/codex-acp`，它把 Codex app-server 包了一层 ACP，跟
     // Claude/Copilot/Grok 走同一套 AcpAgent 驱动。
-    // 2.5.0 已用 Bun 1.4.4 + Codex CLI 0.165 实测 initialize：协议版本 1、
+    // 2.13.0 已用受管 Bun canary + Codex CLI 0.172 实测 initialize：协议版本 1、
     // 图片/MCP 与 `loadSession` 能力正常。2.0 起工具调用按 AIR 协定上报、diff 是
     // 精确补丁，仍是标准 ACP 内容块。1.7+ 原生 subagent / fork / 后台任务
     // 未协商则退回现有 tool call。启动层把本机 `codex` 注入 CODEX_PATH；本机没有
