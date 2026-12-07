@@ -102,7 +102,6 @@ Windows 没有对应的 `package-windows.sh`。安装包由 `.github/workflows/r
 - `crates/smelt-pairing/` —— 一次性配对串
 - `crates/smelt-git/` —— Git 领域层（不管 worktree）
 - `crates/smelt-event-bus/`、`crates/smelt-event-protocol/` —— 进程间事件
-- `crates/smelt-acp-view/` —— ACP 结构化对话界面
 - `crates/smelt-ui/` —— 共享 UI 组件
 - `crates/smelt-iroh/` —— iroh 传输，另有调试二进制 `smelt-iroh-connect`
 - `crates/smelt-mobile/`、`mobile/` —— 手机 Rust 内核与 Flutter App

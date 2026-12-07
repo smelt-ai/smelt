@@ -80,7 +80,7 @@ Smelt 自有的结构化状态分两份 SQLite，都在 `~/.smelt/`（Windows �
 - `~/.smelt/cache/terminal-images/`：手机终端发图时运行时落盘的图片，路径贴进终端给 CLI 读（`crates/smeltd/src/terminal_stage_image.rs`）。超过 24 小时、超过 100 张或 200 MB 的在守护启动和下次暂存时删掉，可随时整目录删除
 - `~/.smelt/iroh-secret`：这台运行时的 iroh 身份，重启不变。没有 `remote-token`
 - 手机上的 `client-iroh-secret`：那台设备的身份，在 App 数据目录
-- `.claude/settings.json`、`.codex/hooks.json` 等外部产品自己的配置
+- `~/.claude/settings.json`、`~/.codex/hooks.json` 等外部产品自己的配置
 - 工作区里交给 agent 读的 `context.json`
 - 记忆正文：`~/.smelt/agents/<id>/memory/*.md` 与 `~/.smelt/memory/`，元数据在运行时库
 

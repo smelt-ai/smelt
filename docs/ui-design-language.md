@@ -418,7 +418,6 @@ diff 底色、`need` 和 `bad` 的浅底（悬停用的 8%–12% 透明度）都
 ### 文案克制与视觉验收
 
 - **让布局传达信息**：分组、对齐、间距、层级、位置已经说明白的，不加小标题、副标题、解释性小字、重复徽标或占位提示。删掉一行字用户照样看得懂就删掉；说明只留给布局表达不了、不看就会误操作的地方。
-- **组件快照核对**：改了 `smelt-ui` 组件外观后，跑 `cargo test -p smelt-ui --test snapshots`（可用 `SMELT_SNAPSHOT=<名字>` 只画名字含它的那组），核对 `target/tmp/snapshots/smelt-ui/` 下深浅两套 PNG；新增组件或状态顺手加进 `tests/snapshots.rs`。
 
 ---
 
