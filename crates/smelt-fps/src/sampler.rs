@@ -6,59 +6,24 @@ use gpui::{
 };
 use web_time::Instant;
 
-/// Frames presented longer ago than this stop contributing to the FPS readout.
 const FPS_WINDOW: Duration = Duration::from_secs(1);
-
-/// Frames dropped on the floor before any of them count.
-///
-/// A window's first frames are its most expensive — shaders, the glyph atlas,
-/// the icons, every cache still cold — and they are not what the application
-/// costs to run. Measured, one of them is a hundred milliseconds against a
-/// budget of sixteen, and a HUD that has seen eight frames reports it as a
-/// twelfth of the window's work in amber. The reader has done nothing wrong
-/// and there is nothing to fix, so the default reading has to be a healthy
-/// one.
+// 跳过冷启动（shader 编译、字形图集、图标缓存）前几帧，避免首帧尖峰污染稳态读数。
 const WARMUP_FRAMES: u32 = 8;
 
-/// One drawn frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FrameSample {
-    /// How long `Window::draw` took for this frame.
     pub draw: Duration,
-    /// How many invalidations were coalesced into this frame. A number well
-    /// above one means the window was asked to redraw more often than it could.
     pub invalidations: u64,
 }
 
-/// Collects per-frame timings for a single window out of GPUI's global frame
-/// trace.
-///
-/// GPUI records frame timings into a process-wide ring buffer, so the sampler
-/// filters by window: without that, every other open window's frames would be
-/// counted as this window's.
 pub(crate) struct FrameSampler {
     collector: FrameTimingCollector,
     window_id: WindowId,
     samples: VecDeque<FrameSample>,
-    /// When the frames still inside [`FPS_WINDOW`] were presented.
-    ///
-    /// The frame's own `present_end`, not the moment this sampler read the
-    /// event. A HUD that draws only when the window does reads the trace in
-    /// batches, and a batch stamped with the time it was read collapses every
-    /// frame in it onto one instant -- the rate then depends on how often the
-    /// HUD looked, not on how often the window presented.
+    // 记录帧自身的 present_end（而非读取时刻），避免批量拉取把多帧压到同一时间戳。
     present_times: VecDeque<Instant>,
     warmup: u32,
-    /// Whether the backlog has been discarded yet.
-    ///
-    /// The first read drains everything GPUI has recorded since the process
-    /// started. For a HUD switched on later that is history it was not there
-    /// for; for one up from the start it is the cold start. Neither is the
-    /// steady state the rows below the headline are describing.
     drained_backlog: bool,
-    /// The readout clock's notifies that no draw has answered yet: when the
-    /// first of them fired, and how many there have been. See
-    /// [`Self::expect_own_frame`].
     own_frame_pending: Option<(Instant, u64)>,
     capacity: usize,
 }
@@ -78,21 +43,7 @@ impl FrameSampler {
         }
     }
 
-    /// Announces that the HUD itself is about to dirty the window, so the frame
-    /// that answers is not counted as the application's.
-    ///
-    /// The readout clock has to `notify` to move the digits, and to GPUI that
-    /// is an invalidation like any other: the window is drawn in full and the
-    /// trace records the draw. Left in, the HUD would be measuring a frame it
-    /// caused — twice a second, cold, on a window that had nothing to redraw —
-    /// and reporting it as the application's `FRAME` and `MAX`. So the clock
-    /// says when it fired, and the first draw after `at` is dropped if the
-    /// clock's notifies were the only invalidations it carried. Coalesced with
-    /// anything else, the application asked for the frame too, and it stays.
-    ///
-    /// The notifies are counted rather than flagged: a window the platform is
-    /// not drawing — occluded, minimized — accumulates one per tick, and the
-    /// draw that finally answers carries all of them.
+    // 记录 HUD 自身触发的 notify 次数，避免把 HUD 读数刷新计作应用帧；窗口被遮挡时会累计多次，故计数而非布尔标记。
     pub(crate) fn expect_own_frame(&mut self, at: Instant) {
         self.own_frame_pending = Some(match self.own_frame_pending {
             Some((since, notifies)) => (since, notifies + 1),
@@ -100,8 +51,6 @@ impl FrameSampler {
         });
     }
 
-    /// Drains the frames drawn since the previous call. Call once per rendered
-    /// frame.
     pub(crate) fn tick(&mut self) {
         let mut draws = Vec::new();
         let mut presents = Vec::new();
@@ -126,11 +75,6 @@ impl FrameSampler {
         self.ingest_presents(presents, Instant::now());
     }
 
-    /// Starts over, as for a HUD shown again after a spell hidden: a new
-    /// collector, because the frame trace was cleared meanwhile and the counter
-    /// its cursor is measured against with it, and nothing retained — the
-    /// frames drawn in between were not watched, and the first ones back are
-    /// cold.
     pub(crate) fn reset(&mut self) {
         *self = Self::new(self.window_id, self.capacity);
     }
@@ -142,17 +86,7 @@ impl FrameSampler {
         }
     }
 
-    /// Frames presented per second, over the frames still inside
-    /// [`FPS_WINDOW`].
-    ///
-    /// Presented, not drawn: it is the same count the platform's own overlay
-    /// keeps -- Metal's HUD counts drawables handed to the display -- so the
-    /// two agree on the figure. A drawn frame that was never presented did not
-    /// reach the screen and is not a frame the reader saw.
-    ///
-    /// `n` frames span `n - 1` intervals, so the rate is derived from the
-    /// elapsed span rather than from the raw count; that keeps the readout
-    /// correct before the rolling window has filled up.
+    // 用 (n - 1) / span 而非原始帧数，确保窗口尚未填满 1s 时读数也准确。
     pub(crate) fn fps(&self) -> f32 {
         if self.present_times.len() < 2 {
             return 0.;
@@ -168,9 +102,6 @@ impl FrameSampler {
         (self.present_times.len() - 1) as f32 / span
     }
 
-    /// Mean time between consecutive presents inside [`FPS_WINDOW`], as the
-    /// platform's overlay reports its frame interval. The reciprocal of
-    /// [`fps`](Self::fps); zero when there is no rate.
     pub(crate) fn present_interval(&self) -> Duration {
         let fps = self.fps();
         if fps <= 0. {
@@ -187,7 +118,6 @@ impl FrameSampler {
         self.capacity
     }
 
-    /// Share of the retained frames that overran `budget`, in `0..1`.
     pub(crate) fn over_budget_ratio(&self, budget: Duration) -> f32 {
         if self.samples.is_empty() {
             return 0.;
@@ -200,7 +130,6 @@ impl FrameSampler {
         over as f32 / self.samples.len() as f32
     }
 
-    /// Mean draw time across the retained frames.
     pub(crate) fn mean_draw(&self) -> Duration {
         if self.samples.is_empty() {
             return Duration::ZERO;
@@ -209,18 +138,7 @@ impl FrameSampler {
         total / self.samples.len() as u32
     }
 
-    /// The draw time `percentile` of the retained frames came in at or under,
-    /// as in `0.95` for the 95th.
-    ///
-    /// The mean beside it says what a typical frame costs; this says what the
-    /// slow tail costs, and the tail is what a stutter *is*. The two separate
-    /// exactly where it matters: a run of quick frames pulls the mean down over
-    /// a spike, so a HUD reporting only the mean reads comfortable through jank
-    /// the user can see. It is the same reason a benchmark quotes a 1% low
-    /// beside its average frame rate.
-    ///
-    /// The rank is the nearest one rather than an interpolation between two
-    /// frames, so every value the HUD shows is a frame that was really drawn.
+    // 取最近真实秩而非插值，保证展示的是实际发生过的帧耗时。
     pub(crate) fn percentile_draw(&self, percentile: f32) -> Duration {
         if self.samples.is_empty() {
             return Duration::ZERO;
@@ -233,13 +151,6 @@ impl FrameSampler {
         draws[rank.min(last)]
     }
 
-    /// Mean number of invalidations coalesced into one retained frame.
-    ///
-    /// One means every redraw the window was asked for became a frame. Well
-    /// above one means it was asked far more often than it could answer, which
-    /// is work being thrown away — and unlike a slow frame it does not show up
-    /// in the draw times at all, since each frame that *does* get drawn may be
-    /// perfectly quick.
     pub(crate) fn mean_invalidations(&self) -> f32 {
         if self.samples.is_empty() {
             return 0.;
@@ -248,7 +159,6 @@ impl FrameSampler {
         total as f32 / self.samples.len() as f32
     }
 
-    /// The slowest retained frame, used to scale the chart's y axis.
     pub(crate) fn peak_draw(&self) -> Duration {
         self.samples
             .iter()
@@ -257,7 +167,6 @@ impl FrameSampler {
             .unwrap_or_default()
     }
 
-    /// Retains the cost of each drawn frame, newest last.
     fn ingest_draws(&mut self, timings: Vec<FrameTiming>) {
         for timing in timings {
             if timing.window_id != self.window_id {
@@ -267,9 +176,6 @@ impl FrameSampler {
             if let Some((since, notifies)) = self.own_frame_pending
                 && timing.draw_start >= since
             {
-                // The first draw after the clock fired is the one that answered
-                // it; carrying nothing but the clock's notifies it is the HUD's
-                // frame, carrying more it is also the application's.
                 self.own_frame_pending = None;
                 if timing.invalidations <= notifies {
                     continue;
@@ -291,8 +197,6 @@ impl FrameSampler {
         }
     }
 
-    /// Records when frames were presented and forgets the ones that have aged
-    /// out of [`FPS_WINDOW`] as of `now`. `presented` must be in order.
     fn ingest_presents(&mut self, presented: impl IntoIterator<Item = Instant>, now: Instant) {
         self.present_times.extend(presented);
 
@@ -306,38 +210,14 @@ impl FrameSampler {
     }
 }
 
-/// A sample of the resource usage shown beside the frame numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ResourceSample {
-    /// CPU used by this process, on the scale `top`, Activity Monitor and
-    /// Task Manager's per-process column all use: 100 is one saturated logical
-    /// core, so a process spread across a core and a half reads 140.
-    ///
-    /// Deliberately not divided by the core count. Normalizing so that 100 is
-    /// the whole machine makes the reading depend on hardware that has nothing
-    /// to do with the application — the same work reads 12% on a four core
-    /// laptop and 2% on a twenty-four core desktop — and it compresses every
-    /// interesting value into the bottom of the range, where a UI thread
-    /// pinning a core reads 4% and looks idle.
+    // 刻意不除以核心数（100 = 跑满单核），与 top / Activity Monitor 一致，避免多核机器把单线程打满压成个位数。
     pub cpu_percent: f32,
-    /// Memory this process is responsible for, in bytes: private memory rather
-    /// than the resident set, which is mostly shared library pages. See
-    /// [`crate::memory`].
     pub memory_bytes: u64,
-    /// The share of the GPU this process is using, and `None` on a platform
-    /// that does not attribute GPU time per process. See [`crate::gpu`].
     pub gpu_percent: Option<f32>,
 }
 
-/// Averages the resource readings taken inside a trailing window.
-///
-/// Each of the three is a coarse sample of something that moves between one
-/// sample and the next: CPU is the share of a single interval, GPU the share of
-/// another, memory a snapshot of an allocator that grows and releases in steps.
-/// Published raw at the sampling cadence they jump by tens of percent between
-/// readings that describe the same steady workload, and the eye tracks the
-/// churn instead of the value. Averaging over a window a few samples long keeps
-/// the readings legible without hiding a real change for longer than the window.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Debug)]
 pub(crate) struct ResourceHistory {
@@ -365,12 +245,6 @@ impl ResourceHistory {
         }
     }
 
-    /// The mean of the retained readings, or `None` before the first one has
-    /// landed.
-    ///
-    /// The GPU share is averaged over the readings that carried one rather than
-    /// over all of them: a momentary gap in a counter that is otherwise being
-    /// published would otherwise read as a dip towards zero.
     pub(crate) fn mean(&self) -> Option<ResourceSample> {
         if self.samples.is_empty() {
             return None;
@@ -383,8 +257,7 @@ impl ResourceHistory {
             .map(|(_, sample)| sample.cpu_percent)
             .sum::<f32>()
             / count;
-        // Summed wide: the byte counts are large and the window is only bounded
-        // by time, so a fast sampling cadence must not be able to overflow it.
+        // 窗口按时间而非条数封顶，用 u128 求和防高频采样下字节累加溢出。
         let memory_bytes = self
             .samples
             .iter()
@@ -392,6 +265,7 @@ impl ResourceHistory {
             .sum::<u128>()
             / self.samples.len() as u128;
 
+        // GPU 仅对有读数的样本求均值，避免短暂读不到时把均值拉向 0。
         let (gpu_total, readings) = self
             .samples
             .iter()
@@ -408,27 +282,18 @@ impl ResourceHistory {
     }
 }
 
-/// Samples this process' CPU, memory and GPU usage.
-///
-/// Refreshing is a blocking syscall walk, so this must be driven from a
-/// background thread rather than from the render loop.
+// 采样走阻塞系统调用，须在后台线程驱动，不能放进 render。
 #[cfg(not(target_family = "wasm"))]
 pub(crate) struct ResourceProbe {
     system: sysinfo::System,
     pid: sysinfo::Pid,
-    /// `None` when this platform publishes no per-process GPU counter, which
-    /// the HUD shows by leaving the reading out rather than at a flat zero.
     gpu: Option<crate::gpu::GpuProbe>,
-    /// `None` when this platform publishes no private-memory counter, and the
-    /// reading falls back to the resident set `sysinfo` reports.
     memory: Option<crate::memory::MemoryProbe>,
     history: ResourceHistory,
 }
 
 #[cfg(not(target_family = "wasm"))]
 impl ResourceProbe {
-    /// Returns `None` when the current process id cannot be determined, which
-    /// is the only way sampling can be unavailable on a supported platform.
     pub(crate) fn new(window: Duration) -> Option<Self> {
         let pid = sysinfo::get_current_pid().ok()?;
 
@@ -439,17 +304,11 @@ impl ResourceProbe {
             memory: crate::memory::MemoryProbe::new(),
             history: ResourceHistory::new(window),
         };
-        // The first refresh only establishes the baseline; `cpu_usage` is a
-        // delta against the previous refresh and reads zero until then.
+        // `cpu_usage` 依赖前后两次 refresh 的差值，先建基线。
         probe.refresh();
         Some(probe)
     }
 
-    /// Takes a reading and returns the mean over the window, so the HUD is
-    /// handed a number that is already smoothed. Averaging belongs on this side
-    /// of the thread boundary: the probe is what knows the cadence the readings
-    /// arrive at, and the render thread should not be doing arithmetic over a
-    /// history it would otherwise have to keep.
     pub(crate) fn sample(&mut self) -> Option<ResourceSample> {
         let reading = self.read()?;
         self.history.push(reading, Instant::now());
@@ -458,8 +317,6 @@ impl ResourceProbe {
 
     fn read(&mut self) -> Option<ResourceSample> {
         self.refresh();
-        // Both are sampled before the process is borrowed out of `self.system`,
-        // so the borrows of `self` do not overlap.
         let gpu_percent = self.gpu.as_mut().and_then(crate::gpu::GpuProbe::sample);
         let private = self
             .memory
@@ -468,7 +325,6 @@ impl ResourceProbe {
 
         let process = self.system.process(self.pid)?;
         Some(ResourceSample {
-            // Left on `sysinfo`'s own scale, which is 100 per saturated core.
             cpu_percent: process.cpu_usage(),
             memory_bytes: private.unwrap_or_else(|| process.memory()),
             gpu_percent,
@@ -486,7 +342,6 @@ impl ResourceProbe {
     }
 }
 
-/// The shortest interval at which CPU usage can be meaningfully resampled.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn minimum_resource_interval() -> Duration {
     sysinfo::MINIMUM_CPU_UPDATE_INTERVAL
