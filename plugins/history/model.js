@@ -72,6 +72,16 @@ export function listKey(machine, agentId, profileId, cwd) {
   return `${host}:${agentId}:${profileId ?? "default"}:${cwd}`;
 }
 
+/**
+ * @typedef {{ kind: string, profile_id: string | null, label: string }} SourceTab
+ */
+
+/**
+ * @param {string | null} engineId
+ * @param {Array<{ id: string, label: string, kind: string | null, in_history_sources: boolean }>} profiles
+ * @param {Array<{ id: string, short_label: string, acp_id: string | null }>} historySources
+ * @returns {SourceTab[]}
+ */
 export function sourceTabs(engineId, profiles, historySources) {
   const tabs = [];
   for (const source of historySources) {
@@ -95,6 +105,12 @@ export function sourceTabs(engineId, profiles, historySources) {
   return tabs;
 }
 
+/**
+ * @param {SourceTab[]} tabs
+ * @param {{ kind: string, profile_id: string | null }} current
+ * @param {(tab: SourceTab) => boolean} hasSessions
+ * @returns {SourceTab[]}
+ */
 export function tabsWithSessions(tabs, current, hasSessions) {
   return tabs.filter(
     (tab) =>
@@ -103,7 +119,15 @@ export function tabsWithSessions(tabs, current, hasSessions) {
   );
 }
 
-// 当前来源读完前不切，防止其他来源先返回抢走选中；用户手动点选的空标签不自动切走。
+/**
+ * 当前来源读完前不切，防止其他来源先返回抢走选中；用户手动点选的空标签不自动切走。
+ * @param {SourceTab[]} tabs
+ * @param {{ kind: string, profile_id: string | null }} current
+ * @param {boolean} currentLoaded
+ * @param {boolean} pickedByUser
+ * @param {(tab: SourceTab) => boolean} hasSessions
+ * @returns {{ kind: string, profile_id: string | null } | null}
+ */
 export function fallbackSource(tabs, current, currentLoaded, pickedByUser, hasSessions) {
   if (!currentLoaded) return null;
   const currentTab = tabs.find(
@@ -155,6 +179,11 @@ export function handoffTargets(sourceAcpId, sourceProfileId, conversationAgents,
   return targets;
 }
 
+/**
+ * @param {Record<string, string> | null | undefined} bindings
+ * @param {any} settings
+ * @returns {Record<string, string>}
+ */
 export function knownBindings(bindings, settings) {
   if (!bindings || !settings || !Array.isArray(settings.agents)) return {};
   const known = new Set(settings.agents.map((a) => a.id));
