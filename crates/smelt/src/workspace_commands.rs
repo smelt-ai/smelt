@@ -52,8 +52,8 @@ pub(crate) const COMMANDS: &[Def] = &[
         "settings",
         || api::text!("command.open_settings"),
         Some("cmd-,"),
-        |this, _, window, cx| {
-            this.open_settings(window, cx);
+        |this, _, _, cx| {
+            this.open_settings(cx);
             Handled::ok()
         },
     ),

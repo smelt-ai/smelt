@@ -16,7 +16,7 @@ use crate::Workspace;
 use crate::keymap::{self, KeymapState};
 
 use super::{
-    Appearance, MAX_UI_FONT_PX, MIN_UI_FONT_PX, SETTINGS_PAGE, apply_appearance, apply_named_theme,
+    Appearance, MAX_UI_FONT_PX, MIN_UI_FONT_PX, apply_appearance, apply_named_theme,
     attention_pages, chosen_page, resolve_page, select_page, set_bg_opacity, settings_nav,
 };
 
@@ -74,9 +74,9 @@ impl HostSettingsState {
 }
 
 impl Workspace {
-    /// 将设置导航与当前宿主设置页状态推给 `MainShell`。不在设置页时发 `Value::Null`，零额外序列化开销。
+    /// 将设置导航与当前宿主设置页状态推给 `MainShell`。设置窗口关着时发 `Value::Null`，零额外序列化开销。
     pub(crate) fn sync_host_settings(&mut self, cx: &mut Context<Self>) {
-        if self.router.page() != Some(SETTINGS_PAGE) {
+        if !self.nsh_shell.read(cx).settings_window_open() {
             self.host_settings.last_page_id = None;
             self.nsh_shell
                 .update(cx, |shell, cx| shell.set_host_settings(Value::Null, cx));
@@ -147,7 +147,6 @@ impl Workspace {
                 "selected": selected_id,
                 "categories": categories,
                 "labels": {
-                    "back": t!("settings.back").into_owned(),
                     "search": t!("settings.search").into_owned(),
                     "results_none": t!("settings.results.none").into_owned(),
                     "results_one": t!("settings.results.one").into_owned(),
@@ -170,6 +169,11 @@ impl Workspace {
             return;
         };
         match page {
+            "window" => {
+                if action["kind"].as_str() == Some("closed") {
+                    self.settings_window_closed(cx);
+                }
+            }
             "common" => {
                 if action["kind"].as_str() == Some("open_url")
                     && let Some(url) = action["url"].as_str()
@@ -177,15 +181,13 @@ impl Workspace {
                     cx.open_url(url);
                 }
             }
-            "nav" => match action["kind"].as_str() {
-                Some("back") => self.go_back(window, cx),
-                Some("select") => {
-                    if let Some(id) = action["id"].as_str() {
-                        select_page(SharedString::from(id.to_owned()), cx);
-                    }
+            "nav" => {
+                if action["kind"].as_str() == Some("select")
+                    && let Some(id) = action["id"].as_str()
+                {
+                    select_page(SharedString::from(id.to_owned()), cx);
                 }
-                _ => {}
-            },
+            }
             "language" => {
                 crate::language::handle_action(action, cx);
                 self.sync_host_settings(cx);
@@ -217,7 +219,7 @@ impl Workspace {
             }
             "panel_plugins" => self.handle_panel_plugins_action(action, window, cx),
             "appearance" => self.handle_appearance_action(action, cx),
-            "shortcuts" => handle_shortcuts_action(action, window, cx),
+            "shortcuts" => handle_shortcuts_action(action, cx),
             _ => {}
         }
     }
@@ -881,7 +883,7 @@ fn shortcuts_snapshot(cx: &App) -> Value {
     })
 }
 
-fn handle_shortcuts_action(action: &Value, window: &mut Window, cx: &mut App) {
+fn handle_shortcuts_action(action: &Value, cx: &mut App) {
     match action["kind"].as_str() {
         Some("toggle_record") => {
             let Some(id) = action["id"].as_str() else {
@@ -891,7 +893,7 @@ fn handle_shortcuts_action(action: &Value, window: &mut Window, cx: &mut App) {
             if recording {
                 keymap::stop_recording(cx);
             } else {
-                keymap::start_recording(SharedString::from(id.to_owned()), window, cx);
+                keymap::start_recording(SharedString::from(id.to_owned()), cx);
             }
         }
         Some("reset") => {

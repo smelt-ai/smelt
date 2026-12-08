@@ -217,6 +217,9 @@ pub struct MainShell {
     pages: Vec<PageEntry>,
     active_page: String,
     settings_page: Option<(String, String)>,
+    /// 设置窗口：`None` 关着；开着时是请求打开的次数，开着再请求一次就加一，主壳见它变了就
+    /// 把窗口拉到前面。
+    settings_window: Option<u64>,
     host_dialogs: HostDialogsState,
     host_settings: Value,
     corners: WindowCorners,
@@ -505,6 +508,7 @@ impl MainShell {
             pages: Vec::new(),
             active_page: String::new(),
             settings_page: None,
+            settings_window: None,
             host_dialogs: HostDialogsState::default(),
             host_settings: Value::Null,
             corners: config.corners,
@@ -592,6 +596,8 @@ impl MainShell {
         self.pages.clear();
         self.active_page.clear();
         self.settings_page = None;
+        // 设置由主窗口的工作台处理，主窗口没了，设置窗口一起关。
+        self.settings_window = None;
         self.host_dialogs = HostDialogsState::default();
         self.host_settings = Value::Null;
         self.recompute_shell_view(cx);
@@ -984,6 +990,24 @@ impl MainShell {
         self.schedule_publish_slices(host::SliceMask::SHELL, cx);
     }
 
+    /// 打开设置窗口；已经开着就拉到前面。
+    pub fn open_settings_window(&mut self, cx: &mut Context<Self>) {
+        self.settings_window = Some(self.settings_window.map_or(0, |n| n.wrapping_add(1)));
+        self.schedule_publish_slices(host::SliceMask::SHELL, cx);
+    }
+
+    /// 设置窗口关了（用户关的，主壳报上来）。
+    pub fn close_settings_window(&mut self, cx: &mut Context<Self>) {
+        if self.settings_window.take().is_some() {
+            self.schedule_publish_slices(host::SliceMask::SHELL, cx);
+        }
+    }
+
+    /// 设置窗口开着没有。
+    pub fn settings_window_open(&self) -> bool {
+        self.settings_window.is_some()
+    }
+
     /// 更新宿主对话框状态（退出确认、远程目录选择器）。状态未变时直接返回。
     pub fn set_host_dialogs(&mut self, dialogs: HostDialogsState, cx: &mut Context<Self>) {
         if self.host_dialogs == dialogs {
@@ -1283,6 +1307,14 @@ impl MainShell {
                 "settings_page": self.settings_page.as_ref().map(|(id, title)| json!({
                     "id": id,
                     "title": title,
+                })),
+                "settings_window": self.settings_window.map(|request| json!({
+                    "request": request,
+                    // 设置窗口自己画顶上那条，红黄绿按钮放在和主窗口一样的位置。
+                    "controls": {
+                        "x": f32::from(smelt_ui::window_bar::TRAFFIC_LIGHTS_ORIGIN.x),
+                        "y": f32::from(smelt_ui::window_bar::TRAFFIC_LIGHTS_ORIGIN.y),
+                    },
                 })),
                 "host_dialogs": self.host_dialogs,
                 "host_settings": self.host_settings,

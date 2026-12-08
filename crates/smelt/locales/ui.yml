@@ -658,9 +658,6 @@ runtime:
     en: "Upgrading"
     zh-CN: "升级中"
 settings:
-  back:
-    en: "Back to app"
-    zh-CN: "返回应用"
   group:
     agents:
       en: "Agents & remote"
@@ -674,9 +671,6 @@ settings:
     system:
       en: "System"
       zh-CN: "系统"
-  nav:
-    en: "Settings navigation"
-    zh-CN: "设置导航"
   page:
     appearance:
       en: "Appearance"
@@ -703,9 +697,6 @@ settings:
   search:
     en: "Search settings, features or commands"
     zh-CN: "搜索设置、功能或命令"
-  title:
-    en: "Settings"
-    zh-CN: "设置"
 shortcuts:
   change:
     en: "Change the shortcut for \"%{title}\""

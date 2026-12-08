@@ -2,10 +2,16 @@
 // - 单引擎线程 + 单界面树（Core）承载全部页面、DockArea、浮动的左右停靠区开关与插件无头根；
 // - 每个面板通过外壳专用的 `<HostView>` 挂载（JS 插件走内部 `<Slot>`，Rust 视图走 `smelt.view`）；
 // - 不含任何具体功能或插件名称，完全按宿主推送的 `smelt.state.shell` 驱动。
-import { cleanup, computed, effect, host, List, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, host, keymap, List, signal, Text, View } from "nsh";
 import { DockArea } from "nsh/base";
+import { Window, type WindowRef } from "nsh/desktop";
 import { Slot } from "smelt/slots";
-import { HostSettingsPage, isHostSettingsPage, SettingsNavPanel } from "./HostSettings.tsx";
+import {
+  HostSettingsPage,
+  isHostSettingsPage,
+  sendSettingsAction,
+  SettingsNavPanel,
+} from "./HostSettings.tsx";
 import {
   DIALOG_SURFACE_CLASS,
   initHost,
@@ -148,6 +154,9 @@ interface ShellSnapshot {
   padding: number;
   pages: PageSnapshot[];
   settings_page: { id: string; title: string } | null;
+  /** 设置窗口：`null` 关着。开着时 `request` 是请求打开的次数，变了就把窗口拉到前面；
+   * `controls` 是红黄绿按钮的位置，和主窗口一样。 */
+  settings_window: { request: number; controls: { x: number; y: number } } | null;
   host_dialogs?: HostDialogsSnapshot;
   plugin_roots: string[];
   labels: {
@@ -244,14 +253,13 @@ function OutletPanel(props: { pageKey: string }) {
   );
 }
 
+/** 设置窗口右栏：顶上那条写这一页的名字、能拖窗口，下面是选中的那一页。 */
 function SettingsContentPanel() {
   const settingsPage = computed(
     () => (shellState() as ShellSnapshot | undefined)?.settings_page ?? null,
   );
   const settingsId = computed(() => settingsPage()?.id ?? "");
   const settingsTitle = computed(() => settingsPage()?.title ?? "");
-  const area = stableMemo(() => safeArea("smelt/settings") as any);
-  const theme = currentTheme;
   const emptyText = computed(
     () =>
       (shellState() as ShellSnapshot | undefined)?.labels?.settings_page_gone ??
@@ -266,19 +274,15 @@ function SettingsContentPanel() {
           position: "relative",
           width: "100%",
           flexShrink: 0,
-          height: area().title_bar ? TOP_BAR_HEIGHT : undefined,
-          paddingLeft: (area().top_bar_insets?.left ?? 0) + 20,
-          paddingRight: (area().top_bar_insets?.right ?? 0) + 20,
-          paddingVertical: area().title_bar ? 0 : 8,
+          height: TOP_BAR_HEIGHT,
+          paddingHorizontal: 20,
           flexDirection: "row",
           alignItems: "center",
         }}
       >
-        <If when={area().title_bar}>
-          <SmeltNativeWindowDrag
-            style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-          />
-        </If>
+        <SmeltNativeWindowDrag
+          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+        />
         <If when={settingsId() !== ""}>
           <Text
             class="text-(length:--type-ui) leading-(--leading-ui) font-[530] text-foreground"
@@ -314,6 +318,64 @@ function SettingsContentPanel() {
   );
 }
 
+/** 设置窗口里的 ⌘W（Windows、Linux 是 Ctrl+W）关掉它。绑在窗口里面，只管这扇窗口里按的键。 */
+function SettingsWindowBody() {
+  keymap.bind("mod+w", () => sendSettingsAction({ page: "window", kind: "closed" }));
+  return (
+    <View class="bg-background" style={{ flex: 1, flexDirection: "row", minWidth: 0, minHeight: 0 }}>
+      <View class="border-r border-r-border" style={{ width: 220, flexShrink: 0, height: "100%" }}>
+        <SettingsNavPanel />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, height: "100%" }}>
+        <SettingsContentPanel />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * 设置窗口：开没开由宿主说了算（快照里的 `settings_window`），用户关了报给宿主。
+ * 系统标题栏跟的是系统的明暗、不跟主题，同主窗口一样藏掉：顶上那条由两栏自己画。
+ * 底铺实的主题底色，和原来设置那一页一样（没写材质的地方不透）。
+ * 不记窗口位置：主窗口也不记，要记得进客户端库。
+ */
+function SettingsWindow() {
+  const state = computed(
+    () => (shellState() as ShellSnapshot | undefined)?.settings_window ?? null,
+  );
+  const request = computed(() => state()?.request ?? null);
+  const controls = stableMemo(() => state()?.controls ?? { x: 0, y: 0 });
+  const title = computed(
+    () => (shellState() as ShellSnapshot | undefined)?.settings_page?.title ?? "",
+  );
+  let windowRef: WindowRef | null = null;
+  // 开着时又请求打开：拉到前面。刚打开时还没有 ref（或是上次关掉的那个，对它的请求不起作用），
+  // 窗口自己会激活。
+  effect(() => {
+    if (request() !== null) windowRef?.focus();
+  });
+
+  return (
+    <Window
+      id="settings"
+      title={title()}
+      open={request() !== null}
+      onOpenChange={({ open }: { open: boolean }) => {
+        if (!open) sendSettingsAction({ page: "window", kind: "closed" });
+      }}
+      ref={(r: WindowRef) => {
+        windowRef = r;
+      }}
+      defaultSize={{ width: 920, height: 640 }}
+      minSize={{ width: 640, height: 420 }}
+      defaultPosition="center"
+      titleBar={{ style: "hidden", height: TOP_BAR_HEIGHT, controlsOffset: controls() }}
+    >
+      <SettingsWindowBody />
+    </Window>
+  );
+}
+
 function PanelBody(props: { pageKey: string; panelId: string }) {
   // 只挑结构字段并按内容去重：仅切换会话或更新标题/角标时绝不重挂面板内容树。
   const bodySpec = stableMemo(() => {
@@ -330,8 +392,6 @@ function PanelBody(props: { pageKey: string; panelId: string }) {
         if (spec.kind === "placeholder") return null;
         if (spec.kind === "stack") return <StackView node={spec.stack} />;
         if (spec.view === "smelt/outlet") return <OutletPanel pageKey={props.pageKey} />;
-        if (spec.view === "smelt/settings") return <SettingsContentPanel />;
-        if (spec.view === "smelt/settings-nav") return <SettingsNavPanel />;
         return <HostView view={spec.view} style={{ flex: 1 }} />;
       })()}
     </View>
@@ -956,6 +1016,7 @@ export function Shell() {
 
       <If when={Boolean(currentTheme())}>
         <HostDialogs />
+        <SettingsWindow />
       </If>
 
       {/* 插件无头根：不占空间，承载命令弹出的对话框（新建会话、仓库管理）及后台事件循环 */}

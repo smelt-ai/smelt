@@ -21,8 +21,8 @@ use gpui::{
 };
 use serde_json::{Value, json};
 use smelt_nsh::{
-    BackdropHooks, BackdropPlacement, MainShell, OutletTarget, PluginSource, ShellConfig,
-    ShellLabels, SourceDir, WindowCorners,
+    BackdropHooks, BackdropPlacement, MainShell, MainShellEvent, OutletTarget, PluginSource,
+    ShellConfig, ShellLabels, SourceDir, WindowCorners,
 };
 use smelt_plugin_api::{
     self as api, Host, HostEvent, Machine, NotificationPermission, PluginView, RuntimeKey,
@@ -1008,6 +1008,82 @@ bootTask(async () => {
             .load_page("smelt.layouts/workbench".into(), &standard_state, cx)
             .unwrap();
     });
+
+    // 设置窗口：宿主请求打开就多一扇窗口，开着再请求不多开；窗口里按 ⌘W 报给宿主说关了，
+    // 主窗口里按不报；宿主关了窗口就没了。
+    let window_count = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.windows().len());
+    let closes = Rc::new(RefCell::new(0usize));
+    {
+        let closes = closes.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&shell, move |_, event: &MainShellEvent, _| {
+                if let MainShellEvent::HostSettingsAction(action) = event
+                    && action["page"] == "window"
+                    && action["kind"] == "closed"
+                {
+                    *closes.borrow_mut() += 1;
+                }
+            })
+            .detach();
+        });
+    }
+    let before: Vec<AnyWindowHandle> = cx.update(|_, cx| cx.windows());
+    shell.update(cx, |shell, cx| shell.open_settings_window(cx));
+    let start = Instant::now();
+    while window_count(cx) != before.len() + 1 {
+        cx.run_until_parked();
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "请求打开设置窗口后没有多出一扇窗口（{} 扇）",
+            before.len()
+        );
+        // 轮询例外：测试平台等引擎线程把窗口命令交给平台开窗；周期 20ms，上限 10s。
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let settings_window = cx
+        .update(|_, cx| cx.windows())
+        .into_iter()
+        .find(|window| !before.contains(window))
+        .expect("多出来的那扇是设置窗口");
+    let press_cmd_w = |cx: &mut gpui::VisualTestContext, window: AnyWindowHandle| {
+        cx.update_window(window, |_, window, cx| {
+            window.activate_window();
+            window.dispatch_keystroke(gpui::Keystroke::parse("cmd-w").unwrap(), cx);
+        })
+        .unwrap();
+    };
+    let wait_for_closes = |cx: &mut gpui::VisualTestContext, n: usize| {
+        let start = Instant::now();
+        while *closes.borrow() < n && start.elapsed() < Duration::from_secs(5) {
+            cx.run_until_parked();
+            // 轮询例外：等引擎线程跑完按键绑定、把动作经宿主通道转回来；周期 20ms，上限 5s。
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        cx.run_until_parked();
+    };
+    press_cmd_w(cx, before[0]);
+    wait_for_closes(cx, 1);
+    assert_eq!(*closes.borrow(), 0, "主窗口里按 ⌘W 不关设置窗口");
+    press_cmd_w(cx, settings_window);
+    wait_for_closes(cx, 1);
+    assert_eq!(*closes.borrow(), 1, "设置窗口里按 ⌘W 报给宿主说关了");
+    let before = before.len();
+    shell.update(cx, |shell, cx| shell.open_settings_window(cx));
+    cx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(window_count(cx), before + 1, "开着时再请求打开不该多开一扇");
+    shell.update(cx, |shell, cx| shell.close_settings_window(cx));
+    let start = Instant::now();
+    while window_count(cx) != before {
+        cx.run_until_parked();
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "宿主关了设置窗口，窗口还在"
+        );
+        // 轮询例外：同上。
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     let after = shell.read_with(cx, |s, _| s.installed_plugins());
     for p in &after {

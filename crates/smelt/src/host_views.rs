@@ -39,10 +39,9 @@ impl PluginView for NshManagedView {
     fn open(&mut self, _: &serde_json::Value, _: &mut Window, _: &mut Context<Self>) {}
 }
 
-/// 登记宿主的视图，和设置那一页。工作台建好时调；窗口重开时新工作台再登记一遍，替换掉
-/// 指着旧工作台的那份视图，页和布局没变就不动。
+/// 登记宿主的视图：出口和宿主自己的几页设置。工作台建好时调；窗口重开时新工作台再登记
+/// 一遍，替换掉指着旧工作台的那份视图。
 pub(crate) fn register(workspace: WeakEntity<Workspace>, cx: &mut gpui::App) {
-    crate::settings::register_page(cx);
     let mut specs = vec![outlet_spec(workspace)];
     specs.extend(crate::settings::view_specs());
     if let Err(error) = api::register_views(HOST_OWNER, specs, cx) {

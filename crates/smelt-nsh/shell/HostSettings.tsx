@@ -8,7 +8,6 @@ import {
   INPUT_CLASS,
   MENU_CLASS,
   MENU_ITEM_CLASS,
-  safeArea,
   shellState,
   SmeltButton,
   SmeltDialog,
@@ -23,7 +22,6 @@ import {
   SmeltSelect,
   SmeltSettingRow,
   SmeltSwitch,
-  stableMemo,
   theme as currentTheme,
 } from "smelt/sdk";
 
@@ -44,7 +42,7 @@ export function isHostSettingsPage(id: string): boolean {
   return HOST_SETTINGS_IDS.has(id);
 }
 
-function sendSettingsAction(payload: Record<string, unknown>) {
+export function sendSettingsAction(payload: Record<string, unknown>) {
   host.call("shell.host_settings_action", payload).catch(() => {});
 }
 
@@ -68,7 +66,6 @@ interface NavSnapshot {
   selected: string | null;
   categories: NavCategorySnapshot[];
   labels: {
-    back: string;
     search: string;
     results_none: string;
     results_one: string;
@@ -249,7 +246,7 @@ function SettingsSliderControl(props: {
   );
 }
 
-// ===================== 设置导航（smelt/settings-nav） =====================
+// ===================== 设置导航 =====================
 
 function filterNavCategories(
   categories: NavCategorySnapshot[],
@@ -277,9 +274,9 @@ function filterNavCategories(
   return out;
 }
 
+/** 设置窗口左栏：顶上那条给红黄绿按钮让位、能拖窗口，下面是搜索和分组。 */
 export function SettingsNavPanel() {
   const theme = currentTheme;
-  const area = stableMemo(() => safeArea("smelt/settings-nav") as any);
   const query = signal("");
   const nav = computed(() => hostSettingsState()?.nav ?? null);
   const filtered = computed(() => filterNavCategories(nav()?.categories ?? [], query()));
@@ -305,14 +302,12 @@ export function SettingsNavPanel() {
         minWidth: 0,
       }}
     >
-      {/* 顶栏安全区（红黄绿按钮 + 窗口拖拽，无底线） */}
-      <If when={Boolean(area().title_bar)}>
-        <View style={{ width: "100%", height: TOP_BAR_HEIGHT, flexShrink: 0 }}>
-          <SmeltNativeWindowDrag style={{ width: "100%", height: "100%" }} />
-        </View>
-      </If>
+      {/* 顶上那条（红黄绿按钮 + 窗口拖拽，无底线） */}
+      <View style={{ width: "100%", height: TOP_BAR_HEIGHT, flexShrink: 0 }}>
+        <SmeltNativeWindowDrag style={{ width: "100%", height: "100%" }} />
+      </View>
 
-      {/* 固定顶部的返回与搜索框 */}
+      {/* 固定在顶部的搜索框 */}
       <View
         style={{
           gap: 6,
@@ -322,24 +317,6 @@ export function SettingsNavPanel() {
           flexShrink: 0,
         }}
       >
-        <SmeltRow
-          onPress={() => sendSettingsAction({ page: "nav", kind: "back" })}
-          class="gap-2"
-          style={{ height: 30, paddingHorizontal: 8 }}
-        >
-          <SmeltIcon path="icons/chevron-left.svg" size={16} color={theme().palette.muted} />
-          <Text
-            class="text-(length:--type-ui) leading-(--leading-ui) text-foreground"
-            style={{
-              flex: 1,
-              minWidth: 0,
-              numberOfLines: 1,
-            }}
-          >
-            {nav()?.labels?.back ?? ""}
-          </Text>
-        </SmeltRow>
-
         <View
           class={INPUT_CLASS}
           style={{

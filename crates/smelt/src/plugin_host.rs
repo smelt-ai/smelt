@@ -401,6 +401,13 @@ fn remote_id(machine: &RuntimeKey, cx: &App) -> Result<String, String> {
 /// 启动时、开主窗口之前调一次：装好宿主服务，登记内置插件。
 pub(crate) fn install(current: Rc<RefCell<Option<MainWindow>>>, cx: &mut App) {
     cx.set_global(MainWindowSlot(current.clone()));
+    {
+        let current = current.clone();
+        run_commands_outside_main_window(
+            move |_| current.borrow().as_ref().map(|main| main.window.into()),
+            cx,
+        );
+    }
     api::install(SmeltHost { current }, cx);
     // 机器加了、移除了、改名、连上断开都记在 RuntimeHub 上。
     cx.observe_global::<runtimes::RuntimeHub>(|cx| api::emit(HostEvent::MachinesChanged, cx))
@@ -414,9 +421,29 @@ pub(crate) fn install(current: Rc<RefCell<Option<MainWindow>>>, cx: &mut App) {
     .detach();
 }
 
+/// 快捷键、应用菜单的命令平常由主窗口的工作台根节点执行（`Workspace::render`）。别的窗口
+/// （设置窗口）里按的键、点的菜单项，主窗口关着时点的菜单项，都到不了那里，GPUI 转给应用级
+/// 的处理：在这里照样执行，不带窗口，要主窗口的命令自己去找（或开）主窗口。主窗口里派发、
+/// 工作台交给下一条绑定的（`Pass`）也会走到这里，原样往下传，不再执行一遍。
+fn run_commands_outside_main_window(
+    main_window: impl Fn(&App) -> Option<AnyWindowHandle> + 'static,
+    cx: &mut App,
+) {
+    cx.on_action(move |action: &api::RunCommand, cx| {
+        if main_window(cx).is_some_and(|main| cx.active_window() == Some(main)) {
+            cx.propagate();
+            return;
+        }
+        let handled = api::invoke(&action.command, &action.args, None, cx);
+        if crate::workspace_commands::finish(handled, cx) {
+            cx.propagate();
+        }
+    });
+}
+
 /// 此刻看得见的视图。摆视图的地方各报各的：主窗口报开着的那页里露着的视图（含出口里
-/// 放着的），设置报它停着的那一页，设置视图本身露着时那一页才算看得见。插件只看并起来的一套
-/// （`Host::view_shown`），不分视图摆在哪。
+/// 放着的），设置窗口开着时报它停着的那一页。插件只看并起来的一套（`Host::view_shown`），
+/// 不分视图摆在哪。
 #[derive(Default)]
 pub(crate) struct ShownViews {
     window: HashSet<String>,
@@ -427,9 +454,7 @@ impl Global for ShownViews {}
 
 impl ShownViews {
     fn contains(&self, id: &str) -> bool {
-        self.window.contains(id)
-            || (self.settings.as_deref() == Some(id)
-                && self.window.contains(crate::settings::SETTINGS_VIEW))
+        self.window.contains(id) || self.settings.as_deref() == Some(id)
     }
 }
 
@@ -451,7 +476,7 @@ pub(crate) fn set_window_shown(shown: HashSet<String>, cx: &mut App) {
     api::emit(HostEvent::ShownViewsChanged, cx);
 }
 
-/// 设置停着的那一页（设置页视图的 id）；设置视图放掉了报 `None`。
+/// 设置窗口里停着的那一页（设置页视图的 id）；设置窗口关着报 `None`。
 pub(crate) fn set_settings_shown(page: Option<SharedString>, cx: &mut App) {
     // 同 `set_window_shown`：没变不碰全局。
     let current = cx.try_global::<ShownViews>();
@@ -634,9 +659,71 @@ mod tests {
     // 无限展开。
     use super::{
         LaidOutViews, MainWindowState, ShownViews, SmeltHost, attach_main_window, main_window_key,
-        release_main_window, set_laid_out, set_main_window_key, set_overlay_open,
-        set_settings_shown, set_window_shown, view_shown,
+        release_main_window, run_commands_outside_main_window, set_laid_out, set_main_window_key,
+        set_overlay_open, set_settings_shown, set_window_shown, view_shown,
     };
+
+    /// 别的窗口（设置窗口）里派发的命令照样执行，不带窗口；主窗口里派发的归工作台根节点，
+    /// 走到应用级只能是它交给了下一条绑定，这里不再执行一遍。
+    #[gpui::test]
+    fn commands_dispatched_outside_the_main_window_still_run(cx: &mut gpui::TestAppContext) {
+        struct Empty;
+        impl gpui::Render for Empty {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                gpui::div()
+            }
+        }
+
+        let runs: Rc<RefCell<Vec<bool>>> = Rc::default();
+        cx.update(|cx| {
+            let runs = runs.clone();
+            api::register_commands(
+                "test",
+                "test",
+                vec![api::CommandSpec {
+                    name: "run".into(),
+                    title: "run".into(),
+                    key: None,
+                    context: "Workspace".into(),
+                    requires_args: false,
+                    args: None,
+                    cli: false,
+                    handler: Rc::new(move |_, window, _| {
+                        runs.borrow_mut().push(window.is_some());
+                        api::Handled::ok()
+                    }),
+                }],
+                cx,
+            )
+            .unwrap();
+        });
+        let main = cx.add_window(|_, _| Empty);
+        let other = cx.add_window(|_, _| Empty);
+        let main_handle: gpui::AnyWindowHandle = main.into();
+        cx.update(|cx| run_commands_outside_main_window(move |_| Some(main_handle), cx));
+        let dispatch = |cx: &mut gpui::TestAppContext, window: gpui::AnyWindowHandle| {
+            cx.update_window(window, |_, window, cx| {
+                window.activate_window();
+                window.dispatch_action(Box::new(api::RunCommand::new("test/run")), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+
+        dispatch(cx, other.into());
+        assert_eq!(
+            *runs.borrow(),
+            [false],
+            "别的窗口里派发的执行一次，不带窗口"
+        );
+
+        dispatch(cx, main.into());
+        assert_eq!(*runs.borrow(), [false], "主窗口里派发的不归这里执行");
+    }
 
     /// 没变不碰全局：工作台每次同步布局都会把摆着、露着的视图重报一遍，可写地取一下就算
     /// 它变了，读过它的视图、观察者都会被惊动。
@@ -663,6 +750,15 @@ mod tests {
         assert_eq!(shown.get(), 1, "露着的视图第二次报的和第一次一样");
         assert_eq!(laid_out.get(), 1, "摆着的视图第二次报的和第一次一样");
         assert!(cx.update(|cx| view_shown("a/list", cx)));
+        assert!(
+            cx.update(|cx| view_shown("a/settings", cx)),
+            "设置窗口里停着的那一页看得见"
+        );
+        cx.update(|cx| set_settings_shown(None, cx));
+        assert!(
+            !cx.update(|cx| view_shown("a/settings", cx)),
+            "设置窗口关了就看不见"
+        );
     }
 
     /// 宿主状态从全局读，工作台实体正被借用更新期间查 `window_active` / `overlay_open`
