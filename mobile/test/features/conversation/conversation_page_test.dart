@@ -87,6 +87,13 @@ void main() {
       expect(find.text('Exit code 101'), findsNothing);
       await tester.tap(find.text('1 failed'));
       await tester.pumpAndSettle();
+      // 编辑那次调用下面多一排文件标签，组变高了，先滚到命令那一行。
+      await tester.dragUntilVisible(
+        find.text('cargo test -p smelt-mobile fleet::').last,
+        find.byType(ListView),
+        const Offset(0, -100),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('cargo test -p smelt-mobile fleet::').last);
       await tester.pumpAndSettle();
       expect(find.text('Exit code 101'), findsOneWidget);

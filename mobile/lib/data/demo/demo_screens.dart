@@ -8,7 +8,10 @@ import 'package:flutter/material.dart';
 
 import '../../features/agents/agents_board.dart';
 import '../../features/agents/automation_edit_page.dart';
+import '../../features/conversation/conversation_logic.dart';
 import '../../features/conversation/conversation_page.dart';
+import '../../features/conversation/edit_diff.dart';
+import 'demo_conversation.dart';
 import '../../features/files/file_preview_page.dart';
 import '../../features/files/project_files_page.dart';
 import '../models.dart';
@@ -47,6 +50,16 @@ void openDemoScreen(DemoShell shell, String screen) {
         'rt-mbp/s-fleet',
         (_) =>
             const ConversationPage(runtimeId: 'rt-mbp', sessionId: 's-fleet'),
+      );
+    case 'edit-diff':
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => EditDiffPage(
+            files: editedFiles(demoEditCalls()),
+            initial: 0,
+            cwd: '/Users/demo/smelt',
+          ),
+        ),
       );
     case 'approval':
       shell.openDetail(

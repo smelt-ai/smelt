@@ -15,6 +15,7 @@ use std::sync::{Mutex, OnceLock};
 use syntect::easy::ScopeRangeIterator;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxSet};
 
+use crate::api::conversation::{DiffLine, DiffOp};
 use crate::api::files::{HighlightedLine, TokenKind, TokenSpan};
 
 /// 超过这么大的文件只显示纯文本：解析状态和检查点都要占内存，跳到末尾也要等太久。
@@ -233,6 +234,37 @@ fn line_ranges(text: &str) -> Vec<Range<usize>> {
         lines.push(start..text.len());
     }
     lines
+}
+
+/// 一段 diff 的语法高亮，每行一组片段。旧的一边（未改 + 删掉的行）和新的一边（未改 + 新增
+/// 的行）各当一篇解析，删掉的行取旧的一边，其余取新的一边：混在一起解析，删掉的半截字符串、
+/// 注释会把后面新行的状态带歪。
+pub(crate) fn highlight_diff(path: &str, lines: &[DiffLine]) -> Vec<Vec<TokenSpan>> {
+    let mut out = vec![Vec::new(); lines.len()];
+    for (skip, take) in [
+        (DiffOp::Insert, DiffOp::Delete),
+        (DiffOp::Delete, DiffOp::Insert),
+    ] {
+        let picked: Vec<usize> = (0..lines.len())
+            .filter(|&ix| lines[ix].op != skip)
+            .collect();
+        if picked.is_empty() {
+            continue;
+        }
+        // 每行都带换行收尾：末尾的空行也算一行。
+        let text: String = picked
+            .iter()
+            .map(|&ix| format!("{}\n", lines[ix].text))
+            .collect();
+        let doc = Document::new(path, text);
+        for (line, &ix) in doc.lines(0, picked.len()).into_iter().zip(&picked) {
+            // 未改的行两边都有，取新的一边（第二轮）。
+            if lines[ix].op == take || lines[ix].op == DiffOp::Equal {
+                out[ix] = line.spans;
+            }
+        }
+    }
+    out
 }
 
 /// 先按整个文件名（`Dockerfile`、`Makefile` 在语法里是当扩展名登记的），再按扩展名，

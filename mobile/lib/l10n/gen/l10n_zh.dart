@@ -1016,6 +1016,19 @@ class L10nZh extends L10n {
   }
 
   @override
+  String conversationEditedFile(String name, int added, int removed) {
+    return '$name，新增 $added 行，删除 $removed 行';
+  }
+
+  @override
+  String conversationEditSection(int index, int total) {
+    return '第 $index 处，共 $total 处';
+  }
+
+  @override
+  String get conversationOpenFile => '打开文件';
+
+  @override
   String get conversationNewFile => '新文件';
 
   @override

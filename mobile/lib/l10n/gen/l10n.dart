@@ -1849,6 +1849,24 @@ abstract class L10n {
   /// **'{count, plural, =1{1 unchanged line} other{{count} unchanged lines}}'**
   String conversationUnchangedLines(int count);
 
+  /// No description provided for @conversationEditedFile.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}, {added} added, {removed} removed'**
+  String conversationEditedFile(String name, int added, int removed);
+
+  /// No description provided for @conversationEditSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit {index} of {total}'**
+  String conversationEditSection(int index, int total);
+
+  /// No description provided for @conversationOpenFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Open file'**
+  String get conversationOpenFile;
+
   /// No description provided for @conversationNewFile.
   ///
   /// In en, this message translates to:
