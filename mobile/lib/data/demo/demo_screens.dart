@@ -19,7 +19,6 @@ import '../stores.dart';
 import '../../features/home_shell.dart';
 import '../../features/launch/new_session_sheet.dart';
 import '../../features/machines/machine_detail_page.dart';
-import '../../features/pass/triage_page.dart';
 import '../../features/terminal/terminal_page.dart';
 
 abstract interface class DemoShell {
@@ -38,13 +37,6 @@ void openDemoScreen(DemoShell shell, String screen) {
       shell.selectTab(HomeTab.agents);
     case 'settings':
       shell.selectTab(HomeTab.settings);
-    case 'triage':
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          fullscreenDialog: true,
-          builder: (_) => TriagePage(initialIndex: 0, onOpenSession: (_, _) {}),
-        ),
-      );
     case 'conversation':
       shell.openDetail(
         'rt-mbp/s-fleet',

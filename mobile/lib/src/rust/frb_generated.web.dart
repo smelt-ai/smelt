@@ -237,9 +237,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ModelSelector dco_decode_box_autoadd_model_selector(dynamic raw);
 
   @protected
-  PermissionRequest dco_decode_box_autoadd_permission_request(dynamic raw);
-
-  @protected
   PushRegistration dco_decode_box_autoadd_push_registration(dynamic raw);
 
   @protected
@@ -673,9 +670,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ModelSelector? dco_decode_opt_box_autoadd_model_selector(dynamic raw);
 
   @protected
-  PermissionRequest? dco_decode_opt_box_autoadd_permission_request(dynamic raw);
-
-  @protected
   PushRegistration? dco_decode_opt_box_autoadd_push_registration(dynamic raw);
 
   @protected
@@ -725,9 +719,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PassTicket dco_decode_pass_ticket(dynamic raw);
-
-  @protected
-  PendingActions dco_decode_pending_actions(dynamic raw);
 
   @protected
   PermissionOption dco_decode_permission_option(dynamic raw);
@@ -1099,11 +1090,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ModelSelector sse_decode_box_autoadd_model_selector(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  PermissionRequest sse_decode_box_autoadd_permission_request(
     SseDeserializer deserializer,
   );
 
@@ -1635,11 +1621,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  PermissionRequest? sse_decode_opt_box_autoadd_permission_request(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   PushRegistration? sse_decode_opt_box_autoadd_push_registration(
     SseDeserializer deserializer,
   );
@@ -1707,9 +1688,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PassTicket sse_decode_pass_ticket(SseDeserializer deserializer);
-
-  @protected
-  PendingActions sse_decode_pending_actions(SseDeserializer deserializer);
 
   @protected
   PermissionOption sse_decode_permission_option(SseDeserializer deserializer);
@@ -2165,12 +2143,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_model_selector(
     ModelSelector self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_permission_request(
-    PermissionRequest self,
     SseSerializer serializer,
   );
 
@@ -2860,12 +2832,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_box_autoadd_permission_request(
-    PermissionRequest? self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_opt_box_autoadd_push_registration(
     PushRegistration? self,
     SseSerializer serializer,
@@ -2948,12 +2914,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_pass_ticket(PassTicket self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_pending_actions(
-    PendingActions self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_permission_option(

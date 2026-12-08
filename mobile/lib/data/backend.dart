@@ -208,7 +208,6 @@ abstract interface class Backend {
     String sessionId,
   );
   Future<bool> loadOlder(String runtimeId, String sessionId);
-  Future<PendingActions> pendingActions(String runtimeId, String sessionId);
   String newRequestId();
   Future<void> sendMessage(
     String runtimeId,
@@ -637,10 +636,6 @@ class FrbBackend implements Backend {
   @override
   Future<bool> loadOlder(String runtimeId, String sessionId) =>
       conversation.loadOlder(runtimeId: runtimeId, sessionId: sessionId);
-
-  @override
-  Future<PendingActions> pendingActions(String runtimeId, String sessionId) =>
-      conversation.pendingActions(runtimeId: runtimeId, sessionId: sessionId);
 
   @override
   String newRequestId() => conversation.newRequestId();

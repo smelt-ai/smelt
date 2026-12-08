@@ -877,7 +877,10 @@ fn the_old_page_leaving_keeps_the_new_page_updated() {
 
     conversations.unwatch(SESSION, old.1);
     std::thread::sleep(Duration::from_millis(100));
-    assert!(!first.closed.load(Ordering::SeqCst), "还有订阅者，watch 不停");
+    assert!(
+        !first.closed.load(Ordering::SeqCst),
+        "还有订阅者，watch 不停"
+    );
     first.full(snapshot_json(0, 2, 2, &[assistant("a"), assistant("b")]));
     new.snapshot_where("新页照常更新", |event| texts(event).len() == 2);
     assert!(old.quiet().is_empty(), "退了的出口不再推");
@@ -888,7 +891,9 @@ fn the_old_page_leaving_keeps_the_new_page_updated() {
     assert!(!first.closed.load(Ordering::SeqCst));
 
     conversations.unwatch(SESSION, new.1);
-    wait_until("最后一个退了才关", || first.closed.load(Ordering::SeqCst));
+    wait_until("最后一个退了才关", || {
+        first.closed.load(Ordering::SeqCst)
+    });
     assert!(
         cache
             .load_snapshot::<ConversationSnapshot>(ENDPOINT, SESSION)
@@ -1190,7 +1195,7 @@ fn send_failures_say_whether_a_retry_is_safe() {
 }
 
 #[test]
-fn skills_images_and_pending_actions() {
+fn skills_and_images() {
     let (runtime, _source, conversations) = setup();
     let image = BASE64.encode(b"jpeg-bytes");
     runtime.respond(move |request| match request["op"].as_str() {
@@ -1213,16 +1218,6 @@ fn skills_images_and_pending_actions() {
                 .unwrap(),
             )
         }
-        Some("acp_snapshot") => {
-            let mut snapshot = snapshot_json(0, 1, 1, &[assistant("a")]);
-            snapshot["phase"] = "awaiting_approval".into();
-            snapshot["pending_permissions"] = json!([{
-                "question": "跑命令？", "tool_call_id": "t1",
-                "options": [{"option_id": "a", "name": "允许", "kind": "AllowOnce"}],
-                "details": {"kind": "command", "command": "ls", "cwd": null, "reason": null},
-            }]);
-            Reply::Line(json!({ "snapshot": snapshot }))
-        }
         _ => Reply::Close,
     });
 
@@ -1242,44 +1237,16 @@ fn skills_images_and_pending_actions() {
             .load_image(SESSION, -1, "abc".into(), None)
             .is_err()
     );
-
-    let pending = conversations.pending_actions(SESSION).unwrap();
-    assert_eq!(pending.permissions.len(), 1);
-    assert_eq!(pending.permissions[0].tool_call_id, "t1");
-    assert!(pending.elicitation.is_none());
-    let request = &runtime.requests("acp_snapshot")[0];
-    assert_eq!(request["before"].as_u64(), Some(usize::MAX as u64));
-    assert_eq!(request["limit"], 8);
-    assert_eq!(request["image_refs"], true);
 }
 
 #[test]
-fn snapshot_errors_are_passed_through() {
+fn request_errors_are_passed_through() {
     let (runtime, _source, conversations) = setup();
     runtime.respond(|_| Reply::Line(json!({"ok": false, "error": "ACP 会话不存在"})));
     assert_eq!(
-        conversations.pending_actions(SESSION).unwrap_err().message,
+        conversations.list_skills(SESSION).unwrap_err().message,
         "ACP 会话不存在"
     );
     runtime.respond(|_| Reply::Line(json!({"ok": true, "supported": false, "skills": []})));
     assert!(!conversations.list_skills(SESSION).unwrap().supported);
-}
-
-#[test]
-fn pending_actions_carry_the_last_few_entries_as_context() {
-    let (runtime, _source, conversations) = setup();
-    runtime.respond(|request| match request["op"].as_str() {
-        Some("acp_snapshot") => {
-            // 快照头 8 条，前面还有 40 条：单据只印最后 6 条，序号是整段对话里的序号。
-            let entries: Vec<_> = (0..8).map(|i| assistant(&format!("e{i}"))).collect();
-            Reply::Line(json!({ "snapshot": snapshot_json(40, 48, 1, &entries) }))
-        }
-        _ => Reply::Close,
-    });
-
-    let pending = conversations.pending_actions(SESSION).unwrap();
-    assert_eq!(pending.recent.len(), RECENT_CONTEXT);
-    assert_eq!(pending.recent.first().unwrap().index, 42);
-    assert_eq!(pending.recent.last().unwrap().index, 47);
-    assert_eq!(pending.recent.last().unwrap().text, "e7");
 }

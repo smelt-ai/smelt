@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../actions/ticket_bodies.dart';
+import 'ticket_bodies.dart';
 import '../../ui/ticket.dart';
 import '../../data/stores.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';

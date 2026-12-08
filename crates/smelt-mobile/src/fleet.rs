@@ -20,24 +20,24 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 
 use rust_i18n::t;
 use smelt_model::control_api::{DeviceRevoke, PushRegister, PushUnregister};
 use smelt_model::remote_config::DeviceIdParams;
 use smelt_runtime_client::protocol::control::{ControlClientError, ControlErrorCode, EmptyParams};
 
+use crate::agents::Agents;
 use crate::api::catalog::{CatalogEvent, CatalogEventKind, SessionList};
 use crate::api::error::{SmeltError, SmeltErrorKind, error};
 use crate::api::fleet::{ConnectionState, FleetRuntime, FleetView, RuntimeRecord, RuntimeStatus};
 use crate::cache::Cache;
-use crate::agents::Agents;
-use crate::files::Files;
 use crate::catalog::Catalog;
 use crate::connection::{
     ConnectionEvent, ConnectionHub, CurrentRuntime, Dialer, Listener, RuntimeInfo, Target,
 };
 use crate::conversation::Conversations;
+use crate::files::Files;
 use crate::pass::{PassHub, PassListener};
 use crate::push::{Desired, PushState, Request, SyncJob, SyncResult};
 use crate::store::Store;
@@ -67,7 +67,6 @@ pub(crate) struct Timings {
     pub catalog: crate::catalog::Timing,
     pub conversation: crate::conversation::Timing,
     pub terminal: crate::terminal::Timing,
-    pub pass: crate::pass::Timing,
     pub push: crate::push::Timing,
 }
 
@@ -79,7 +78,6 @@ impl Timings {
         catalog: crate::catalog::Timing::PRODUCTION,
         conversation: crate::conversation::Timing::PRODUCTION,
         terminal: crate::terminal::Timing::PRODUCTION,
-        pass: crate::pass::Timing::PRODUCTION,
         push: crate::push::Timing::PRODUCTION,
     };
 }
@@ -337,26 +335,14 @@ fn not_initialized() -> SmeltError {
 
 impl Fleet {
     pub(crate) fn new(timings: Timings) -> Self {
-        let shared = Arc::new_cyclic(|weak: &Weak<Shared>| {
-            let weak = weak.clone();
-            Shared {
-                timings,
-                env: OnceLock::new(),
-                ops: Mutex::new(()),
-                registry: Mutex::new(Registry::default()),
-                view: Mutex::new(View::default()),
-                pass: PassHub::new(
-                    Arc::new(move |runtime_id, session_id| {
-                        let shared = weak.upgrade().ok_or_else(not_initialized)?;
-                        shared
-                            .node(runtime_id)?
-                            .conversations
-                            .pending_details(session_id)
-                    }),
-                    timings.pass,
-                ),
-                next_serial: AtomicU64::new(0),
-            }
+        let shared = Arc::new(Shared {
+            timings,
+            env: OnceLock::new(),
+            ops: Mutex::new(()),
+            registry: Mutex::new(Registry::default()),
+            view: Mutex::new(View::default()),
+            pass: PassHub::default(),
+            next_serial: AtomicU64::new(0),
         });
         Self { shared }
     }
@@ -738,10 +724,6 @@ impl Shared {
                     if let Some(job) = push {
                         shared.spawn_push_sync(job);
                     }
-                    // 在视图锁里告诉指挥台：节点被撤掉、替换后，旧节点晚到的状态进不来。
-                    shared
-                        .pass
-                        .set_connected(&status_id, event.state == ConnectionState::Connected);
                     true
                 }
                 // 节点已撤掉或被替换。

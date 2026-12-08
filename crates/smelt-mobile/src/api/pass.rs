@@ -1,29 +1,18 @@
 //! 指挥台：跨机器的单据与灶台。
 //!
 //! 内核把所有机器的会话列表投影成指挥台要的两样东西，界面只管画（实现见 `crate::pass`）：
-//! - **单据**：等你处理的事（审批、输入、失败，或状态是 `NeedsYou`），先来的在前，带上
-//!   取回的审批 / 询问详情，原地就能批、答。
+//! - **单据**：等你处理的事（审批、输入、失败，或状态是 `NeedsYou`），先来的在前。在等
+//!   什么写在会话摘要的 `detail` 里，进对话页处理。
 //! - **灶台**：每台机器一组，在做、刚完成（成功且没读过）、最近跑过（成功且读过，最多 5 条）。
 
 use crate::api::catalog::SessionSummary;
-use crate::api::conversation::{ConversationEntry, Elicitation, PermissionRequest};
 use crate::frb_generated::StreamSink;
 
-/// 一张单据：一个在等你的会话和它在等什么。
-// 只要 PartialEq：带着的上下文条目（ConversationEntry）不是 Eq。
-#[derive(Clone, Debug, PartialEq)]
+/// 一张单据：一个在等你的会话。
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PassTicket {
     pub runtime_id: String,
     pub session: SessionSummary,
-    /// 第一个待批的审批。详情没取回、或在等的不是审批时为空。
-    pub permission: Option<PermissionRequest>,
-    /// 在等的询问。
-    pub elicitation: Option<Elicitation>,
-    /// 详情取回来了（取回来是空的也算，比如失败本来就没有审批卡）。会话摘要里和「在等
-    /// 什么」有关的字段一变就重取，取回前为 false，`permission` / `elicitation` 为空。
-    pub details_loaded: bool,
-    /// 会话最近几条，印在单据上当上下文（旧的在前）。详情没取回时为空。
-    pub recent: Vec<ConversationEntry>,
     /// 从什么时候开始等（unix 毫秒）：会话最后一次活动的时间；会话没有活动时间时取内核
     /// 第一次看到这张单据的时间。单据按它从早到晚排。
     pub waiting_since: i64,
@@ -47,7 +36,7 @@ pub struct PassStation {
 }
 
 /// 整份指挥台。`stations` 按机器列表顺序，每台登记的机器一组。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pass {
     pub tickets: Vec<PassTicket>,
     pub stations: Vec<PassStation>,

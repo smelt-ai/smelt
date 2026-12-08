@@ -375,16 +375,6 @@ pub struct ElicitationField {
     pub text_value: Option<String>,
 }
 
-/// 指挥台不进会话就能审批：一个会话当前在等的审批和询问。
-#[derive(Clone, Debug, PartialEq)]
-pub struct PendingActions {
-    pub permissions: Vec<PermissionRequest>,
-    pub elicitation: Option<Elicitation>,
-    /// 会话最近几条（旧的在前，最多 [`crate::conversation::RECENT_CONTEXT`] 条）：单据上印出来的
-    /// 上下文，让人批之前看得到它刚才在做什么、为什么要这么做。和待办取自同一份快照头。
-    pub recent: Vec<ConversationEntry>,
-}
-
 // ---------------------------------------------------------------------------
 // 状态条、模型与配置
 // ---------------------------------------------------------------------------
@@ -562,11 +552,14 @@ pub fn watch_conversation(
     watch_id: u32,
     sink: StreamSink<ConversationEvent>,
 ) -> Result<(), SmeltError> {
-    crate::fleet::fleet().node(&runtime_id)?.conversations.watch(
-        session_id,
-        watch_id,
-        Box::new(move |event| sink.add(event).is_ok()),
-    );
+    crate::fleet::fleet()
+        .node(&runtime_id)?
+        .conversations
+        .watch(
+            session_id,
+            watch_id,
+            Box::new(move |event| sink.add(event).is_ok()),
+        );
     Ok(())
 }
 
@@ -586,18 +579,6 @@ pub fn load_older(runtime_id: String, session_id: String) -> Result<bool, SmeltE
         .node(&runtime_id)?
         .conversations
         .load_older(&session_id)
-}
-
-/// 不订阅、只取一个会话当前在等的审批和询问。指挥台的单据已经带着它（见
-/// `crate::api::pass`），这里给单据之外的地方用。
-pub fn pending_actions(
-    runtime_id: String,
-    session_id: String,
-) -> Result<PendingActions, SmeltError> {
-    crate::fleet::fleet()
-        .node(&runtime_id)?
-        .conversations
-        .pending_actions(&session_id)
 }
 
 /// 新的发送请求 id。草稿里存着它，没等到确认就用同一个 id 重发。
