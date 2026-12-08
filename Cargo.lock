@@ -11948,6 +11948,7 @@ dependencies = [
  "objc",
  "oxc",
  "qrcode",
+ "reqwest",
  "rust-i18n-support",
  "serde",
  "serde_json",
