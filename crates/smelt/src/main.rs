@@ -481,6 +481,7 @@ impl Workspace {
         cx.on_release(move |_, cx| {
             if plugin_host::release_main_window(workspace_id, cx) {
                 plugin_host::set_window_shown(HashSet::new(), cx);
+                // 主壳的设置窗口随 `detach_window` 一起关。
                 plugin_host::set_settings_shown(None, cx);
                 shell_for_release.update(cx, |shell, cx| shell.detach_window(cx));
             }
@@ -669,9 +670,15 @@ impl Workspace {
         self.sync_backdrop_placements(cx);
     }
 
+    /// 把设置停着的那一页推给主壳；设置窗口开着时这一页算看得见。
     pub(crate) fn sync_nsh_settings_page(&mut self, cx: &mut Context<Self>) {
         let resolved = settings::resolved_page(cx);
-        plugin_host::set_settings_shown(resolved.as_ref().map(|(id, _)| id.clone()), cx);
+        let shown = if self.nsh_shell.read(cx).settings_window_open() {
+            resolved.as_ref().map(|(id, _)| id.clone())
+        } else {
+            None
+        };
+        plugin_host::set_settings_shown(shown, cx);
         let page = resolved.map(|(id, title)| (id.to_string(), title.to_string()));
         self.nsh_shell
             .update(cx, |shell, cx| shell.set_settings_page(page, cx));

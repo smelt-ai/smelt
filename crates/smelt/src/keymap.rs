@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, Global, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, Keystroke, Menu,
-    MenuItem, NoAction, OperatingSystem, SharedString, Subscription, Window,
+    MenuItem, NoAction, OperatingSystem, SharedString, Subscription,
 };
 use smelt_client_store::KeyBindingRecord;
 use smelt_plugin_api::{self as api, CommandInfo, HostEvent, RunCommand};
@@ -406,8 +406,13 @@ pub(crate) fn cancel_reassign(cx: &mut App) {
 /// 设置页点了某条的键帽：开始录。这扇窗口里的下一次按键先到这里，不派发成动作，所以
 /// ⌘W、⌘Q 这种已经有用处的键也录得到。按键落在别的窗口（这扇关了、切走了）就不录了，
 /// 那个键照常交给那个窗口。
-pub(crate) fn start_recording(id: SharedString, window: &Window, cx: &mut App) {
-    let recording_window = window.window_handle().window_id();
+///
+/// 「这扇」是刚点了键帽的激活窗口：点击经主壳转到宿主，宿主手上的窗口是主窗口，不是设置
+/// 窗口。没有激活窗口（点完立刻切到别的应用）就不录。
+pub(crate) fn start_recording(id: SharedString, cx: &mut App) {
+    let Some(recording_window) = cx.active_window().map(|window| window.window_id()) else {
+        return;
+    };
     let recording = id.clone();
     let interceptor = cx.intercept_keystrokes(move |event, window, cx| {
         // 单独按下又松开的修饰键也会报上来，不算。

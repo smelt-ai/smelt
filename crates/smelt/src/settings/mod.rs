@@ -1,6 +1,6 @@
-//! 设置：主窗口里单独一页（[`SETTINGS_PAGE`]），两栏：左边是导航视图
-//! （`smelt/settings-nav`，分组、搜索），右边是内容视图（[`SETTINGS_VIEW`]）。一次只画
-//! 一页，页内再分节。停在哪页记在 [`SettingsSelection`]：导航改它，内容按它摆。
+//! 设置：单独一扇窗口，由 NSH 主壳开（`MainShell::open_settings_window`），两栏：左边导航
+//! （分组、搜索），右边是选中的那一页。一次只画一页，页内再分节。停在哪页记在
+//! [`SettingsSelection`]：导航改它，内容按它摆。
 //!
 //! 每一页都是带 `settings` 的视图，按它挑的组排进导航。宿主自己的外观、快捷键、面板插件
 //! 三页管的是宿主据此行动的东西（窗口外观、键表、插件加载），由宿主登记（[`view_specs`]）；
@@ -313,65 +313,10 @@ fn set_window_backdrop(edit: impl FnOnce(&mut Appearance), cx: &mut App) {
     cx.refresh_windows();
 }
 
-// ===================== 设置页 =====================
-
-/// 设置内容视图的 id，打开设置就是打开它。宿主的视图，和插件的视图在同一张表里；只摆在
-/// 设置那一页（[`SETTINGS_PAGE`]），打开它就是去那一页。
-pub(crate) const SETTINGS_VIEW: &str = "smelt/settings";
+// ===================== 设置窗口 =====================
 
 /// 设置「面板插件」页的视图 id。
 pub(crate) const PANEL_PLUGINS_VIEW: &str = "smelt/panel-plugins";
-
-/// 设置那一页的 id。
-const SETTINGS_PAGE: &str = "smelt/settings";
-
-/// 设置那一页的布局：左右两栏，左边导航、右边内容，中间的分隔条能拖。
-const SETTINGS_LAYOUT: &str = r#"{
-  "version": 1,
-  "center": {
-    "panel_name": "StackPanel",
-    "info": { "stack": { "sizes": [220, 1000], "axis": 0 } },
-    "children": [
-      {
-        "panel_name": "TabPanel",
-        "info": { "tabs": { "active_index": 0 } },
-        "children": [{ "panel_name": "smelt/settings-nav", "children": [], "info": { "panel": null } }]
-      },
-      {
-        "panel_name": "TabPanel",
-        "info": { "tabs": { "active_index": 0 } },
-        "children": [{ "panel_name": "smelt/settings", "children": [], "info": { "panel": null } }]
-      }
-    ]
-  }
-}"#;
-
-/// 设置那一页和它的布局登记进页、布局注册表；设置的视图由 [`view_specs`] 交给
-/// `host_views` 和宿主别的视图一起登记。没变就不动。
-pub(crate) fn register_page(cx: &mut App) {
-    let page = smelt_plugin_api::PageSource {
-        name: "settings",
-        title: smelt_plugin_api::text!("settings.title"),
-        home: false,
-        index: None,
-    };
-    if let Err(error) = smelt_plugin_api::register_pages(crate::host_views::HOST_OWNER, &[page], cx)
-    {
-        eprintln!("[plugins] 设置页登记失败：{error}");
-    }
-    let layout = smelt_plugin_api::LayoutSource {
-        page: SETTINGS_PAGE,
-        name: "settings",
-        title: smelt_plugin_api::text!("settings.title"),
-        state: SETTINGS_LAYOUT,
-        materials: smelt_plugin_api::LayoutMaterials::default(),
-    };
-    if let Err(error) =
-        smelt_plugin_api::register_layouts(crate::host_views::HOST_OWNER, &[layout], cx)
-    {
-        eprintln!("[plugins] 设置页的布局登记失败：{error}");
-    }
-}
 
 /// 宿主自己的一页设置：登记成视图时的名字、标题、图标和搜索用的词。
 struct HostPage {
@@ -495,43 +440,21 @@ fn is_host_view(id: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// 设置的视图：导航、内容，和宿主自己的几页设置（均由 NSH 主壳 `HostSettings.tsx` 直接渲染）。
+/// 宿主自己的几页设置（由 NSH 主壳 `HostSettings.tsx` 直接渲染）。
 pub(crate) fn view_specs() -> Vec<ViewSpec> {
-    let mut specs = vec![
-        ViewSpec {
-            name: "settings-nav".into(),
-            title: smelt_plugin_api::text!("settings.nav"),
-            icon: smelt_ui::IconName::Settings.path(),
-            // 贴着窗口顶，顶上那条（拖窗口、给红黄绿按钮让位、标题）由页头画。
-            draws_top_bar: true,
+    HOST_PAGES
+        .iter()
+        .map(|page| ViewSpec {
+            name: page.name.into(),
+            title: (page.title)(),
+            icon: page.icon.path(),
+            draws_top_bar: false,
             instances: false,
-            settings: None,
+            settings: Some(page.entry()),
             fills: Vec::new(),
             build: crate::host_views::nsh_managed_view_builder(),
-        },
-        ViewSpec {
-            name: "settings".into(),
-            title: smelt_plugin_api::text!("settings.title"),
-            icon: smelt_ui::IconName::Settings.path(),
-            // 贴着窗口顶，顶上那条（拖窗口、关闭按钮）由页头画。
-            draws_top_bar: true,
-            instances: false,
-            settings: None,
-            fills: Vec::new(),
-            build: crate::host_views::nsh_managed_view_builder(),
-        },
-    ];
-    specs.extend(HOST_PAGES.iter().map(|page| ViewSpec {
-        name: page.name.into(),
-        title: (page.title)(),
-        icon: page.icon.path(),
-        draws_top_bar: false,
-        instances: false,
-        settings: Some(page.entry()),
-        fills: Vec::new(),
-        build: crate::host_views::nsh_managed_view_builder(),
-    }));
-    specs
+        })
+        .collect()
 }
 
 /// 设置停在哪一页（设置页视图的 id）。`None` 是还没选过；选过的那页撤下了也一样，都停在
@@ -592,26 +515,38 @@ fn attention(cx: &App) -> Option<SharedString> {
 }
 
 impl Workspace {
-    /// 打开设置：⌘,、菜单栏「设置…」、命令都走这里。设置已经露着就不换页；没露着时有要
-    /// 处理的事就停在那一页，没有就停在上次那页。
-    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::plugin_host::view_shown(SETTINGS_VIEW, cx)
+    /// 打开设置：⌘,、菜单栏「设置…」、命令都走这里。设置窗口开着就只拉到前面、不换页；
+    /// 没开时有要处理的事就停在那一页，没有就停在上次那页。
+    pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.nsh_shell.read(cx).settings_window_open()
             && let Some(page) = attention(cx)
         {
-            return self.open_settings_page(page, window, cx);
+            return self.open_settings_page(page, cx);
         }
-        self.open_view(SETTINGS_VIEW, serde_json::Value::Null, window, cx);
+        self.show_settings_window(cx);
     }
 
     /// 打开设置并停在这一页（设置页视图的 id）。
-    pub(crate) fn open_settings_page(
-        &mut self,
-        page: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn open_settings_page(&mut self, page: SharedString, cx: &mut Context<Self>) {
         select_page(page, cx);
-        self.open_view(SETTINGS_VIEW, serde_json::Value::Null, window, cx);
+        self.show_settings_window(cx);
+    }
+
+    /// 打开设置窗口（开着就拉到前面）。开没开只由主壳记着，宿主这边的可见性和设置状态按它推。
+    fn show_settings_window(&mut self, cx: &mut Context<Self>) {
+        self.nsh_shell
+            .update(cx, |shell, cx| shell.open_settings_window(cx));
+        self.sync_nsh_settings_page(cx);
+        self.sync_host_settings(cx);
+    }
+
+    /// 用户关了设置窗口（主壳报上来）。
+    pub(crate) fn settings_window_closed(&mut self, cx: &mut Context<Self>) {
+        self.nsh_shell
+            .update(cx, |shell, cx| shell.close_settings_window(cx));
+        crate::keymap::stop_recording(cx);
+        self.sync_nsh_settings_page(cx);
+        self.sync_host_settings(cx);
     }
 }
 #[cfg(test)]

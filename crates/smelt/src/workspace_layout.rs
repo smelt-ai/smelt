@@ -390,10 +390,9 @@ impl Workspace {
                                         .type_style(TYPE.ui_medium)
                                         .cursor_pointer()
                                         .child(t!("layout.open_plugins"))
-                                        .on_click(cx.listener(|this, _, window, cx| {
+                                        .on_click(cx.listener(|this, _, _, cx| {
                                             this.open_settings_page(
                                                 crate::settings::PANEL_PLUGINS_VIEW.into(),
-                                                window,
                                                 cx,
                                             );
                                         })),
@@ -846,7 +845,7 @@ impl Workspace {
             return false;
         };
         if info.settings.is_some() {
-            self.open_settings_page(info.id, window, cx);
+            self.open_settings_page(info.id, cx);
         } else if !self.reveal_view(id, window, cx) {
             return false;
         }
