@@ -17,82 +17,40 @@ use crate::{
     style::FpsStyle,
 };
 
-/// One frame at 60Hz, the default budget a frame is judged against.
 const DEFAULT_FRAME_BUDGET: Duration = Duration::from_nanos(16_666_667);
 const DEFAULT_CAPACITY: usize = 120;
 const DEFAULT_RESOURCE_INTERVAL: Duration = Duration::from_millis(500);
 
-/// How far back CPU, memory and GPU are averaged over. At the default interval
-/// that is six readings: long enough to settle the churn between one sample and
-/// the next, short enough that a real change reaches the HUD while the reader
-/// is still looking at what caused it.
 #[cfg(not(target_family = "wasm"))]
 const RESOURCE_WINDOW: Duration = Duration::from_secs(3);
 
-/// Which frame the `P95` row reports. The 95th rather than the 99th: the chart
-/// keeps 120 frames by default, so the 99th is the second slowest of them — one
-/// frame, which moves the row on its own and reads as noise.
+// 120 帧下 P99 只是次慢单帧，噪声太大，因此取 P95。
 const FRAME_PERCENTILE: f32 = 0.95;
 
-/// How fast the chart's y axis relaxes back down after a spike. Growth is
-/// immediate so a slow frame is never clipped, while the decay is gradual so
-/// the bars don't visibly rescale every frame.
+// 峰值立即拉高防裁切，回落缓慢衰减防每帧抖动。
 const AXIS_DECAY: f32 = 0.04;
 
-/// A fixed width keeps every row flush with the chart and stops the HUD from
-/// resizing as the readings gain or lose digits. Collapsed, the HUD hugs its
-/// text instead and only the figure gets a fixed box.
 const HUD_WIDTH: Pixels = px(172.);
 const COMPACT_FIGURE_WIDTH: Pixels = px(25.);
-
-/// Size of every label and reading. Collapsed, the figure uses it too.
 const TEXT_SIZE: Pixels = px(10.);
-
-/// The trace sits behind the headline, so it is dimmed enough to stay out of
-/// the figure's way while still showing its shape and color.
 const TRACE_OPACITY: f32 = 0.35;
-
-/// Tall enough to give the trace room to show its shape around the figure.
 const HEADLINE_HEIGHT: Pixels = px(35.);
-
-/// The headline figure. Its box has to fit four digits at [`FIGURE_SIZE`] —
-/// a monospace digit runs about 0.6em, and an uncapped frame rate on a small
-/// window reaches four figures — or the reading is clipped instead of merely
-/// looking cramped.
 const FIGURE_SIZE: Pixels = px(28.);
 const FIGURE_WIDTH: Pixels = px(70.);
-
-/// Width of the `FPS` unit, and of the empty box mirroring it on the other side
-/// of the figure so the figure lands on the HUD's true center.
 const UNIT_WIDTH: Pixels = px(28.);
 
-/// Ticks of the clock the HUD may go unrendered before it is taken to be
-/// hidden and the clock stops. One tick is ambiguous — the frame the previous
-/// tick asked for may not have landed yet — so two: a second in which nothing
-/// drew the HUD.
+// 单 tick 可能尚未等到上一帧落盘，连续 2 tick 未渲染才判定 HUD 已隐藏并停表。
 const HIDDEN_TICKS: u32 = 2;
 
-/// How often the numbers are recomputed.
-///
-/// The trace keeps up with every frame, but the readings do not: recomputed
-/// per frame they flicker through digits too fast to read, and the eye tracks
-/// the churn rather than the value. Twice a second is slow enough to read and
-/// fast enough to feel live.
 const READOUT_INTERVAL: Duration = Duration::from_millis(500);
 
-/// A monospace family that ships with the platform, so the value column stays
-/// aligned without the application having to configure a font. The generic
-/// `monospace` alias is not resolvable by every platform's font backend, hence
-/// the concrete names.
+// 各平台字体后端不都解析通用 `monospace` 别名（iOS/Android 会退化或 panic），这里写死系统内置字体。
 #[cfg(target_os = "macos")]
 const DEFAULT_FONT: &str = "Menlo";
 #[cfg(target_os = "windows")]
 const DEFAULT_FONT: &str = "Consolas";
-// The iOS backend resolves this native family but not the generic monospace alias.
 #[cfg(target_os = "ios")]
 const DEFAULT_FONT: &str = ".SystemUIFont";
-// Android's cosmic-text backend has no `monospace` alias either (GPUI panics when
-// neither it nor its desktop fallbacks resolve); every Android ships this family.
 #[cfg(target_os = "android")]
 const DEFAULT_FONT: &str = "Droid Sans Mono";
 #[cfg(not(any(
@@ -103,49 +61,19 @@ const DEFAULT_FONT: &str = "Droid Sans Mono";
 )))]
 const DEFAULT_FONT: &str = "monospace";
 
-/// The numbers as last published to the screen.
 #[derive(Clone, Copy, Default)]
 struct Readout {
-    /// The rate a full redraw of this window could sustain: the reciprocal of
-    /// `frame_millis`.
-    ///
-    /// Derived rather than counted, because counting it would mean causing it.
-    /// A frame rate measured from presents is only the rate the application
-    /// happens to be drawing at, and the only way to make that number mean
-    /// "as fast as this UI can go" is to keep the window drawing back to back
-    /// — which costs a full layout and paint per frame and lands in the
-    /// resource row right underneath. The frame cost answers the same question
-    /// without being paid for.
-    ///
-    /// A ceiling the frame cost can prove, not one the display can show: a
-    /// window whose frames cost 3ms could redraw 333 times a second, on a
-    /// panel that would scan out sixty of them.
+    // 按帧耗时倒数推算（而非主动连续刷屏实测），避免为了测极限帧率反过来抬高 CPU/GPU 负载。
     max_fps: f32,
-    /// Frames presented per second: the rate the window is actually drawing
-    /// at, which an idle application drives to zero. The reciprocal of
-    /// `interval_millis`.
     fps: f32,
-    /// Mean time between presents, in milliseconds: the platform overlay's
-    /// "frame interval".
     interval_millis: f32,
-    /// Mean `Window::draw` cost of the retained frames, in milliseconds.
     frame_millis: f32,
-    /// The slow tail of the same frames `frame_millis` is the mean of.
     percentile_millis: f32,
     dropped_percent: f32,
-    /// Mean invalidations coalesced into one frame; one means none were wasted.
     invalidations: f32,
 }
 
-/// The rate a full redraw could sustain: what a frame's cost implies, held to
-/// what the panel can scan out.
-///
-/// The cap is the half the derivation loses. Counting presents could never
-/// exceed the refresh rate — frames go to the compositor on vsync, so the
-/// bound came for free — while a frame drawn in 3ms reads as 333, a rate
-/// nobody could ever see. `display` is `None` where the platform would not say
-/// what the panel runs at, and an uncapped reading is better than one held to
-/// a guess: see [`crate::refresh`] for why guessing was tried and abandoned.
+// `display` 为 None 表示平台未上报刷新率，保留不封顶值而不猜 60Hz（见 `crate::refresh`）。
 fn sustainable_rate(mean_draw: Duration, display: Option<Duration>) -> f32 {
     let mean_draw = mean_draw.as_secs_f32();
     if mean_draw <= 0. {
@@ -158,17 +86,9 @@ fn sustainable_rate(mean_draw: Duration, display: Option<Duration>) -> f32 {
     }
 }
 
-/// Which question the headline answers.
-///
-/// Both readings come out of the same samples, so switching is free — which is
-/// the whole point. The rate a UI can hold and the rate it is holding are
-/// different questions, and the only expensive way to answer the first is to
-/// stop the second from being answerable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Headline {
-    /// The rate a full redraw could sustain, from what one costs.
     Max,
-    /// The rate the window is drawing at.
     Observed,
 }
 
@@ -231,8 +151,6 @@ pub struct FpsMonitor {
     frame_trace: Option<FrameTraceGuard>,
 }
 
-/// Tells a hidden HUD from a shown one by whether anything has rendered it
-/// since the clock last looked.
 struct RenderWatch {
     seen: u64,
     still_ticks: u32,
@@ -246,7 +164,6 @@ impl RenderWatch {
         }
     }
 
-    /// `true` once `frames_rendered` has stood still for [`HIDDEN_TICKS`].
     fn tick(&mut self, frames_rendered: u64) -> bool {
         if self.seen == frames_rendered {
             self.still_ticks += 1;
