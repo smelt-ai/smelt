@@ -322,11 +322,12 @@ fn conversation_state_follows_session_not_view(cx: &mut TestAppContext) {
         "40 条应该放不下，最早的一条不该露出来"
     );
 
-    // 翻到最上面。
+    // 翻到最上面：一下滚过整段，视口第一行就是条目-00。不能一屏一屏滚、看到条目-00 就停：
+    // 列表在视口上下各多画一屏，条目-00 进了上方那一屏就算露出，视口其实还停在第五条前后。
     wait_until(cx, "翻到最上面", &|cx| {
         cx.simulate_event(ScrollEvent {
             position: point(px(400.), px(200.)),
-            delta: ScrollDelta::Pixels(point(px(0.), px(400.))),
+            delta: ScrollDelta::Pixels(point(px(0.), px(100_000.))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::default(),
@@ -340,8 +341,10 @@ fn conversation_state_follows_session_not_view(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(subscribe_count(), 1, "先卸后挂不应重新订阅");
     assert!(unsubscribed().is_empty(), "先卸后挂不应退订");
+    wait_until(cx, "重挂后停在翻到的地方", &|cx| {
+        shows_text(cx, "条目-00")
+    });
     assert_eq!(composer_text(cx).as_deref(), Some("预填 草稿"));
-    assert!(shows_text(cx, "条目-00"), "重挂后应停在翻到的地方");
     assert!(!shows_text(cx, "条目-39"), "重挂后不该跳回最新处");
 
     // 2. 换到别的会话：旧的退订，新的输入框是空的。
@@ -365,10 +368,11 @@ fn conversation_state_follows_session_not_view(cx: &mut TestAppContext) {
     assert_eq!(again.launch.fork_id, None, "会话起来以后再连不该再分叉");
     wait_until(cx, "acp-b 退订", &|_| unsubscribed().len() == 2);
     assert_eq!(unsubscribed()[1], b_sub);
-    settle(cx);
-    assert_eq!(composer_text(cx).as_deref(), Some("预填 草稿"));
     // 实时条目到手之前先显示上次的最后一段，停在翻到的地方；实时条目到了也不跳。
-    assert!(shows_text(cx, "条目-00"), "换回来应停在翻到的地方");
+    wait_until(cx, "换回来停在翻到的地方", &|cx| {
+        shows_text(cx, "条目-00")
+    });
+    assert_eq!(composer_text(cx).as_deref(), Some("预填 草稿"));
     assert!(!shows_text(cx, "条目-39"));
     host.send_to(
         "probe",
