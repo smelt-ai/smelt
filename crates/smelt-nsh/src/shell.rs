@@ -283,6 +283,7 @@ impl Focusable for MainShell {
 impl MainShell {
     pub fn new(config: ShellConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
         nsh_platform_gpui::set_ui_sets(vec![nsh_base::registry(), crate::module::registry()]);
+        crate::remote_images::install();
 
         let options = AppOptions {
             transparent: true,
