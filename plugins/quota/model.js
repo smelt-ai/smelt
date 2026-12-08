@@ -110,20 +110,29 @@ function worst(windows) {
   return windows.reduce((a, b) => (a == null || b.used_percent >= a.used_percent ? b : a), null);
 }
 
+/** Antigravity 的环和主用量只看 Gemini 组，悬停仍保留全部模型组；没有 Gemini 组时回退全部窗口。 */
+function primary_windows(service, windows) {
+  if (service !== "antigravity") return windows;
+  const gemini = windows.filter((window) => window.scope?.toLowerCase().startsWith("gemini"));
+  return gemini.length > 0 ? gemini : windows;
+}
+
 /**
- * 环上画哪几个窗口，从外到内，各带名字和已用百分比：5 小时在外、周在内，几组模型各有一个时取最紧的那组；没有
- * 标准窗口时只画最紧张的那个。Copilot 知道总额时画本周期一环；不知道总额算不出比例，写剩余数字，不画假的额度环。
+ * 环上画哪几个窗口，从外到内，各带名字和已用百分比：5 小时在外、周在内，几组模型各有一个时取最紧的那组
+ * （Antigravity 优先看 Gemini 组）；没有标准窗口时只画最紧张的那个。Copilot 知道总额时画本周期一环；不知道总额
+ * 算不出比例，写剩余数字，不画假的额度环。
  */
-export function ring_windows(t, facts) {
+export function ring_windows(t, facts, service = null) {
   if (facts.copilot != null) {
     return facts.copilot.limit != null ? [{ label: t("period"), used: facts.used_percent }] : [];
   }
+  const windows = primary_windows(service, facts.windows);
   const standard = ["5h", "7d"]
-    .map((label) => worst(facts.windows.filter((window) => window.label === label)))
+    .map((label) => worst(windows.filter((window) => window.label === label)))
     .filter((window) => window != null)
     .map((window) => ({ label: window.display_label, used: window.used_percent }));
   if (standard.length > 0) return standard;
-  const tightest = worst(facts.windows);
+  const tightest = worst(windows);
   return tightest == null ? [] : [{ label: tightest.display_label, used: tightest.used_percent }];
 }
 
@@ -189,20 +198,24 @@ function chip_for(state, host, id, status, now_ms) {
   const target = host.quota_target(id);
   if (target == null) return null;
   const facts = host.quota_facts(status.quota);
-  const rings = ring_windows(host.t, facts);
+  const rings = ring_windows(host.t, facts, target.service);
   const hint = quota_hint(host.t, target.name, facts, now_ms);
+  const windows = primary_windows(target.service, facts.windows);
+  const narrowed = facts.copilot == null && windows !== facts.windows;
+  const used = narrowed ? (worst(windows)?.used_percent ?? 0) : facts.used_percent;
+  const text = narrowed ? `${Math.round(used)}%` : facts.short_text;
   return {
     id,
     service: target.service,
     name: target.name,
     icon: target.icon,
-    text: facts.short_text,
-    tone: quota_tone(facts.used_percent),
+    text,
+    tone: quota_tone(used),
     hint:
       rings.length > 1
         ? decorate_head(hint, (head) => host.t("rings", { hint: head, outer: rings[0].label, inner: rings[1].label }))
         : hint,
-    used: facts.used_percent,
+    used,
     rings,
     // 用户手点刷新、还没回来。启动首查和定时刷新不打扰。
     refreshing: state.manual.has(id),

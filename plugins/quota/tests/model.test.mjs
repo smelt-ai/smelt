@@ -156,22 +156,57 @@ test("Copilot 的提示保留数额的说法", () => {
   );
 });
 
-test("几组模型各有窗口：环取每种时长里最紧的那组，提示一组一行", () => {
-  const facts = quota_facts({
+test("几组模型各有窗口：默认取每种时长里最紧的那组，Antigravity 环和主用量优先看 Gemini、悬停仍保留全部组", () => {
+  const quota = {
     windows: {
       windows: [
         window("5h", 28, { scope: "Gemini" }),
         window("7d", 12, { scope: "Gemini" }),
         window("5h", 0, { scope: "Claude and GPT" }),
-        window("7d", 50, { scope: "Claude and GPT" }),
+        window("7d", 85, { scope: "Claude and GPT" }),
       ],
     },
-  });
+  };
+  const facts = quota_facts(quota);
   expect(ring_windows(t, facts)).toStrictEqual([
     { label: "5h", used: 28 },
-    { label: "7d", used: 50 },
+    { label: "7d", used: 85 },
   ]);
-  expect(quota_hint(t, "Antigravity", facts, 0)).toBe("Antigravity\nGemini 5h 28% · 7d 12%\nClaude and GPT 5h 0% · 7d 50%");
+  expect(ring_windows(t, facts, "antigravity")).toStrictEqual([
+    { label: "5h", used: 28 },
+    { label: "7d", used: 12 },
+  ]);
+  expect(quota_hint(t, "Antigravity", facts, 0)).toBe("Antigravity\nGemini 5h 28% · 7d 12%\nClaude and GPT 5h 0% · 7d 85%");
+
+  const state = empty_state();
+  restore(state, ["antigravity"], [["antigravity", { quota, checked_at_ms: 1, error: null }]]);
+  const [chip] = chips(state, host, 0);
+  expect(chip.rings).toStrictEqual([
+    { label: "5h", used: 28 },
+    { label: "7d", used: 12 },
+  ]);
+  expect(chip.used).toBe(28);
+  expect(chip.text).toBe("28%");
+  expect(chip.tone).toBe("muted");
+  expect(chip.hint).toContain("Gemini 5h 28% · 7d 12%");
+  expect(chip.hint).toContain("Claude and GPT 5h 0% · 7d 85%");
+});
+
+test("Antigravity 没有 Gemini 分组时回退到全部窗口", () => {
+  const quota = {
+    windows: {
+      windows: [window("5h", 10, { scope: "Claude and GPT" }), window("7d", 60, { scope: "Claude and GPT" })],
+    },
+  };
+  const state = empty_state();
+  restore(state, ["antigravity"], [["antigravity", { quota, checked_at_ms: 1, error: null }]]);
+  const [chip] = chips(state, host, 0);
+  expect(chip.rings).toStrictEqual([
+    { label: "5h", used: 10 },
+    { label: "7d", used: 60 },
+  ]);
+  expect(chip.used).toBe(60);
+  expect(chip.text).toBe("60%");
 });
 
 test("整个账户的窗口和名字一行，单独计的模型另起一行", () => {
