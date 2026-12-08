@@ -725,6 +725,12 @@ ConversationView _empty(String sessionId) => ConversationView(
 );
 
 /// 单据上印的上下文（会话最近几条），和真实内核一样取快照末尾 6 条。
+/// 演示对话里改过文件的工具调用：截图审查直达 diff 页用。
+List<ToolCallView> demoEditCalls() => [
+  for (final e in _fleet(DateTime.now()).entries)
+    if (e.toolCall case final call? when call.kind == ToolKind.edit) call,
+];
+
 List<ConversationEntry> demoRecentContext(String sessionId, DateTime now) {
   final entries = switch (sessionId) {
     's-md' => _markdown(now).entries,

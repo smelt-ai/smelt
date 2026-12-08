@@ -293,6 +293,15 @@ pub fn fetch_file_step(
     Ok(to_fetch(&cache, &runtime_id, state))
 }
 
+/// 对话里一段 diff 的语法高亮，和 `lines` 一一对应，每行一组片段。按 `path` 认语言，
+/// 认不出时每行一段纯文本。
+pub fn highlight_diff(
+    path: String,
+    lines: Vec<crate::api::conversation::DiffLine>,
+) -> Vec<Vec<TokenSpan>> {
+    crate::highlight::highlight_diff(&path, &lines)
+}
+
 /// 对话里 Markdown 链接的目标是不是那台机器上的文件。是的话给出绝对路径和行号，
 /// 规则和桌面一致（`smelt_model::file_link`）。
 #[frb(sync)]

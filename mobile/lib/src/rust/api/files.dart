@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'conversation.dart';
 import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -61,6 +62,13 @@ Future<FileFetch> fetchFileStep({
   fetch: fetch,
   cacheDir: cacheDir,
 );
+
+/// 对话里一段 diff 的语法高亮，和 `lines` 一一对应，每行一组片段。按 `path` 认语言，
+/// 认不出时每行一段纯文本。
+Future<List<List<TokenSpan>>> highlightDiff({
+  required String path,
+  required List<DiffLine> lines,
+}) => RustLib.instance.api.crateApiFilesHighlightDiff(path: path, lines: lines);
 
 /// 对话里 Markdown 链接的目标是不是那台机器上的文件。是的话给出绝对路径和行号，
 /// 规则和桌面一致（`smelt_model::file_link`）。
@@ -245,7 +253,7 @@ enum FilePreviewKind {
   /// 不是 UTF-8 文本，也不是认得的图片，没有内容。
   binary,
 
-  /// 超过运行时肯读的大小：`size`、`limit`，没有内容。
+  /// 超过运行时肯读的大小：`size`、`limit`；是文本时 `document` 是开头一段（约 1 MB）。
   tooLarge,
 }
 

@@ -80,7 +80,7 @@ class _CodeViewState extends State<CodeView> {
     final style = t.code.copyWith(color: c.ink);
     final fontSize = style.fontSize ?? 13;
     final lineHeight = scaler.scale(fontSize) * (style.height ?? 1.5);
-    final charWidth = _charWidth(style, scaler);
+    final charWidth = monoCharWidth(style, scaler);
     final count = widget.text.lineCount;
     final gutterWidth = '$count'.length * charWidth + Space.md * 2;
 
@@ -103,7 +103,7 @@ class _CodeViewState extends State<CodeView> {
         for (final span in line?.spans ?? const <TokenSpan>[])
           TextSpan(
             text: span.text,
-            style: _styleOf(span.kind, style, c, syntax),
+            style: syntaxStyle(span.kind, style, c, syntax),
           ),
       ];
       return Container(
@@ -172,7 +172,7 @@ class _CodeViewState extends State<CodeView> {
 }
 
 /// 等宽字一个字宽。中日韩字是两个字宽，最长一行全是汉字时横向会少算，换行模式能看全。
-double _charWidth(TextStyle style, TextScaler scaler) {
+double monoCharWidth(TextStyle style, TextScaler scaler) {
   final painter = TextPainter(
     text: TextSpan(text: 'M', style: style),
     textDirection: TextDirection.ltr,
@@ -183,7 +183,7 @@ double _charWidth(TextStyle style, TextScaler scaler) {
   return width;
 }
 
-TextStyle _styleOf(
+TextStyle syntaxStyle(
   TokenKind kind,
   TextStyle base,
   GalleyColors c,

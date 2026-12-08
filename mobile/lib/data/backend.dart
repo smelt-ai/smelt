@@ -107,6 +107,12 @@ abstract interface class Backend {
     String? cwd,
     required String target,
   });
+
+  /// 对话里一段 diff 的语法高亮，和 `lines` 一一对应。按 `path` 认语言，不走网络。
+  Future<List<List<TokenSpan>>> highlightDiff(
+    String path,
+    List<DiffLine> lines,
+  );
   Future<AutomationCatalog> automationCatalog(String runtimeId);
   Future<AutomationCatalog> setAutomationEnabled(
     String runtimeId,
@@ -437,6 +443,12 @@ class FrbBackend implements Backend {
     String? cwd,
     required String target,
   }) => files.resolveFileLink(runtimeId: runtimeId, cwd: cwd, target: target);
+
+  @override
+  Future<List<List<TokenSpan>>> highlightDiff(
+    String path,
+    List<DiffLine> lines,
+  ) => files.highlightDiff(path: path, lines: lines);
 
   @override
   Future<AutomationCatalog> automationCatalog(String runtimeId) =>

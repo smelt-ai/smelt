@@ -510,6 +510,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LaunchAction> dco_decode_list_launch_action(dynamic raw);
 
   @protected
+  List<List<TokenSpan>> dco_decode_list_list_token_span(dynamic raw);
+
+  @protected
   List<McpOption> dco_decode_list_mcp_option(dynamic raw);
 
   @protected
@@ -1425,6 +1428,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LaunchAction> sse_decode_list_launch_action(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<List<TokenSpan>> sse_decode_list_list_token_span(
     SseDeserializer deserializer,
   );
 
@@ -2580,6 +2588,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_launch_action(
     List<LaunchAction> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_list_token_span(
+    List<List<TokenSpan>> self,
     SseSerializer serializer,
   );
 

@@ -731,6 +731,32 @@
       }
     }
   },
+  "conversationEditedFile": "{name}, {added} added, {removed} removed",
+  "@conversationEditedFile": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "added": {
+        "type": "int"
+      },
+      "removed": {
+        "type": "int"
+      }
+    }
+  },
+  "conversationEditSection": "Edit {index} of {total}",
+  "@conversationEditSection": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "conversationOpenFile": "Open file",
   "conversationNewFile": "New file",
   "conversationNoNewlineAtEnd": "No newline at end of file",
   "conversationPlan": "Plan · {done}/{total}",

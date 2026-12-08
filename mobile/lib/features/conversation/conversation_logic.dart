@@ -143,14 +143,54 @@ String formatTurnDuration(int milliseconds) {
   return (added, removed);
 }
 
+/// 几次工具调用改过的一个文件：同一个文件改了几次合成一项，按第一次出现的先后排。
+class EditedFile {
+  EditedFile(this.path);
+
+  final String path;
+  final List<DiffView> diffs = [];
+  int added = 0;
+  int removed = 0;
+
+  /// 第一次改它时是新建的。
+  bool get newFile => diffs.first.newFile;
+
+  /// 标签上写的：文件名。
+  String get name {
+    final cut = path.lastIndexOf(RegExp(r'[/\\]'));
+    return cut < 0 ? path : path.substring(cut + 1);
+  }
+}
+
+/// 这些工具调用改了哪些文件。
+List<EditedFile> editedFiles(Iterable<ToolCallView> calls) {
+  final byPath = <String, EditedFile>{};
+  for (final call in calls) {
+    for (final part in call.output) {
+      final diff = part.diff;
+      if (part.kind != ToolOutputKind.diff || diff == null) continue;
+      final file = byPath.putIfAbsent(diff.path, () => EditedFile(diff.path));
+      final (added, removed) = diffTotals(diff.lines);
+      file
+        ..diffs.add(diff)
+        ..added += added
+        ..removed += removed;
+    }
+  }
+  return byPath.values.toList();
+}
+
 /// diff 里要画的一段：改动行连同前后 [context] 行；中间长的未改动段收成一行说明。
 sealed class DiffHunkLine {
   const DiffHunkLine();
 }
 
 class DiffShown extends DiffHunkLine {
-  const DiffShown(this.line);
+  const DiffShown(this.line, this.index);
   final DiffLine line;
+
+  /// 在 `DiffView.lines` 里的下标，对上那一行的高亮。
+  final int index;
 }
 
 class DiffSkipped extends DiffHunkLine {
@@ -176,7 +216,7 @@ List<DiffHunkLine> foldUnchanged(List<DiffLine> lines, {int context = 3}) {
     if (keep[i]) {
       if (skipped > 0) out.add(DiffSkipped(skipped));
       skipped = 0;
-      out.add(DiffShown(lines[i]));
+      out.add(DiffShown(lines[i], i));
     } else {
       skipped++;
     }

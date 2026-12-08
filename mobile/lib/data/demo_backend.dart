@@ -692,6 +692,19 @@ class DemoBackend implements Backend {
     required String target,
   }) => demoResolveFileLink(cwd, target);
 
+  /// 演示不加载 Rust 库，不上色。
+  @override
+  Future<List<List<TokenSpan>>> highlightDiff(
+    String path,
+    List<DiffLine> lines,
+  ) async => [
+    for (final line in lines)
+      [
+        if (line.text.isNotEmpty)
+          TokenSpan(text: line.text, kind: TokenKind.plain),
+      ],
+  ];
+
   WorkspaceProject _projectOf(String root) => WorkspaceProject(
     root: root,
     title: _name(root),

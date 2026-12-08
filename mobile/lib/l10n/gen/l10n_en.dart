@@ -1066,6 +1066,19 @@ class L10nEn extends L10n {
   }
 
   @override
+  String conversationEditedFile(String name, int added, int removed) {
+    return '$name, $added added, $removed removed';
+  }
+
+  @override
+  String conversationEditSection(int index, int total) {
+    return 'Edit $index of $total';
+  }
+
+  @override
+  String get conversationOpenFile => 'Open file';
+
+  @override
   String get conversationNewFile => 'New file';
 
   @override
