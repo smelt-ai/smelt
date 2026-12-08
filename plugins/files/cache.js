@@ -1,8 +1,3 @@
-// 打开过的文件内容的有界内存 LRU：同一台机器的同一个路径再打开时先秒开，再带版本问运行时
-// 变没变（`file.open` 的 `if_none_match`），没变就不重传正文。正文和图片是 Blob，字节在原生侧，
-// 不占插件的 JS 堆。
-
-/** 缓存总量上限（按 Blob 字节数算，32 MB）。超过时淘汰最久没用的。 */
 export const MAX_CACHE_BYTES = 32 * 1024 * 1024;
 
 /**
@@ -24,7 +19,7 @@ export class FileContentCache {
   constructor(maxBytes = MAX_CACHE_BYTES) {
     this.maxBytes = maxBytes;
     this.totalBytes = 0;
-    /** Map 按插入顺序迭代，最久没用的在最前。@type {Map<string, { machine: string | null, path: string, value: CachedFileContent, bytes: number }>} */
+    /** @type {Map<string, { machine: string | null, path: string, value: CachedFileContent, bytes: number }>} */
     this.entries = new Map();
   }
 
@@ -38,7 +33,7 @@ export class FileContentCache {
     return entry.value;
   }
 
-  /** 单条超过上限一半的不缓存（顺带清掉旧的那条）。@param {string | null} machine @param {string} path @param {CachedFileContent} value */
+  /** @param {string | null} machine @param {string} path @param {CachedFileContent} value */
   put(machine, path, value) {
     this.remove(machine, path);
     const bytes = byteLen(value);
@@ -62,10 +57,9 @@ export class FileContentCache {
   }
 
   /**
-   * 删掉这台机器上 `prefix` 这个目录（或文件）底下的全部条目。
    * @param {string | null} machine
    * @param {string} prefix
-   * @param {(path: string, base: string) => boolean} startsWith 那台机器的路径规则
+   * @param {(path: string, base: string) => boolean} startsWith
    */
   removeUnder(machine, prefix, startsWith) {
     for (const [key, entry] of this.entries) {

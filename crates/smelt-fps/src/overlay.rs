@@ -6,30 +6,9 @@ use std::time::Duration;
 
 use crate::monitor::FpsMonitor;
 
-/// Distance from the edges the HUD is pinned to.
 const MARGIN: Pixels = px(12.);
 
-/// Pins an [`FpsMonitor`] to an edge or corner of its parent, the way a game
-/// overlays its frame counter.
-///
-/// Most applications want [`fps_monitor`](crate::fps_monitor) instead, which
-/// creates and reuses the monitor for you. Reach for this when you already hold
-/// a configured [`FpsMonitor`].
-///
-/// The overlay positions itself absolutely, so **the parent must be
-/// `relative()`**:
-///
-/// ```no_run
-/// # use gpui::*;
-/// # use smelt_fps::{FpsMonitor, FpsOverlay};
-/// # fn example(monitor: &Entity<FpsMonitor>, content: impl IntoElement) -> impl IntoElement {
-/// div()
-///     .relative()
-///     .size_full()
-///     .child(content)
-///     .child(FpsOverlay::new(monitor).anchor(Anchor::BottomLeft))
-/// # }
-/// ```
+/// 绝对定位浮层，父元素必须是 `relative()`。
 #[derive(IntoElement)]
 pub struct FpsOverlay {
     monitor: Entity<FpsMonitor>,
@@ -46,15 +25,11 @@ impl FpsOverlay {
         }
     }
 
-    /// Where in the parent the HUD sits. Defaults to [`Anchor::TopRight`].
     pub fn anchor(mut self, anchor: Anchor) -> Self {
         self.anchor = anchor;
         self
     }
 
-    /// The per-frame budget used for chart grading and its vertical scale.
-    /// Set, it holds regardless of the display; left alone, the HUD grades
-    /// against one refresh of the panel the window is on.
     pub fn frame_budget(mut self, budget: Duration) -> Self {
         self.frame_budget = Some(budget);
         self
@@ -69,10 +44,6 @@ impl RenderOnce for FpsOverlay {
         }
         let margin = MARGIN;
 
-        // Corners are placed by their own two offsets so the overlay stays the
-        // size of the HUD. The centered anchors need a strip to center within,
-        // but it is only stretched along the one axis that needs it, keeping
-        // the area laid over the content as small as possible.
         div()
             .absolute()
             .flex()
