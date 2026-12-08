@@ -136,6 +136,8 @@ fn mac_app_path(app: &str) -> Option<PathBuf> {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
 
+    // SAFETY: 在后台线程跑（os.discover_apps 交给 spawn_detached），NSWorkspace 可在任意线程用；
+    // workspace 判过空，返回的路径交给 ns_path 判空再读。临时对象都在这个池里，出池才释放。
     autoreleasepool(|| unsafe {
         let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
         if workspace.is_null() {
@@ -181,6 +183,8 @@ fn mac_bundle_icon_path(app_path: &Path) -> Option<PathBuf> {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
 
+    // SAFETY: NSBundle 可在任意线程用，bundle 判过空；按 Info.plist 的约定这两个键的值是字符串，
+    // 交给 ns_string_value 判空再读。调用方在 autoreleasepool 里。
     unsafe {
         let bundle_path = ns_string(app_path.to_string_lossy().as_ref())?;
         let bundle: *mut Object = msg_send![class!(NSBundle), bundleWithPath: bundle_path];
@@ -218,6 +222,8 @@ fn mac_bundle_icon_png(app_path: &Path) -> Option<Vec<u8>> {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
 
+    // SAFETY: NSImage 可以在后台线程创建；alloc 和 init 的结果都判空，成功后 autorelease，
+    // 出池前交给 mac_ns_image_png 用完。
     unsafe {
         let icon_path = mac_bundle_icon_path(app_path)?;
         let icon_path = ns_string(icon_path.to_string_lossy().as_ref())?;
@@ -239,6 +245,8 @@ fn mac_workspace_icon_png(app_path: &Path) -> Option<Vec<u8>> {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
 
+    // SAFETY: NSWorkspace 可在任意线程用，workspace 判过空；iconForFile 返回已 autorelease 的图片，
+    // 调用方在 autoreleasepool 里。
     unsafe {
         let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
         if workspace.is_null() {
@@ -279,6 +287,9 @@ fn mac_ns_image_png(image: *mut objc::runtime::Object) -> Option<Vec<u8>> {
     const ICON_PX: isize = 32;
     const ICON_F64: f64 = 32.0;
 
+    // SAFETY: image 判过空，是调用方在 autoreleasepool 里拿到的 NSImage；位图 alloc/init 都判空后
+    // autorelease。图形上下文按线程存，先 save 再设、画完 restore，后台线程画进位图是 AppKit
+    // 允许的。NSPoint/NSSize 按 #[repr(C)] 与 CGPoint/CGSize 布局一致。
     unsafe {
         if image.is_null() {
             return None;
@@ -385,6 +396,8 @@ unsafe fn mac_ns_image_png_direct(image: *mut objc::runtime::Object) -> Option<V
     if bytes.is_null() || length == 0 {
         return None;
     }
+    // SAFETY: bytes 判过空，指向 png（NSData）里 length 字节的数据；png 在池里还活着，
+    // 这里马上拷走。
     Some(unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec())
 }
 
@@ -400,6 +413,7 @@ unsafe fn ns_string(value: &str) -> Option<*mut objc::runtime::Object> {
 
 #[cfg(target_os = "macos")]
 unsafe fn ns_path(value: *mut objc::runtime::Object) -> Option<PathBuf> {
+    // SAFETY: ns_path 的调用方保证 value 为空或是有效的 NSString，原样转交。
     unsafe { ns_string_value(value) }.map(PathBuf::from)
 }
 
@@ -414,6 +428,7 @@ unsafe fn ns_string_value(value: *mut objc::runtime::Object) -> Option<String> {
     if bytes.is_null() {
         return None;
     }
+    // SAFETY: bytes 判过空，是 NSString 的 UTF8String，以 0 结尾、在当前池里有效，这里马上拷走。
     let path = unsafe { std::ffi::CStr::from_ptr(bytes) }
         .to_string_lossy()
         .into_owned();

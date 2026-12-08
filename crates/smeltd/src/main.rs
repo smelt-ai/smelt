@@ -364,6 +364,7 @@ fn bind_single_instance(
             .read(true)
             .write(true)
             .open(&lock_path)?;
+        // SAFETY: fd 来自上面打开的锁文件，调用期间有效；flock 只传整数。
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -624,6 +625,7 @@ enum TerminalChildState {
 #[cfg(unix)]
 fn waitpid_retry(pid: i32, options: i32) -> i32 {
     loop {
+        // SAFETY: status 传空表示不要退出状态，其余只传整数。
         let waited = unsafe { libc::waitpid(pid, std::ptr::null_mut(), options) };
         if waited >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
             return waited;
@@ -635,6 +637,7 @@ fn waitpid_retry(pid: i32, options: i32) -> i32 {
 fn waitid_exact_child(pid: i32, options: i32) -> std::io::Result<()> {
     loop {
         let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        // SAFETY: info 是本地零初始化的 siginfo_t，内核只往里写。
         let result =
             unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, info.as_mut_ptr(), options) };
         if result == 0 {
@@ -729,6 +732,7 @@ impl TerminalChild {
         {
             // Session 尚未发布，没有别的 owner。线程都起不来时必须在这里同步止损，
             // 不能把一个从此无人 wait 的直接子进程交给调用方。
+            // SAFETY: 只传整数；pid 是本函数刚拉起、还没交给别人 wait 的直接子进程，不会被复用。
             unsafe {
                 libc::kill(pid, libc::SIGKILL);
             }
@@ -826,6 +830,7 @@ impl TerminalChild {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if matches!(*state, TerminalChildState::Running) {
             #[cfg(unix)]
+            // SAFETY: 只传整数；状态锁拿着且仍是 Running，说明子进程还没被收回，pid 不会被复用。
             unsafe {
                 libc::kill(self.pid, libc::SIGKILL);
             }
@@ -864,6 +869,7 @@ fn wait_pty_readable(reader: &mut dyn PtyReader, timeout: Option<Duration>) -> b
         events: libc::POLLIN,
         revents: 0,
     };
+    // SAFETY: pollfd 是本地值，数量 1；fd 来自借用中的 reader。
     let polled = unsafe { libc::poll(&mut pollfd, 1, poll_timeout_ms(timeout)) };
     if polled < 0 {
         return std::io::Error::last_os_error().kind() == ErrorKind::Interrupted;
@@ -1413,6 +1419,7 @@ fn resize_fd(fd: RawFd, rows: u16, cols: u16, xpixel: u16, ypixel: u16) {
         ws_xpixel: xpixel,
         ws_ypixel: ypixel,
     };
+    // SAFETY: ws 是本地 winsize，TIOCSWINSZ 只读它；fd 无效时 ioctl 返回错误。
     unsafe {
         libc::ioctl(fd, libc::TIOCSWINSZ, &ws);
     }
@@ -1693,6 +1700,7 @@ fn publish_remote_geometry_release(sess: &Session) {
 /// 仅在 exec 交接前对要带过去的 fd 关掉。
 #[cfg(unix)]
 fn set_cloexec(fd: RawFd, on: bool) -> std::io::Result<()> {
+    // SAFETY: 只读改 fd 的标志位，不碰内存；fd 无效时 fcntl 返回错误。
     unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFD);
         if flags < 0 {
@@ -1714,14 +1722,17 @@ fn set_cloexec(fd: RawFd, on: bool) -> std::io::Result<()> {
 /// 否则它会泄漏进之后 spawn 的每个 shell（占着 PTY master 不放，会话杀不干净）。
 #[cfg(unix)]
 fn dup_file(fd: RawFd) -> anyhow::Result<std::fs::File> {
+    // SAFETY: 只传整数；失败返回负数，下面判。
     let d = unsafe { libc::dup(fd) };
     anyhow::ensure!(d >= 0, "dup({fd}) 失败");
     set_cloexec(d, true)?;
+    // SAFETY: d 是上面刚 dup 出、判过非负的 fd，只在这里接管。
     Ok(unsafe { std::fs::File::from_raw_fd(d) })
 }
 
 #[cfg(unix)]
 fn set_fd_nonblocking(fd: RawFd, enabled: bool) -> std::io::Result<()> {
+    // SAFETY: 只读 fd 的状态标志，不碰内存。
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return Err(std::io::Error::last_os_error());
@@ -1731,6 +1742,7 @@ fn set_fd_nonblocking(fd: RawFd, enabled: bool) -> std::io::Result<()> {
     } else {
         flags & !libc::O_NONBLOCK
     };
+    // SAFETY: 只改 fd 的状态标志，不碰内存。
     if unsafe { libc::fcntl(fd, libc::F_SETFL, next) } < 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -1903,6 +1915,7 @@ fn write_session_input_unix(sess: &Session, bytes: &[u8]) -> std::io::Result<()>
             events: libc::POLLOUT,
             revents: 0,
         };
+        // SAFETY: pollfd 是本地值，数量 1。
         let polled = unsafe { libc::poll(&mut pollfd, 1, timeout_ms) };
         if polled < 0 {
             let error = std::io::Error::last_os_error();
@@ -2118,6 +2131,7 @@ fn new_sessions() -> Sessions {
 /// 卸掉继承来的信号掩码。`posix_spawn` 复制的是调用线程的掩码，不是进程默认值。
 #[cfg(unix)]
 fn clear_inherited_signal_mask() {
+    // SAFETY: empty 是本地 sigset_t（全零合法），先清空再设；只改本线程的信号掩码。
     unsafe {
         let mut empty = std::mem::zeroed();
         libc::sigemptyset(&mut empty);
@@ -2140,6 +2154,7 @@ extern "C" fn shutdown_signal_handler(signal: libc::c_int) {
         return;
     }
     let byte = [signal as u8];
+    // SAFETY: 在信号处理函数里只调异步信号安全的 write；fd 是非阻塞的管道写端，byte 是本地 1 字节。
     unsafe {
         libc::write(fd, byte.as_ptr().cast(), 1);
     }
@@ -2150,6 +2165,7 @@ extern "C" fn shutdown_signal_handler(signal: libc::c_int) {
 #[cfg(unix)]
 fn install_shutdown_signal_handlers() -> std::io::Result<RawFd> {
     let mut fds = [-1; 2];
+    // SAFETY: fds 是本地两元素数组，pipe 只往里写两个 fd。
     if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -2159,6 +2175,7 @@ fn install_shutdown_signal_handlers() -> std::io::Result<RawFd> {
         set_fd_nonblocking(fds[1], true)?;
         Ok(())
     })() {
+        // SAFETY: 两个 fd 是上面刚建、还没交出的，各关一次。
         unsafe {
             libc::close(fds[0]);
             libc::close(fds[1]);
@@ -2167,10 +2184,13 @@ fn install_shutdown_signal_handlers() -> std::io::Result<RawFd> {
     }
     let previous = SHUTDOWN_SIGNAL_WRITE.swap(fds[1], Ordering::Relaxed);
     if previous >= 0 {
+        // SAFETY: previous 是之前装的写端，已从原子变量里换下来，只关这一次；生产路径由 Once
+        // 只装一次，走不到这里。
         unsafe { libc::close(previous) };
     }
     if let Err(error) = arm_shutdown_sigactions() {
         reset_shutdown_signals_to_default();
+        // SAFETY: fds[0] 是本函数建的读端，还没交出，只关这一次。
         unsafe { libc::close(fds[0]) };
         return Err(error);
     }
@@ -2179,6 +2199,8 @@ fn install_shutdown_signal_handlers() -> std::io::Result<RawFd> {
 
 #[cfg(unix)]
 fn arm_shutdown_sigactions() -> std::io::Result<()> {
+    // SAFETY: action 是本地 sigaction（全零合法）；处理函数只读原子变量、write 一个字节，
+    // 都是异步信号安全的。
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = shutdown_signal_handler as *const () as libc::sighandler_t;
@@ -2199,6 +2221,7 @@ fn arm_shutdown_sigactions() -> std::io::Result<()> {
 fn read_shutdown_signal(fd: RawFd) -> Option<u8> {
     let mut buf = [0u8; 1];
     loop {
+        // SAFETY: buf 是本地 1 字节缓冲，长度如实传入。
         let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), 1) };
         if n > 0 {
             return Some(buf[0]);
@@ -2241,6 +2264,7 @@ fn install_shutdown_signals() {
 
 #[cfg(unix)]
 fn reset_shutdown_signals_to_default() {
+    // SAFETY: action 是本地 sigaction（全零合法），恢复成默认处理；不要旧值所以传空。
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = libc::SIG_DFL;
@@ -2260,6 +2284,7 @@ fn install_shutdown_signals() {}
 #[cfg(all(test, unix))]
 #[test]
 fn startup_clears_inherited_sigchld_mask() {
+    // SAFETY: blocked/current 是本地 sigset_t（全零合法）；只改、只读本线程的信号掩码。
     unsafe {
         let mut blocked = std::mem::zeroed();
         libc::sigemptyset(&mut blocked);
@@ -2276,6 +2301,7 @@ fn startup_clears_inherited_sigchld_mask() {
         assert_eq!(libc::sigismember(&current, libc::SIGCHLD), 1);
     }
     clear_inherited_signal_mask();
+    // SAFETY: current 是本地 sigset_t（全零合法），set 传空只读出当前掩码。
     unsafe {
         let mut current = std::mem::zeroed();
         assert_eq!(
@@ -2288,6 +2314,7 @@ fn startup_clears_inherited_sigchld_mask() {
 
 #[cfg(all(test, unix))]
 fn signal_is_blocked(signal: libc::c_int) -> bool {
+    // SAFETY: current 是本地 sigset_t（全零合法），set 传空只读出当前掩码。
     unsafe {
         let mut current = std::mem::zeroed();
         assert_eq!(
@@ -2335,6 +2362,8 @@ struct RestoredShutdownSignals {
 #[cfg(all(test, unix))]
 impl Drop for RestoredShutdownSignals {
     fn drop(&mut self) {
+        // SAFETY: term/int 是之前用 sigaction 读出的原处理，先恢复它们；
+        // 写端从原子变量换下后只关这一次，处理函数已不再指向它。
         unsafe {
             libc::sigaction(libc::SIGTERM, &self.term, std::ptr::null_mut());
             libc::sigaction(libc::SIGINT, &self.int, std::ptr::null_mut());
@@ -2353,6 +2382,7 @@ fn shutdown_handlers_leave_child_signals_unblocked_and_wake_listener() {
     struct UnblockSigterm;
     impl Drop for UnblockSigterm {
         fn drop(&mut self) {
+            // SAFETY: set 是本地 sigset_t（全零合法）；只改本线程的掩码。
             unsafe {
                 let mut set = std::mem::zeroed();
                 libc::sigemptyset(&mut set);
@@ -2362,6 +2392,7 @@ fn shutdown_handlers_leave_child_signals_unblocked_and_wake_listener() {
         }
     }
     let unblock = UnblockSigterm;
+    // SAFETY: set 是本地 sigset_t（全零合法）；只改本线程的掩码。
     unsafe {
         let mut set = std::mem::zeroed();
         libc::sigemptyset(&mut set);
@@ -2380,6 +2411,7 @@ fn shutdown_handlers_leave_child_signals_unblocked_and_wake_listener() {
         String::from_utf8_lossy(&inherited.stderr)
     );
 
+    // SAFETY: term/int 是本地 sigaction（全零合法），新值传空只读出当前处理。
     let restore = unsafe {
         let mut term = std::mem::zeroed();
         let mut int = std::mem::zeroed();
@@ -2405,9 +2437,12 @@ fn shutdown_handlers_leave_child_signals_unblocked_and_wake_listener() {
     let (tx, rx) = std::sync::mpsc::channel();
     thread::spawn(move || {
         let got = read_shutdown_signal(read_fd);
+        // SAFETY: read_fd 是 install_shutdown_signal_handlers 返回的读端，这个线程独占它，
+        // 只关一次。
         unsafe { libc::close(read_fd) };
         let _ = tx.send(got);
     });
+    // SAFETY: 上面已装好 SIGINT 处理函数，信号只会写管道，不会结束进程。
     unsafe { libc::raise(libc::SIGINT) };
     let woke = rx
         .recv_timeout(Duration::from_secs(2))
@@ -2477,11 +2512,13 @@ fn main() {
     let predecessor_pid = std::env::var(PREDECESSOR_PID_ENV)
         .ok()
         .and_then(|pid| pid.parse::<u32>().ok());
-    // Edition 2024：`remove_var` 标为 unsafe（多线程改 env 非同步）。此时只有不访问
-    // 环境变量的 stderr tee 读线程，尚未启动任何会并发读环境的业务线程。
     // 桌面拉起时递来的就绪管道（见 `smelt_sys::ready_pipe`）：绑好 socket 后写一个字节，
     // 桌面就不用隔一会儿试连。没就绪就退出时写端随进程关掉，桌面立刻知道。
+    // SAFETY: 改环境变量要求别的线程不同时读。此时本进程自己起的线程只有 stderr tee 读线程，
+    // 它读环境变量（日志路径、时区）只经 std::env，和这里的修改由 std 内部的锁串行；
+    // 它不调直接读环境的 C 函数。业务线程都还没起。
     let ready = unsafe { smelt_sys::ready_pipe::ReadyNotifier::take_from_env() };
+    // SAFETY: 同上。
     unsafe {
         std::env::remove_var("SMELTD_HANDOFF");
         std::env::remove_var("SMELTD_HANDOFF_SOCK");

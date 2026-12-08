@@ -294,6 +294,8 @@ fn parent_pid(pid: u32) -> Option<u32> {
         pbsi_rfu: 0,
     };
     let size = std::mem::size_of_val(&info) as libc::c_int;
+    // SAFETY: info 是按内核 proc_bsdshortinfo 布局写的 #[repr(C)] 本地值，size 就是它的大小，
+    // 内核最多写这么多字节。
     let got = unsafe {
         proc_pidinfo(
             pid as libc::c_int,
@@ -353,6 +355,7 @@ fn process_comm(pid: u32) -> Option<String> {
         pbsi_rfu: 0,
     };
     let size = std::mem::size_of_val(&info) as libc::c_int;
+    // SAFETY: 同上，info 是本地 #[repr(C)] 值，size 就是它的大小。
     let got = unsafe {
         proc_pidinfo(
             pid as libc::c_int,

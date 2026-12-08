@@ -10,6 +10,7 @@
 /// 不触碰硬上限；受限沙箱或系统策略拒绝时保持原样，让调用方继续正常启动。
 /// Windows 没有这个上限，调用是空操作。
 pub fn raise_fd_limit() {
+    // SAFETY: lim 是本地变量，getrlimit/setrlimit 只读写它；只改本进程的软上限。
     #[cfg(unix)]
     unsafe {
         let mut lim = libc::rlimit {

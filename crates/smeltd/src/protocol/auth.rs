@@ -111,6 +111,8 @@ pub(super) fn self_audit_token() -> Result<PeerAuditToken, String> {
 
     let mut token = [0_u32; 8];
     let mut count = TASK_AUDIT_TOKEN_COUNT;
+    // SAFETY: token 是本地 8 个 u32，count 按它的长度给，内核最多写这么多；mach_task_self
+    // 是本任务的端口。
     let result = unsafe {
         task_info(
             mach_task_self(),
@@ -178,6 +180,7 @@ fn csops_string(
 ) -> Result<Option<String>, String> {
     let mut words = token.0;
     let mut buf = vec![0u8; buf_len];
+    // SAFETY: buf 可写、长度如实传入；words 是本地的 audit token 副本（8 个 u32）。
     let result = unsafe {
         csops_audittoken(
             pid as libc::pid_t,
@@ -270,6 +273,7 @@ pub(super) fn static_cert_hash(path: &Path) -> Result<Option<String>, String> {
     }
 
     fn status_error(context: &str, path: &Path, status: OSStatus) -> String {
+        // SAFETY: 第二个参数保留、传空；返回值按 Copy 规则归我们，判过空才交给 CFString 管释放。
         let detail = unsafe {
             let message = SecCopyErrorMessageString(status, ptr::null_mut());
             if message.is_null() {
@@ -285,13 +289,16 @@ pub(super) fn static_cert_hash(path: &Path) -> Result<Option<String>, String> {
         .ok_or_else(|| format!("cannot form file URL for {}", path.display()))?;
     let mut code: SecStaticCodeRef = ptr::null_mut();
     let url_ref: CFURLRef = url.as_concrete_TypeRef();
+    // SAFETY: url 在调用期间活着；code 是本地可写的指针变量。
     let status = unsafe { SecStaticCodeCreateWithPath(url_ref, 0, &mut code) };
     if status != errSecSuccess || code.is_null() {
         return Err(status_error("cannot resolve static code", path, status));
     }
+    // SAFETY: code 判过非空，按 Create 规则归我们，交给 _code_owner 管释放。
     let _code_owner = unsafe { CFType::wrap_under_create_rule(code.cast::<c_void>() as CFTypeRef) };
 
     let mut information: CFDictionaryRef = ptr::null();
+    // SAFETY: code 由 _code_owner 保活；information 是本地可写的指针变量。
     let status = unsafe {
         SecCodeCopySigningInformation(code, SEC_CS_SIGNING_INFORMATION, &mut information)
     };
@@ -302,8 +309,10 @@ pub(super) fn static_cert_hash(path: &Path) -> Result<Option<String>, String> {
             status,
         ));
     }
+    // SAFETY: information 判过非空，按 Copy 规则归我们，交给 CFDictionary 管释放。
     let information =
         unsafe { CFDictionary::<CFString, CFType>::wrap_under_create_rule(information) };
+    // SAFETY: 只读 Security 框架导出的常量 CFString，按 get 规则包装只加引用计数。
     let certificates_key = unsafe { CFString::wrap_under_get_rule(kSecCodeInfoCertificates) };
     let certificates = information
         .find(&certificates_key)
@@ -315,6 +324,7 @@ pub(super) fn static_cert_hash(path: &Path) -> Result<Option<String>, String> {
     else {
         return Ok(None);
     };
+    // SAFETY: certificate 来自 information 里的证书数组，information 还活着。
     let certificate_data = unsafe { SecCertificateCopyData(certificate) };
     if certificate_data.is_null() {
         return Err(format!(
@@ -322,6 +332,7 @@ pub(super) fn static_cert_hash(path: &Path) -> Result<Option<String>, String> {
             path.display()
         ));
     }
+    // SAFETY: certificate_data 判过非空，按 Copy 规则归我们，交给 CFData 管释放。
     let certificate_data = unsafe { CFData::wrap_under_create_rule(certificate_data) };
     Ok(Some(hex::encode(Sha256::digest(certificate_data.bytes()))))
 }
@@ -333,6 +344,7 @@ pub(crate) fn system_peer_identity(conn: &RuntimeStream) -> Result<PeerIdentity,
 
     let mut pid: libc::pid_t = 0;
     let mut pid_len = std::mem::size_of_val(&pid) as libc::socklen_t;
+    // SAFETY: fd 来自借用中的连接；pid 和 pid_len 是本地值，长度如实给出。
     let result = unsafe {
         libc::getsockopt(
             conn.as_raw_fd(),
@@ -352,6 +364,7 @@ pub(crate) fn system_peer_identity(conn: &RuntimeStream) -> Result<PeerIdentity,
     // audit token 是签名鉴权的唯一依据；pid 只用于诊断日志。
     let mut token = [0_u32; 8];
     let mut token_len = std::mem::size_of_val(&token) as libc::socklen_t;
+    // SAFETY: fd 来自借用中的连接；token 和 token_len 是本地值，长度如实给出。
     let result = unsafe {
         libc::getsockopt(
             conn.as_raw_fd(),
@@ -396,6 +409,7 @@ pub(super) fn process_executable(pid: u32) -> Result<PathBuf, String> {
     }
     let pid = i32::try_from(pid).map_err(|_| "process pid exceeds macOS pid range".to_string())?;
     let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: path 可写，长度如实传入（不超过 u32），内核最多写这么多字节。
     let path_len = unsafe {
         proc_pidpath(
             pid,
@@ -421,6 +435,7 @@ pub(crate) fn system_peer_identity(conn: &RuntimeStream) -> Result<PeerIdentity,
         gid: 0,
     };
     let mut credentials_len = std::mem::size_of_val(&credentials) as libc::socklen_t;
+    // SAFETY: fd 来自借用中的连接；credentials 和 credentials_len 是本地值，长度如实给出。
     let result = unsafe {
         libc::getsockopt(
             conn.as_raw_fd(),

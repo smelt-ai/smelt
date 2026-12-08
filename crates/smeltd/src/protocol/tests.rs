@@ -1017,6 +1017,7 @@ fn macos_kernel_identity_survives_binary_replacement() {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
+            // SAFETY: 只传整数、不碰内存；pid 是这个测试拉起的探针进程。
             unsafe {
                 libc::kill(pid, libc::SIGKILL);
             }

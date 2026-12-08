@@ -57,6 +57,7 @@ fn is_writable_dir(dir: &Path) -> bool {
     let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
         return false;
     };
+    // SAFETY: path 以 0 结尾、调用期间有效。
     unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
 }
 
@@ -192,6 +193,9 @@ fn translocation_original(bundle: &Path) -> Option<PathBuf> {
 
     let framework = c"/System/Library/Frameworks/Security.framework/Security";
     let symbol = c"SecTranslocateCreateOriginalPathForURL";
+    // SAFETY: dlopen/dlsym 的参数是以 0 结尾的静态 C 字面量，返回空就退出。这个私有函数的签名是
+    // (CFURLRef, CFErrorRef *) -> CFURLRef，与 CreateOriginalPath 一致；框架不 dlclose，
+    // 地址一直有效。
     let create = unsafe {
         let handle = libc::dlopen(framework.as_ptr(), libc::RTLD_LAZY);
         if handle.is_null() {
@@ -206,6 +210,8 @@ fn translocation_original(bundle: &Path) -> Option<PathBuf> {
     // NSURL 和 CFURL 免费桥接；返回值按 Create 规则归我们，交给 Retained 释放。
     let url = NSURL::fileURLWithPath(&NSString::from_str(&bundle.to_string_lossy()));
     let mut error: *const c_void = std::ptr::null();
+    // SAFETY: url 在调用期间活着，NSURL 与 CFURL 免费桥接；error 是本地可写的指针。返回值按 Create
+    // 规则 +1，交给 Retained；返回空时 from_raw 得 None。
     let original = unsafe {
         Retained::from_raw(create(Retained::as_ptr(&url).cast(), &mut error))
     };
@@ -214,6 +220,7 @@ fn translocation_original(bundle: &Path) -> Option<PathBuf> {
         unsafe extern "C" {
             fn CFRelease(object: *const c_void);
         }
+        // SAFETY: error 判过非空，按 Create 规则归我们，只释放这一次。
         unsafe { CFRelease(error) };
     }
     original?.path().map(|path| PathBuf::from(path.to_string()))

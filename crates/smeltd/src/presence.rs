@@ -137,12 +137,14 @@ mod mac {
 
     pub(super) fn readings(local_desktops: usize) -> Readings {
         let (screen_locked, on_console) = session_flags();
+        // SAFETY: 只传两个整数常量，返回秒数，不碰内存。
         let idle =
             unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, ANY_INPUT_EVENT) };
         Readings {
             local_desktops,
             screen_locked,
             on_console,
+            // SAFETY: 只传整数显示器号，不碰内存。
             display_asleep: unsafe { CGDisplayIsAsleep(CGMainDisplayID()) } != 0,
             idle: (idle.is_finite() && idle >= 0.0).then(|| Duration::from_secs_f64(idle)),
         }
@@ -150,10 +152,12 @@ mod mac {
 
     /// 当前登录会话：屏幕锁没锁、是不是在前台。锁屏时字典里才有 `CGSSessionScreenIsLocked`。
     fn session_flags() -> (Option<bool>, Option<bool>) {
+        // SAFETY: 无参数；返回值按 Copy 规则归我们，判过空才包装。
         let raw = unsafe { CGSessionCopyCurrentDictionary() };
         if raw.is_null() {
             return (None, None);
         }
+        // SAFETY: raw 判过非空，按 Copy 规则归我们，交给 CFDictionary 管释放。
         let session: CFDictionary<CFString, CFType> =
             unsafe { CFDictionary::wrap_under_create_rule(raw) };
         let flag = |key: &'static str| {
@@ -185,6 +189,7 @@ mod mac {
     pub(super) fn watch_screen_lock() {
         let mut fd = -1;
         let mut token = 0;
+        // SAFETY: SCREEN_LOCKED_KEY 是以 0 结尾的静态 C 字符串；fd 和 token 是本地可写的 int。
         let status = unsafe {
             notify_register_file_descriptor(SCREEN_LOCKED_KEY.as_ptr(), &mut fd, 0, &mut token)
         };
@@ -193,14 +198,17 @@ mod mac {
             return;
         }
         // 别漏进拉起的子进程。
+        // SAFETY: 只改 fd 的标志位，不碰内存。
         unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
         let spawned = std::thread::Builder::new()
             .name("smeltd-screen-lock".into())
             .spawn(move || {
                 run_screen_lock_watch(fd);
+                // SAFETY: token 由这个线程独占，只在这里取消一次。
                 unsafe { notify_cancel(token) };
             });
         if let Err(error) = spawned {
+            // SAFETY: 线程没起来，闭包没跑，token 只在这里取消一次。
             unsafe { notify_cancel(token) };
             dlog(&format!("锁屏监听线程启动失败：{error}"));
         }
@@ -210,6 +218,7 @@ mod mac {
         loop {
             // 每条通知是 4 字节的订阅号，只用来叫醒，内容不看。
             let mut token = [0u8; 4];
+            // SAFETY: token 是本地 4 字节缓冲，长度如实传入；fd 在订阅取消前一直有效。
             let read = unsafe { libc::read(fd, token.as_mut_ptr().cast::<c_void>(), token.len()) };
             if read < 0 {
                 match std::io::Error::last_os_error().kind() {
@@ -221,6 +230,7 @@ mod mac {
                             events: libc::POLLIN,
                             revents: 0,
                         };
+                        // SAFETY: pollfd 是本地值，数量 1。
                         unsafe { libc::poll(&mut pollfd, 1, -1) };
                         continue;
                     }

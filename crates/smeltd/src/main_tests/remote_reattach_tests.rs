@@ -22,25 +22,26 @@ fn spawn_winch_reporter(cols: u16, rows: u16) -> (std::fs::File, i32) {
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    assert_eq!(
-        unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &ws as *const libc::winsize as *mut libc::winsize,
-            )
-        },
-        0,
-        "openpty 失败"
-    );
+    // SAFETY: master/slave 是本地可写的 int；ws 是本地 winsize，openpty 只读它；名字和 termios
+    // 传空。
+    let opened = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &ws as *const libc::winsize as *mut libc::winsize,
+        )
+    };
+    assert_eq!(opened, 0, "openpty 失败");
 
     let slave_fd: RawFd = slave;
     let mut command = std::process::Command::new("/bin/sh");
     command
         .arg("-c")
         .arg("trap 'printf W' WINCH; while :; do sleep 0.05; done");
+    // SAFETY: pre_exec 闭包在 fork 后、exec 前的子进程里跑，只调异步信号安全的
+    // setsid/ioctl/dup2/close，不分配内存；slave_fd 是上面 openpty 建的从端。
     unsafe {
         command.pre_exec(move || {
             // 独立会话 + 把从端设成控制终端，SIGWINCH 才会送到这个前台进程组。
@@ -64,7 +65,9 @@ fn spawn_winch_reporter(cols: u16, rows: u16) -> (std::fs::File, i32) {
     let child = command.spawn().unwrap();
     let pid = child.id() as i32;
     std::mem::forget(child); // 收尸交给 TerminalChild
+    // SAFETY: slave 是 openpty 建的从端，子进程已经拿到副本，父进程这边只关这一次。
     unsafe { libc::close(slave) };
+    // SAFETY: master 是 openpty 建的主端，只在这里接管。
     (unsafe { std::fs::File::from_raw_fd(master) }, pid)
 }
 
@@ -210,5 +213,6 @@ fn a_reattach_at_the_same_geometry_never_signals_the_child() {
     client.shutdown(Shutdown::Write).unwrap();
     watch.join().unwrap();
 
+    // SAFETY: 只传整数；pid 是本测试拉起的 shell。
     unsafe { libc::kill(pid, libc::SIGKILL) };
 }

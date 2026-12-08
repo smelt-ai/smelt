@@ -86,6 +86,7 @@ fn open_app_lock_at(dir: &Path, name: &str) -> anyhow::Result<File> {
 }
 
 fn try_flock(file: &File, operation: libc::c_int, context: &str) -> anyhow::Result<bool> {
+    // SAFETY: fd 来自借用中的 File，调用期间有效；flock 只传整数。
     if unsafe { libc::flock(file.as_raw_fd(), operation | libc::LOCK_NB) } == 0 {
         return Ok(true);
     }
@@ -145,6 +146,7 @@ fn wait_exclusive_flock(
         .name("smelt-flock".to_string())
         .spawn(move || {
             let error = loop {
+                // SAFETY: file 移进了这个线程，调用期间有效；flock 只传整数。
                 if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
                     break None;
                 }
@@ -815,6 +817,7 @@ fn swap_app_bundles(left: &Path, right: &Path) -> anyhow::Result<()> {
 
     let left = CString::new(left.as_os_str().as_bytes())?;
     let right = CString::new(right.as_os_str().as_bytes())?;
+    // SAFETY: 两个 CString 以 0 结尾、调用期间有效。
     if unsafe { libc::renamex_np(left.as_ptr(), right.as_ptr(), libc::RENAME_SWAP) } != 0 {
         return Err(std::io::Error::last_os_error())
             .context("couldn't atomically swap the old and new app");

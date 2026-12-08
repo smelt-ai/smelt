@@ -75,6 +75,7 @@ fn action_rejected_and_no_bytes_written_when_agent_busy() {
 
     // 管道写端没收到任何字节：把它设成非阻塞读一下，读不到东西才对。
     use std::os::fd::AsRawFd;
+    // SAFETY: 只读改 read_end 的状态标志，fd 来自借用中的 File。
     unsafe {
         let flags = libc::fcntl(read_end.as_raw_fd(), libc::F_GETFL);
         libc::fcntl(

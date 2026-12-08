@@ -348,6 +348,7 @@ fn wait_for(
 
 #[gpui::test]
 fn inactive_tab_badge_and_title_update_without_clicking(cx: &mut TestAppContext) {
+    // SAFETY: 这个测试二进制只有这一个测试，函数一开头就设，此时没有别的线程在读写环境变量。
     unsafe {
         std::env::set_var("GPUI_A11Y_ACTIVE", "1");
     }

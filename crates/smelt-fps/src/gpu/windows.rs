@@ -154,6 +154,7 @@ impl Probe {
                 // the buffer's tail, and the value is the `f64` the double
                 // format asked for.
                 let instance = unsafe { item.szName.to_string() }.ok()?;
+                // SAFETY: As above, the union holds the `doubleValue` PDH_FMT_DOUBLE asked for.
                 Some((instance, unsafe { item.FmtValue.Anonymous.doubleValue }))
             })
             .collect();

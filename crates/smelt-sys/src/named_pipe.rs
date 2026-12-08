@@ -394,6 +394,7 @@ impl PipeStream {
         let wide = wide(name);
         let deadline = std::time::Instant::now() + CONNECT_BUDGET;
         loop {
+            // SAFETY: wide 以 0 结尾、调用期间有效；其余是整数和空指针（不要安全属性和模板文件）。
             let handle = unsafe {
                 CreateFileW(
                     wide.as_ptr(),
@@ -407,6 +408,7 @@ impl PipeStream {
             };
             if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
                 return Self::from_handle(
+                    // SAFETY: handle 是 CreateFileW 刚返回、判过有效的句柄，只在这里接管。
                     unsafe { OwnedHandle::from_raw_handle(handle) },
                     End::Client,
                 );
@@ -423,6 +425,7 @@ impl PipeStream {
                 ));
             }
             let millis = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX - 1).max(1);
+            // SAFETY: wide 以 0 结尾、调用期间有效。
             let waited = unsafe { WaitNamedPipeW(wide.as_ptr(), millis) };
             if waited == 0 && std::time::Instant::now() >= deadline {
                 return Err(io::Error::new(
@@ -515,6 +518,7 @@ impl PipeStream {
             return Err(io::ErrorKind::NotConnected.into());
         };
         let mut pid = 0u32;
+        // SAFETY: HandleUse 计着数，句柄在它活着时不会被关；pid 是本地可写的 u32。
         let ok = unsafe {
             match self.shared.end {
                 End::Server => GetNamedPipeClientProcessId(handle.raw, &mut pid),
@@ -665,6 +669,7 @@ impl Signal {
     fn set(&self) {
         // 先置标志再置事件：看漏了标志的等待也会被事件叫醒。
         self.set.store(true, Ordering::SeqCst);
+        // SAFETY: 事件句柄由 ManualEvent 持有、有效。
         unsafe { SetEvent(self.event.raw()) };
     }
 
@@ -675,6 +680,7 @@ impl Signal {
     /// 等到置位或超时，返回是否已置位。
     fn wait(&self, timeout: Duration) -> bool {
         self.is_set()
+            // SAFETY: 事件句柄由 ManualEvent 持有、有效。
             || unsafe { WaitForSingleObject(self.event.raw(), duration_millis(timeout)) }
                 == WAIT_OBJECT_0
     }
@@ -691,10 +697,12 @@ impl WakeEvent {
     }
 
     pub fn set(&self) {
+        // SAFETY: 事件句柄由 ManualEvent 持有、有效。
         unsafe { SetEvent(self.0.raw()) };
     }
 
     pub fn reset(&self) {
+        // SAFETY: 事件句柄由 ManualEvent 持有、有效。
         unsafe { ResetEvent(self.0.raw()) };
     }
 }
@@ -749,6 +757,8 @@ pub fn wait_readable(sources: &[Waitable<'_>], timeout: Option<Duration>) -> io:
     }
     let mut pending = Vec::new();
     for read in &mut reads {
+        // SAFETY: 每个 ZeroRead 装在 Box 里，byte 和 overlapped 的地址在读挂起期间不变；
+        // 函数返回前下面对没完成的读逐一取消并等它结束，Box 才释放。句柄由 HandleUse 保活。
         let ok = unsafe {
             ReadFile(
                 read.handle.raw,
@@ -758,6 +768,7 @@ pub fn wait_readable(sources: &[Waitable<'_>], timeout: Option<Duration>) -> io:
                 &mut read.overlapped,
             )
         };
+        // SAFETY: 无参数，只读本线程的错误码。
         if ok == 0 && unsafe { GetLastError() } == ERROR_IO_PENDING {
             pending.push(read.event.raw());
         } else {
@@ -786,6 +797,7 @@ pub fn wait_readable(sources: &[Waitable<'_>], timeout: Option<Duration>) -> io:
     let wait_error = if handles.is_empty() {
         None
     } else {
+        // SAFETY: handles 里都是本函数持有的有效事件句柄，长度如实传入；空数组上面已排除。
         let status = unsafe {
             WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, millis)
         };
@@ -795,11 +807,14 @@ pub fn wait_readable(sources: &[Waitable<'_>], timeout: Option<Duration>) -> io:
         if ready[read.index] {
             continue;
         }
+        // SAFETY: 句柄由 HandleUse 保活；overlapped 就是发起这次读时用的那份，地址没变。
         unsafe { CancelIoEx(read.handle.raw, &read.overlapped) };
         let mut transferred = 0u32;
+        // SAFETY: 同上；transferred 是本地可写的 u32。bWait=1 会等这次读真正结束。
         let ok = unsafe {
             GetOverlappedResult(read.handle.raw, &read.overlapped, &mut transferred, 1)
         };
+        // SAFETY: 无参数，只读本线程的错误码。
         let completed = ok != 0 || unsafe { GetLastError() } != ERROR_OPERATION_ABORTED;
         ready[read.index] = completed || read.handle.shared.read_shut.is_set();
     }
@@ -808,6 +823,7 @@ pub fn wait_readable(sources: &[Waitable<'_>], timeout: Option<Duration>) -> io:
     }
     for (index, source) in sources.iter().enumerate() {
         if let Waitable::Event(event) = source {
+            // SAFETY: 事件句柄由 Event 持有、有效；超时 0 只查状态不等待。
             ready[index] = unsafe { WaitForSingleObject(event.0.raw(), 0) } == WAIT_OBJECT_0;
         }
     }
@@ -826,6 +842,7 @@ pub fn output_pipe() -> io::Result<(PipeStream, OwnedHandle)> {
     let ours = create_instance(&name, true)?;
     let wide = wide(&name);
     // GENERIC_WRITE | FILE_READ_ATTRIBUTES
+    // SAFETY: wide 以 0 结尾、调用期间有效；其余是整数和空指针（不要安全属性和模板文件）。
     let theirs = unsafe {
         CreateFileW(
             wide.as_ptr(),
@@ -840,6 +857,7 @@ pub fn output_pipe() -> io::Result<(PipeStream, OwnedHandle)> {
     if theirs.is_null() || theirs == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: theirs 是 CreateFileW 刚返回、判过有效的句柄，只在这里接管。
     let theirs = unsafe { OwnedHandle::from_raw_handle(theirs) };
     Ok((PipeStream::from_handle(ours, End::Server)?, theirs))
 }
@@ -874,6 +892,8 @@ fn overlapped_transfer(
         ..OVERLAPPED::default()
     };
     let mut transferred = 0u32;
+    // SAFETY: buf/len 来自调用方 read_bytes/write_bytes 借来的切片，本函数返回前一直有效；
+    // 句柄由调用方的 HandleUse 保活。overlapped 在本函数栈上，下面所有路径都等这次读写结束才返回。
     let ok = unsafe {
         if write {
             WriteFile(handle, buf, len, &mut transferred, &mut overlapped)
@@ -884,6 +904,7 @@ fn overlapped_transfer(
     if ok != 0 {
         return Ok(Transfer::Done(transferred as usize));
     }
+    // SAFETY: 无参数，只读本线程的错误码。
     let error = unsafe { GetLastError() };
     if error != ERROR_IO_PENDING {
         return map_completed_error(error, write).map(Transfer::Done);
@@ -895,6 +916,7 @@ fn overlapped_transfer(
     };
     let handles = [event.raw(), shut.event.raw()];
     // 同时就绪时返回下标小的，即读写完成。
+    // SAFETY: 两个都是有效的事件句柄（本函数的 event、调用方的 shut），长度 2 如实传入。
     let status = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, millis) };
     let finished = status == WAIT_OBJECT_0;
     let interrupted = status == WAIT_OBJECT_0 + 1;
@@ -903,14 +925,17 @@ fn overlapped_transfer(
     if !finished {
         // 超时、被 shutdown 叫醒，或等待本身失败。缓冲和 OVERLAPPED 都在调用方的栈上，
         // 取消之后下面要等这次读写真的结束才返回。
+        // SAFETY: handle 仍有效；overlapped 就是发起这次读写时用的那份，地址没变。
         unsafe { CancelIoEx(handle, &overlapped) };
     }
     let mut transferred = 0u32;
+    // SAFETY: 同上；transferred 是本地可写的 u32。bWait=1 会等这次读写真正结束。
     let ok = unsafe { GetOverlappedResult(handle, &overlapped, &mut transferred, 1) };
     if ok != 0 {
         // 取消之前已经完成：数据不能丢。
         return Ok(Transfer::Done(transferred as usize));
     }
+    // SAFETY: 无参数，只读本线程的错误码。
     let error = unsafe { GetLastError() };
     if finished || error != ERROR_OPERATION_ABORTED {
         return map_completed_error(error, write).map(Transfer::Done);
@@ -954,11 +979,14 @@ fn duration_millis(duration: Duration) -> u32 {
 struct ManualEvent(HANDLE);
 
 // 事件是内核对象，句柄可以在线程间传递、同时使用。
+// SAFETY: ManualEvent 独占一个事件句柄，只在 Drop 里关；Windows 句柄可以在任意线程使用和关闭。
 unsafe impl Send for ManualEvent {}
+// SAFETY: &ManualEvent 只拿来 SetEvent/ResetEvent/等待，这些调用允许多线程同时进行。
 unsafe impl Sync for ManualEvent {}
 
 impl ManualEvent {
     fn new() -> io::Result<Self> {
+        // SAFETY: 空指针表示默认安全属性、不命名；失败返回空句柄，下面判空。
         let handle = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
         if handle.is_null() {
             Err(io::Error::last_os_error())
@@ -974,6 +1002,7 @@ impl ManualEvent {
 
 impl Drop for ManualEvent {
     fn drop(&mut self) {
+        // SAFETY: 句柄由本 ManualEvent 独占，new 里判过非空，只在这里关一次。
         unsafe { CloseHandle(self.0) };
     }
 }
@@ -985,10 +1014,12 @@ fn wait_for_client(handle: OwnedHandle, stop: &Signal) -> io::Result<Option<Owne
         hEvent: event.raw(),
         ..OVERLAPPED::default()
     };
+    // SAFETY: handle 由本函数持有；overlapped 在本函数栈上，下面所有路径都等连接操作结束才返回。
     let connected = unsafe { ConnectNamedPipe(handle.as_raw_handle(), &mut overlapped) };
     if connected != 0 {
         return Ok(Some(handle));
     }
+    // SAFETY: 无参数，只读本线程的错误码。
     let error = unsafe { GetLastError() };
     if error == ERROR_PIPE_CONNECTED {
         return Ok(Some(handle));
@@ -997,10 +1028,13 @@ fn wait_for_client(handle: OwnedHandle, stop: &Signal) -> io::Result<Option<Owne
         return Err(io::Error::from_raw_os_error(error as i32));
     }
     let handles = [event.raw(), stop.event.raw()];
+    // SAFETY: 两个都是有效的事件句柄，长度 2 如实传入。
     let status = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
     if status != WAIT_OBJECT_0 {
         let wait_error = (status != WAIT_OBJECT_0 + 1).then(io::Error::last_os_error);
+        // SAFETY: handle 有效；overlapped 就是发起 ConnectNamedPipe 时用的那份，地址没变。
         unsafe { CancelIoEx(handle.as_raw_handle(), &overlapped) };
+        // SAFETY: 事件句柄有效；等它确认取消的操作已经结束，overlapped 才能出作用域。
         unsafe { WaitForSingleObject(event.raw(), INFINITE) };
         // 叫停时恰好连上的客户端也一起断开：监听已经停了，不再接新连接。
         return match wait_error {
@@ -1009,10 +1043,12 @@ fn wait_for_client(handle: OwnedHandle, stop: &Signal) -> io::Result<Option<Owne
         };
     }
     let mut transferred = 0u32;
+    // SAFETY: handle 有效，连接操作已结束（事件已置位）；transferred 是本地可写的 u32。
     let ok = unsafe {
         GetOverlappedResult(handle.as_raw_handle(), &overlapped, &mut transferred, 0)
     };
     if ok == 0 {
+        // SAFETY: 无参数，只读本线程的错误码。
         let error = unsafe { GetLastError() };
         if error != ERROR_PIPE_CONNECTED {
             return Err(io::Error::from_raw_os_error(error as i32));
@@ -1032,6 +1068,7 @@ fn create_instance(name: &str, first: bool) -> io::Result<OwnedHandle> {
     security.attributes.lpSecurityDescriptor = security.descriptor.as_mut_ptr().cast();
     let open_mode =
         PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | if first { FIRST_PIPE_INSTANCE } else { 0 };
+    // SAFETY: wide 以 0 结尾；security 里的安全描述符和它指向的 ACL 在调用期间都活着。
     let handle = unsafe {
         CreateNamedPipeW(
             wide.as_ptr(),
@@ -1049,26 +1086,31 @@ fn create_instance(name: &str, first: bool) -> io::Result<OwnedHandle> {
     }
     // 安全描述符只在 CreateNamedPipe 期间使用。
     security.detach_without_freeing_acl_memory();
+    // SAFETY: handle 是 CreateNamedPipeW 刚返回、判过有效的句柄，只在这里接管。
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
 
 struct UserOnlySecurity {
-    descriptor: Vec<u8>,
-    acl: Vec<u8>,
+    // 元素类型保证对齐：安全描述符里有指针（按 8 字节），ACL 按 4 字节。
+    descriptor: Vec<u64>,
+    acl: Vec<u32>,
     attributes: SECURITY_ATTRIBUTES,
 }
 
 impl UserOnlySecurity {
     fn new() -> io::Result<Self> {
         let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: GetCurrentProcess 返回伪句柄；token 是本地可写的句柄变量。
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
         let mut needed = 0u32;
+        // SAFETY: 缓冲传空、长度 0，只问所需长度；needed 是本地可写的 u32。
         unsafe {
             GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
         }
         let mut token_buf = vec![0u8; needed.max(1) as usize];
+        // SAFETY: token_buf 可写，长度 needed 如实传入；token 是上面打开的有效句柄。
         if unsafe {
             GetTokenInformation(
                 token,
@@ -1079,28 +1121,40 @@ impl UserOnlySecurity {
             )
         } == 0
         {
+            // SAFETY: token 由本函数打开，这条路径只关这一次。
             unsafe { CloseHandle(token) };
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: token 由本函数打开，只关这一次，之后不再用。
         unsafe { CloseHandle(token) };
-        let sid = unsafe { (*(token_buf.as_ptr() as *const TOKEN_USER)).User.Sid };
+        // SAFETY: GetTokenInformation 成功时 token_buf 开头是一份完整的 TOKEN_USER；Vec<u8>
+        // 不保证对齐，所以按不对齐读出一份副本。Sid 指向 token_buf，下面用到它时 token_buf 还活着。
+        let sid = unsafe { token_buf.as_ptr().cast::<TOKEN_USER>().read_unaligned() }
+            .User
+            .Sid;
         if sid.is_null() {
             return Err(io::Error::other("the current process has no user SID"));
         }
 
-        let mut acl = vec![0u8; 256];
-        if unsafe { InitializeAcl(acl.as_mut_ptr().cast(), acl.len() as u32, ACL_REVISION) } == 0 {
+        let mut acl = vec![0u32; 64];
+        let acl_bytes = std::mem::size_of_val(acl.as_slice()) as u32;
+        // SAFETY: acl 是 4 字节对齐、可写的 256 字节，长度如实传入。
+        if unsafe { InitializeAcl(acl.as_mut_ptr().cast(), acl_bytes, ACL_REVISION) } == 0 {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: acl 刚初始化过、空间够放一条 ACE；sid 判过非空，指向还活着的 token_buf。
         if unsafe { AddAccessAllowedAce(acl.as_mut_ptr().cast(), ACL_REVISION, 0x1000_0000, sid) } == 0
         {
             return Err(io::Error::last_os_error());
         }
 
-        let mut descriptor = vec![0u8; 128];
+        let mut descriptor = vec![0u64; 16];
+        // SAFETY: descriptor 是 8 字节对齐、可写的 128 字节，比 SECURITY_DESCRIPTOR 大。
         if unsafe { InitializeSecurityDescriptor(descriptor.as_mut_ptr().cast(), 1) } == 0 {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: descriptor 和 acl 都已初始化；DACL 指针指向 acl 的堆缓冲，Vec
+        // 移进结构体时缓冲不搬家。
         if unsafe {
             SetSecurityDescriptorDacl(
                 descriptor.as_mut_ptr().cast(),
@@ -1358,12 +1412,15 @@ mod tests {
 
         fn impersonation_level() -> io::Result<i32> {
             let mut token: HANDLE = std::ptr::null_mut();
+            // SAFETY: GetCurrentThread 返回伪句柄；token 是本地可写的句柄变量。
             if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) } == 0 {
                 return Err(io::Error::last_os_error());
             }
+            // SAFETY: token 是 OpenThreadToken 刚返回的有效句柄，只在这里接管。
             let token = unsafe { OwnedHandle::from_raw_handle(token) };
             let mut level = 0i32;
             let mut needed = 0u32;
+            // SAFETY: level 是本地 i32，长度如实传入；TokenImpersonationLevel 的结果就是一个 i32。
             let ok = unsafe {
                 GetTokenInformation(
                     token.as_raw_handle(),
@@ -1387,10 +1444,12 @@ mod tests {
         // 在单独的线程里冒用，不弄脏跑测试的线程。
         let level = thread::spawn(move || {
             let handle = server.shared.use_handle().expect("连接还开着");
+            // SAFETY: 句柄由 HandleUse 保活；冒用只影响这个临时线程，下面立刻 RevertToSelf。
             if unsafe { ImpersonateNamedPipeClient(handle.raw) } == 0 {
                 return Err(io::Error::last_os_error());
             }
             let level = impersonation_level();
+            // SAFETY: 无参数，撤销本线程的冒用。
             unsafe { RevertToSelf() };
             level
         })

@@ -40,6 +40,7 @@ pub fn hostname() -> Option<String> {
 
     let mut len = 0u32;
     // 第一次只问需要多大的缓冲（含结尾的 0）。
+    // SAFETY: 缓冲传空、只问所需长度；len 是本地可写的 u32。
     unsafe {
         GetComputerNameExW(
             ComputerNamePhysicalDnsHostname,
@@ -51,6 +52,7 @@ pub fn hostname() -> Option<String> {
         return None;
     }
     let mut buf = vec![0u16; len as usize];
+    // SAFETY: buf 可写，长度 len 如实传入；函数最多写这么多个 u16。
     let ok =
         unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, buf.as_mut_ptr(), &mut len) };
     if ok == 0 {
@@ -225,6 +227,7 @@ fn set_modified_windows(
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
+    // SAFETY: wide 以 0 结尾、调用期间有效；其余是整数和空指针（不要安全属性和模板文件）。
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
@@ -240,6 +243,8 @@ fn set_modified_windows(
         return Err(std::io::Error::last_os_error());
     }
     let _guard = HandleGuard(handle);
+    // SAFETY: handle 是上面打开并判过有效的句柄（_guard 持有）；空指针表示不改创建和访问时间，
+    // stamp 是本地值。
     let ok = unsafe { SetFileTime(handle, std::ptr::null(), std::ptr::null(), &stamp) };
     if ok == 0 {
         return Err(std::io::Error::last_os_error());
@@ -253,6 +258,7 @@ struct HandleGuard(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]
 impl Drop for HandleGuard {
     fn drop(&mut self) {
+        // SAFETY: HandleGuard 只包 CreateFileW 成功返回的句柄，drop 时只关这一次。
         unsafe {
             windows_sys::Win32::Foundation::CloseHandle(self.0);
         }

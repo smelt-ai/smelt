@@ -8,6 +8,8 @@ pub fn set_badge(label: Option<&str>) {
     use objc::runtime::Object;
     use objc::{class, msg_send, sel, sel_impl};
 
+    // SAFETY: 在主线程调用（插件命令处理，GPUI App 上下文）；sharedApplication 和 dockTile 都判空；
+    // c_string 以 0 结尾，返回的 NSString 已 autorelease，传 nil 清掉角标。
     unsafe {
         let ns_app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
         if ns_app.is_null() {

@@ -121,6 +121,7 @@ fn empty_input_is_rejected() {
     );
 
     use std::os::fd::AsRawFd;
+    // SAFETY: 只读改 read_end 的状态标志，fd 来自借用中的 File。
     unsafe {
         let flags = libc::fcntl(read_end.as_raw_fd(), libc::F_GETFL);
         libc::fcntl(

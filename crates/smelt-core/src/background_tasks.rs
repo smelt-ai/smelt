@@ -1674,6 +1674,7 @@ fn poke_stream(stream: &mut WakeWriter) {
     {
         use std::os::fd::AsRawFd;
         let byte = [1u8];
+        // SAFETY: fd 来自借用中的 stream，调用期间有效；byte 是本地 1 字节缓冲，长度如实传入。
         let _ = unsafe { libc::write(stream.as_raw_fd(), byte.as_ptr().cast(), 1) };
     }
     #[cfg(windows)]
@@ -1782,6 +1783,8 @@ fn poll_wait(fds: &[(std::os::fd::RawFd, i16)], timeout: Option<Duration>) -> st
         None => -1,
         Some(duration) => i32::try_from(duration.as_millis()).unwrap_or(i32::MAX),
     };
+    // SAFETY: pollfds 是本地 Vec，长度如实传入，poll 只写其中的 revents；fd 无效时内核只报
+    // POLLNVAL。
     let rc = unsafe {
         libc::poll(
             pollfds.as_mut_ptr(),
@@ -1820,6 +1823,7 @@ fn set_fd_blocking(fd: std::os::fd::RawFd) {
 
 #[cfg(unix)]
 fn set_fd_flag(fd: std::os::fd::RawFd, flag: i32, on: bool) {
+    // SAFETY: 只读改 fd 的状态标志，不碰内存；fd 无效时 fcntl 返回错误。
     unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFL);
         if flags < 0 {
@@ -2050,6 +2054,7 @@ fn process_alive(pid: i32) -> bool {
     if pid <= 1 {
         return false;
     }
+    // SAFETY: 只传整数；信号 0 只做存在检查，pid ≤ 1 上面已排除。
     let sent = unsafe { libc::kill(pid, 0) };
     sent == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
@@ -2434,6 +2439,7 @@ mod tests {
     fn wait_until_group_gone(pgid: i32) -> bool {
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(1) {
+            // SAFETY: 只传整数；信号 0 只查这个进程组还在不在。
             let sent = unsafe { libc::kill(-pgid, 0) };
             if sent != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
                 return true;
@@ -2754,6 +2760,7 @@ mod tests {
         let pid = supervisor.inner.mu.lock().unwrap().tasks[0]
             .pgid
             .expect("pid");
+        // SAFETY: 只传整数；pid 是这个测试里刚起的后台任务的进程组号。
         unsafe { libc::kill(-pid, libc::SIGKILL) };
         let finished = until_settled(supervisor.socket_path(), &id);
         assert_ne!(finished["tasks"][0]["status"], "running", "{finished}");
@@ -2780,6 +2787,7 @@ mod tests {
         struct KillGroup(i32);
         impl Drop for KillGroup {
             fn drop(&mut self) {
+                // SAFETY: 只传整数；self.0 是这个测试里起的后台任务的进程组号。
                 unsafe { libc::kill(-self.0, libc::SIGKILL) };
             }
         }
@@ -2818,6 +2826,7 @@ mod tests {
         }
         impl Drop for Guard {
             fn drop(&mut self) {
+                // SAFETY: 只传整数；pgid 是这个测试拉起的子进程的进程组号。
                 unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
                 let _ = self.child.wait();
                 let _ = fs::remove_dir_all(&self.root);
@@ -2858,6 +2867,7 @@ mod tests {
         fs::write(root.join(format!("group-{other_pgid}")), "1 0\n").unwrap();
         reap_orphaned_task_groups(host_pid);
         assert_eq!(
+            // SAFETY: 信号 0 只查进程在不在，不发信号。
             unsafe { libc::kill(other_pgid, 0) },
             0,
             "启动时间对不上时不能杀"

@@ -601,6 +601,7 @@ mod imp {
             unreachable!("macOS GPUI windows must use AppKit window handles");
         };
         let native_view = handle.ns_view.as_ptr().cast::<Object>();
+        // SAFETY: native_view 来自 GPUI 窗口的 AppKit 句柄，窗口借用期间有效；superview 只读。
         let container: *mut Object = unsafe { msg_send![native_view, superview] };
         assert!(
             !container.is_null(),
@@ -612,6 +613,7 @@ mod imp {
     /// 已经垫上的材质视图，按先后。只认正好是 `NSVisualEffectView` 的：GPUI 的 `Blurred`
     /// 用的是它的子类，不能当成自己的。
     unsafe fn our_views(container: *mut Object) -> Vec<*mut Object> {
+        // SAFETY: 调用方保证 container 是有效的 NSView；按 count 取下标，元素都是 NSView。
         unsafe {
             let subviews: *mut Object = msg_send![container, subviews];
             if subviews.is_null() {
@@ -636,6 +638,8 @@ mod imp {
         material: Material,
         appearance: *mut Object,
     ) -> *mut Object {
+        // SAFETY: 调用方保证 native_view、container 有效，appearance 为空或有效；alloc/init 判空，
+        // addSubview 后父视图持有它，这里 release 一次。
         unsafe {
             let view: *mut Object = msg_send![class!(NSVisualEffectView), alloc];
             let view: *mut Object = msg_send![view, initWithFrame: frame];
@@ -670,6 +674,8 @@ mod imp {
         dark: bool,
     ) {
         let (native_view, container) = native_views(window);
+        // SAFETY: 在主线程调用（GPUI 窗口回调）；native_view 和 container 来自 native_views，
+        // 窗口借用期间有效。各消息参数与 AppKit 声明一致，NSRect 按 #[repr(C)] 与 CGRect 布局相同。
         unsafe {
             let flipped: BOOL = msg_send![container, isFlipped];
             let container_bounds: NSRect = msg_send![container, bounds];
@@ -812,6 +818,7 @@ mod imp {
                 ..Default::default()
             };
             // `GetVersionEx` 会被兼容层改写版本号，`RtlGetVersion` 给的是真的。
+            // SAFETY: info 是本地 OSVERSIONINFOW，dwOSVersionInfoSize 已按它的大小填好。
             let status = unsafe { RtlGetVersion(&mut info) };
             status >= 0 && info.dwBuildNumber >= FIRST_MICA_BUILD
         })
@@ -826,6 +833,8 @@ mod imp {
         };
         let hwnd = handle.hwnd.get() as HWND;
         let dark = BOOL::from(dark);
+        // SAFETY: hwnd 来自 GPUI 窗口的 Win32 句柄，窗口借用期间有效；dark 是本地 BOOL，
+        // 长度如实传入。
         let result = unsafe {
             DwmSetWindowAttribute(
                 hwnd,

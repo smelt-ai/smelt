@@ -4855,6 +4855,7 @@ mod tests {
         let mut guard = PiProcessGuard::new(child);
         guard.kill_and_reap();
 
+        // SAFETY: 信号 0 只查进程在不在，不发信号。
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),
@@ -4893,6 +4894,7 @@ mod tests {
         guard.kill_and_reap();
 
         assert!(marker.exists(), "退出前的收尾没有跑");
+        // SAFETY: 信号 0 只查进程在不在，不发信号。
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     }
 
@@ -4916,6 +4918,7 @@ mod tests {
         let mut guard = PiProcessGuard::new(child);
         guard.kill_and_reap();
 
+        // SAFETY: 信号 0 只查进程在不在，不发信号。
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "到时限必须强杀");
     }
 
@@ -5010,6 +5013,7 @@ mod tests {
             return;
         }
         // 先确认场景成立：掩码确实跨 exec 带进来了，本线程（继承自主线程）挡着 SIGCHLD。
+        // SAFETY: current 是本地 sigset_t（全零合法），set 传空只读出当前掩码。
         let inherited = unsafe {
             let mut current = std::mem::zeroed();
             libc::sigprocmask(libc::SIG_BLOCK, std::ptr::null(), &mut current) == 0
@@ -5023,6 +5027,7 @@ mod tests {
     fn reap_child_with_sigchld_blocked() -> i32 {
         use std::os::unix::process::CommandExt as _;
 
+        // SAFETY: blocked 是本地 sigset_t（全零合法）；只改本线程的信号掩码，这是单独起的探针进程。
         unsafe {
             let mut blocked = std::mem::zeroed();
             if libc::sigemptyset(&mut blocked) != 0
@@ -5045,6 +5050,7 @@ mod tests {
         let pid = child.id() as i32;
         let mut guard = PiProcessGuard::new(child);
         guard.kill_and_reap();
+        // SAFETY: 信号 0 只查进程在不在，不发信号。
         if unsafe { libc::kill(pid, 0) } == -1
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
         {

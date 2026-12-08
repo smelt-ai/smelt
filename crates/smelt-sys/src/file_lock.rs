@@ -101,6 +101,7 @@ fn lock_file(file: &File, mode: LockMode, blocking: bool) -> io::Result<()> {
     if !blocking {
         flags |= libc::LOCK_NB;
     }
+    // SAFETY: fd 来自借用中的 File，调用期间一直有效；flock 只传整数。
     if unsafe { libc::flock(file.as_raw_fd(), flags) } != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -125,6 +126,8 @@ fn lock_file(file: &File, mode: LockMode, blocking: bool) -> io::Result<()> {
     // 锁的起点在 OVERLAPPED 里。空指针会被直接解引用，进程以访问违规退出。
     // 文件不是重叠 IO 打开的，调用会阻塞到拿到锁；hEvent 保持空。
     let mut overlapped = OVERLAPPED::default();
+    // SAFETY: 句柄来自借用中的 File，调用期间有效。File 由标准库打开、不是重叠 IO，调用同步返回，
+    // overlapped 是本地变量，活过这次调用即可。
     let ok = unsafe {
         LockFileEx(
             file.as_raw_handle(),

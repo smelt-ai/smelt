@@ -173,6 +173,7 @@ fn single_usage(process: &Process) -> Usage {
 #[cfg(target_os = "macos")]
 fn private_memory(pid: Pid) -> Option<u64> {
     let pid = i32::try_from(pid.as_u32()).ok()?;
+    // SAFETY: rusage_info_v2 是纯整数的 C 结构，全零是合法值。
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
     // SAFETY: info 是一份完整的 rusage_info_v2，flavor 与之对应，内核最多写这么多字节。
     let read = unsafe {
@@ -246,6 +247,7 @@ pub fn own_memory() -> Option<MemoryBreakdown> {
         + bytes(info.ledger_tag_graphics_footprint_compressed)
         + bytes(info.ledger_purgeable_nonvolatile)
         + bytes(info.ledger_purgeable_novolatile_compressed);
+    // SAFETY: malloc_statistics_t 是纯整数的 C 结构，全零是合法值。
     let mut stats: libc::malloc_statistics_t = unsafe { std::mem::zeroed() };
     // SAFETY: 空 zone 表示所有 zone 合计；stats 是完整的一份。
     unsafe { libc::malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
