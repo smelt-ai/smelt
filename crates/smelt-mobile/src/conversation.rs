@@ -46,7 +46,7 @@ use smelt_runtime_client::{RequestError, RuntimeClient, RuntimeStream};
 
 use crate::api::conversation::{
     ConversationEntry, ConversationEvent, ConversationEventKind, ElicitationTextInput, ImageData,
-    ImageInput, PendingActions, SendFailureKind, SendMessageError, SessionSkill, SessionSkills,
+    ImageInput, SendFailureKind, SendMessageError, SessionSkill, SessionSkills,
 };
 use crate::api::error::{SmeltError, SmeltErrorKind, error, outdated_kind};
 use crate::api::fleet::ConnectionState;
@@ -55,10 +55,6 @@ use crate::connection::{ConnectionEvent, CurrentRuntime, Listener};
 
 /// 订阅时要的尾部条数，也是往前翻一页的条数和缓存里留的条数。
 const PAGE_LIMIT: usize = 100;
-/// 指挥台取待办只要快照头，条目带几条就够。
-const PENDING_ACTIONS_LIMIT: usize = 8;
-/// 单据上印几条上下文。取自待办那份快照头（[`PENDING_ACTIONS_LIMIT`] 条）的末尾。
-pub(crate) const RECENT_CONTEXT: usize = 6;
 /// 动作、翻页可能要先唤醒挂起的会话，比普通短请求宽一些。
 const ACTION_TIMEOUT: Duration = Duration::from_secs(15);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -294,36 +290,6 @@ impl Conversations {
         drop(state);
         watch.wake.notify_all();
         Ok(true)
-    }
-
-    pub(crate) fn pending_actions(&self, session_id: &str) -> Result<PendingActions, SmeltError> {
-        self.pending_details(session_id).map(|(_, actions)| actions)
-    }
-
-    /// 在等的审批和询问，连同取的那一刻它在等的请求身份（跟会话状态的 `pending_request`
-    /// 同一个算法）。指挥台按这个身份认详情，不按认领时摘要里的那个。
-    pub(crate) fn pending_details(
-        &self,
-        session_id: &str,
-    ) -> Result<(Option<String>, PendingActions), SmeltError> {
-        let client = self.client()?;
-        let snapshot = history_page(&client, session_id, usize::MAX, PENDING_ACTIONS_LIMIT)?;
-        let request = smelt_model::acp_session::pending_request_id(
-            snapshot
-                .pending_permissions
-                .first()
-                .map(|permission| permission.id.as_str()),
-            snapshot
-                .pending_elicitation
-                .as_ref()
-                .map(|elicitation| elicitation.id.as_str()),
-        );
-        let actions = PendingActions {
-            permissions: view::permissions(&snapshot.pending_permissions),
-            elicitation: snapshot.pending_elicitation.as_ref().map(view::elicitation),
-            recent: recent_context(&snapshot),
-        };
-        Ok((request, actions))
     }
 
     pub(crate) fn send_message(
@@ -749,7 +715,10 @@ impl Watch {
     /// 推送线程发现订阅已停时也会走这里。两处同时存的话，先拿到待存标记的那个
     /// 还在写，另一处就会直接返回。取消订阅必须等写完，否则调用方立刻读缓存会落空。
     fn flush(&self, cache: Option<&Cache>) {
-        let _flushing = self.flushing.lock().unwrap_or_else(|error| error.into_inner());
+        let _flushing = self
+            .flushing
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let (tail, endpoint_id) = {
             let mut state = self.lock();
             if state.save_due.take().is_none() {
@@ -1232,18 +1201,6 @@ fn message_event(kind: ConversationEventKind, message: String) -> ConversationEv
 // ---------------------------------------------------------------------------
 // 一问一答的请求
 // ---------------------------------------------------------------------------
-
-/// 快照头末尾的几条，带上它们在整段对话里的序号。
-fn recent_context(snapshot: &ConversationSnapshot) -> Vec<ConversationEntry> {
-    let start = snapshot.entries.len().saturating_sub(RECENT_CONTEXT);
-    snapshot.entries[start..]
-        .iter()
-        .enumerate()
-        .map(|(i, entry)| {
-            view::conversation_entry(view::to_i64(snapshot.entries_offset + start + i), entry)
-        })
-        .collect()
-}
 
 /// `acp_snapshot`：`before` 之前的 `limit` 条，和完整的快照头。
 fn history_page(

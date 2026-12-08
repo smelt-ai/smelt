@@ -71,22 +71,29 @@ void main() {
     final backend = RecordingBackend();
     await tester.pumpWidget(host(startModel(backend), const HomeShell()));
     await _settle(tester);
+    expect(
+      find.byType(ConversationPage),
+      findsOneWidget,
+      reason: '指挥台的默认详情是最早等你的那条对话',
+    );
 
     await _tapNav(tester, 'Sessions');
     expect(find.byType(ConversationPage), findsOneWidget);
-    expect(_count(backend, 'watch s-md'), 1, reason: '默认详情显示最近的会话');
+    final watched = _count(backend, 'watch s-md');
+    final unwatched = _count(backend, 'unwatch s-md');
+    expect(watched, unwatched + 1, reason: '默认详情显示最近的会话');
 
     await _tapRow(tester, _latestTitle);
-    expect(_count(backend, 'watch s-md'), 1, reason: '默认详情就是它：不重建');
-    expect(_count(backend, 'unwatch s-md'), 0);
+    expect(_count(backend, 'watch s-md'), watched, reason: '默认详情就是它：不重建');
+    expect(_count(backend, 'unwatch s-md'), unwatched);
 
     await _tapRow(tester, _latestTitle);
-    expect(_count(backend, 'watch s-md'), 1, reason: '已选中的再点一次：不重建');
-    expect(_count(backend, 'unwatch s-md'), 0);
+    expect(_count(backend, 'watch s-md'), watched, reason: '已选中的再点一次：不重建');
+    expect(_count(backend, 'unwatch s-md'), unwatched);
 
     await _tapRow(tester, '首页文案改版');
     expect(_count(backend, 'watch s-copy'), 1);
-    expect(_count(backend, 'unwatch s-md'), 1, reason: '换了会话，旧页退订');
+    expect(_count(backend, 'unwatch s-md'), unwatched + 1, reason: '换了会话，旧页退订');
 
     await tester.pumpWidget(const SizedBox.shrink());
     await _settle(tester);
@@ -111,9 +118,10 @@ void main() {
     expect(find.byType(MachineDetailPage), findsOneWidget);
     expect(_count(backend, 'unwatch s-copy'), 1);
 
+    final before = _count(backend, 'watch s-md');
     await _tapNav(tester, 'Sessions');
     expect(find.byType(ConversationPage), findsOneWidget);
-    expect(_count(backend, 'watch s-md'), 2, reason: '默认内容重新放上来');
+    expect(_count(backend, 'watch s-md'), before + 1, reason: '默认内容重新放上来');
 
     await tester.pumpWidget(const SizedBox.shrink());
     await _settle(tester);
@@ -221,12 +229,13 @@ void main() {
     await _settle(tester);
 
     await _tapNav(tester, 'Sessions');
+    final unwatched = _count(backend, 'unwatch s-md');
     await _attention(tester, model);
     await tester.tap(find.widgetWithText(SnackBarAction, 'Open'));
     await _settle(tester);
 
     expect(_count(backend, 'watch s-copy'), 1);
-    expect(_count(backend, 'unwatch s-md'), 1, reason: '换掉默认详情');
+    expect(_count(backend, 'unwatch s-md'), unwatched + 1, reason: '换掉默认详情');
     expect(find.byType(ConversationPage), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());

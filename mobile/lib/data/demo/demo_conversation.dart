@@ -3,8 +3,8 @@
 /// - `s-fleet`：一段进行中的长对话——用户消息（带一张截图）、助手 markdown（代码块、
 ///   链接）、工具调用（读文件、带 diff 的编辑、带终端输出的命令；完成 / 失败 / 进行中）、
 ///   计划清单、一条后台任务便签、模型与配置项。
-/// - `s-md`：停在一条待批的审批上，和指挥台那张单据（`tc-1`）是同一件事。
-/// - `s-route`：停在一个选择题上，和指挥台那张单据一致。
+/// - `s-md`：停在一条待批的审批上，指挥台上等你的那一行点进来就是它。
+/// - `s-route`：停在一个选择题上。
 /// - 断线那台机器（`rt-build`）上的会话：来自离线缓存的快照。
 /// - 其它会话：空对话。
 library;
@@ -573,7 +573,7 @@ ConversationView _fleet(DateTime now) => _view(
   ],
 );
 
-/// 和指挥台那张单据（`tc-1`）是同一件事。
+/// 指挥台上等你的那一行点进来就是它。
 const _approval = PermissionRequest(
   toolCallId: 'tc-1',
   question: '运行测试，确认链接解析的修复',
@@ -724,41 +724,8 @@ ConversationView _empty(String sessionId) => ConversationView(
   configOptions: const [],
 );
 
-/// 单据上印的上下文（会话最近几条），和真实内核一样取快照末尾 6 条。
 /// 演示对话里改过文件的工具调用：截图审查直达 diff 页用。
 List<ToolCallView> demoEditCalls() => [
   for (final e in _fleet(DateTime.now()).entries)
     if (e.toolCall case final call? when call.kind == ToolKind.edit) call,
 ];
-
-List<ConversationEntry> demoRecentContext(String sessionId, DateTime now) {
-  final entries = switch (sessionId) {
-    's-md' => _markdown(now).entries,
-    's-route' => _route(now).entries,
-    's-relay' => [
-      _e(0, EntryKind.user, text: '把自建 relay 部署到 build-01，用 443 端口。'),
-      _tool(
-        1,
-        'relay-unit',
-        '/etc/systemd/system/iroh-relay.service',
-        ToolKind.edit,
-        ToolStatus.completed,
-      ),
-      _tool(
-        2,
-        'relay-restart',
-        'systemctl restart iroh-relay',
-        ToolKind.execute,
-        ToolStatus.failed,
-        [_terminal('Job for iroh-relay.service failed.', exitCode: 1)],
-      ),
-      _e(
-        3,
-        EntryKind.assistant,
-        text: '重启失败：443 端口已被 nginx 占用。要么停掉 nginx，要么把 relay 换到 8443。',
-      ),
-    ],
-    _ => const <ConversationEntry>[],
-  };
-  return entries.length <= 6 ? entries : entries.sublist(entries.length - 6);
-}

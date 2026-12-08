@@ -533,21 +533,16 @@
   "navAgents": "Agents",
   "navSettings": "Settings",
   "commonCancel": "Cancel",
-  "commonDone": "Done",
   "commonSave": "Save",
   "commonAdd": "Add",
   "commonRetry": "Retry",
   "commonOpen": "Open",
-  "commonClose": "Close",
   "commonDelete": "Delete",
   "commonRename": "Rename",
   "commonCopy": "Copy",
   "commonCopied": "Copied",
   "commonMore": "More",
   "commonNew": "New",
-  "commonAllow": "Allow",
-  "commonDeny": "Deny",
-  "commonAnswer": "Answer",
   "commonView": "View",
   "commonLoading": "Loading…",
   "commonName": "Name",
@@ -1341,14 +1336,6 @@
       }
     }
   },
-  "passTicketNumber": "#{n}",
-  "@passTicketNumber": {
-    "placeholders": {
-      "n": {
-        "type": "int"
-      }
-    }
-  },
   "passWantsToRun": "{agent} wants to run",
   "@passWantsToRun": {
     "placeholders": {
@@ -1373,15 +1360,6 @@
       }
     }
   },
-  "passFailed": "{agent} stopped with an error",
-  "@passFailed": {
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
-  "passContextYou": "You",
   "passLoadingDetails": "Fetching what it needs…",
   "passMoreOptions": "More options",
   "passStampAllowed": "Allowed · {time}",
@@ -1417,20 +1395,6 @@
   "passNoMachinesTitle": "Pair your first machine",
   "passNoMachinesBody": "On your Mac, open Smelt → Settings → Mobile Remote, or run `smeltd pair` on a server, then scan the code.",
   "passScanCode": "Scan pairing code",
-  "passTriageTitle": "{index} of {count}",
-  "@passTriageTitle": {
-    "placeholders": {
-      "index": {
-        "type": "int"
-      },
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "passTriageDone": "All caught up",
-  "passTriageDoneBody": "Every ticket has been handled.",
-  "passOpenConversation": "Open conversation",
   "passWorkingDir": "In {dir}",
   "@passWorkingDir": {
     "placeholders": {

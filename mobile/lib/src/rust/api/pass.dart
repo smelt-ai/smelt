@@ -5,10 +5,9 @@
 
 import '../frb_generated.dart';
 import 'catalog.dart';
-import 'conversation.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 /// 指挥台流：订阅时先推一次当前整份，之后有变化就整份推（和会话列表同一节奏合并）。
 Stream<Pass> passEvents() => RustLib.instance.api.crateApiPassPassEvents();
@@ -83,23 +82,10 @@ class PassStation {
           savedAtMs == other.savedAtMs;
 }
 
-/// 一张单据：一个在等你的会话和它在等什么。
+/// 一张单据：一个在等你的会话。
 class PassTicket {
   final String runtimeId;
   final SessionSummary session;
-
-  /// 第一个待批的审批。详情没取回、或在等的不是审批时为空。
-  final PermissionRequest? permission;
-
-  /// 在等的询问。
-  final Elicitation? elicitation;
-
-  /// 详情取回来了（取回来是空的也算，比如失败本来就没有审批卡）。会话摘要里和「在等
-  /// 什么」有关的字段一变就重取，取回前为 false，`permission` / `elicitation` 为空。
-  final bool detailsLoaded;
-
-  /// 会话最近几条，印在单据上当上下文（旧的在前）。详情没取回时为空。
-  final List<ConversationEntry> recent;
 
   /// 从什么时候开始等（unix 毫秒）：会话最后一次活动的时间；会话没有活动时间时取内核
   /// 第一次看到这张单据的时间。单据按它从早到晚排。
@@ -108,22 +94,12 @@ class PassTicket {
   const PassTicket({
     required this.runtimeId,
     required this.session,
-    this.permission,
-    this.elicitation,
-    required this.detailsLoaded,
-    required this.recent,
     required this.waitingSince,
   });
 
   @override
   int get hashCode =>
-      runtimeId.hashCode ^
-      session.hashCode ^
-      permission.hashCode ^
-      elicitation.hashCode ^
-      detailsLoaded.hashCode ^
-      recent.hashCode ^
-      waitingSince.hashCode;
+      runtimeId.hashCode ^ session.hashCode ^ waitingSince.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -132,9 +108,5 @@ class PassTicket {
           runtimeType == other.runtimeType &&
           runtimeId == other.runtimeId &&
           session == other.session &&
-          permission == other.permission &&
-          elicitation == other.elicitation &&
-          detailsLoaded == other.detailsLoaded &&
-          recent == other.recent &&
           waitingSince == other.waitingSince;
 }

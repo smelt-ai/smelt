@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.12.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 723176191;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -18868400;
 
 // Section: executor
 
@@ -1927,41 +1927,6 @@ fn wire__crate__api__pass__pass_events_impl(
                     let output_ok = Result::<_, ()>::Ok({
                         crate::api::pass::pass_events(api_sink);
                     })?;
-                    Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
-fn wire__crate__api__conversation__pending_actions_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "pending_actions",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_runtime_id = <String>::sse_decode(&mut deserializer);
-            let api_session_id = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::error::SmeltError>((move || {
-                    let output_ok =
-                        crate::api::conversation::pending_actions(api_runtime_id, api_session_id)?;
                     Ok(output_ok)
                 })())
             }
@@ -5460,19 +5425,6 @@ impl SseDecode for Option<crate::api::conversation::ModelSelector> {
     }
 }
 
-impl SseDecode for Option<crate::api::conversation::PermissionRequest> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        if (<bool>::sse_decode(deserializer)) {
-            return Some(<crate::api::conversation::PermissionRequest>::sse_decode(
-                deserializer,
-            ));
-        } else {
-            return None;
-        }
-    }
-}
-
 impl SseDecode for Option<crate::api::push::PushRegistration> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5679,39 +5631,11 @@ impl SseDecode for crate::api::pass::PassTicket {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_runtimeId = <String>::sse_decode(deserializer);
         let mut var_session = <crate::api::catalog::SessionSummary>::sse_decode(deserializer);
-        let mut var_permission =
-            <Option<crate::api::conversation::PermissionRequest>>::sse_decode(deserializer);
-        let mut var_elicitation =
-            <Option<crate::api::conversation::Elicitation>>::sse_decode(deserializer);
-        let mut var_detailsLoaded = <bool>::sse_decode(deserializer);
-        let mut var_recent =
-            <Vec<crate::api::conversation::ConversationEntry>>::sse_decode(deserializer);
         let mut var_waitingSince = <i64>::sse_decode(deserializer);
         return crate::api::pass::PassTicket {
             runtime_id: var_runtimeId,
             session: var_session,
-            permission: var_permission,
-            elicitation: var_elicitation,
-            details_loaded: var_detailsLoaded,
-            recent: var_recent,
             waiting_since: var_waitingSince,
-        };
-    }
-}
-
-impl SseDecode for crate::api::conversation::PendingActions {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_permissions =
-            <Vec<crate::api::conversation::PermissionRequest>>::sse_decode(deserializer);
-        let mut var_elicitation =
-            <Option<crate::api::conversation::Elicitation>>::sse_decode(deserializer);
-        let mut var_recent =
-            <Vec<crate::api::conversation::ConversationEntry>>::sse_decode(deserializer);
-        return crate::api::conversation::PendingActions {
-            permissions: var_permissions,
-            elicitation: var_elicitation,
-            recent: var_recent,
         };
     }
 }
@@ -6019,7 +5943,6 @@ impl SseDecode for crate::api::catalog::SessionSummary {
         let mut var_updatedAt = <i64>::sse_decode(deserializer);
         let mut var_turnStartedAt = <i64>::sse_decode(deserializer);
         let mut var_detail = <Option<String>>::sse_decode(deserializer);
-        let mut var_pendingRequest = <Option<String>>::sse_decode(deserializer);
         let mut var_attention =
             <Option<crate::api::catalog::AttentionItem>>::sse_decode(deserializer);
         let mut var_automation =
@@ -6043,7 +5966,6 @@ impl SseDecode for crate::api::catalog::SessionSummary {
             updated_at: var_updatedAt,
             turn_started_at: var_turnStartedAt,
             detail: var_detail,
-            pending_request: var_pendingRequest,
             attention: var_attention,
             automation: var_automation,
             agent_definition_id: var_agentDefinitionId,
@@ -6481,68 +6403,65 @@ fn pde_ffi_dispatcher_primary_impl(
         47 => wire__crate__api__catalog__open_project_impl(port, ptr, rust_vec_len, data_len),
         48 => wire__crate__api__identity__pair_impl(port, ptr, rust_vec_len, data_len),
         50 => wire__crate__api__pass__pass_events_impl(port, ptr, rust_vec_len, data_len),
-        51 => {
-            wire__crate__api__conversation__pending_actions_impl(port, ptr, rust_vec_len, data_len)
-        }
-        52 => wire__crate__api__fleet__reconnect_runtime_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__catalog__rename_history_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__fleet__rename_runtime_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__draft__resolve_draft_impl(port, ptr, rust_vec_len, data_len),
-        57 => {
+        51 => wire__crate__api__fleet__reconnect_runtime_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__catalog__rename_history_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__fleet__rename_runtime_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__draft__resolve_draft_impl(port, ptr, rust_vec_len, data_len),
+        56 => {
             wire__crate__api__conversation__respond_approval_impl(port, ptr, rust_vec_len, data_len)
         }
-        58 => {
+        57 => {
             wire__crate__api__catalog__run_automation_once_impl(port, ptr, rust_vec_len, data_len)
         }
-        59 => {
+        58 => {
             wire__crate__api__automations__save_automation_impl(port, ptr, rust_vec_len, data_len)
         }
-        60 => wire__crate__api__draft__save_draft_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__files__search_project_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__conversation__send_message_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__catalog__set_automation_enabled_impl(
+        59 => wire__crate__api__draft__save_draft_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__files__search_project_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__conversation__send_message_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__catalog__set_automation_enabled_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__conversation__set_config_option_impl(
+        63 => wire__crate__api__conversation__set_config_option_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        66 => wire__crate__api__fleet__set_runtime_accent_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__conversation__submit_elicitation_impl(
+        65 => wire__crate__api__fleet__set_runtime_accent_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__conversation__submit_elicitation_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        74 => {
+        73 => {
             wire__crate__api__terminal__terminal_stage_image_impl(port, ptr, rust_vec_len, data_len)
         }
-        75 => wire__crate__api__conversation__unwatch_conversation_impl(
+        74 => wire__crate__api__conversation__unwatch_conversation_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        76 => wire__crate__api__agents__update_agent_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__conversation__update_elicitation_text_impl(
+        75 => wire__crate__api__agents__update_agent_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__conversation__update_elicitation_text_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        78 => wire__crate__api__fleet__verify_connections_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__conversation__watch_conversation_impl(
+        77 => wire__crate__api__fleet__verify_connections_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__conversation__watch_conversation_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        80 => wire__crate__api__catalog__workspace_catalog_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__catalog__workspace_catalog_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6563,14 +6482,14 @@ fn pde_ffi_dispatcher_sync_impl(
         42 => wire__crate__api__catalog__mark_read_impl(ptr, rust_vec_len, data_len),
         45 => wire__crate__api__conversation__new_request_id_impl(ptr, rust_vec_len, data_len),
         49 => wire__crate__api__identity__parse_pairing_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__files__resolve_file_link_impl(ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__push__set_push_registration_impl(ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__terminal__terminal_attach_impl(ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__terminal__terminal_detach_impl(ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__terminal__terminal_detach_all_impl(ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__terminal__terminal_input_impl(ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__terminal__terminal_input_segments_impl(ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__terminal__terminal_resize_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__files__resolve_file_link_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__push__set_push_registration_impl(ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__terminal__terminal_attach_impl(ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__terminal__terminal_detach_impl(ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__terminal__terminal_detach_all_impl(ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__terminal__terminal_input_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__terminal__terminal_input_segments_impl(ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__terminal__terminal_resize_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -8557,10 +8476,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::pass::PassTicket {
         [
             self.runtime_id.into_into_dart().into_dart(),
             self.session.into_into_dart().into_dart(),
-            self.permission.into_into_dart().into_dart(),
-            self.elicitation.into_into_dart().into_dart(),
-            self.details_loaded.into_into_dart().into_dart(),
-            self.recent.into_into_dart().into_dart(),
             self.waiting_since.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -8571,28 +8486,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::pass::PassTicket>
     for crate::api::pass::PassTicket
 {
     fn into_into_dart(self) -> crate::api::pass::PassTicket {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::conversation::PendingActions {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.permissions.into_into_dart().into_dart(),
-            self.elicitation.into_into_dart().into_dart(),
-            self.recent.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::api::conversation::PendingActions
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::conversation::PendingActions>
-    for crate::api::conversation::PendingActions
-{
-    fn into_into_dart(self) -> crate::api::conversation::PendingActions {
         self
     }
 }
@@ -9047,7 +8940,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::catalog::SessionSummary {
             self.updated_at.into_into_dart().into_dart(),
             self.turn_started_at.into_into_dart().into_dart(),
             self.detail.into_into_dart().into_dart(),
-            self.pending_request.into_into_dart().into_dart(),
             self.attention.into_into_dart().into_dart(),
             self.automation.into_into_dart().into_dart(),
             self.agent_definition_id.into_into_dart().into_dart(),
@@ -11322,16 +11214,6 @@ impl SseEncode for Option<crate::api::conversation::ModelSelector> {
     }
 }
 
-impl SseEncode for Option<crate::api::conversation::PermissionRequest> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.is_some(), serializer);
-        if let Some(value) = self {
-            <crate::api::conversation::PermissionRequest>::sse_encode(value, serializer);
-        }
-    }
-}
-
 impl SseEncode for Option<crate::api::push::PushRegistration> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -11495,26 +11377,7 @@ impl SseEncode for crate::api::pass::PassTicket {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.runtime_id, serializer);
         <crate::api::catalog::SessionSummary>::sse_encode(self.session, serializer);
-        <Option<crate::api::conversation::PermissionRequest>>::sse_encode(
-            self.permission,
-            serializer,
-        );
-        <Option<crate::api::conversation::Elicitation>>::sse_encode(self.elicitation, serializer);
-        <bool>::sse_encode(self.details_loaded, serializer);
-        <Vec<crate::api::conversation::ConversationEntry>>::sse_encode(self.recent, serializer);
         <i64>::sse_encode(self.waiting_since, serializer);
-    }
-}
-
-impl SseEncode for crate::api::conversation::PendingActions {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <Vec<crate::api::conversation::PermissionRequest>>::sse_encode(
-            self.permissions,
-            serializer,
-        );
-        <Option<crate::api::conversation::Elicitation>>::sse_encode(self.elicitation, serializer);
-        <Vec<crate::api::conversation::ConversationEntry>>::sse_encode(self.recent, serializer);
     }
 }
 
@@ -11785,7 +11648,6 @@ impl SseEncode for crate::api::catalog::SessionSummary {
         <i64>::sse_encode(self.updated_at, serializer);
         <i64>::sse_encode(self.turn_started_at, serializer);
         <Option<String>>::sse_encode(self.detail, serializer);
-        <Option<String>>::sse_encode(self.pending_request, serializer);
         <Option<crate::api::catalog::AttentionItem>>::sse_encode(self.attention, serializer);
         <Option<crate::api::catalog::AutomationSource>>::sse_encode(self.automation, serializer);
         <Option<String>>::sse_encode(self.agent_definition_id, serializer);

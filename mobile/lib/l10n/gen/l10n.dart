@@ -1267,12 +1267,6 @@ abstract class L10n {
   /// **'Cancel'**
   String get commonCancel;
 
-  /// No description provided for @commonDone.
-  ///
-  /// In en, this message translates to:
-  /// **'Done'**
-  String get commonDone;
-
   /// No description provided for @commonSave.
   ///
   /// In en, this message translates to:
@@ -1296,12 +1290,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Open'**
   String get commonOpen;
-
-  /// No description provided for @commonClose.
-  ///
-  /// In en, this message translates to:
-  /// **'Close'**
-  String get commonClose;
 
   /// No description provided for @commonDelete.
   ///
@@ -1338,24 +1326,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'New'**
   String get commonNew;
-
-  /// No description provided for @commonAllow.
-  ///
-  /// In en, this message translates to:
-  /// **'Allow'**
-  String get commonAllow;
-
-  /// No description provided for @commonDeny.
-  ///
-  /// In en, this message translates to:
-  /// **'Deny'**
-  String get commonDeny;
-
-  /// No description provided for @commonAnswer.
-  ///
-  /// In en, this message translates to:
-  /// **'Answer'**
-  String get commonAnswer;
 
   /// No description provided for @commonView.
   ///
@@ -3163,12 +3133,6 @@ abstract class L10n {
   /// **'{count, plural, =1{1 waiting for you} other{{count} waiting for you}}'**
   String passTicketsWaiting(int count);
 
-  /// No description provided for @passTicketNumber.
-  ///
-  /// In en, this message translates to:
-  /// **'#{n}'**
-  String passTicketNumber(int n);
-
   /// No description provided for @passWantsToRun.
   ///
   /// In en, this message translates to:
@@ -3186,18 +3150,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'{agent} has a question'**
   String passHasQuestion(String agent);
-
-  /// No description provided for @passFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'{agent} stopped with an error'**
-  String passFailed(String agent);
-
-  /// No description provided for @passContextYou.
-  ///
-  /// In en, this message translates to:
-  /// **'You'**
-  String get passContextYou;
 
   /// No description provided for @passLoadingDetails.
   ///
@@ -3282,30 +3234,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Scan pairing code'**
   String get passScanCode;
-
-  /// No description provided for @passTriageTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'{index} of {count}'**
-  String passTriageTitle(int index, int count);
-
-  /// No description provided for @passTriageDone.
-  ///
-  /// In en, this message translates to:
-  /// **'All caught up'**
-  String get passTriageDone;
-
-  /// No description provided for @passTriageDoneBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Every ticket has been handled.'**
-  String get passTriageDoneBody;
-
-  /// No description provided for @passOpenConversation.
-  ///
-  /// In en, this message translates to:
-  /// **'Open conversation'**
-  String get passOpenConversation;
 
   /// No description provided for @passWorkingDir.
   ///
