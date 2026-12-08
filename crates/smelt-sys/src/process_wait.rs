@@ -40,6 +40,7 @@ fn reap_direct_child_unix(pid: i32) -> bool {
     }
     loop {
         let mut status = 0;
+        // SAFETY: status 是本地可写的 int；pid > 1 上面已查，只等这一个子进程。
         let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
         if waited == pid {
             return true;
@@ -209,7 +210,9 @@ pub fn wait_child_exit(pid: u32, timeout: Duration) -> bool {
             .name("smelt-child-exit".to_string())
             .spawn(move || {
                 loop {
+                    // SAFETY: siginfo_t 是只含整数和裸指针的 C 结构，全零是合法值。
                     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                    // SAFETY: info 是本地可写的 siginfo_t；WNOWAIT 只看不收，留给 Child 去 wait。
                     let waited = unsafe {
                         libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT)
                     };
@@ -255,13 +258,16 @@ fn pid_is_gone(pid: i32) -> bool {
 fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
     use std::os::fd::{AsRawFd, FromRawFd};
 
+    // SAFETY: 无参数；失败返回负数，下面判。
     let kq = unsafe { libc::kqueue() };
     if kq < 0 {
         return wait_by_parking(pids, timeout);
     }
+    // SAFETY: kq 是上面刚建、判过非负的 fd，只在这里接管。
     let _kq = unsafe { std::os::fd::OwnedFd::from_raw_fd(kq) };
     let mut changes = Vec::with_capacity(pids.len());
     for &pid in pids {
+        // SAFETY: kevent 是只含整数和裸指针的 C 结构，全零是合法值。
         let mut event: libc::kevent = unsafe { std::mem::zeroed() };
         event.ident = pid as usize;
         event.filter = libc::EVFILT_PROC;
@@ -270,6 +276,7 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
         event.udata = pid as *mut libc::c_void;
         changes.push(event);
     }
+    // SAFETY: 同上，全零的 kevent 是合法值。
     let mut events = vec![unsafe { std::mem::zeroed::<libc::kevent>() }; changes.len().max(1)];
     let deadline = std::time::Instant::now() + timeout;
     let mut registering = true;
@@ -283,6 +290,8 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
             tv_sec: remaining.as_secs() as libc::time_t,
             tv_nsec: remaining.subsec_nanos() as libc::c_long,
         };
+        // SAFETY: kq 由 _kq 持有、有效；changes 和 events 是本地 Vec，长度如实传入，内核只往
+        // events 里写；udata 只是带回 pid 的整数，不会被解引用。
         let fired = unsafe {
             libc::kevent(
                 _kq.as_raw_fd(),
@@ -334,6 +343,7 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
 
     let mut watched: Vec<(i32, OwnedFd)> = Vec::new();
     for &pid in pids {
+        // SAFETY: pidfd_open 只传整数，返回新 fd 或负数，下面判。
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) as libc::c_int };
         if fd < 0 {
             if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
@@ -341,6 +351,7 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
             }
             continue;
         }
+        // SAFETY: fd 是 pidfd_open 刚返回、判过非负的，只在这里接管。
         watched.push((pid, unsafe { OwnedFd::from_raw_fd(fd) }));
     }
     if watched.is_empty() {
@@ -361,6 +372,8 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
             return None;
         }
         let millis = (deadline - now).as_millis().min(i32::MAX as u128) as libc::c_int;
+        // SAFETY: fds 是本地 Vec，长度如实传入；poll 只写其中的 revents，里面的 fd 由 watched
+        // 持有、有效。
         let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, millis) };
         if ready < 0 {
             if io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
@@ -400,6 +413,7 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
     }
     let mut handles: Vec<(i32, HANDLE)> = Vec::new();
     for &pid in pids {
+        // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
         let handle = unsafe {
             OpenProcess(
                 PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -409,6 +423,7 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
         };
         if handle.is_null() {
             for (_, opened) in handles {
+                // SAFETY: opened 是本函数打开、还没关的句柄，只关一次。
                 unsafe { CloseHandle(opened) };
             }
             return Some(pid);
@@ -420,6 +435,7 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
     }
     let raw: Vec<HANDLE> = handles.iter().map(|(_, handle)| *handle).collect();
     let millis = u32::try_from(timeout.as_millis()).unwrap_or(INFINITE.saturating_sub(1));
+    // SAFETY: raw 里都是本函数打开的有效句柄，长度如实传入，不超过 64（上面满 64 就停）。
     let waited = unsafe {
         WaitForMultipleObjects(raw.len() as u32, raw.as_ptr(), 0, millis.max(1))
     };
@@ -428,6 +444,7 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
         .filter(|index| *index < handles.len())
         .map(|index| handles[index].0);
     for (_, handle) in handles {
+        // SAFETY: handle 是本函数打开、还没关的句柄，只关一次。
         unsafe { CloseHandle(handle) };
     }
     result.or_else(|| pids.iter().copied().find(|pid| pid_is_gone(*pid)))
@@ -444,6 +461,7 @@ fn reap_direct_child_windows(pid: i32) -> bool {
     if pid <= 1 {
         return true;
     }
+    // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
     let handle = unsafe {
         OpenProcess(
             PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -454,7 +472,9 @@ fn reap_direct_child_windows(pid: i32) -> bool {
     if handle.is_null() {
         return true;
     }
+    // SAFETY: handle 是上面打开并判过非空的句柄。
     unsafe { WaitForSingleObject(handle, INFINITE) };
+    // SAFETY: handle 由本函数打开，只关这一次。
     unsafe { CloseHandle(handle) };
     true
 }
@@ -567,6 +587,7 @@ mod tests {
             .expect("spawn");
         let pid = child.id() as i32;
         let started = Instant::now();
+        // SAFETY: 只传整数；pid 是本测试拉起、还没被收回的子进程。
         let status = wait_child_for(child, Duration::from_millis(200), |pid| unsafe {
             libc::kill(pid as i32, libc::SIGKILL);
         })
@@ -577,6 +598,7 @@ mod tests {
             "到截止就该杀掉并收回，实际 {:?}",
             started.elapsed()
         );
+        // SAFETY: 信号 0 只查进程在不在，不发信号。
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
         assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
     }
@@ -647,6 +669,7 @@ mod tests {
         let started = Instant::now();
         assert!(!wait_until_exit(pid, Duration::from_millis(200)));
         assert!(started.elapsed() < Duration::from_secs(2));
+        // SAFETY: 只传整数；pid 是本测试拉起、还没 wait 的子进程，不会被别的进程复用。
         unsafe {
             libc::kill(pid, libc::SIGKILL);
         }

@@ -346,6 +346,7 @@ pub(crate) fn read_system_proxy() -> Option<SystemProxy> {
     let proxies = store.get_proxies()?;
     // 配了 PAC：系统按脚本选代理，手动那条不跟。
     let pac_enabled = proxies
+        // SAFETY: 只读系统框架导出的常量 CFString，进程内一直有效、不会被改。
         .find(key(unsafe { kSCPropNetProxiesProxyAutoConfigEnable }))
         .and_then(|flag| flag.downcast::<CFNumber>())
         .and_then(|flag| flag.to_i32())
@@ -371,6 +372,7 @@ pub(crate) fn read_system_proxy() -> Option<SystemProxy> {
         )
     };
     let exceptions: Vec<String> = proxies
+        // SAFETY: 只读系统框架导出的常量 CFString，进程内一直有效、不会被改。
         .find(key(unsafe { kSCPropNetProxiesExceptionsList }))
         .and_then(|list| list.downcast::<CFArray>())
         .map(|list| {

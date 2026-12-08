@@ -1023,6 +1023,7 @@ fn process_absent(pid: i32) -> bool {
     if pid <= 1 {
         return true;
     }
+    // SAFETY: 只传整数；信号 0 只做存在检查，pid ≤ 1 上面已排除。
     let sent = unsafe { libc::kill(pid, 0) };
     if sent != 0 {
         return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
@@ -1091,8 +1092,10 @@ pub fn process_start_time(pid: i32) -> Option<std::time::SystemTime> {
 
 #[cfg(target_os = "macos")]
 fn process_start_time_inner(pid: i32) -> Option<std::time::SystemTime> {
+    // SAFETY: proc_bsdinfo 是纯整数和字节数组的 C 结构，全零是合法值。
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: info 是本地值，size 就是它的大小，内核最多写这么多字节。
     let read = unsafe {
         libc::proc_pidinfo(
             pid,
@@ -1121,7 +1124,9 @@ fn process_start_time_inner(pid: i32) -> Option<std::time::SystemTime> {
     static BOOTED_AT: std::sync::OnceLock<Option<std::time::SystemTime>> =
         std::sync::OnceLock::new();
     let booted_at = (*BOOTED_AT.get_or_init(|| {
+        // SAFETY: timespec 是纯整数的 C 结构，全零是合法值。
         let mut boottime: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: boottime 是本地可写的 timespec。
         if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut boottime) } != 0 {
             return None;
         }
@@ -1155,6 +1160,7 @@ fn linux_stat_after_comm(pid: i32) -> Option<String> {
 
 #[cfg(target_os = "linux")]
 fn linux_ticks_per_sec() -> Option<u64> {
+    // SAFETY: 只传整数，不碰内存。
     let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
     (ticks > 0).then_some(ticks as u64)
 }
@@ -1210,6 +1216,7 @@ enum Waitpid {
 #[cfg(unix)]
 fn waitpid_child(pid: i32, options: i32) -> Waitpid {
     let mut status = 0;
+    // SAFETY: status 是本地可写的 int，其余只传整数。
     let waited = unsafe { libc::waitpid(pid, &mut status, options) };
     if waited == pid {
         Waitpid::Reaped
@@ -1227,6 +1234,7 @@ fn process_group_absent(pgid: i32) -> bool {
     if pgid <= 1 {
         return true;
     }
+    // SAFETY: 只传整数；信号 0 只做存在检查，pgid ≤ 1 上面已排除，-pgid 不会指全体。
     let sent = unsafe { libc::kill(-pgid, 0) };
     if sent != 0 {
         return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
@@ -1250,6 +1258,7 @@ fn process_group_members(pgid: i32) -> Vec<i32> {
 
 #[cfg(target_os = "macos")]
 fn process_group_members_os(pgid: i32) -> Vec<i32> {
+    // SAFETY: 缓冲传空、长度 0，只问进程数。
     let mut count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     if count <= 0 {
         return Vec::new();
@@ -1257,6 +1266,7 @@ fn process_group_members_os(pgid: i32) -> Vec<i32> {
     count = count.saturating_add(64);
     let mut pids = vec![0i32; count as usize];
     let bytes = (pids.len() * std::mem::size_of::<i32>()) as libc::c_int;
+    // SAFETY: pids 可写，bytes 就是它的字节数，内核最多写这么多。
     let read = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
     if read <= 0 {
         return Vec::new();
@@ -1273,8 +1283,10 @@ fn process_group_members_os(pgid: i32) -> Vec<i32> {
 
 #[cfg(target_os = "macos")]
 fn process_group_id(pid: i32) -> Option<i32> {
+    // SAFETY: proc_bsdinfo 是纯整数和字节数组的 C 结构，全零是合法值。
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: info 是本地值，size 就是它的大小，内核最多写这么多字节。
     let read = unsafe {
         libc::proc_pidinfo(
             pid,
@@ -6186,6 +6198,7 @@ mod process_reap_tests {
     }
 
     fn process_exists(pid: i32) -> bool {
+        // SAFETY: 信号 0 只查进程在不在，不发信号。
         unsafe { libc::kill(pid, 0) == 0 }
     }
 
@@ -6195,13 +6208,19 @@ mod process_reap_tests {
     /// 在多线程测试进程里 fork 是安全的。
     fn spawn_orphaned_sleep() -> i32 {
         let mut pipe = [0; 2];
+        // SAFETY: pipe 是本地两元素数组，pipe() 只往里写两个 fd。
         assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
+        // SAFETY: 子进程分支只调异步信号安全的函数（fork/setsid/close/getpid/write/execv/_exit），
+        // 不分配内存、不碰锁。
         let first = unsafe { libc::fork() };
         assert!(first >= 0, "fork 失败");
         if first == 0 {
             // 中间进程：只 fork + _exit，不碰任何锁。
+            // SAFETY: 中间进程只再 fork 一次就 _exit，同样不碰锁。
             let second = unsafe { libc::fork() };
             if second == 0 {
+                // SAFETY: 孙进程里只调异步信号安全的函数；写的是本地 pid 的字节；argv
+                // 以空指针结尾，指向静态 C 字面量。
                 unsafe {
                     libc::setsid();
                     libc::close(pipe[0]);
@@ -6222,12 +6241,16 @@ mod process_reap_tests {
                     libc::_exit(127);
                 }
             }
+            // SAFETY: _exit 不跑析构和 atexit，fork 出的中间进程直接退出。
             unsafe { libc::_exit(0) };
         }
+        // SAFETY: pipe[1] 是本测试建的写端，父进程这边只关这一次。
         unsafe { libc::close(pipe[1]) };
         let pid = read_pid(pipe[0]);
+        // SAFETY: pipe[0] 读完了，只关这一次。
         unsafe { libc::close(pipe[0]) };
         let mut status = 0;
+        // SAFETY: status 是本地可写的 int；first 是本测试 fork 出的直接子进程。
         unsafe { libc::waitpid(first, &mut status, 0) };
         assert!(pid > 1, "孙进程 pid 非法");
         // 确认真是“收养”关系：不是我们的 child。
@@ -6243,6 +6266,7 @@ mod process_reap_tests {
         let mut pid: libc::pid_t = 0;
         let mut read_bytes = 0;
         while read_bytes < std::mem::size_of::<libc::pid_t>() {
+            // SAFETY: 写入范围不出 pid 这个本地变量：从偏移 read_bytes 起，长度正好到它末尾。
             let n = unsafe {
                 libc::read(
                     fd,
@@ -6262,6 +6286,7 @@ mod process_reap_tests {
     #[test]
     fn sigkill_without_waitpid_leaves_a_zombie() {
         let (mut child, pid) = spawn_sleep();
+        // SAFETY: 只传整数；pid 是本测试用 process_group(0) 拉起的子进程，-pid 是它自己的组。
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
         }
@@ -6306,6 +6331,7 @@ mod process_reap_tests {
     #[test]
     fn kill_and_reap_live_foreign_pid_fails_closed() {
         let me = std::process::id() as i32;
+        // SAFETY: 无参数，只读本进程的进程组号。
         if unsafe { libc::getpgrp() } == me {
             // 直接跑测试二进制时自己是组长：kill(-me) 等于自杀，跳过
             // （cargo test 下永不命中——cargo 才是组长）。
@@ -6339,6 +6365,7 @@ mod process_reap_tests {
     /// 用测试进程自己的组当“活陌生组”（waitpid 对它必 ECHILD）。
     #[test]
     fn prove_finds_live_foreign_group_without_signaling() {
+        // SAFETY: 无参数，只读本进程的进程组号。
         let pgid = unsafe { libc::getpgrp() };
         assert!(!prove_process_group_dead(pgid, Duration::from_millis(100)));
         // 还活着（废话）——重点是上面那行没杀任何东西：100ms 超时立刻返回，
@@ -6425,14 +6452,17 @@ mod process_reap_tests {
     fn group_left_as_zombies_under_non_reaping_init_is_proven_dead() {
         let mut pipe = [0; 2];
         // O_CLOEXEC：别的测试同时拉起的子进程不要带走这两个 fd。
-        assert_eq!(
-            unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) },
-            0
-        );
+        // SAFETY: pipe 是本地两元素数组，pipe2 只往里写两个 fd。
+        let piped = unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) };
+        assert_eq!(piped, 0);
+        // SAFETY: 子进程分支只调异步信号安全的函数
+        // （prctl/fork/setpgid/close/getpid/write/pause/execv/_exit），不分配内存、不碰锁。
         let init = unsafe { libc::fork() };
         assert!(init >= 0, "fork 失败");
         if init == 0 {
             // 多线程测试进程 fork 出来的，只用 async-signal-safe 调用。
+            // SAFETY: 这里是 fork 出的子进程：只调异步信号安全的函数；写的是本地 pid 的字节；argv
+            // 以空指针结尾，指向静态 C 字面量。
             unsafe {
                 // 像容器的 PID 1：孤儿过继给它，它却从不 wait。这个属性跨 exec 保留。
                 libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1 as libc::c_ulong);
@@ -6463,12 +6493,15 @@ mod process_reap_tests {
                 libc::_exit(127);
             }
         }
+        // SAFETY: pipe[1] 是本测试建的写端，父进程这边只关这一次。
         unsafe { libc::close(pipe[1]) };
         let leader = read_pid(pipe[0]);
+        // SAFETY: pipe[0] 读完了，只关这一次。
         unsafe { libc::close(pipe[0]) };
 
         let dead = kill_and_reap_process_group(leader, Duration::from_secs(5));
         let left = super::process_group_members(leader);
+        // SAFETY: 只传整数；init 是本测试 fork 出、还没被收的直接子进程。
         unsafe {
             libc::kill(init, libc::SIGKILL);
             libc::waitpid(init, std::ptr::null_mut(), 0);

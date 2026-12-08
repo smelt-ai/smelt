@@ -549,6 +549,7 @@ mod tests {
             std::env::temp_dir().join(format!("smelt-session-dir-tests-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: 测试用 nextest 跑，每个测试一个进程；此时这个进程里没有别的线程在读写环境变量。
         unsafe { std::env::set_var("SMELT_GHOST_SESSIONS_DIR", &dir) };
         let result = f();
         let _ = std::fs::remove_dir_all(&dir);

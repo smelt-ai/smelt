@@ -22,6 +22,7 @@ pub fn pid_is_alive(pid: u32) -> bool {
         if pid <= 0 {
             return false;
         }
+        // SAFETY: 参数全是整数、不碰内存；信号 0 只做存在和权限检查，pid ≤ 0 上面已排除。
         let signalled = unsafe { libc::kill(pid, 0) } == 0;
         signalled || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
@@ -47,6 +48,7 @@ pub fn terminate_pid(pid: u32) -> io::Result<()> {
         if pid <= 0 {
             return Ok(());
         }
+        // SAFETY: 只传整数；pid ≤ 0（进程组、全体）上面已排除。
         if unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
             return Ok(());
         }
@@ -113,6 +115,7 @@ impl ProcessTree {
         #[cfg(unix)]
         {
             let pid = i32::try_from(self.child.id()).unwrap_or(i32::MAX);
+            // SAFETY: 只传整数；pid > 1，-pid 指这个子进程自己的进程组，不会打到全体或 init。
             if pid > 1 && unsafe { libc::kill(-pid, libc::SIGTERM) } != 0 {
                 let error = io::Error::last_os_error();
                 if error.raw_os_error() != Some(libc::ESRCH) {
@@ -139,6 +142,7 @@ impl ProcessTree {
         #[cfg(unix)]
         {
             let pid = i32::try_from(self.child.id()).unwrap_or(i32::MAX);
+            // SAFETY: 同上，pid > 1，-pid 是这个子进程自己的进程组。
             if pid > 1 && unsafe { libc::kill(-pid, libc::SIGKILL) } != 0 {
                 let error = io::Error::last_os_error();
                 if error.raw_os_error() != Some(libc::ESRCH) {
@@ -212,6 +216,7 @@ pub fn signal_tree(pid: u32, signal: TreeSignal) -> io::Result<()> {
             TreeSignal::Kill => libc::SIGKILL,
         };
         let pid = i32::try_from(pid).map_err(|_| io::Error::other("pid out of range"))?;
+        // SAFETY: 只传整数；函数开头已排除 pid ≤ 1，-pid 不会是全体或本进程组。
         if unsafe { libc::kill(-pid, signo) } == 0 {
             return Ok(());
         }
@@ -396,7 +401,10 @@ mod windows {
 
     pub struct OwnedHandle(HANDLE);
 
+    // SAFETY: OwnedHandle 独占一个内核对象句柄，只在 Drop 里关；Windows
+    // 句柄可以在任意线程使用和关闭。
     unsafe impl Send for OwnedHandle {}
+    // SAFETY: &OwnedHandle 只交出句柄值；内核对象的这些 API 允许多线程同时调用。
     unsafe impl Sync for OwnedHandle {}
 
     impl OwnedHandle {
@@ -408,24 +416,30 @@ mod windows {
     impl Drop for OwnedHandle {
         fn drop(&mut self) {
             if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+                // SAFETY: 句柄归这个 OwnedHandle 独占，判过有效，只在这里关一次。
                 unsafe { CloseHandle(self.0) };
             }
         }
     }
 
     pub fn pid_is_alive(pid: u32) -> bool {
+        // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid) };
         if process.is_null() {
+            // SAFETY: 无参数，只读本线程的错误码。
             return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
         }
         // 句柄带 SYNCHRONIZE。进程退出后这个句柄变成有信号。
         // `GetExitCodeProcess == STILL_ACTIVE` 会把真的以 259 退出的进程当成还活着。
+        // SAFETY: process 是上面打开并判过非空的句柄；超时 0 只查状态不等待。
         let running = unsafe { WaitForSingleObject(process, 0) } == WAIT_TIMEOUT;
+        // SAFETY: process 由本函数打开，只关这一次。
         unsafe { CloseHandle(process) };
         running
     }
 
     pub fn terminate_pid(pid: u32) -> io::Result<()> {
+        // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
         let process = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid) };
         if process.is_null() {
             let error = io::Error::last_os_error();
@@ -434,10 +448,13 @@ mod windows {
             }
             return Ok(());
         }
+        // SAFETY: process 是上面打开并判过非空的句柄，带 PROCESS_TERMINATE 权限。
         let killed = unsafe { TerminateProcess(process, 1) } != 0;
         if killed {
+            // SAFETY: process 仍有效，带 SYNCHRONIZE 权限。
             unsafe { WaitForSingleObject(process, INFINITE) };
         }
+        // SAFETY: process 由本函数打开，只关这一次。
         unsafe { CloseHandle(process) };
         if killed {
             Ok(())
@@ -447,6 +464,7 @@ mod windows {
     }
 
     pub fn terminate_job(job: HANDLE) -> io::Result<()> {
+        // SAFETY: 只传句柄值和整数；句柄由内核校验，无效时调用失败返回 0。
         if unsafe { TerminateJobObject(job, 1) } == 0 {
             Err(io::Error::last_os_error())
         } else {
@@ -468,6 +486,7 @@ mod windows {
                 return Err(error);
             }
         };
+        // SAFETY: job 由 OwnedHandle 持有、有效；child 还活着，它的句柄由 Child 持有。
         let assigned = unsafe { AssignProcessToJobObject(job.raw(), child.as_raw_handle()) } != 0;
         let assign_error = if assigned {
             None
@@ -489,13 +508,17 @@ mod windows {
     }
 
     fn prepare_job() -> io::Result<OwnedHandle> {
+        // SAFETY: 两个空指针表示默认安全属性、不命名；失败返回空句柄，下面判空。
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
             return Err(io::Error::last_os_error());
         }
         let job = OwnedHandle(job);
+        // SAFETY: JOBOBJECT_EXTENDED_LIMIT_INFORMATION 是纯整数的 C 结构，全零是合法值。
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: job 有效；info 是本地值，类型与 JobObjectExtendedLimitInformation 对应，
+        // 长度如实传入。
         let ok = unsafe {
             SetInformationJobObject(
                 job.raw(),
@@ -511,14 +534,17 @@ mod windows {
     }
 
     fn resume_process(pid: u32) -> io::Result<()> {
+        // SAFETY: 只传整数参数；失败返回空或 INVALID_HANDLE_VALUE，下面判。
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
         if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
         let _snapshot = OwnedHandle(snapshot);
+        // SAFETY: THREADENTRY32 是纯整数的 C 结构，全零是合法值。
         let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
         let mut resumed = false;
+        // SAFETY: snapshot 有效（_snapshot 持有）；entry 是本地值，dwSize 已按结构大小填好。
         if unsafe { Thread32First(snapshot, &mut entry) } == 0 {
             return Err(io::Error::other(
                 "the suspended process has no thread to resume",
@@ -526,9 +552,12 @@ mod windows {
         }
         loop {
             if entry.th32OwnerProcessID == pid {
+                // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
                 let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
                 if !thread.is_null() {
+                    // SAFETY: thread 是上面打开并判过非空的句柄，带 THREAD_SUSPEND_RESUME 权限。
                     let previous = unsafe { ResumeThread(thread) };
+                    // SAFETY: thread 由本循环打开，只关这一次。
                     unsafe { CloseHandle(thread) };
                     if previous == u32::MAX {
                         return Err(io::Error::last_os_error());
@@ -537,6 +566,7 @@ mod windows {
                 }
             }
             entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+            // SAFETY: 同 Thread32First：snapshot 有效，entry 的 dwSize 刚重新填好。
             if unsafe { Thread32Next(snapshot, &mut entry) } == 0 {
                 break;
             }
@@ -563,6 +593,7 @@ mod windows {
     pub fn peer_user_and_executable(pid: u32) -> io::Result<(bool, PathBuf)> {
         let process = open_query(pid)?;
         let _process = OwnedHandle(process);
+        // SAFETY: 无参数，返回本进程的伪句柄，不用关。
         let current = user_sid_bytes(unsafe { GetCurrentProcess() })?;
         let peer = user_sid_bytes(process)?;
         let executable = image_path(process)?;
@@ -570,6 +601,7 @@ mod windows {
     }
 
     fn open_query(pid: u32) -> io::Result<HANDLE> {
+        // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if process.is_null() {
             Err(io::Error::last_os_error())
@@ -581,6 +613,7 @@ mod windows {
     fn image_path(process: HANDLE) -> io::Result<PathBuf> {
         let mut buf = vec![0u16; 32 * 1024];
         let mut len = buf.len() as u32;
+        // SAFETY: process 有效（调用方持有）；buf 可写，len 如实给出容量，函数最多写这么多个 u16。
         let ok = unsafe { QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut len) };
         if ok == 0 {
             return Err(io::Error::last_os_error());
@@ -589,17 +622,20 @@ mod windows {
     }
 
     pub fn current_user_key() -> io::Result<String> {
+        // SAFETY: 无参数，返回本进程的伪句柄，不用关。
         let bytes = user_sid_bytes(unsafe { GetCurrentProcess() })?;
         Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
     }
 
     fn user_sid_bytes(process: HANDLE) -> io::Result<Vec<u8>> {
         let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: process 有效（调用方持有）；token 是本地可写的句柄变量。
         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
         let _token = OwnedHandle(token);
         let mut needed = 0u32;
+        // SAFETY: 缓冲传空、长度 0，只问所需长度；needed 是本地可写的 u32。
         unsafe {
             GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
         }
@@ -607,6 +643,7 @@ mod windows {
             return Err(io::Error::last_os_error());
         }
         let mut buffer = vec![0u8; needed as usize];
+        // SAFETY: buffer 可写，长度 needed 如实传入；token 由 _token 持有、有效。
         if unsafe {
             GetTokenInformation(
                 token,
@@ -619,11 +656,14 @@ mod windows {
         {
             return Err(io::Error::last_os_error());
         }
-        let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
+        // SAFETY: GetTokenInformation 成功时 buffer 开头是一份完整的 TOKEN_USER；Vec<u8>
+        // 不保证对齐，所以按不对齐读出一份副本。
+        let user = unsafe { buffer.as_ptr().cast::<TOKEN_USER>().read_unaligned() };
         let sid = user.User.Sid;
         if sid.is_null() {
             return Err(io::Error::other("the process token has no user SID"));
         }
+        // SAFETY: sid 判过非空，指向 buffer 里 GetTokenInformation 填好的 SID，buffer 还活着。
         let len = unsafe { GetLengthSid(sid) } as usize;
         if len == 0 {
             return Err(io::Error::other(
@@ -631,6 +671,7 @@ mod windows {
             ));
         }
         let mut bytes = vec![0u8; len];
+        // SAFETY: sid 指向 buffer 里长 len 字节的 SID；bytes 是新分配的 len 字节，两者不重叠。
         unsafe {
             std::ptr::copy_nonoverlapping(sid.cast::<u8>(), bytes.as_mut_ptr(), len);
         }
@@ -659,8 +700,10 @@ mod windows {
     fn assign_and_resume(pid: u32) -> io::Result<OwnedHandle> {
         let job = prepare_job()?;
         let process = open_for_job(pid)?;
+        // SAFETY: job 由 OwnedHandle 持有；process 是 open_for_job 刚打开的有效句柄。
         let assigned = unsafe { AssignProcessToJobObject(job.raw(), process) } != 0;
         let assign_error = (!assigned).then(io::Error::last_os_error);
+        // SAFETY: process 由本函数打开，只关这一次。
         unsafe { CloseHandle(process) };
         if let Some(error) = assign_error {
             return Err(error);
@@ -672,7 +715,9 @@ mod windows {
     pub fn attach_running(pid: u32) -> io::Result<()> {
         let job = prepare_job()?;
         let process = open_for_job(pid)?;
+        // SAFETY: job 由 OwnedHandle 持有；process 是 open_for_job 刚打开的有效句柄。
         let assigned = unsafe { AssignProcessToJobObject(job.raw(), process) } != 0;
+        // SAFETY: process 由本函数打开，只关这一次。
         unsafe { CloseHandle(process) };
         if !assigned {
             return Err(io::Error::last_os_error());
@@ -698,6 +743,7 @@ mod windows {
     }
 
     pub fn process_started_at(pid: u32) -> Option<SystemTime> {
+        // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if process.is_null() {
             return None;
@@ -718,6 +764,7 @@ mod windows {
         let mut exited = FILETIME::default();
         let mut kernel = FILETIME::default();
         let mut user = FILETIME::default();
+        // SAFETY: process 有效（调用方持有）；四个 FILETIME 都是本地可写的值。
         if unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) } == 0
         {
             return Err(io::Error::last_os_error());
@@ -726,6 +773,7 @@ mod windows {
     }
 
     pub fn retire_predecessor(pid: u32, grace: Duration) -> io::Result<bool> {
+        // SAFETY: 无参数，返回本进程的伪句柄，不用关。
         let ours = creation_ticks(unsafe { GetCurrentProcess() })?;
         retire_if_born_before(pid, grace, ours)
     }
@@ -737,6 +785,7 @@ mod windows {
         grace: Duration,
         born_before: u64,
     ) -> io::Result<bool> {
+        // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
         let process = unsafe {
             OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
@@ -757,25 +806,30 @@ mod windows {
             return Ok(false);
         }
         let millis = u32::try_from(grace.as_millis()).unwrap_or(INFINITE - 1);
+        // SAFETY: process 由 OwnedHandle 持有、有效，带 SYNCHRONIZE 权限。
         match unsafe { WaitForSingleObject(process.raw(), millis) } {
             WAIT_OBJECT_0 => return Ok(false),
             WAIT_TIMEOUT => {}
             _ => return Err(io::Error::last_os_error()),
         }
+        // SAFETY: process 有效，带 PROCESS_TERMINATE 权限。
         if unsafe { TerminateProcess(process.raw(), 1) } == 0 {
             let error = io::Error::last_os_error();
             // 恰好在这一刻自己退了。
+            // SAFETY: process 有效；超时 0 只查状态不等待。
             if unsafe { WaitForSingleObject(process.raw(), 0) } == WAIT_OBJECT_0 {
                 return Ok(false);
             }
             return Err(error);
         }
         // TerminateProcess 只是发起。等它真的退出，它手里的管道实例和锁才都关掉。
+        // SAFETY: process 有效，带 SYNCHRONIZE 权限。
         unsafe { WaitForSingleObject(process.raw(), INFINITE) };
         Ok(true)
     }
 
     fn open_for_job(pid: u32) -> io::Result<HANDLE> {
+        // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
         let process = unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid) };
         if process.is_null() {
             Err(io::Error::last_os_error())

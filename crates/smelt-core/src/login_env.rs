@@ -62,6 +62,9 @@ fn detect_user_shell() -> String {
     {
         return shell;
     }
+    // SAFETY: getpwuid 返回的记录在下一次 getpw* 调用前有效，这里马上拷出 pw_shell，指针都判过空。
+    // macOS 上这份记录按线程存放；Linux 上靠进程里没有别处同时调不可重入的
+    // getpw*（本仓库只有这一处，std 用的是 _r 版本）。
     #[cfg(unix)]
     unsafe {
         let uid = libc::getuid();
@@ -165,6 +168,7 @@ fn run_probe_with_timeout(shell: &str) -> Option<String> {
         Ok(Err(_)) => None,
         Err(_) => {
             // 超时熔断保护：kill 挂起的子进程，防止阻塞 GUI
+            // SAFETY: 只传整数、不碰内存；pid 是上面拉起、到时还没退出的探针子进程。
             #[cfg(unix)]
             unsafe {
                 libc::kill(pid as libc::pid_t, libc::SIGKILL);

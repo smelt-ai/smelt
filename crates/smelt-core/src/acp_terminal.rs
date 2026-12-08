@@ -482,6 +482,8 @@ fn kill_pid(pid: u32) {
     if pid == 0 {
         return;
     }
+    // SAFETY: 只传整数、不碰内存；pid 非 0，是本模块用 process_group(0) 拉起的终端进程，-pid
+    // 是它自己的组。
     #[cfg(unix)]
     unsafe {
         // 创建时用了 process_group(0)，负 pid 杀掉整组。

@@ -408,6 +408,7 @@ fn session_avatar(index: usize) -> Bounds<Pixels> {
 
 #[gpui::test]
 fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
+    // SAFETY: 这个测试二进制只有这一个测试，函数一开头就设，此时没有别的线程在读写环境变量。
     unsafe {
         std::env::set_var("GPUI_A11Y_ACTIVE", "1");
     }

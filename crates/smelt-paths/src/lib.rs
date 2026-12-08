@@ -244,6 +244,8 @@ fn pid_is_alive(pid: u32) -> bool {
     }
     // 先落到变量里：`unsafe { … }` 开头的一行会被当成语句，后面的 `||` 就成了闭包。
     // 紧接着读 errno，中间不能再有系统调用。
+    // SAFETY: 参数全是整数、不碰内存；信号 0 只做存在和权限检查，pid ≤ 0（进程组、
+    // 全体）上面已排除。
     let signalled = unsafe { libc::kill(pid, 0) } == 0;
     signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
@@ -259,12 +261,16 @@ fn pid_is_alive(pid: u32) -> bool {
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
+    // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
+        // SAFETY: 无参数，只读本线程的错误码。
         return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
     }
     let mut code = 0u32;
+    // SAFETY: process 是上面打开并判过非空的句柄；code 是本地可写的 u32。
     let queried = unsafe { GetExitCodeProcess(process, &mut code) } != 0;
+    // SAFETY: process 由本函数打开，只关这一次，之后不再用。
     unsafe { CloseHandle(process) };
     // 查不到退出码时当它活着：只是晚些再删，不会删错。
     !queried || code == STILL_ACTIVE as u32

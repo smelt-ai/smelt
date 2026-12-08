@@ -14,6 +14,7 @@ fn history_rename_writes_metadata_overlay() {
             .unwrap_or(0)
     ));
     let _ = std::fs::create_dir_all(&dir);
+    // SAFETY: 测试用 nextest 跑，每个测试一个进程；此时这个进程里没有别的线程在读写环境变量。
     unsafe { std::env::set_var("SMELT_SESSION_METADATA_DIR", &dir) };
     let (server, mut client) = RuntimeStream::pair().unwrap();
     writeln!(
@@ -55,6 +56,8 @@ fn history_rename_writes_metadata_overlay() {
         .as_deref(),
         Some("夜里那次排查")
     );
+    // SAFETY: 测试用 nextest 跑，每个测试一个进程；这个进程里别的线程（如有）读环境变量只经
+    // std::env，和这里的修改由 std 内部的锁串行。
     unsafe { std::env::remove_var("SMELT_SESSION_METADATA_DIR") };
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -6,6 +6,7 @@ fn with_directory_env<T>(f: impl FnOnce() -> T) -> T {
     let dir = std::env::temp_dir().join(format!("smelt-session-dir-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // SAFETY: 测试用 nextest 跑，每个测试一个进程；此时这个进程里没有别的线程在读写环境变量。
     unsafe { std::env::set_var("SMELT_GHOST_SESSIONS_DIR", &dir) };
     let result = f();
     clear_session_directory_for_test();
@@ -482,6 +483,8 @@ fn reopened_terminal_without_hooks_keeps_resume_identity_across_another_restart(
             std::path::PathBuf::from(std::env::var_os("SMELT_GHOST_SESSIONS_DIR").unwrap())
                 .join("metadata");
         std::fs::create_dir_all(&metadata_dir).unwrap();
+        // SAFETY: 测试用 nextest 跑，每个测试一个进程；这个进程里别的线程（如有）读环境变量只经
+        // std::env，和这里的修改由 std 内部的锁串行。
         unsafe { std::env::set_var("SMELT_SESSION_METADATA_DIR", &metadata_dir) };
         smelt_core::session_metadata::set_custom_title(
             smelt_core::agent_kind::TerminalAgentKind::Antigravity.into(),
@@ -574,6 +577,7 @@ fn reopened_terminal_without_hooks_keeps_resume_identity_across_another_restart(
             next.resume_launch("resume-term").map(|resume| resume.run),
             Some(expected_run)
         );
+        // SAFETY: 同上。
         unsafe { std::env::remove_var("SMELT_SESSION_METADATA_DIR") };
     });
 }

@@ -36,8 +36,11 @@ fn next_session_event(
 /// 字节从这里读）。`cell` 是桌面报来的格子像素，0 表示还没报。
 fn session_for(script: &[u8], cell: (u16, u16)) -> (Session, std::fs::File) {
     let mut fds = [0i32; 2];
+    // SAFETY: fds 是本地两元素数组，pipe 只往里写两个 fd。
     assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe() 失败");
+    // SAFETY: fds[0] 是 pipe 刚建的读端，只在这里接管。
     let probe = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+    // SAFETY: fds[1] 是 pipe 刚建的写端，只在这里接管。
     let master = unsafe { std::fs::File::from_raw_fd(fds[1]) };
     let state = Arc::new(Mutex::new(SessionState::default()));
     let replies = Arc::new(Mutex::new(VecDeque::new()));

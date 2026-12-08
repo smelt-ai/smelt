@@ -8,10 +8,13 @@ use super::*;
 /// Phase/管道语义——这里只关心几何。读端故意忘掉，pid 也不是真子进程。
 fn make_session(rows: u16, cols: u16) -> Arc<Session> {
     let mut fds = [0i32; 2];
+    // SAFETY: fds 是本地两元素数组，pipe 只往里写两个 fd。
     assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe() 失败");
     // 读端留着不关，否则往写端 resize 时可能吃 SIGPIPE。
+    // SAFETY: fds[0] 是 pipe 刚建的读端，只在这里接管。
     let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
     std::mem::forget(read_end);
+    // SAFETY: fds[1] 是 pipe 刚建的写端，只在这里接管。
     let master = unsafe { std::fs::File::from_raw_fd(fds[1]) };
 
     let state = Arc::new(Mutex::new(SessionState::default()));

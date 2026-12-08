@@ -49,6 +49,10 @@ mod mac {
         if !std::path::Path::new(path).exists() {
             return Err(format!("file not found: {path}"));
         }
+        // SAFETY: 在主线程调用（host 的动作处理，GPUI App 上下文）。source 和 url 都判过非空；
+        // ivar "url" 注册时声明为 *mut Object，换值时新的先 retain、旧的 release 一次。
+        // QLPreviewPanel 先用 Class::get 探测过，各消息的参数和返回类型与 AppKit/Quick Look
+        // 的声明一致。
         autoreleasepool(|| unsafe {
             let source = source()?;
             let url = file_url(path)?;
@@ -86,11 +90,13 @@ mod mac {
 
     unsafe fn file_url(path: &str) -> Result<*mut Object, String> {
         let c = CString::new(path).map_err(|_| "invalid path".to_string())?;
+        // SAFETY: c 以 0 结尾、调用期间有效；返回的 NSString 已 autorelease，下面判空。
         let string: *mut Object =
             unsafe { msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()] };
         if string.is_null() {
             return Err("invalid path".into());
         }
+        // SAFETY: string 判过非空；返回的 NSURL 已 autorelease，下面判空。
         let url: *mut Object = unsafe { msg_send![class!(NSURL), fileURLWithPath: string] };
         if url.is_null() {
             return Err("invalid path".into());
@@ -111,6 +117,7 @@ mod mac {
                     .ok_or_else(|| "Quick Look source class".to_string())?;
                 decl.add_ivar::<*mut Object>("url");
                 extern "C" fn count(this: &Object, _: Sel, _panel: *mut Object) -> isize {
+                    // SAFETY: this 是这个类的实例，ivar "url" 注册时声明为 *mut Object。
                     let url: *mut Object = unsafe { *this.get_ivar("url") };
                     if url.is_null() { 0 } else { 1 }
                 }
@@ -120,8 +127,11 @@ mod mac {
                     _panel: *mut Object,
                     _index: isize,
                 ) -> *mut Object {
+                    // SAFETY: this 是这个类的实例，ivar "url" 注册时声明为 *mut Object。
                     unsafe { *this.get_ivar("url") }
                 }
+                // SAFETY: 两个回调的签名与 QLPreviewPanelDataSource 这两个方法的参数、
+                // 返回类型一致。
                 unsafe {
                     decl.add_method(
                         sel!(numberOfPreviewItemsInPreviewPanel:),
@@ -135,10 +145,12 @@ mod mac {
                 decl.register()
             }
         };
+        // SAFETY: class 是上面注册或取到的 NSObject 子类；new 返回 +1 的实例，判过空后常驻。
         let object: *mut Object = unsafe { msg_send![class, new] };
         if object.is_null() {
             return Err("Quick Look source".into());
         }
+        // SAFETY: object 判过非空，是这个类的实例；ivar "url" 声明为 *mut Object。
         unsafe { (*object).set_ivar::<*mut Object>("url", std::ptr::null_mut()) };
         SOURCE.with(|cell| cell.set(object));
         Ok(object)
@@ -150,6 +162,7 @@ mod mac {
         if target.is_null() {
             return;
         }
+        // SAFETY: target 判过非空，是 AppKit 对象；class 消息返回它的类。
         let class: *const Class = unsafe { msg_send![target, class] };
         let key = class as usize;
         let done = PATCHED.with(|cell| {
@@ -166,11 +179,13 @@ mod mac {
         }
         extern "C" fn begin(_: &Object, _: Sel, panel: *mut Object) {
             let source = SOURCE.with(Cell::get);
+            // SAFETY: Quick Look 在主线程回调；source 是常驻的数据来源对象，为空时发 nil 也合法。
             unsafe {
                 let _: () = msg_send![panel, setDataSource: source];
             }
         }
         extern "C" fn end(_: &Object, _: Sel, panel: *mut Object) {
+            // SAFETY: Quick Look 在主线程回调；传 nil 清掉数据来源。
             unsafe {
                 let _: () = msg_send![panel, setDataSource: std::ptr::null_mut::<Object>()];
             }
@@ -178,6 +193,8 @@ mod mac {
         // 返回值 `BOOL` 的类型编码随架构不同（arm64 是 `B`，x86_64 是 `c`）。
         let accepts_types = CString::new(format!("{}@:@", BOOL::encode().as_str()))
             .expect("type encoding has no NUL");
+        // SAFETY: class 判过非空；三个回调的签名与各自的类型编码一致（BOOL 的编码按架构取），
+        // 编码字符串以 0 结尾、调用期间有效。
         unsafe {
             class_addMethod(
                 class,

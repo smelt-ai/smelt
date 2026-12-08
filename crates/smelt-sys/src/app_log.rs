@@ -110,6 +110,7 @@ pub fn install_panic_hook(scope: &'static str) {
 /// [`restore_stderr_for_exec`] 把它还原为真正的 stderr。
 #[cfg(unix)]
 fn set_cloexec(fd: libc::c_int, on: bool) -> bool {
+    // SAFETY: 只读改调用方给的 fd 的标志位，不碰内存；fd 无效时 fcntl 返回错误，下面检查。
     unsafe {
         let current = libc::fcntl(fd, libc::F_GETFD);
         if current < 0 {
@@ -136,7 +137,7 @@ pub fn restore_stderr_for_exec() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(file) = original.take() else { return };
-    // SAFETY：file 持有一个有效的、独占管理的 fd；dup2 仅把它复制到标准错误位。
+    // SAFETY: file 持有一个有效的、独占管理的 fd；dup2 仅把它复制到标准错误位。
     if unsafe { libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
         // 还原失败时继续保留副本，避免把唯一的真实 stderr 丢掉。
         *original = Some(file);
@@ -165,18 +166,20 @@ pub fn tee_stderr(scope: &'static str) {
     restore_stderr_for_exec();
 
     // stderr 不存在时 pipe 可能抢到 fd 2；那时已没有可透传的目的地，直接放弃。
+    // SAFETY: 只查 fd 2 的标志位，不碰内存。
     if unsafe { libc::fcntl(libc::STDERR_FILENO, libc::F_GETFD) } < 0 {
         return;
     }
 
     let mut fds = [0i32; 2];
-    // SAFETY：fds 是本地栈上的合法缓冲区，libc::pipe 只在成功时写入两个有效 fd。
+    // SAFETY: fds 是本地栈上的合法缓冲区，libc::pipe 只在成功时写入两个有效 fd。
     if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
         return;
     }
     let (read_fd, write_fd) = (fds[0], fds[1]);
     // 两端在尚未启动任何后台线程时立即设 CLOEXEC；失败时不改变 stderr。
     if !set_cloexec(read_fd, true) || !set_cloexec(write_fd, true) {
+        // SAFETY: 两个 fd 是上面 pipe 刚建、还没交给任何人的，各关一次。
         unsafe {
             libc::close(read_fd);
             libc::close(write_fd);
@@ -184,9 +187,10 @@ pub fn tee_stderr(scope: &'static str) {
         return;
     }
     // 留一份原 stderr 用来继续透传，不然把 fd 2 换成管道写端后，谁都看不见输出了。
-    // SAFETY：dup/dup2/close 都是对已知合法 fd 的标准操作，返回值逐一检查。
+    // SAFETY: dup/dup2/close 都是对已知合法 fd 的标准操作，返回值逐一检查。
     let orig_stderr = unsafe { libc::dup(2) };
     if orig_stderr < 0 {
+        // SAFETY: read_fd/write_fd 是本函数刚建、还没交出的，各关一次。
         unsafe {
             libc::close(read_fd);
             libc::close(write_fd);
@@ -194,6 +198,7 @@ pub fn tee_stderr(scope: &'static str) {
         return;
     }
     if !set_cloexec(orig_stderr, true) {
+        // SAFETY: 三个 fd 都是本函数刚建、还没交出的，各关一次。
         unsafe {
             libc::close(read_fd);
             libc::close(write_fd);
@@ -202,8 +207,10 @@ pub fn tee_stderr(scope: &'static str) {
         return;
     }
     // 静态副本负责 exec 前还原 fd 2；线程用自己的副本透传，两个都必须 CLOEXEC。
+    // SAFETY: orig_stderr 是上面刚 dup 出的有效 fd；dup 只传整数。
     let passthrough_fd = unsafe { libc::dup(orig_stderr) };
     if passthrough_fd < 0 || !set_cloexec(passthrough_fd, true) {
+        // SAFETY: 这些 fd 都是本函数建的、还没交出，各关一次；passthrough_fd 无效时不关。
         unsafe {
             libc::close(read_fd);
             libc::close(write_fd);
@@ -214,7 +221,9 @@ pub fn tee_stderr(scope: &'static str) {
         }
         return;
     }
+    // SAFETY: write_fd 是有效的管道写端；dup2 只传整数，把它复制到 fd 2。
     if unsafe { libc::dup2(write_fd, 2) } < 0 {
+        // SAFETY: 这些 fd 都是本函数建的、还没交出，各关一次。
         unsafe {
             libc::close(read_fd);
             libc::close(write_fd);
@@ -226,6 +235,7 @@ pub fn tee_stderr(scope: &'static str) {
     // dup2 会清掉目标 fd 的 CLOEXEC；fd 2 在正常运行期必须保持这个状态，供子进程
     // 正常继承 stderr。自己的 exec 前由 restore_stderr_for_exec 把它换回原 stderr。
     if !set_cloexec(libc::STDERR_FILENO, false) {
+        // SAFETY: 先把 fd 2 换回原 stderr，再关掉本函数建的、还没交出的 fd，各关一次。
         unsafe {
             libc::dup2(orig_stderr, libc::STDERR_FILENO);
             libc::close(read_fd);
@@ -235,12 +245,15 @@ pub fn tee_stderr(scope: &'static str) {
         }
         return;
     }
+    // SAFETY: fd 2 已指向管道写端，这份原始写端不再用，只关这一次。
     unsafe { libc::close(write_fd) };
 
-    // SAFETY：三个 fd 都是刚确认过的有效、独占的 fd。原 stderr 留给 exec 前还原，
+    // SAFETY: 三个 fd 都是刚确认过的有效、独占的 fd。原 stderr 留给 exec 前还原，
     // 其副本和读端交给后台线程，在该线程退出时自动关闭。
     let original = unsafe { std::fs::File::from_raw_fd(orig_stderr) };
+    // SAFETY: passthrough_fd 是上面 dup 出、只在这里接管的 fd。
     let mut passthrough = unsafe { std::fs::File::from_raw_fd(passthrough_fd) };
+    // SAFETY: read_fd 是 pipe 的读端，只在这里接管。
     let reader = unsafe { std::fs::File::from_raw_fd(read_fd) };
     *STDERR_TEE_ORIGINAL
         .lock()
@@ -275,15 +288,19 @@ pub fn tee_stderr(_scope: &'static str) {}
 mod tests {
     use super::*;
 
-    // 用环境变量兜底的 HOME 隔离测试，避免真的写用户主目录；串行执行防止相互踩文件。
+    // 用环境变量兜底的 HOME 隔离测试，避免真的写用户主目录。
     fn with_temp_home<F: FnOnce()>(f: F) {
         let dir = tempfile_dir();
         let prev = std::env::var_os("HOME");
+        // SAFETY: 测试用 nextest 跑，每个测试一个进程；这个进程里没有别的线程在读写环境变量。
         unsafe { std::env::set_var("HOME", &dir) };
         f();
-        match prev {
-            Some(p) => unsafe { std::env::set_var("HOME", p) },
-            None => unsafe { std::env::remove_var("HOME") },
+        // SAFETY: 同上。
+        unsafe {
+            match prev {
+                Some(p) => std::env::set_var("HOME", p),
+                None => std::env::remove_var("HOME"),
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -334,14 +351,18 @@ mod tests {
     #[test]
     fn cloexec_helper_toggles_descriptor_flag() {
         let mut fds = [0; 2];
+        // SAFETY: fds 是本地两元素数组，pipe 只往里写两个 fd。
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
         assert!(set_cloexec(fds[0], true));
+        // SAFETY: 只读 fds[0] 的标志位。
         let flags = unsafe { libc::fcntl(fds[0], libc::F_GETFD) };
         assert_ne!(flags & libc::FD_CLOEXEC, 0);
 
         assert!(set_cloexec(fds[0], false));
+        // SAFETY: 只读 fds[0] 的标志位。
         let flags = unsafe { libc::fcntl(fds[0], libc::F_GETFD) };
         assert_eq!(flags & libc::FD_CLOEXEC, 0);
+        // SAFETY: 测试自己建的两个 fd，各关一次。
         unsafe {
             libc::close(fds[0]);
             libc::close(fds[1]);

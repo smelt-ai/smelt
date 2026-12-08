@@ -4336,6 +4336,7 @@ fn unreaped_retry_proves_without_killing_strangers() {
         make_acp_session_value("acp-unreaped", AcpSessionState::default())
     });
     // 自己的进程组当“活陌生组”：非亲生、活着、杀不得。
+    // SAFETY: 无参数，只读本进程的进程组号。
     let foreign_live = unsafe { libc::getpgrp() };
     *slot.value.unreaped_pid.lock() = Some(foreign_live);
     assert!(
@@ -4343,6 +4344,7 @@ fn unreaped_retry_proves_without_killing_strangers() {
         "活陌生组必须判失败、保住 unreaped"
     );
     assert_eq!(*slot.value.unreaped_pid.lock(), Some(foreign_live));
+    // SAFETY: 信号 0 只查进程在不在，不发信号。
     assert_eq!(unsafe { libc::kill(std::process::id() as i32, 0) }, 0);
 }
 

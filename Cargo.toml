@@ -117,6 +117,9 @@ significant_drop_in_scrutinee = "warn"
 # 正确性闸门：空 dbg/todo 不应进主线。存量 style 警告不在这里 deny，避免一次清不完。
 dbg_macro = "deny"
 todo = "deny"
+# 每个 unsafe 块、unsafe impl 上方都要有 `// SAFETY:` 注释，写清它安全所依赖的事实。
+# 冒号必须是半角：clippy 认不出 `SAFETY：`。
+undocumented_unsafe_blocks = "deny"
 
 [profile.release]
 strip = "symbols"

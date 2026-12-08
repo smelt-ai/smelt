@@ -407,6 +407,7 @@ mod tests {
     fn unreadable_dirs_are_reported_not_treated_as_empty() {
         use std::os::unix::fs::PermissionsExt as _;
         // root 跑测试时权限不起作用。
+        // SAFETY: 无参数，只读本进程的有效 uid。
         if unsafe { libc::geteuid() } == 0 {
             return;
         }

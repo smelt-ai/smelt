@@ -585,6 +585,7 @@ fn wait_for_dir_delete_windows(path: &Path, timeout: std::time::Duration) {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
+    // SAFETY: wide 以 0 结尾、调用期间有效；失败返回 INVALID_HANDLE_VALUE，下面判。
     let handle =
         unsafe { FindFirstChangeNotificationW(wide.as_ptr(), 0, FILE_NOTIFY_CHANGE_DIR_NAME) };
     if handle == INVALID_HANDLE_VALUE {
@@ -604,13 +605,16 @@ fn wait_for_dir_delete_windows(path: &Path, timeout: std::time::Duration) {
         let millis = u32::try_from(remaining.as_millis())
             .unwrap_or(u32::MAX)
             .clamp(1, u32::MAX - 1);
+        // SAFETY: handle 是上面判过有效的通知句柄。
         if unsafe { WaitForSingleObject(handle, millis) } != WAIT_OBJECT_0 {
             break;
         }
+        // SAFETY: handle 是上面判过有效的通知句柄。
         if unsafe { FindNextChangeNotification(handle) } == 0 {
             break;
         }
     }
+    // SAFETY: handle 由本函数打开，只关这一次。
     unsafe { FindCloseChangeNotification(handle) };
 }
 
@@ -623,6 +627,7 @@ fn wait_for_dir_delete_kqueue(path: &Path, timeout: std::time::Duration) {
         park_without_dir_notification(timeout);
         return;
     };
+    // SAFETY: c_path 以 0 结尾、调用期间有效；失败返回负数，下面判。
     let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_EVTONLY | libc::O_CLOEXEC) };
     if fd < 0 && path.exists() {
         park_without_dir_notification(timeout);
@@ -631,18 +636,23 @@ fn wait_for_dir_delete_kqueue(path: &Path, timeout: std::time::Duration) {
     if fd < 0 {
         return;
     }
+    // SAFETY: fd 是 open 刚返回、判过非负的，只在这里接管。
     let dir = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: 无参数；失败返回负数，下面判。
     let kq = unsafe { libc::kqueue() };
     if kq < 0 {
         park_without_dir_notification(timeout);
         return;
     }
+    // SAFETY: kq 是上面刚建、判过非负的 fd，只在这里接管。
     let kq = unsafe { OwnedFd::from_raw_fd(kq) };
+    // SAFETY: kevent 是只含整数和裸指针的 C 结构，全零是合法值。
     let mut change: libc::kevent = unsafe { std::mem::zeroed() };
     change.ident = dir.as_raw_fd() as usize;
     change.filter = libc::EVFILT_VNODE;
     change.flags = libc::EV_ADD | libc::EV_ONESHOT;
     change.fflags = libc::NOTE_DELETE;
+    // SAFETY: kq 和 dir 都由 OwnedFd 持有、有效；只注册 change 这一条，不收事件。
     let armed = unsafe {
         libc::kevent(
             kq.as_raw_fd(),
@@ -661,6 +671,7 @@ fn wait_for_dir_delete_kqueue(path: &Path, timeout: std::time::Duration) {
         return;
     }
     let deadline = std::time::Instant::now() + timeout;
+    // SAFETY: 同上，全零的 kevent 是合法值。
     let mut event: libc::kevent = unsafe { std::mem::zeroed() };
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
@@ -671,6 +682,7 @@ fn wait_for_dir_delete_kqueue(path: &Path, timeout: std::time::Duration) {
             tv_sec: remaining.as_secs() as libc::time_t,
             tv_nsec: remaining.subsec_nanos() as libc::c_long,
         };
+        // SAFETY: kq 有效；event 和 ts 是本地值，最多收 1 个事件。
         let fired =
             unsafe { libc::kevent(kq.as_raw_fd(), std::ptr::null(), 0, &mut event, 1, &ts) };
         if fired > 0 || !path.exists() {
@@ -691,12 +703,15 @@ fn wait_for_dir_delete_inotify(path: &Path, timeout: std::time::Duration) {
         park_without_dir_notification(timeout);
         return;
     };
+    // SAFETY: 只传整数标志；失败返回负数，下面判。
     let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
     if fd < 0 {
         park_without_dir_notification(timeout);
         return;
     }
+    // SAFETY: fd 是 inotify_init1 刚返回、判过非负的，只在这里接管。
     let notify = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: notify 有效；c_path 以 0 结尾、调用期间有效。
     let watch = unsafe {
         libc::inotify_add_watch(notify.as_raw_fd(), c_path.as_ptr(), libc::IN_DELETE_SELF)
     };
@@ -722,6 +737,7 @@ fn wait_for_dir_delete_inotify(path: &Path, timeout: std::time::Duration) {
             return;
         }
         let millis = i32::try_from(remaining.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: pollfd 是本地值，数量 1；fd 由 notify 持有、有效。
         let ready = unsafe { libc::poll(&mut pollfd, 1, millis.max(1)) };
         if ready > 0 || !path.exists() {
             return;

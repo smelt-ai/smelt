@@ -63,6 +63,8 @@ mod platform {
             },
             ..Default::default()
         };
+        // SAFETY: `info` is a local MONITORINFOEXW whose `cbSize` is its own size, so the call
+        // fills the EX layout; an invalid monitor only makes the call fail.
         if !unsafe { GetMonitorInfoW(monitor, &mut info as *mut _ as *mut MONITORINFO) }.as_bool() {
             return None;
         }
@@ -72,6 +74,8 @@ mod platform {
             ..Default::default()
         };
         let device = PCWSTR(info.szDevice.as_ptr());
+        // SAFETY: `device` points at `info.szDevice`, NUL-terminated and alive; `mode` is local
+        // with `dmSize` set.
         if !unsafe { EnumDisplaySettingsW(device, ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool() {
             return None;
         }

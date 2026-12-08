@@ -90,6 +90,7 @@ fn target_class() -> Result<&'static Class, String> {
     }
     let mut decl = ClassDecl::new("SmeltdMenubarTarget", class!(NSObject))
         .ok_or_else(|| "Couldn't declare SmeltdMenubarTarget".to_string())?;
+    // SAFETY: 两个回调的签名（&Object, Sel, *mut Object）与这两个带一个参数的 action 选择子一致。
     unsafe {
         decl.add_method(
             sel!(smeltdOpen:),
@@ -122,6 +123,9 @@ pub(crate) fn run_event_loop() -> Result<(), String> {
     if Class::get("NSApplication").is_none() {
         return Err("NSApplication isn't available (AppKit isn't loaded)".into());
     }
+    // SAFETY: 只在主线程调用（main 里直接调）；NSApplication 上面用 Class::get 探测过，其余是
+    // AppKit 必有的类。各消息的参数和返回类型与 AppKit 声明一致；alloc/new
+    // 拿到的对象常驻到进程退出，菜单项交给菜单后按 +1 释放一次。
     unsafe {
         let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
         // accessory：不占 Dock、不进 ⌘Tab，只在菜单栏留一枚图标。
@@ -191,6 +195,7 @@ mod tests {
         let deadline = Instant::now() + timeout;
         loop {
             let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+            // SAFETY: info 是本地零初始化的 siginfo_t，内核只往里写。
             let result = unsafe {
                 libc::waitid(
                     libc::P_PID,
@@ -214,6 +219,7 @@ mod tests {
         let pid = spawn_gui(Path::new("/usr/bin/true")).unwrap();
         let reaped = wait_until_reaped_without_stealing_status(pid, Duration::from_secs(1));
         if !reaped {
+            // SAFETY: status 传空表示不要；pid 是本测试拉起、还没被收回的子进程。
             unsafe {
                 libc::waitpid(pid, std::ptr::null_mut(), 0);
             }
@@ -242,6 +248,7 @@ mod tests {
             wait_until_reaped_without_stealing_status(short_pid, Duration::from_secs(1));
 
         // 无论断言结果如何，都先让后台 owner 收掉长命子进程，避免失败用例污染进程表。
+        // SAFETY: 只传整数；blocker_pid 是本测试拉起、交给后台收回的子进程，下面才等它被收。
         unsafe {
             libc::kill(blocker_pid, libc::SIGKILL);
         }

@@ -151,6 +151,7 @@ fn snapshot_with_entries(sub_id: &str, revision: u64) -> Value {
 #[gpui::test]
 fn conversation_state_follows_session_not_view(cx: &mut TestAppContext) {
     // 独立测试进程单测试：开 GPUI a11y 树捕获，读输入框里的字。
+    // SAFETY: 这个测试二进制只有这一个测试，函数一开头就设，此时没有别的线程在读写环境变量。
     unsafe {
         std::env::set_var("GPUI_A11Y_ACTIVE", "1");
     }

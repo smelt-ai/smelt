@@ -56,6 +56,7 @@ impl SystemSleepAssertion {
         let assertion_type = CFString::new(SLEEP_ASSERTION_TYPE);
         let reason = CFString::new(SLEEP_ASSERTION_NAME);
         let mut id = 0;
+        // SAFETY: 两个 CFString 在调用期间都活着；id 是本地可写的 u32。
         let result = unsafe {
             IOPMAssertionCreateWithName(
                 assertion_type.as_concrete_TypeRef(),
@@ -76,6 +77,7 @@ impl SystemSleepAssertion {
         unsafe extern "C" {
             fn IOPMAssertionRelease(assertion_id: u32) -> i32;
         }
+        // SAFETY: 只传断言号这个整数；号无效时只返回错误码。
         unsafe { IOPMAssertionRelease(id) }
     }
 
@@ -110,10 +112,12 @@ impl SystemSleepAssertion {
         }
 
         let mut raw: CFDictionaryRef = std::ptr::null();
+        // SAFETY: raw 是本地可写的指针变量；成功时它是 Copy 规则返回、归我们的字典。
         let copy_ok = unsafe { IOPMCopyAssertionsByProcess(&mut raw) == 0 && !raw.is_null() };
         if !copy_ok {
             return Vec::new();
         }
+        // SAFETY: raw 判过非空，按 Copy 规则归我们，交给 CFDictionary 管释放。
         let dict: CFDictionary = unsafe { CFDictionary::wrap_under_create_rule(raw) };
         let pid = i64::from(std::process::id() as i32);
         let name_key = CFString::new("AssertName");
@@ -124,6 +128,8 @@ impl SystemSleepAssertion {
             if key.is_null() || value.is_null() {
                 continue;
             }
+            // SAFETY: 按 IOPMCopyAssertionsByProcess 的约定，键是 pid 的 CFNumber，判过非空；dict
+            // 活着，按 get 规则包装只加引用计数。
             let key_pid = unsafe { CFNumber::wrap_under_get_rule(key as CFNumberRef) }
                 .to_i64()
                 .unwrap_or(-1);
@@ -131,32 +137,37 @@ impl SystemSleepAssertion {
                 continue;
             }
             let array = value as CFArrayRef;
+            // SAFETY: 按约定值是 CFArray，判过非空；dict 活着。
             let count = unsafe { CFArrayGetCount(array) };
             for index in 0..count {
+                // SAFETY: index 小于上面取到的 count；array 由 dict 持有、还活着。
                 let item = unsafe { CFArrayGetValueAtIndex(array, index) } as CFDictionaryRef;
                 if item.is_null() {
                     continue;
                 }
+                // SAFETY: item 判过非空，是 array 里的字典；name_key 在调用期间活着。
                 let name_ptr = unsafe {
                     CFDictionaryGetValue(item, name_key.as_concrete_TypeRef() as *const c_void)
                 };
                 if name_ptr.is_null() {
                     continue;
                 }
+                // SAFETY: AssertName 的值是 CFString，判过非空；按 get 规则包装只加引用计数。
                 let name =
                     unsafe { CFString::wrap_under_get_rule(name_ptr as CFStringRef) }.to_string();
                 if name != SLEEP_ASSERTION_NAME {
                     continue;
                 }
+                // SAFETY: item 判过非空，是 array 里的字典；id_key 在调用期间活着。
                 let id_ptr = unsafe {
                     CFDictionaryGetValue(item, id_key.as_concrete_TypeRef() as *const c_void)
                 };
                 if id_ptr.is_null() {
                     continue;
                 }
-                if let Some(id) =
-                    unsafe { CFNumber::wrap_under_get_rule(id_ptr as CFNumberRef) }.to_i64()
-                {
+                // SAFETY: AssertionId 的值是 CFNumber，判过非空；按 get 规则包装只加引用计数。
+                let id = unsafe { CFNumber::wrap_under_get_rule(id_ptr as CFNumberRef) }.to_i64();
+                if let Some(id) = id {
                     ids.push(id as u32);
                 }
             }
@@ -225,6 +236,8 @@ fn read_power_kind() -> PowerKind {
         ) -> CFStringRef;
     }
 
+    // SAFETY: snapshot 按 Copy 规则归我们，判过非空后交给 _owned 管释放；它活着时取到的 kind 按
+    // get 规则包装，判过非空。
     unsafe {
         let snapshot = IOPSCopyPowerSourcesInfo();
         if snapshot.is_null() {
@@ -315,6 +328,7 @@ pub(crate) struct PowerSourceWatch {
 impl Drop for PowerSourceWatch {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // SAFETY: stop_name 是这个结构持有的 CString，以 0 结尾、调用期间有效。
         unsafe { power_notify::notify_post(self.stop_name.as_ptr()) };
     }
 }
@@ -334,6 +348,7 @@ fn start_power_source_watch(state: &RemoteState) -> Option<PowerSourceWatch> {
     let mut fd = -1;
     let mut power_token = 0;
     let mut stop_token = 0;
+    // SAFETY: POWER_SOURCE_KEY 是以 0 结尾的静态 C 字符串；fd 和 power_token 是本地可写的 int。
     let status = unsafe {
         notify_register_file_descriptor(POWER_SOURCE_KEY.as_ptr(), &mut fd, 0, &mut power_token)
     };
@@ -341,15 +356,19 @@ fn start_power_source_watch(state: &RemoteState) -> Option<PowerSourceWatch> {
         dlog(&format!("订阅供电方式变化失败：notify {status}"));
         return None;
     }
+    // SAFETY: stop_name 是以 0 结尾的 CString；NOTIFY_REUSE 复用上面拿到的 fd；stop_token
+    // 是本地可写的 int。
     let status = unsafe {
         notify_register_file_descriptor(stop_name.as_ptr(), &mut fd, NOTIFY_REUSE, &mut stop_token)
     };
     if status != NOTIFY_STATUS_OK {
+        // SAFETY: power_token 是上面注册成功的订阅号，只取消这一次。
         unsafe { notify_cancel(power_token) };
         dlog(&format!("订阅供电方式变化失败：notify {status}"));
         return None;
     }
     // 别漏进拉起的子进程。
+    // SAFETY: 只改 fd 的标志位，不碰内存。
     unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     let stop = Arc::new(AtomicBool::new(false));
     let watch_stop = Arc::clone(&stop);
@@ -359,12 +378,14 @@ fn start_power_source_watch(state: &RemoteState) -> Option<PowerSourceWatch> {
         .spawn(move || {
             run_power_source_watch(&watch_state, fd, &watch_stop);
             // 最后一个订阅取消时 libnotify 自己关掉 fd。
+            // SAFETY: 两个订阅号由这个线程独占，只在这里取消一次。
             unsafe {
                 notify_cancel(power_token);
                 notify_cancel(stop_token);
             }
         });
     if let Err(error) = spawned {
+        // SAFETY: 线程没起来，闭包没跑，两个订阅号只在这里取消一次。
         unsafe {
             notify_cancel(power_token);
             notify_cancel(stop_token);
@@ -383,6 +404,7 @@ fn run_power_source_watch(state: &RemoteState, fd: std::ffi::c_int, stop: &Atomi
     loop {
         // 每条通知是 4 字节的订阅号，只用来叫醒，内容不看。
         let mut token = [0u8; 4];
+        // SAFETY: token 是本地 4 字节缓冲，长度如实传入；fd 在订阅取消前一直有效。
         let read = unsafe { libc::read(fd, token.as_mut_ptr().cast(), token.len()) };
         if read < 0 {
             match std::io::Error::last_os_error().kind() {
@@ -394,6 +416,7 @@ fn run_power_source_watch(state: &RemoteState, fd: std::ffi::c_int, stop: &Atomi
                         events: libc::POLLIN,
                         revents: 0,
                     };
+                    // SAFETY: pollfd 是本地值，数量 1。
                     unsafe { libc::poll(&mut pollfd, 1, -1) };
                     continue;
                 }

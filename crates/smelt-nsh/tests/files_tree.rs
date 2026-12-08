@@ -352,6 +352,7 @@ fn wait_for(
 #[gpui::test]
 fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
     // 独立测试进程单测试，开启 GPUI a11y 树捕获以直接校验一等 NSH 节点可见性。
+    // SAFETY: 这个测试二进制只有这一个测试，函数一开头就设，此时没有别的线程在读写环境变量。
     unsafe {
         std::env::set_var("GPUI_A11Y_ACTIVE", "1");
     }

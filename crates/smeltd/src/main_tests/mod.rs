@@ -100,8 +100,11 @@ fn make_acp_session_value(
 #[cfg(unix)]
 fn make_pipe_session(rows: u16, cols: u16, phase: Phase) -> (Arc<Session>, std::fs::File) {
     let mut fds = [0i32; 2];
+    // SAFETY: fds 是本地两元素数组，pipe 只往里写两个 fd。
     assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0, "pipe() 失败");
+    // SAFETY: fds[0] 是 pipe 刚建的读端，只在这里接管。
     let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+    // SAFETY: fds[1] 是 pipe 刚建的写端，只在这里接管。
     let master = unsafe { std::fs::File::from_raw_fd(fds[1]) };
 
     let child = std::process::Command::new("true").spawn().unwrap();

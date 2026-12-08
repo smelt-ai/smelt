@@ -233,6 +233,8 @@ mod imp {
 
     /// 菜单项的 action：`representedObject` 是 [`draw`] 挂上的 [`MenuAction`] JSON。
     extern "C" fn on_run(_this: &Object, _cmd: Sel, sender: *mut Object) {
+        // SAFETY: AppKit 在主线程回调菜单 action；sender 是菜单项，representedObject 是 draw
+        // 挂上的 NSString（判空），UTF8String 以 0 结尾、马上拷走。
         let text = unsafe {
             let value: *mut Object = msg_send![sender, representedObject];
             if value.is_null() {
@@ -263,6 +265,7 @@ mod imp {
         CLASS.get_or_init(|| {
             let mut decl = ClassDecl::new("SmeltStatusItemTarget", class!(NSObject))
                 .expect("SmeltStatusItemTarget 类重复注册");
+            // SAFETY: on_run 的签名（&Object, Sel, *mut Object）与带一个参数的 action 选择子一致。
             unsafe {
                 decl.add_method(
                     sel!(smeltStatusItemRun:),
@@ -301,6 +304,8 @@ mod imp {
     /// 所有菜单项共用的点击靶子，常驻到进程退出。
     fn target() -> *mut Object {
         static TARGET: OnceLock<usize> = OnceLock::new();
+        // SAFETY: 第一次在主线程（draw 里）调用时建；target_class 是 NSObject 子类，new 返回 +1、
+        // 常驻不释放。
         *TARGET.get_or_init(|| unsafe {
             let target: *mut Object = msg_send![target_class(), new]; // +1，永不 release
             target as usize
@@ -309,6 +314,8 @@ mod imp {
 
     /// 新建一个菜单栏图标，挂上空菜单。新的排在已有的左边（系统的规矩）。
     fn create() -> *mut Object {
+        // SAFETY: 只在主线程调用（ITEMS 是主线程的线程局部）；拿到的图标对象 retain 一份，撤掉时
+        // release；菜单交给 setMenu: 后 release 一次。
         unsafe {
             let bar: *mut Object = msg_send![class!(NSStatusBar), systemStatusBar];
             // NSVariableStatusItemLength == -1.0，让系统按内容自适应宽度。
@@ -326,6 +333,8 @@ mod imp {
 
     /// 撤掉一个菜单栏图标。
     fn remove(item: *mut Object) {
+        // SAFETY: 只在主线程调用；item 是 create 返回、ITEMS 里按住的那份，撤下后只 release
+        // 这一次。
         unsafe {
             let bar: *mut Object = msg_send![class!(NSStatusBar), systemStatusBar];
             let _: () = msg_send![bar, removeStatusItem: item];
@@ -381,6 +390,9 @@ mod imp {
         status: &StatusMenu,
         assets: &dyn AssetSource,
     ) {
+        // SAFETY: 只在主线程调用；status_item 是 create 建的、仍被 ITEMS 按住。image 返回的 +1
+        // 图片挂上后 release 一次；菜单项 alloc/init 后加进菜单再 release 一次；nsstring
+        // 的临时串在本轮事件循环的池里活着。
         unsafe {
             let button: *mut Object = msg_send![status_item, button];
             if drawn.is_none_or(|drawn| drawn.icon != status.icon) {
@@ -459,6 +471,7 @@ mod imp {
 
     /// 把 app 前置（smelt 只有一扇主窗口，前置整个 app 等价于前置它）。
     pub fn activate_app() {
+        // SAFETY: 在主线程调用（插件命令处理）；只发不带对象参数的消息。
         unsafe {
             let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
             let _: () = msg_send![app, activateIgnoringOtherApps: objc::runtime::YES];
@@ -471,6 +484,7 @@ mod imp {
     /// Space 后仍可能保留 key-window 状态，但 `NSApplication.isActive` 会如实变为
     /// false。是否抑制系统通知必须以应用级事实为准，不能用窗口 key 状态代替。
     pub fn is_app_active() -> bool {
+        // SAFETY: 在主线程调用（GPUI App/窗口上下文）；只发无参数、返回 BOOL 的消息。
         unsafe {
             let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
             let active: objc::runtime::BOOL = msg_send![app, isActive];
