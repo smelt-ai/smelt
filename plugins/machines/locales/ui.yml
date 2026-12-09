@@ -269,8 +269,8 @@ upgrade:
     en: Upgrade
     zh-CN: 升级
   tooltip:
-    en: Upgrade this machine to v%{version}
-    zh-CN: 把这台机器升到 v%{version}
+    en: Upgrade this machine's runtime to the latest release
+    zh-CN: 把这台机器的运行时升到最新的发版
   failed:
     en: Couldn't upgrade the runtime
     zh-CN: 升级运行时失败

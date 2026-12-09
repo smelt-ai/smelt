@@ -282,13 +282,13 @@ pub(crate) fn reconnect(key: &RuntimeKey, cx: &App) {
     }
 }
 
-/// 人点了「升级运行时」：不管现在兼不兼容，连得上就请它升到这个桌面的版本。
+/// 人点了「升级运行时」：不管现在兼不兼容，连得上就请它升到 GitHub 上最新的发版。
 ///
 /// 不经订阅线程：在线时它正阻塞在事件流上，叫不醒。升级走守护协议的 `runtime_upgrade`，
 /// 另开一条连接发，版本对不上也发得过去。升上去了运行时会重启，订阅线程自己察觉断线、
 /// 重连、再探；没升成就当场再探一次，把状态恢复成探到的样子，原因记在这台机器上。
 pub(crate) fn upgrade_remote(key: &RuntimeKey, cx: &mut App) {
-    use crate::runtimes::{DESKTOP_VERSION, PushUpgrade};
+    use crate::runtimes::PushUpgrade;
 
     let Some(runtime) = crate::runtimes::runtime(key, cx) else {
         return;
@@ -300,38 +300,49 @@ pub(crate) fn upgrade_remote(key: &RuntimeKey, cx: &mut App) {
         return;
     };
     crate::runtimes::set_upgrade_note(key, None, cx);
-    let _ = status_tx.try_send((
-        key.clone(),
-        RuntimeStatus::Upgrading(
-            t!("upgrade.upgrading_to", version = DESKTOP_VERSION).into_owned(),
-        ),
-    ));
+    let report = {
+        let (status_tx, key) = (status_tx.clone(), key.clone());
+        move |progress: String| {
+            let _ = status_tx.try_send((key.clone(), RuntimeStatus::Upgrading(progress)));
+        }
+    };
+    report(t!("upgrade.finding_latest").into_owned());
     let key = key.clone();
     cx.spawn(async move |cx| {
         let client = runtime.client().clone();
-        let (outcome, status) = smelt_sys::blocking::run(move || {
-            let outcome = crate::runtimes::push_upgrade(&client);
+        let (note, status) = smelt_sys::blocking::run(move || {
+            let target = match crate::runtimes::latest_runtime_release() {
+                Ok(target) => target,
+                Err(error) => {
+                    let note = t!("upgrade.latest_failed", error = error).into_owned();
+                    return (Some(note), Some(crate::runtimes::status_of(&client)));
+                }
+            };
+            report(t!("upgrade.upgrading_to", version = target).into_owned());
+            let outcome = crate::runtimes::push_upgrade(&client, &target);
             // 升上去了它正在重启，这会儿探只会是离线，留给订阅线程。
             let status =
                 (outcome != PushUpgrade::Restarting).then(|| crate::runtimes::status_of(&client));
-            (outcome, status)
+            let note = match outcome {
+                PushUpgrade::Restarting => None,
+                PushUpgrade::Current => Some(t!("upgrade.current", version = target).into_owned()),
+                PushUpgrade::Staged(reason) => {
+                    Some(t!("upgrade.staged", reason = reason).into_owned())
+                }
+                PushUpgrade::Unsupported => Some(
+                    t!(
+                        "upgrade.unsupported",
+                        command = crate::runtimes::manual_upgrade_command(&target)
+                    )
+                    .into_owned(),
+                ),
+                PushUpgrade::Failed(error) => {
+                    Some(t!("upgrade.failed", error = error).into_owned())
+                }
+            };
+            (note, status)
         })
         .await;
-        let note = match outcome {
-            PushUpgrade::Restarting => None,
-            PushUpgrade::Current => {
-                Some(t!("upgrade.current", version = DESKTOP_VERSION).into_owned())
-            }
-            PushUpgrade::Staged(reason) => Some(t!("upgrade.staged", reason = reason).into_owned()),
-            PushUpgrade::Unsupported => Some(
-                t!(
-                    "upgrade.unsupported",
-                    command = crate::runtimes::manual_upgrade_command()
-                )
-                .into_owned(),
-            ),
-            PushUpgrade::Failed(error) => Some(t!("upgrade.failed", error = error).into_owned()),
-        };
         let restarting = note.is_none();
         let _ = status_tx.try_send((
             key.clone(),
@@ -687,16 +698,11 @@ pub(crate) fn spawn_subscription(
                         // 请不动它：说清到哪儿去更新，不发注定失败的升级请求。
                         status = RuntimeStatus::Incompatible {
                             version,
-                            detail: t!(
-                                "upgrade.update_smelt_there",
-                                detail = detail,
-                                version = crate::runtimes::DESKTOP_VERSION
-                            )
-                            .into_owned(),
+                            detail: t!("upgrade.update_smelt_there", detail = detail)
+                                .into_owned(),
                             fix,
                         };
-                    } else if !upgrade_requested && smelt_version::RELEASE.is_some() {
-                        // 开发构建没有对应的发版可升，留着不兼容的说明。
+                    } else if !upgrade_requested {
                         upgrade_requested = true;
                         status = upgrade_then_probe(&runtime, &version, &detail, &status_tx, &stop);
                     }
@@ -878,7 +884,7 @@ fn upgrade_local_then_probe(
     }
 }
 
-/// 请运行时升到这个桌面的版本，等它换好再探一次，返回探到的状态。升级没成就在原来的
+/// 请运行时升到最新的发版，等它换好再探一次，返回探到的状态。升级没成就在原来的
 /// 不兼容说明后面写上为什么、该怎么办。
 fn upgrade_then_probe(
     runtime: &Runtime,
@@ -887,7 +893,7 @@ fn upgrade_then_probe(
     status_tx: &smol::channel::Sender<(RuntimeKey, RuntimeStatus)>,
     stop: &AtomicBool,
 ) -> RuntimeStatus {
-    use crate::runtimes::{DESKTOP_VERSION, PushUpgrade, push_upgrade, status_of};
+    use crate::runtimes::{PushUpgrade, latest_runtime_release, push_upgrade, status_of};
 
     let key = runtime.key().clone();
     let report = |progress: String| {
@@ -898,8 +904,15 @@ fn upgrade_then_probe(
         detail: t!("upgrade.detail_note", detail = detail, note = note).into_owned(),
         fix: IncompatibleFix::UpgradeRuntime,
     };
-    report(t!("upgrade.upgrading_to", version = DESKTOP_VERSION).into_owned());
-    match push_upgrade(runtime.client()) {
+    report(t!("upgrade.finding_latest").into_owned());
+    let target = match latest_runtime_release() {
+        Ok(target) => target,
+        Err(error) => {
+            return still_incompatible(t!("upgrade.latest_failed", error = error).into_owned());
+        }
+    };
+    report(t!("upgrade.upgrading_to", version = target).into_owned());
+    match push_upgrade(runtime.client(), &target) {
         PushUpgrade::Restarting => {}
         // 老运行时正忙时会先装好、等空闲再换。
         PushUpgrade::Staged(reason) => {
@@ -907,14 +920,14 @@ fn upgrade_then_probe(
         }
         PushUpgrade::Current => {
             return still_incompatible(
-                t!("upgrade.still_mismatched_dev", version = DESKTOP_VERSION).into_owned(),
+                t!("upgrade.ahead_of_release", version = target).into_owned(),
             );
         }
         PushUpgrade::Unsupported => {
             return still_incompatible(
                 t!(
                     "upgrade.unsupported",
-                    command = crate::runtimes::manual_upgrade_command()
+                    command = crate::runtimes::manual_upgrade_command(&target)
                 )
                 .into_owned(),
             );
@@ -931,7 +944,8 @@ fn upgrade_then_probe(
         // 隔一会儿探一次；周期 2s，上限 120s。
         std::thread::sleep(Duration::from_secs(2));
         let status = status_of(runtime.client());
-        // 连不上就是还在重启；连上了还是旧版本，就是没换成。
+        // 连不上就是还在重启；连上了还是旧版本，就是没换成。最新的发版比这个桌面还新时，
+        // 换成了也对不上，原样报「升级客户端」。
         let pending =
             matches!(status, RuntimeStatus::Offline(_)) && started.elapsed() < RESTART_GRACE;
         if !pending || stop.load(Ordering::Acquire) {
@@ -940,12 +954,12 @@ fn upgrade_then_probe(
                     version,
                     detail,
                     fix,
-                } => RuntimeStatus::Incompatible {
+                } if fix.runtime_outdated() => RuntimeStatus::Incompatible {
                     version,
                     detail: t!(
                         "upgrade.still_mismatched",
                         detail = detail,
-                        version = DESKTOP_VERSION
+                        version = target
                     )
                     .into_owned(),
                     fix,
