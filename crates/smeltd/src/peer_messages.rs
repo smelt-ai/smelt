@@ -462,18 +462,25 @@ pub(crate) fn accept_remote(
     let Some(machine) = crate::peer_nodes::peer_record(from_runtime) else {
         return refuse(ControlErrorCode::PermissionDenied, "Not a paired machine");
     };
-    if !inbound && !contacted(&to, &delivery.source_session_id) {
+    let target = lookup_peer(&to, acp_sessions);
+    if !inbound
+        && !contacted(
+            target.as_ref().map_or(to.as_str(), |peer| peer.id.as_str()),
+            &delivery.source_session_id,
+        )
+    {
         return refuse(
             ControlErrorCode::PermissionDenied,
             "This machine only accepts replies from yours: it hasn't allowed your machine to message its conversations first",
         );
     }
-    let Some(target) = lookup_peer(&to, acp_sessions) else {
+    let Some(target) = target else {
         return refuse(
             ControlErrorCode::NotFound,
             &format!("No such conversation, or it has stopped: {to}"),
         );
     };
+    let to = target.id;
     let bounce = delivery.kind == PeerMessageKind::Bounce;
     let source_posture = if source_bypasses {
         ApprovalPosture::FullAccess
@@ -525,16 +532,7 @@ pub(crate) fn accept_remote(
 pub(crate) fn list_for_peer(acp_sessions: &AcpSessions, query: Option<&str>) -> serde_json::Value {
     let sessions: Vec<serde_json::Value> = matching(directory("", acp_sessions), query)
         .into_iter()
-        .map(|peer| {
-            serde_json::json!({
-                "id": peer.id,
-                "title": peer.title,
-                "agent": peer.agent,
-                "agentLabel": peer.agent_label,
-                "project": peer.project,
-                "state": peer.state,
-            })
-        })
+        .map(|peer| peer_json(peer, None))
         .collect();
     serde_json::json!({"ok": true, "sessions": sessions})
 }
@@ -632,6 +630,7 @@ fn target_of(
         project: None,
         state: "remote",
         posture: None,
+        history_session_id: None,
     })
 }
 
@@ -792,6 +791,7 @@ fn directory_title(conversation: &smelt_core::workspace_directory::WorkspaceConv
 }
 
 /// 对话目录里的一项。
+#[derive(Clone)]
 struct Peer {
     id: String,
     title: String,
@@ -801,6 +801,65 @@ struct Peer {
     state: &'static str,
     /// 权限姿态。没打开的对话不知道，拉起之后再看。
     posture: Option<ApprovalPosture>,
+    history_session_id: Option<String>,
+}
+
+fn non_empty(id: Option<&str>) -> Option<String> {
+    id.map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn history_session_id_with(
+    id: &str,
+    sess: &AcpSession,
+    directory: Option<&smelt_core::workspace_directory::WorkspaceDirectory>,
+) -> Option<String> {
+    non_empty(sess.reduced.lock().history_session_id.as_deref()).or_else(|| {
+        directory.and_then(|dir| {
+            dir.conversations.iter().find_map(|conv| {
+                conv.acp
+                    .as_ref()
+                    .filter(|acp| acp.sid == id)
+                    .and_then(|acp| non_empty(acp.history_session_id.as_deref()))
+            })
+        })
+    })
+}
+
+fn directory_rank(
+    directory: Option<&smelt_core::workspace_directory::WorkspaceDirectory>,
+    sid: &str,
+) -> (bool, i64) {
+    directory
+        .and_then(|dir| {
+            dir.conversations
+                .iter()
+                .find(|conv| conv.acp.as_ref().is_some_and(|acp| acp.sid == sid))
+                .map(|conv| (conv.archived_at.is_none(), conv.last_updated_at))
+        })
+        .unwrap_or((true, 0))
+}
+
+fn peer_json(peer: Peer, sent: Option<Vec<serde_json::Value>>) -> serde_json::Value {
+    let mut item = serde_json::json!({
+        "id": peer.id,
+        "title": peer.title,
+        "agent": peer.agent,
+        "agentLabel": peer.agent_label,
+        "project": peer.project,
+        "state": peer.state,
+    });
+    if let Some(history_id) = peer
+        .history_session_id
+        .filter(|history_id| history_id != &peer.id)
+    {
+        item["historySessionId"] = history_id.into();
+    }
+    if let Some(sent) = sent {
+        item["sent"] = sent.into();
+    }
+    item
 }
 
 /// 注册表里能互发消息的：在跑或挂起着的非自动化 ACP 对话（不限引擎）。
@@ -950,21 +1009,8 @@ fn live_peer_with(
         project: sess.cwd.clone(),
         state: state_of(sess),
         posture: Some(approval_posture_for(kind, sess)),
+        history_session_id: history_session_id_with(id, sess, directory),
     }
-}
-
-fn live_peer(id: &str, sess: &AcpSession) -> Peer {
-    let dir = workspace_directory().read().ok();
-    let options = dir
-        .as_ref()
-        .and_then(|dir| {
-            dir.conversations
-                .iter()
-                .any(|conv| conv.acp.as_ref().is_some_and(|acp| acp.sid == id))
-                .then(smelt_core::new_session::stored_conversation_options)
-        })
-        .unwrap_or_default();
-    live_peer_with(id, sess, dir.as_ref(), &options)
 }
 
 /// 工作区目录里、这次 daemon 还没打开过的非自动化 ACP 对话。
@@ -991,18 +1037,11 @@ fn dormant_peers_with(
                     project: acp.cwd.clone(),
                     state: "dormant",
                     posture: None,
+                    history_session_id: non_empty(acp.history_session_id.as_deref()),
                 }
             })
         })
         .collect()
-}
-
-fn dormant_peers(acp_sessions: &AcpSessions) -> Vec<Peer> {
-    let Ok(directory) = workspace_directory().read() else {
-        return Vec::new();
-    };
-    let options = smelt_core::new_session::stored_conversation_options();
-    dormant_peers_with(acp_sessions, Some(&directory), &options)
 }
 
 /// 能发给谁：注册表里的全部非自动化 ACP 对话，加侧栏上还没打开的。不含自己。
@@ -1032,13 +1071,55 @@ fn directory(source_id: &str, acp_sessions: &AcpSessions) -> Vec<Peer> {
     directory_with(source_id, acp_sessions, dir.as_ref(), &options)
 }
 
-fn lookup_peer(id: &str, acp_sessions: &AcpSessions) -> Option<Peer> {
-    match acp_sessions.get(id) {
-        Some(slot) => is_live_peer(id, &slot.value).then(|| live_peer(id, &slot.value)),
-        None => dormant_peers(acp_sessions)
-            .into_iter()
-            .find(|peer| peer.id == id),
+fn lookup_peer_with(
+    id: &str,
+    acp_sessions: &AcpSessions,
+    directory: Option<&smelt_core::workspace_directory::WorkspaceDirectory>,
+    options: &[smelt_core::session_control::AcpAgentOption],
+) -> Option<Peer> {
+    if let Some(slot) = acp_sessions.get(id) {
+        return is_live_peer(id, &slot.value)
+            .then(|| live_peer_with(id, &slot.value, directory, options));
     }
+    let dormant = dormant_peers_with(acp_sessions, directory, options);
+    if let Some(peer) = dormant.iter().find(|peer| peer.id == id).cloned() {
+        return Some(peer);
+    }
+    let live_match = acp_sessions
+        .snapshot()
+        .into_iter()
+        .filter_map(|(sid, slot)| {
+            if !is_live_peer(&sid, &slot.value) {
+                return None;
+            }
+            if history_session_id_with(&sid, &slot.value, directory).as_deref() != Some(id) {
+                return None;
+            }
+            Some((directory_rank(directory, &sid), sid, slot))
+        })
+        .max_by(|(rank_a, sid_a, _), (rank_b, sid_b, _)| {
+            rank_a.cmp(rank_b).then_with(|| sid_a.cmp(sid_b))
+        });
+    if let Some((_, sid, slot)) = live_match {
+        return Some(live_peer_with(&sid, &slot.value, directory, options));
+    }
+    dormant
+        .into_iter()
+        .filter(|peer| peer.history_session_id.as_deref() == Some(id))
+        .max_by(|a, b| {
+            directory_rank(directory, &a.id)
+                .cmp(&directory_rank(directory, &b.id))
+                .then_with(|| a.id.cmp(&b.id))
+        })
+}
+
+fn lookup_peer(id: &str, acp_sessions: &AcpSessions) -> Option<Peer> {
+    let dir = workspace_directory().read().ok();
+    let options = dir
+        .as_ref()
+        .map(|_| smelt_core::new_session::stored_conversation_options())
+        .unwrap_or_default();
+    lookup_peer_with(id, acp_sessions, dir.as_ref(), &options)
 }
 
 fn not_found(id: &str) -> serde_json::Value {
@@ -1166,7 +1247,12 @@ fn matching(peers: Vec<Peer>, query: Option<&str>) -> Vec<Peer> {
         .into_iter()
         .filter(|peer| {
             query.as_ref().is_none_or(|query| {
-                peer.title.to_lowercase().contains(query) || peer.id.to_lowercase().contains(query)
+                peer.title.to_lowercase().contains(query)
+                    || peer.id.to_lowercase().contains(query)
+                    || peer
+                        .history_session_id
+                        .as_deref()
+                        .is_some_and(|id| id.to_lowercase().contains(query))
             })
         })
         .collect()
@@ -1240,21 +1326,16 @@ fn list(
     let (remote, machines) = remote_sessions(source_id, query);
     let dir = workspace_directory().read().ok();
     let options = smelt_core::new_session::stored_conversation_options();
-    let mut sessions: Vec<serde_json::Value> =
-        matching(directory_with(source_id, acp_sessions, dir.as_ref(), &options), query)
-            .into_iter()
-            .map(|peer| {
-                serde_json::json!({
-                    "id": peer.id,
-                    "title": peer.title,
-                    "agent": peer.agent,
-                    "agentLabel": peer.agent_label,
-                    "project": peer.project,
-                    "state": peer.state,
-                    "sent": sent_to(source_id, &peer.id),
-                })
-            })
-            .collect();
+    let mut sessions: Vec<serde_json::Value> = matching(
+        directory_with(source_id, acp_sessions, dir.as_ref(), &options),
+        query,
+    )
+    .into_iter()
+    .map(|peer| {
+        let sent = sent_to(source_id, &peer.id);
+        peer_json(peer, Some(sent))
+    })
+    .collect();
     sessions.extend(remote);
     let mut reply = serde_json::json!({"ok": true, "sessions": sessions, "machines": machines});
     if include_agents {
@@ -1296,26 +1377,32 @@ fn read(
         if reply.get("ok") != Some(&serde_json::Value::Bool(true)) {
             return Err(reply);
         }
-        let title = reply
-            .get("title")
+        let resolved = reply
+            .get("sessionId")
             .and_then(serde_json::Value::as_str)
             .unwrap_or(session)
             .to_string();
-        reply["sessionId"] = id.clone().into();
+        let title = reply
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&resolved)
+            .to_string();
+        reply["sessionId"] = format!("{runtime}/{resolved}").into();
         reply["title"] = format!("{title} @ {}", machine.name).into();
         return Ok(reply);
     }
+    let target = lookup_peer(&id, acp_sessions).ok_or_else(|| not_found(&id))?;
+    if target.id == source_id {
+        return Err(rejected("self", "That's your own conversation"));
+    }
     let Some(slot) = acp_sessions
-        .get(&id)
-        .filter(|slot| is_live_peer(&id, &slot.value))
+        .get(&target.id)
+        .filter(|slot| is_live_peer(&target.id, &slot.value))
     else {
-        if lookup_peer(&id, acp_sessions).is_some() {
-            return Err(rejected(
-                "not_running",
-                "This conversation isn't open, so its replies can't be read. Use session_send to give it work; sending a message opens it",
-            ));
-        }
-        return Err(not_found(&id));
+        return Err(rejected(
+            "not_running",
+            "This conversation isn't open, so its replies can't be read. Use session_send to give it work; sending a message opens it",
+        ));
     };
     let sess = &slot.value;
     // 挂起后内存里只剩当前回合，有多少给多少，不为此把对方拉起来。
@@ -1325,8 +1412,8 @@ fn read(
     };
     Ok(serde_json::json!({
         "ok": true,
-        "sessionId": id,
-        "title": title_of(&id, sess),
+        "sessionId": target.id,
+        "title": title_of(&target.id, sess),
         "state": state_of(sess),
         "replies": replies,
     }))
@@ -1409,6 +1496,10 @@ fn send(
             .unwrap_or(""),
     );
     let target = target_of(source_id, &to, &courier.acp_sessions)?;
+    if target.id == source_id {
+        return Err(rejected("self", "You can't message yourself"));
+    }
+    let to = target.id;
     let source = &source_slot.value;
     let (source_kind, source_agent_label) = agent_info_of(source_id, source);
     let source_posture = approval_posture_for(source_kind, source);
@@ -3056,5 +3147,170 @@ mod tests {
             Some("pm-task-1"),
         );
         assert!(codex.value.active_peer_task.lock().as_ref().unwrap().replied);
+    }
+
+    #[test]
+    fn history_session_id_is_listed_searchable_and_accepted_for_read_and_send() {
+        let acp_sessions = crate::acp_host::new_test_acp_sessions();
+        let (a, _a_rx) = live_agent(
+            &acp_sessions,
+            "acp-hist-a",
+            ConversationAgentKind::Codex,
+            Some("agent-full-access"),
+        );
+        a.value.reduced.lock().history_session_id = Some("native-hist-a".into());
+        let (b, b_rx) = live_agent(
+            &acp_sessions,
+            "acp-hist-b",
+            ConversationAgentKind::Codex,
+            Some("agent-full-access"),
+        );
+        {
+            let mut reduced = b.value.reduced.lock();
+            reduced.history_session_id = Some("native-hist-b".into());
+            reduced.entries_mut().push(AcpEntry::Assistant {
+                text: "已完成检查".into(),
+                thought: false,
+            });
+        }
+        let handler = bind_peer_handler(
+            "acp-hist-a".into(),
+            Arc::downgrade(&a),
+            Arc::clone(&acp_sessions),
+            crate::new_event_hub(),
+        );
+
+        let listed = handler("session_list", &serde_json::json!({"includeAgents": false}));
+        assert_eq!(listed["ok"], true, "{listed}");
+        let sessions = listed["sessions"].as_array().unwrap();
+        let peer_b = sessions
+            .iter()
+            .find(|session| session["id"] == "acp-hist-b")
+            .expect("session_list should include acp-hist-b");
+        assert_eq!(peer_b["historySessionId"], "native-hist-b");
+        assert!(
+            listed["text"]
+                .as_str()
+                .unwrap()
+                .contains("原生会话 ID：native-hist-b"),
+            "{listed}"
+        );
+
+        let filtered = handler(
+            "session_list",
+            &serde_json::json!({"query": "NATIVE-HIST-B", "includeAgents": false}),
+        );
+        let filtered_ids: Vec<&str> = filtered["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|session| session["id"].as_str())
+            .collect();
+        assert_eq!(filtered_ids, ["acp-hist-b"], "{filtered}");
+
+        let read = handler(
+            "session_read",
+            &serde_json::json!({"sessionId": "native-hist-b", "limit": 1}),
+        );
+        assert_eq!(read["ok"], true, "{read}");
+        assert_eq!(read["sessionId"], "acp-hist-b");
+        assert_eq!(read["replies"], serde_json::json!(["已完成检查"]));
+
+        let self_read = handler(
+            "session_read",
+            &serde_json::json!({"sessionId": "native-hist-a"}),
+        );
+        assert_eq!(self_read["reason"], "self", "{self_read}");
+        let self_send = handler(
+            "session_send",
+            &serde_json::json!({"to": "native-hist-a", "text": "hi", "toolCallId": "tc-hist-self"}),
+        );
+        assert_eq!(self_send["reason"], "self", "{self_send}");
+
+        let sent = handler(
+            "session_send",
+            &serde_json::json!({
+                "to": "native-hist-b",
+                "text": "请继续",
+                "toolCallId": "tc-hist-send-1",
+            }),
+        );
+        assert_eq!(sent["ok"], true, "{sent}");
+        assert_eq!(sent["to"]["id"], "acp-hist-b");
+        let delivered = await_turn_input(&b, &b_rx);
+        assert!(delivered.contains("请继续"), "{delivered}");
+
+        let listed_after = handler("session_list", &serde_json::json!({"includeAgents": false}));
+        let peer_b_after = listed_after["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|session| session["id"] == "acp-hist-b")
+            .unwrap();
+        assert!(
+            peer_b_after["sent"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == sent["id"]),
+            "{peer_b_after}"
+        );
+    }
+
+    #[test]
+    fn lookup_peer_with_resolves_dormant_history_session_id_preferring_active_and_latest() {
+        use smelt_core::workspace_directory::{
+            WorkspaceAcp, WorkspaceConversation, WorkspaceDirectory,
+        };
+
+        let conv = |sid: &str, history: &str, archived_at: Option<i64>, last_updated_at: i64| {
+            WorkspaceConversation {
+                id: format!("conv-{sid}"),
+                archived_at,
+                last_updated_at,
+                acp: Some(WorkspaceAcp {
+                    sid: sid.into(),
+                    agent: "codex".into(),
+                    history_session_id: Some(history.into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        };
+
+        let directory = WorkspaceDirectory {
+            conversations: vec![
+                conv("acp-archived-new", "shared-hist", Some(200), 900),
+                conv("acp-active-old", "shared-hist", None, 100),
+                conv("acp-active-new", "shared-hist", None, 300),
+                conv("acp-exact", "acp-active-new", None, 50),
+            ],
+            ..Default::default()
+        };
+
+        let acp_sessions = crate::acp_host::new_test_acp_sessions();
+        // 目标全部休眠：按未归档 + 最近更新挑中 acp-active-new。
+        let dormant_hit = lookup_peer_with("shared-hist", &acp_sessions, Some(&directory), &[])
+            .expect("should match dormant peer by history_session_id");
+        assert_eq!(dormant_hit.id, "acp-active-new");
+        assert_eq!(dormant_hit.state, "dormant");
+
+        // 直接传 sid 时，优先命中 exact sid，而不是同名的 history_session_id。
+        let exact_hit = lookup_peer_with("acp-active-new", &acp_sessions, Some(&directory), &[])
+            .expect("exact sid should match before history_session_id");
+        assert_eq!(exact_hit.id, "acp-active-new");
+
+        // 只要有一个同 history_session_id 的会话在线，优先命中在线会话而非休眠会话。
+        let (live, _) = live_agent(
+            &acp_sessions,
+            "acp-active-old",
+            ConversationAgentKind::Codex,
+            Some("read-only"),
+        );
+        live.value.reduced.lock().history_session_id = Some("shared-hist".into());
+        let live_hit = lookup_peer_with("shared-hist", &acp_sessions, Some(&directory), &[])
+            .expect("live peer should win over dormant peer");
+        assert_eq!(live_hit.id, "acp-active-old");
+        assert_eq!(live_hit.state, "idle");
     }
 }
