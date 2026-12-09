@@ -101,7 +101,7 @@ pub const REMOVE_MACHINE: Command<MachineTarget, ()> = Command::new("smelt.app/r
 pub const RECONNECT_MACHINE: Command<MachineTarget, ()> =
     Command::new("smelt.app/reconnect-machine");
 
-/// 请一台机器把运行时升到这个桌面的版本。进度和结果看 [`Connection::state`]、
+/// 请一台机器把运行时升到 GitHub 上最新的发版。进度和结果看 [`Connection::state`]、
 /// [`Connection::upgrade_note`]。
 pub const UPGRADE_MACHINE: Command<MachineTarget, ()> = Command::new("smelt.app/upgrade-machine");
 

@@ -1107,6 +1107,9 @@ updater:
         en: "%{count} sessions are in progress: %{names}."
         zh-CN: 当前有 %{count} 个会话正在进行：%{names}。
 upgrade:
+  ahead_of_release:
+    en: "The runtime is already on the latest release v%{version} but still doesn't match: this desktop is newer than the latest release"
+    zh-CN: "运行时已经是最新的发版 v%{version}，仍对不上：这个桌面比最新的发版还新"
   auto_failed:
     en: "Automatic upgrade failed: %{error}"
     zh-CN: "自动升级失败：%{error}"
@@ -1117,17 +1120,20 @@ upgrade:
     en: "Couldn't connect to the runtime: %{error}"
     zh-CN: "连不上运行时：%{error}"
   current:
-    en: "Already on v%{version}; nothing to upgrade"
-    zh-CN: "已经是 v%{version}，没有可升的"
+    en: "Already on the latest release v%{version}; nothing to upgrade"
+    zh-CN: "已经是最新的 v%{version}，没有可升的"
   detail_note:
     en: "%{detail}. %{note}"
     zh-CN: "%{detail}。%{note}"
-  dev_build:
-    en: "This is a development build with no matching release to upgrade to. Use a released Smelt to upgrade this runtime"
-    zh-CN: "这是开发构建，没有对应的发版可升：用发布的 Smelt 来升级这台运行时"
   failed:
     en: "Upgrade failed: %{error}"
     zh-CN: "升级失败：%{error}"
+  finding_latest:
+    en: "Looking up the latest release"
+    zh-CN: "正在查最新的发版"
+  latest_failed:
+    en: "Couldn't look up the latest release on GitHub: %{error}"
+    zh-CN: "查不到 GitHub 上最新的发版：%{error}"
   local_failed:
     en: "%{detail}. The local runtime wasn't replaced with the current version; you can restart the daemon in Settings"
     zh-CN: "%{detail}。本机运行时没有换成当前版本，可在设置里重启守护进程"
@@ -1149,9 +1155,6 @@ upgrade:
   still_mismatched:
     en: "%{detail}. It still doesn't match after upgrading to v%{version}; see ~/.smelt/daemon.log on that machine"
     zh-CN: "%{detail}。请它升到 v%{version} 后仍对不上，详见那台机器的 ~/.smelt/daemon.log"
-  still_mismatched_dev:
-    en: "The runtime is already v%{version} but still doesn't match: this desktop is probably an unreleased development build"
-    zh-CN: "运行时已经是 v%{version}，仍对不上：这个桌面多半是还没发布的开发构建"
   timeout:
     en: "Timed out waiting for the runtime to upgrade: %{error}"
     zh-CN: "等运行时升级超时：%{error}"
@@ -1159,8 +1162,8 @@ upgrade:
     en: "This runtime is too old to upgrade automatically. Run this once on that machine: %{command}"
     zh-CN: "这台运行时太旧，不会自动升级，到那台机器上执行一次：%{command}"
   update_smelt_there:
-    en: "%{detail}. This runtime updates together with Smelt on that machine and can't be upgraded remotely: update Smelt there to v%{version}"
-    zh-CN: "%{detail}。这台运行时随那台机器上的 Smelt 一起更新，不能远程升级：到那台机器上把 Smelt 更新到 v%{version}"
+    en: "%{detail}. This runtime updates together with Smelt on that machine and can't be upgraded remotely: update Smelt there to the latest version"
+    zh-CN: "%{detail}。这台运行时随那台机器上的 Smelt 一起更新，不能远程升级：到那台机器上把 Smelt 更新到最新版"
   upgrading_to:
     en: "Upgrading to v%{version}"
     zh-CN: "正在升级到 v%{version}"

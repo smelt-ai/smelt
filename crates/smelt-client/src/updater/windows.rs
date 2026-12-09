@@ -18,9 +18,6 @@ const UNINSTALLER: &str = "unins000.exe";
 /// 最新的发布还没传完时，最多往前再看几个。
 const MAX_CANDIDATES: usize = 3;
 
-/// 发版时和安装程序传到同一个 Release 的校验和清单。
-const CHECKSUMS_ASSET: &str = "SHA256SUMS";
-
 /// Release 上的安装程序名，和 `release.yml` 的 windows 任务一致。
 fn installer_asset_name(version: &str) -> String {
     format!("smelt-{version}-windows-x86_64-setup.exe")

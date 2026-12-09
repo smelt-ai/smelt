@@ -29,6 +29,9 @@ const RELEASES_API: &str = "https://api.github.com/repos/smelt-ai/smelt/releases
 /// 自动更新走不通时让用户手动下载的地方。
 const RELEASES_PAGE: &str = "https://github.com/smelt-ai/smelt/releases";
 
+/// 每次发版传到同一个 Release 的校验和清单，列着这次的全部产物。
+const CHECKSUMS_ASSET: &str = "SHA256SUMS";
+
 /// 打包时可选指定的更新清单地址，`{channel}` 换成通道名（`dev` / `prod`）。设了就不查
 /// GitHub Releases，改读这份清单：自己分发安装包的打包方用它把更新指向自己的服务器。
 /// 清单格式是 `{"version": "0.9.0", "url": "https://…/Smelt.app.zip"}`，`url` 指向本平台的
@@ -315,6 +318,35 @@ async fn fetch_github_releases(channel: UpdateChannel) -> anyhow::Result<Vec<Upd
     Ok(candidates)
 }
 
+/// 请远程运行时升级时的目标版本：通道上最新的、Linux 运行时包已经传上的发布。运行时从
+/// GitHub 装、从 GitHub 升，所以打包时指定了更新清单的桌面也查这里，和桌面自己的版本号无关。
+pub async fn latest_runtime_release(channel: UpdateChannel) -> anyhow::Result<String> {
+    let body = fetch_metadata(RELEASES_API, "application/vnd.github+json").await?;
+    let releases: Vec<GithubRelease> =
+        serde_json::from_slice(&body).context("the GitHub release list is malformed")?;
+    pick_releases(&releases, channel, runtime_asset)
+        .into_iter()
+        .next()
+        .map(|candidate| candidate.version)
+        .with_context(|| {
+            format!(
+                "the {} channel has no release with the Linux runtime uploaded",
+                channel.slug()
+            )
+        })
+}
+
+/// 运行时升级下载的 Linux 包（`smeltd-<版本>-linux-<架构>.tar.gz`），对着同一个 Release 的
+/// 校验和清单校验，清单也得在。
+fn runtime_asset(release: &GithubRelease) -> Option<&GithubAsset> {
+    release.asset(CHECKSUMS_ASSET)?;
+    let prefix = format!("smeltd-{}-linux-", release.version());
+    release
+        .assets
+        .iter()
+        .find(|asset| asset.name.starts_with(&prefix))
+}
+
 /// 符合通道、且已经传上更新包的发布，按发布时间从新到旧排。不靠列表顺序：GitHub 按
 /// tag 所在提交的时间排，rc 和正式版打在同一个提交上时分不出先后。更新包还没传完的
 /// 发布先跳过，等下次检查。哪个文件是更新包由平台的 `update_asset` 认。
@@ -450,7 +482,7 @@ pub fn shutdown_local_daemon() -> bool {
 mod tests {
     use super::{
         CheckOutcome, GithubAsset, GithubRelease, UpdateCandidate, UpdateChannel,
-        decide_check_outcome, is_newer, manifest_url, parse_manifest, pick_releases,
+        decide_check_outcome, is_newer, manifest_url, parse_manifest, pick_releases, runtime_asset,
         validate_download_url,
     };
 
@@ -541,6 +573,33 @@ mod tests {
             .map(|c| c.version)
             .collect();
         assert_eq!(versions, ["0.9.0", "0.9.0-rc.4"]);
+    }
+
+    /// 1210 只传了校验和、1208 没有校验和清单，都还装不了；预发布只有内测通道升。
+    #[test]
+    fn runtime_upgrade_targets_latest_release_with_the_linux_runtime() {
+        let releases = releases(
+            r#"[
+            {"tag_name":"v2026.1210.0","published_at":"2026-12-10T03:00:00Z",
+             "assets":[{"name":"SHA256SUMS","browser_download_url":"https://example.test/1210/SHA256SUMS"}]},
+            {"tag_name":"v2026.1209.0-rc.1","prerelease":true,"published_at":"2026-12-09T03:00:00Z",
+             "assets":[{"name":"SHA256SUMS","browser_download_url":"https://example.test/rc1/SHA256SUMS"},
+                       {"name":"smeltd-2026.1209.0-rc.1-linux-x86_64.tar.gz","browser_download_url":"https://example.test/rc1/smeltd.tar.gz"}]},
+            {"tag_name":"v2026.1208.0","published_at":"2026-12-08T03:00:00Z",
+             "assets":[{"name":"smeltd-2026.1208.0-linux-x86_64.tar.gz","browser_download_url":"https://example.test/1208/smeltd.tar.gz"}]},
+            {"tag_name":"v2026.1207.0","published_at":"2026-12-07T03:00:00Z",
+             "assets":[{"name":"SHA256SUMS","browser_download_url":"https://example.test/1207/SHA256SUMS"},
+                       {"name":"smeltd-2026.1207.0-linux-aarch64.tar.gz","browser_download_url":"https://example.test/1207/smeltd.tar.gz"}]}
+            ]"#,
+        );
+        let target = |channel| {
+            pick_releases(&releases, channel, runtime_asset)
+                .into_iter()
+                .next()
+                .map(|candidate| candidate.version)
+        };
+        assert_eq!(target(UpdateChannel::Prod), Some("2026.1207.0".into()));
+        assert_eq!(target(UpdateChannel::Dev), Some("2026.1209.0-rc.1".into()));
     }
 
     #[test]

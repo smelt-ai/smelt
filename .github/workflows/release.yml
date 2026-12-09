@@ -42,8 +42,7 @@ jobs:
         uses: actions/checkout@v7
 
       # 版本号只在 tag 上：tag 去掉 v 就是版本号，打包时经 SMELT_BUILD_VERSION 编进程序（见
-      # scripts/version.sh，取号见 docs/release.md）。桌面请远程运行时升级时，运行时按这个版本号
-      # 去同名 tag 的 Release 下载包。linux、ios、windows 这几个 job 也各设一遍。
+      # scripts/version.sh，取号见 docs/release.md）。linux、ios、windows 这几个 job 也各设一遍。
       - name: Version from tag
         run: |
           echo "SMELT_BUILD_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
