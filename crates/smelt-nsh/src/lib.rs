@@ -14,6 +14,7 @@ mod desktop;
 mod host;
 pub mod manifest;
 mod module;
+mod network;
 mod os_apps;
 pub mod plugins;
 mod quick_look;

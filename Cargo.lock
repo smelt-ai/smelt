@@ -7068,7 +7068,7 @@ dependencies = [
 [[package]]
 name = "nsh-base"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "chrono",
  "html5ever 0.27.0",
@@ -7093,7 +7093,7 @@ dependencies = [
 [[package]]
 name = "nsh-bundler"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "anyhow",
  "dunce",
@@ -7118,7 +7118,7 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -7154,7 +7154,7 @@ dependencies = [
 [[package]]
 name = "nsh-engine"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "crossbeam-channel",
  "env_filter 2.1.0",
@@ -7176,7 +7176,7 @@ dependencies = [
 [[package]]
 name = "nsh-i18n"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "jiff-tzdb 1.0.0",
  "rust-i18n-support",
@@ -7186,7 +7186,7 @@ dependencies = [
 [[package]]
 name = "nsh-js"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -7207,7 +7207,7 @@ dependencies = [
 [[package]]
 name = "nsh-macros"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "imagesize 0.15.0",
  "proc-macro2",
@@ -7220,7 +7220,7 @@ dependencies = [
 [[package]]
 name = "nsh-package"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -7234,7 +7234,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-gpui"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7273,7 +7273,7 @@ dependencies = [
 [[package]]
 name = "nsh-updater"
 version = "0.8.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=6e8b34d44645f3295d6f4d9a47097140e2db25bb#6e8b34d44645f3295d6f4d9a47097140e2db25bb"
+source = "git+https://github.com/smelt-ai/nsh?rev=d473208148633773367015615fa45a5295f75863#d473208148633773367015615fa45a5295f75863"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -11934,6 +11934,7 @@ name = "smelt-nsh"
 version = "0.0.0"
 dependencies = [
  "dunce",
+ "futures-util",
  "gpui-fast",
  "gpui-fast-platform",
  "libc",
