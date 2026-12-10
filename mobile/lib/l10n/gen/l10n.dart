@@ -3361,6 +3361,18 @@ abstract class L10n {
   /// **'Type your answer'**
   String get elicitationTextHint;
 
+  /// No description provided for @elicitationNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get elicitationNext;
+
+  /// No description provided for @elicitationBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get elicitationBack;
+
   /// No description provided for @pushSection.
   ///
   /// In en, this message translates to:

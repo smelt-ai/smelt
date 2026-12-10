@@ -1982,6 +1982,12 @@ class L10nEn extends L10n {
   String get elicitationTextHint => 'Type your answer';
 
   @override
+  String get elicitationNext => 'Next';
+
+  @override
+  String get elicitationBack => 'Back';
+
+  @override
   String get pushSection => 'Notifications';
 
   @override

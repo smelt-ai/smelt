@@ -52,5 +52,7 @@
   "elicitationDismiss": "Skip",
   "elicitationOtherAnswer": "Other answer…",
   "elicitationOpenLink": "Open link",
-  "elicitationTextHint": "Type your answer"
+  "elicitationTextHint": "Type your answer",
+  "elicitationNext": "Next",
+  "elicitationBack": "Back"
 }

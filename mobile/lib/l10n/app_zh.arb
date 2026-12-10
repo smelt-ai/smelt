@@ -544,6 +544,8 @@
   "elicitationOtherAnswer": "其他答案…",
   "elicitationOpenLink": "打开链接",
   "elicitationTextHint": "输入你的回答",
+  "elicitationNext": "下一题",
+  "elicitationBack": "上一题",
   "pushSection": "通知",
   "pushToggle": "推送通知",
   "pushStatusOff": "智能体需要你或跑完时通知你，Smelt 没开着也能收到。",

@@ -331,6 +331,70 @@ void main() {
       expect(backend.calls, contains('submit 0=staging only'));
       await tester.pump(const Duration(seconds: 9));
     });
+    testWidgets('几道题一题一题出：单选点了翻页，能回上一题，最后一道才提交', (tester) async {
+      usePhone(tester);
+      final backend = RecordingBackend(manualWatch: true);
+      await tester.pumpWidget(host(startModel(backend), _page));
+      await tester.pump();
+      ElicitationField select(String key, String title, List<int> chosen) =>
+          ElicitationField(
+            key: key,
+            title: title,
+            required_: true,
+            allowCustomInput: false,
+            kind: ElicitationFieldKind.select,
+            options: const [
+              ElicitationOption(label: 'Yes'),
+              ElicitationOption(label: 'No'),
+            ],
+            secret: false,
+            chosen: Uint32List.fromList(chosen),
+          );
+      void push(List<int> first, List<int> second) => backend.watch.add(
+        snapshot(
+          view(
+            phase: ConversationPhase.waitingForUser,
+            elicitation: Elicitation(
+              message: '',
+              isReady: false,
+              fields: [
+                select('q0', 'Ship it?', first),
+                select('q1', 'Tag a release?', second),
+              ],
+            ),
+          ),
+        ),
+      );
+      push([], []);
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(find.text('Tag a release?'), findsNothing, reason: '一次只出一道');
+      expect(find.text('Send answer'), findsNothing, reason: '不是最后一道不出提交');
+
+      await tester.tap(find.text('Yes'));
+      push([0], []);
+      await tester.pumpAndSettle();
+      expect(backend.calls, contains('choose 0:0'));
+      expect(find.text('2 / 2'), findsOneWidget, reason: '单选点了就翻页');
+      expect(find.text('Tag a release?'), findsOneWidget);
+
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ship it?'), findsOneWidget);
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tag a release?'), findsOneWidget);
+
+      await tester.tap(find.text('No'));
+      push([0], [1]);
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget, reason: '最后一道点了不自动交');
+      await tester.tap(find.text('Send answer'));
+      await tester.pumpAndSettle();
+      expect(backend.calls.where((c) => c.startsWith('submit')), isNotEmpty);
+      await tester.pump(const Duration(seconds: 9));
+    });
   });
 
   group('发送', () {

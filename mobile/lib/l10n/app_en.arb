@@ -1438,6 +1438,8 @@
   "elicitationOtherAnswer": "Other answer…",
   "elicitationOpenLink": "Open link",
   "elicitationTextHint": "Type your answer",
+  "elicitationNext": "Next",
+  "elicitationBack": "Back",
   "pushSection": "Notifications",
   "pushToggle": "Push notifications",
   "pushStatusOff": "Get notified when an agent needs you or finishes, even while Smelt is closed.",
