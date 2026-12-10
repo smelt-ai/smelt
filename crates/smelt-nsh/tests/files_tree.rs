@@ -510,10 +510,11 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
         cx,
         "文件树渲染出 crates 与带 Git 状态的 Cargo.toml",
         |cx| {
+            // Git 面板在没选中的「Changes」标签页后面，无障碍树里没有它；它重连后的恢复
+            // 由下一步的重新发现、取分支来验。
             !has_a11y_text(cx, "Loading…")
                 && has_a11y_text(cx, "crates")
                 && has_a11y_text(cx, "Cargo.toml M")
-                && has_a11y_text(cx, "All")
         },
     );
 

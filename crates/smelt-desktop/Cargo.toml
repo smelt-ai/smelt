@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 smelt-plugin-api = { path = "../smelt-plugin-api" }
-gpui = { package = "gpui-fast", version = "=0.1.19" }
+gpui = { package = "gpui-fast", version = "=0.1.22" }
 wry = "0.57.3"
 anyhow = "1"
 log = "0.4"

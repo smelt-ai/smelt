@@ -16,7 +16,7 @@ workspace = true
 [dependencies]
 smelt-model = { path = "../smelt-model" }
 serde_json = "1"
-gpui = { package = "gpui-fast", version = "=0.1.19" }
+gpui = { package = "gpui-fast", version = "=0.1.22" }
 # mermaid 代码块画图，见 markdown_mermaid.rs。版本锁死。
 # 不开 layout-elk：它带进 EPL-2.0 的 merman-elk-layered，分发二进制要随附源码和声明；
 # 默认布局也会从 dagre 换成 ELK（见 markdown_mermaid.rs 文件头）。不走默认 features /
@@ -40,4 +40,4 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rust-i18n.workspace = true
 
 [dev-dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.19", features = ["test-support"] }
+gpui = { package = "gpui-fast", version = "=0.1.22", features = ["test-support"] }

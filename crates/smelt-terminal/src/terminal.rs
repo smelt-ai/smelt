@@ -2370,11 +2370,9 @@ mod damage_gate_tests {
         runtime.client().connect()
     }
 
-    /// 构建目录里的 smeltd：cargo 把测试二进制放在 `target/<profile>/deps/`，smeltd 在
-    /// 上一级的 profile 目录。
+    /// 构建目录里的 smeltd：在测试二进制所属的 profile 目录。
     fn test_daemon_path() -> Option<std::path::PathBuf> {
-        let exe = std::env::current_exe().ok()?;
-        let path = exe.parent()?.parent()?.join("smeltd");
+        let path = smelt_plugin_api::paths::test_profile_dir()?.join("smeltd");
         path.is_file().then_some(path)
     }
 
