@@ -9,6 +9,7 @@ import {
   SmeltIcon,
   SmeltInput,
   SmeltRow,
+  SmeltTooltip,
   theme,
 } from "smelt/sdk";
 import { ct } from "./i18n.ts";
@@ -202,119 +203,219 @@ export function ElicitationCard(props: {
   // 卡按 id 认（换卡才重建），字段、选项按位置认。
   return (
     <Each of={item() ? [String(item()?.id ?? "")] : []}>
-      {() => (
-      <View
-        class="border-b border-b-border"
-        style={{
-          width: "100%",
-          paddingHorizontal: 18,
-          paddingTop: 14,
-          paddingBottom: 12,
-          gap: 10,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <View class="rounded-full bg-need" style={{ width: 7, height: 7 }} />
-          <Text
-            class="flex-1 text-(length:--type-ui) font-[530] text-foreground"
+      {() => {
+        // 几道题一次只出一道：答完一道再出下一道，最后一道交卷。
+        const fields = computed<any[]>(() => item()?.fields ?? []);
+        const total = computed(() => fields().length);
+        const multi = computed(() => total() > 1);
+        const step = signal(0);
+        const current = computed(() => Math.min(step(), Math.max(0, total() - 1)));
+        const isLast = computed(() => current() >= total() - 1);
+        // 输入以本地为准，快照只给初值（重连后恢复）：回传有延迟，绑快照会把还没回来的字冲掉。
+        const tv0 = item()?.text_values ?? {};
+        const texts = signal<Record<number, string>>(
+          Object.fromEntries(
+            fields().map((_, ix) => [ix, String(tv0[String(ix)] ?? tv0[ix] ?? "")]),
+          ),
+        );
+        const chosenOf = (ix: number): number[] => {
+          const chosen = item()?.chosen ?? {};
+          const arr = chosen[String(ix)] ?? chosen[ix];
+          return Array.isArray(arr) ? arr : [];
+        };
+        const answered = (ix: number): boolean =>
+          chosenOf(ix).length > 0 || (texts()[ix] ?? "").trim().length > 0;
+        const canAdvance = computed(() => {
+          const f = fields()[current()];
+          if (!f?.required) return true;
+          if (f?.kind?.ExternalUrl != null) return true;
+          return answered(current());
+        });
+        const canSubmit = computed(() =>
+          fields().every(
+            (f, ix) => !f?.required || f?.kind?.ExternalUrl != null || answered(ix),
+          ),
+        );
+        const next = () => {
+          if (!isLast()) step.set(current() + 1);
+        };
+        return (
+          <View
+            class="border-b border-b-border"
+            style={{
+              width: "100%",
+              paddingHorizontal: 18,
+              paddingTop: 14,
+              paddingBottom: 12,
+              gap: 10,
+            }}
           >
-            {item()?.message || ct("elicit.title")}
-          </Text>
-          <SmeltButton variant="quiet" size="sm" label={ct("elicit.skip")} onPress={props.onDismiss} />
-        </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <View class="rounded-full bg-need" style={{ width: 7, height: 7 }} />
+              <Text class="flex-1 text-(length:--type-ui) font-[530] text-foreground">
+                {item()?.message || ct("elicit.title")}
+              </Text>
+              <If when={multi()}>
+                <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
+                  {ct("elicit.progress", { current: current() + 1, total: total() })}
+                </Text>
+              </If>
+              <SmeltButton variant="quiet" size="sm" label={ct("elicit.skip")} onPress={props.onDismiss} />
+            </View>
 
-        <Scroll style={{ maxHeight: 260 }}>
-          <View style={{ gap: 10, paddingLeft: 14 }}>
-            <Each of={item()?.fields ?? []} key="index">
-              {(field, fieldIdx) => {
-                const optGroup = computed(() => elicitFieldOptions(field()));
-                const isTextKind = computed(() => Boolean(field()?.kind?.Text));
-                const externalUrl = computed(() =>
-                  typeof field()?.kind?.ExternalUrl === "string" ? field().kind.ExternalUrl : null,
-                );
-                const chosenList = computed(() => {
-                  const chosen = item()?.chosen ?? {};
-                  const arr = chosen[String(fieldIdx())] ?? chosen[fieldIdx()];
-                  return Array.isArray(arr) ? arr : [];
-                });
-                // 输入以本地为准，快照只给初值（重连后恢复）：回传有延迟，
-                // 绑快照会把还没回来的字冲掉。
-                const tv = item()?.text_values ?? {};
-                const text = signal(String(tv[String(fieldIdx())] ?? tv[fieldIdx()] ?? ""));
-                return (
-                  <View style={{ gap: 6 }}>
-                    <If when={Boolean(field().title || field().key)}>
-                      <Text class="text-(length:--type-ui) text-foreground">
-                        {field().title || field().key}
-                      </Text>
-                    </If>
-                    <If when={externalUrl() != null}>
-                      <SmeltButton
-                        variant="quiet"
-                        size="sm"
-                        icon="icons/external-link.svg"
-                        label={externalUrl() ?? ""}
-                        onPress={() => {
-                          const u = externalUrl();
-                          if (u) void openUrl(u);
-                        }}
+            <If when={multi()}>
+              <View style={{ flexDirection: "row", gap: 4, paddingLeft: 15 }}>
+                <Each of={fields()} key="index">
+                  {(_f, ix) => (
+                    // 细条太矮不好点：外层给点击区和手型光标，内层是看得见的条，悬停加粗。
+                    <View
+                      role="button"
+                      class="group"
+                      tooltip={
+                        <SmeltTooltip>
+                          <Text class="text-xs text-foreground">
+                            {`${ix() + 1}. ${fields()[ix()]?.title || fields()[ix()]?.key || ""}`}
+                          </Text>
+                        </SmeltTooltip>
+                      }
+                      onPress={() => step.set(ix())}
+                      // 定高：悬停时条从 3 变 5 只在格子里长，不把整张卡撑高。
+                      style={{ flex: 1, height: 13, cursor: "pointer", justifyContent: "center" }}
+                    >
+                      <View
+                        class={
+                          ix() === current()
+                            ? "rounded-full bg-need h-[3px] group-hover:h-[5px]"
+                            : answered(ix())
+                              ? "rounded-full bg-muted-foreground h-[3px] group-hover:h-[5px]"
+                              : "rounded-full bg-border h-[3px] group-hover:h-[5px] group-hover:bg-muted-foreground"
+                        }
                       />
-                    </If>
-                    <If when={optGroup() != null}>
-                      <View style={{ gap: 3 }}>
-                        <Each of={optGroup()?.options ?? []} key="index">
-                          {(opt, optIdx) => {
-                            const selected = computed(() => chosenList().includes(optIdx()));
-                            return (
-                              <SmeltRow
-                                selected={selected()}
-                                onPress={() => props.onChoose(fieldIdx(), optIdx())}
-                                style={{
-                                  flexDirection: "column",
-                                  alignItems: "flex-start",
-                                  paddingHorizontal: 10,
-                                  paddingVertical: 6,
-                                  gap: 2,
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+
+            <Scroll style={{ maxHeight: 260 }}>
+              <View style={{ gap: 10, paddingLeft: 14 }}>
+                <Each of={fields()} key="index">
+                  {(field, fieldIdx) => {
+                    const optGroup = computed(() => elicitFieldOptions(field()));
+                    const isTextKind = computed(() => Boolean(field()?.kind?.Text));
+                    const externalUrl = computed(() =>
+                      typeof field()?.kind?.ExternalUrl === "string" ? field().kind.ExternalUrl : null,
+                    );
+                    const chosenList = computed(() => chosenOf(fieldIdx()));
+                    return (
+                      <If when={fieldIdx() === current()}>
+                        <View style={{ gap: 6 }}>
+                          <If when={Boolean(field().title || field().key)}>
+                            <Text class="text-(length:--type-ui) text-foreground">
+                              {field().title || field().key}
+                            </Text>
+                          </If>
+                          <If when={externalUrl() != null}>
+                            <SmeltButton
+                              variant="quiet"
+                              size="sm"
+                              icon="icons/external-link.svg"
+                              label={externalUrl() ?? ""}
+                              onPress={() => {
+                                const u = externalUrl();
+                                if (u) void openUrl(u);
+                              }}
+                            />
+                          </If>
+                          <If when={optGroup() != null}>
+                            <View style={{ gap: 3 }}>
+                              <Each of={optGroup()?.options ?? []} key="index">
+                                {(opt, optIdx) => {
+                                  const selected = computed(() => chosenList().includes(optIdx()));
+                                  return (
+                                    <SmeltRow
+                                      selected={selected()}
+                                      onPress={() => {
+                                        props.onChoose(fieldIdx(), optIdx());
+                                        // 单选点了就算答完，直接翻到下一道；最后一道留给「提交」。
+                                        if (multi() && !optGroup()?.multi) next();
+                                      }}
+                                      style={{
+                                        flexDirection: "column",
+                                        alignItems: "flex-start",
+                                        paddingHorizontal: 10,
+                                        paddingVertical: 6,
+                                        gap: 2,
+                                      }}
+                                    >
+                                      <Text class="text-(length:--type-ui) text-foreground">
+                                        {elicitOptionDisplayLabel(opt())}
+                                      </Text>
+                                      <If when={Boolean(opt().description)}>
+                                        <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
+                                          {opt().description}
+                                        </Text>
+                                      </If>
+                                    </SmeltRow>
+                                  );
                                 }}
-                              >
-                                <Text class="text-(length:--type-ui) text-foreground">
-                                  {elicitOptionDisplayLabel(opt())}
-                                </Text>
-                                <If when={Boolean(opt().description)}>
-                                  <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
-                                    {opt().description}
-                                  </Text>
-                                </If>
-                              </SmeltRow>
-                            );
-                          }}
-                        </Each>
-                      </View>
-                    </If>
-                    <If when={isTextKind() || Boolean(field().allow_custom_input)}>
-                      <SmeltInput
-                        size="sm"
-                        value={text()}
-                        placeholder={ct("elicit.custom_placeholder")}
-                        masked={Boolean(field()?.kind?.Text?.secret)}
-                        onChange={({ value }) => {
-                          text.set(value);
-                          props.onText(fieldIdx(), value);
-                        }}
-                      />
-                    </If>
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
-        </Scroll>
+                              </Each>
+                            </View>
+                          </If>
+                          <If when={isTextKind() || Boolean(field().allow_custom_input)}>
+                            <SmeltInput
+                              multiline={!field()?.kind?.Text?.secret}
+                              class="w-full min-h-16 max-h-40"
+                              value={texts()[fieldIdx()] ?? ""}
+                              placeholder={ct("elicit.custom_placeholder")}
+                              masked={Boolean(field()?.kind?.Text?.secret)}
+                              onChange={({ value }) => {
+                                texts.set({ ...texts(), [fieldIdx()]: value });
+                                props.onText(fieldIdx(), value);
+                              }}
+                            />
+                          </If>
+                        </View>
+                      </If>
+                    );
+                  }}
+                </Each>
+              </View>
+            </Scroll>
 
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-          <SmeltButton variant="primary" size="sm" label={ct("elicit.submit")} onPress={props.onSubmit} />
-        </View>
-      </View>
-      )}
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+              <If when={multi() && current() > 0}>
+                <SmeltButton
+                  variant="quiet"
+                  size="sm"
+                  label={ct("elicit.prev")}
+                  onPress={() => step.set(current() - 1)}
+                />
+              </If>
+              <If
+                when={multi() && !isLast()}
+                else={
+                  <SmeltButton
+                    variant="primary"
+                    size="sm"
+                    label={ct("elicit.submit")}
+                    disabled={!canSubmit()}
+                    onPress={props.onSubmit}
+                  />
+                }
+              >
+                <SmeltButton
+                  variant="primary"
+                  size="sm"
+                  label={ct("elicit.next")}
+                  disabled={!canAdvance()}
+                  onPress={next}
+                />
+              </If>
+            </View>
+          </View>
+        );
+      }}
     </Each>
   );
 }

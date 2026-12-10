@@ -219,6 +219,9 @@ class _ElicitationBodyState extends State<ElicitationBody> {
   final Map<int, TextEditingController> _custom = {};
   bool _busy = false;
 
+  /// 几道题时当前停在第几道。
+  int _step = 0;
+
   @override
   void dispose() {
     for (final controller in _custom.values) {
@@ -261,125 +264,164 @@ class _ElicitationBodyState extends State<ElicitationBody> {
 
     final backend = model.backend;
     final ready = e.isReadyWith(_text);
+    // 几道题一次只出一道：单选点了就翻到下一道，最后一道交卷。
+    final total = e.fields.length;
+    final multi = total > 1;
+    final step = total == 0 ? 0 : _step.clamp(0, total - 1);
+    final isLast = step >= total - 1;
+    final advance = !multi || isLast;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         if (hasMessage) message,
-        for (final (index, field) in e.fields.indexed) ...[
-          if (hasMessage || index > 0) const SizedBox(height: Space.lg),
-          if (showFieldTitles) ...[
-            Text(field.title, style: t.label.copyWith(color: c.onPaper)),
-            const SizedBox(height: Space.sm),
-          ],
-          switch (field.kind) {
-            ElicitationFieldKind.select ||
-            ElicitationFieldKind.multiSelect => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final (option, choice) in field.options.indexed) ...[
-                  if (option > 0) const SizedBox(height: Space.xs),
-                  _Choice(
-                    option: choice,
-                    // 单选题写了自己的答案，交的就是写的字，选项不再显示成选中。
-                    selected:
-                        field.chosen.contains(option) &&
-                        (field.kind == ElicitationFieldKind.multiSelect ||
-                            !_typed(index)),
-                    multi: field.kind == ElicitationFieldKind.multiSelect,
-                    onTap: _busy
-                        ? null
-                        : () {
-                            HapticFeedback.selectionClick();
-                            if (field.kind == ElicitationFieldKind.select) {
-                              // 点了选项，写了一半的答案作废，免得提交时字盖过选项。
-                              setState(() => _text.remove(index));
-                              _custom[index]?.clear();
-                            }
-                            _run(
-                              () => backend.chooseElicitation(
-                                widget.runtimeId,
-                                widget.sessionId,
-                                fieldIndex: index,
-                                optionIndex: option,
-                              ),
-                            );
-                          },
-                  ),
-                ],
-                if (field.allowCustomInput) ...[
-                  const SizedBox(height: Space.sm),
-                  TextField(
-                    controller: _customController(index, field.textValue),
-                    minLines: 1,
-                    maxLines: 3,
-                    style: t.body.copyWith(color: c.onPaper),
-                    decoration: InputDecoration(
-                      hintText: l10n.elicitationOtherAnswer,
-                      fillColor: c.paper,
-                    ),
-                    onChanged: (value) => setState(() => _text[index] = value),
-                  ),
-                ],
-              ],
-            ),
-            ElicitationFieldKind.text => TextFormField(
-              initialValue: field.textValue,
-              obscureText: field.secret,
-              minLines: 1,
-              maxLines: field.secret ? 1 : 4,
-              style: t.body.copyWith(color: c.onPaper),
-              decoration: InputDecoration(
-                hintText: l10n.elicitationTextHint,
-                fillColor: c.paper,
-              ),
-              onChanged: (value) => setState(() => _text[index] = value),
-            ),
-            ElicitationFieldKind.externalUrl => Align(
-              alignment: Alignment.centerLeft,
-              child: GalleyButton.paper(
-                label: l10n.elicitationOpenLink,
-                icon: LucideIcons.externalLink,
-                onPressed: field.url == null
-                    ? null
-                    : () => launchUrl(
-                        Uri.parse(field.url!),
-                        mode: LaunchMode.externalApplication,
-                      ),
-              ),
-            ),
-          },
+        if (multi) ...[
+          if (hasMessage) const SizedBox(height: Space.md),
+          _StepBar(
+            total: total,
+            current: step,
+            answered: [
+              for (var i = 0; i < total; i++) e.isFieldReadyWith(i, _text),
+            ],
+            onJump: _busy ? null : (i) => setState(() => _step = i),
+          ),
         ],
+        for (final (index, field) in e.fields.indexed)
+          if (index == step) ...[
+            if (hasMessage || multi) const SizedBox(height: Space.lg),
+            if (showFieldTitles) ...[
+              Text(field.title, style: t.label.copyWith(color: c.onPaper)),
+              const SizedBox(height: Space.sm),
+            ],
+            switch (field.kind) {
+              ElicitationFieldKind.select ||
+              ElicitationFieldKind.multiSelect => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (option, choice) in field.options.indexed) ...[
+                    if (option > 0) const SizedBox(height: Space.xs),
+                    _Choice(
+                      option: choice,
+                      // 单选题写了自己的答案，交的就是写的字，选项不再显示成选中。
+                      selected:
+                          field.chosen.contains(option) &&
+                          (field.kind == ElicitationFieldKind.multiSelect ||
+                              !_typed(index)),
+                      multi: field.kind == ElicitationFieldKind.multiSelect,
+                      onTap: _busy
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              if (field.kind == ElicitationFieldKind.select) {
+                                // 点了选项，写了一半的答案作废，免得提交时字盖过选项。
+                                // 单选点了就算答完，翻到下一道；最后一道留给「提交」。
+                                setState(() {
+                                  _text.remove(index);
+                                  if (multi && !isLast) _step = step + 1;
+                                });
+                                _custom[index]?.clear();
+                              }
+                              _run(
+                                () => backend.chooseElicitation(
+                                  widget.runtimeId,
+                                  widget.sessionId,
+                                  fieldIndex: index,
+                                  optionIndex: option,
+                                ),
+                              );
+                            },
+                    ),
+                  ],
+                  if (field.allowCustomInput) ...[
+                    const SizedBox(height: Space.sm),
+                    TextField(
+                      controller: _customController(index, field.textValue),
+                      minLines: 1,
+                      maxLines: 3,
+                      style: t.body.copyWith(color: c.onPaper),
+                      decoration: InputDecoration(
+                        hintText: l10n.elicitationOtherAnswer,
+                        fillColor: c.paper,
+                      ),
+                      onChanged: (value) =>
+                          setState(() => _text[index] = value),
+                    ),
+                  ],
+                ],
+              ),
+              ElicitationFieldKind.text => TextFormField(
+                initialValue: field.textValue,
+                obscureText: field.secret,
+                minLines: 1,
+                maxLines: field.secret ? 1 : 4,
+                style: t.body.copyWith(color: c.onPaper),
+                decoration: InputDecoration(
+                  hintText: l10n.elicitationTextHint,
+                  fillColor: c.paper,
+                ),
+                onChanged: (value) => setState(() => _text[index] = value),
+              ),
+              ElicitationFieldKind.externalUrl => Align(
+                alignment: Alignment.centerLeft,
+                child: GalleyButton.paper(
+                  label: l10n.elicitationOpenLink,
+                  icon: LucideIcons.externalLink,
+                  onPressed: field.url == null
+                      ? null
+                      : () => launchUrl(
+                          Uri.parse(field.url!),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                ),
+              ),
+            },
+          ],
         const SizedBox(height: Space.lg),
         Row(
           children: [
             Expanded(
-              child: GalleyButton.heat(
-                label: l10n.elicitationSubmit,
-                onPressed: _busy || !ready
-                    ? null
-                    : () => _run(() async {
-                        HapticFeedback.mediumImpact();
-                        model.pass.stamp(
-                          sessionKey(widget.runtimeId, widget.sessionId),
-                          StampKind.answered,
-                        );
-                        await backend.submitElicitation(
-                          widget.runtimeId,
-                          widget.sessionId,
-                          [
-                            for (final entry in _text.entries)
-                              ElicitationTextInput(
-                                fieldIndex: entry.key,
-                                value: entry.value,
-                              ),
-                          ],
-                        );
-                        widget.onAnswered?.call();
-                      }),
-              ),
+              child: advance
+                  ? GalleyButton.heat(
+                      label: l10n.elicitationSubmit,
+                      onPressed: _busy || !ready
+                          ? null
+                          : () => _run(() async {
+                              HapticFeedback.mediumImpact();
+                              model.pass.stamp(
+                                sessionKey(widget.runtimeId, widget.sessionId),
+                                StampKind.answered,
+                              );
+                              await backend.submitElicitation(
+                                widget.runtimeId,
+                                widget.sessionId,
+                                [
+                                  for (final entry in _text.entries)
+                                    ElicitationTextInput(
+                                      fieldIndex: entry.key,
+                                      value: entry.value,
+                                    ),
+                                ],
+                              );
+                              widget.onAnswered?.call();
+                            }),
+                    )
+                  : GalleyButton.heat(
+                      label: l10n.elicitationNext,
+                      onPressed: _busy || !e.isFieldReadyWith(step, _text)
+                          ? null
+                          : () => setState(() => _step = step + 1),
+                    ),
             ),
+            if (multi && step > 0) ...[
+              const SizedBox(width: Space.sm),
+              GalleyButton.paper(
+                label: l10n.elicitationBack,
+                onPressed: _busy
+                    ? null
+                    : () => setState(() => _step = step - 1),
+              ),
+            ],
             const SizedBox(width: Space.sm),
             GalleyButton.paper(
               label: l10n.elicitationDismiss,
@@ -394,6 +436,59 @@ class _ElicitationBodyState extends State<ElicitationBody> {
                     }),
             ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 几道题时的进度条：一题一段，当前题高亮，答过的加深；点一段跳到那道题。
+class _StepBar extends StatelessWidget {
+  const _StepBar({
+    required this.total,
+    required this.current,
+    required this.answered,
+    required this.onJump,
+  });
+
+  final int total;
+  final int current;
+  final List<bool> answered;
+  final ValueChanged<int>? onJump;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = GalleyColors.of(context);
+    final t = GalleyText.of(context);
+    return Row(
+      children: [
+        for (var i = 0; i < total; i++) ...[
+          if (i > 0) const SizedBox(width: Space.xs),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onJump == null ? null : () => onJump!(i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: Space.sm),
+                child: Container(
+                  height: 3,
+                  decoration: BoxDecoration(
+                    color: i == current
+                        ? c.heat
+                        : answered[i]
+                        ? c.onPaper
+                        : c.paperEdge,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(width: Space.sm),
+        Text(
+          '${current + 1} / $total',
+          style: t.label.copyWith(color: c.onPaperMuted),
         ),
       ],
     );

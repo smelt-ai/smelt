@@ -198,24 +198,24 @@ extension ConversationPhaseView on ConversationPhase {
 extension ElicitationView on Elicitation {
   /// 必填项都填好了没有。界面上还没提交的文字要用 [localTextValues] 再算一遍。
   bool isReadyWith(Map<int, String> localTextValues) {
-    for (final (index, field) in fields.indexed) {
-      if (!field.required_) continue;
-      final ready = switch (field.kind) {
-        ElicitationFieldKind.select || ElicitationFieldKind.multiSelect =>
-          field.chosen.isNotEmpty ||
-              (field.allowCustomInput &&
-                  (localTextValues[index] ?? field.textValue)
-                          ?.trim()
-                          .isNotEmpty ==
-                      true),
-        ElicitationFieldKind.text =>
-          (localTextValues[index] ?? field.textValue)?.trim().isNotEmpty ==
-              true,
-        ElicitationFieldKind.externalUrl => true,
-      };
-      if (!ready) return false;
+    for (var index = 0; index < fields.length; index++) {
+      if (!isFieldReadyWith(index, localTextValues)) return false;
     }
     return true;
+  }
+
+  /// 第 [index] 道题答好了没有（选填的算答好）。
+  bool isFieldReadyWith(int index, Map<int, String> localTextValues) {
+    final field = fields[index];
+    if (!field.required_) return true;
+    final typed =
+        (localTextValues[index] ?? field.textValue)?.trim().isNotEmpty == true;
+    return switch (field.kind) {
+      ElicitationFieldKind.select || ElicitationFieldKind.multiSelect =>
+        field.chosen.isNotEmpty || (field.allowCustomInput && typed),
+      ElicitationFieldKind.text => typed,
+      ElicitationFieldKind.externalUrl => true,
+    };
   }
 }
 

@@ -32,5 +32,7 @@
   "elicitationDismiss": "跳过",
   "elicitationOtherAnswer": "其他答案…",
   "elicitationOpenLink": "打开链接",
-  "elicitationTextHint": "输入你的回答"
+  "elicitationTextHint": "输入你的回答",
+  "elicitationNext": "下一题",
+  "elicitationBack": "上一题"
 }

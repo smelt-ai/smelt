@@ -1873,6 +1873,12 @@ class L10nZh extends L10n {
   String get elicitationTextHint => '输入你的回答';
 
   @override
+  String get elicitationNext => '下一题';
+
+  @override
+  String get elicitationBack => '上一题';
+
+  @override
   String get pushSection => '通知';
 
   @override
