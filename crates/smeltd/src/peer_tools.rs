@@ -38,14 +38,14 @@ pub(crate) fn definitions() -> Value {
             "description": "列出 Smelt 侧栏里可以发消息的其它对话（含 Pi、Codex、Claude Code、Antigravity、产品智能体、自定义 Agent 及还没打开的对话）以及可用于 session_spawn 的智能体清单。也列出用户允许你使用的其它机器上的对话（id 为 <机器 runtime id>/<会话 id>）。",
             "promptSnippet": "List other Smelt conversations and available agents you can message or spawn",
             "promptGuidelines": [
-                "Use session_list to find another conversation by title or discover availableAgents before calling session_send or session_spawn.",
+                "Use session_list to find another conversation by title or session id, or discover availableAgents before calling session_send or session_spawn.",
                 "Conversations on other machines have ids like <runtime id>/acp-…; use the id exactly as listed.",
                 "The sent field shows whether your earlier messages reached that conversation."
             ],
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "按标题或 id 过滤" },
+                    "query": { "type": "string", "description": "按标题、对话 id 或原生会话 id 过滤" },
                     "includeAgents": {
                         "type": "boolean",
                         "description": "是否附上可用于 session_spawn 的智能体清单，默认 true"
@@ -66,7 +66,7 @@ pub(crate) fn definitions() -> Value {
                 "properties": {
                     "sessionId": {
                         "type": "string",
-                        "description": "对话 id，例如 acp-…；别的机器上的是 <机器 runtime id>/acp-…"
+                        "description": "对话 id（如 acp-…）或原生会话 id；别的机器上的是 <机器 runtime id>/<id>"
                     },
                     "limit": {
                         "type": "integer",
@@ -95,7 +95,7 @@ pub(crate) fn definitions() -> Value {
                 "properties": {
                     "to": {
                         "type": "string",
-                        "description": "对方的对话 id，例如 acp-…；别的机器上的是 <机器 runtime id>/acp-…"
+                        "description": "对方的对话 id（如 acp-…）或原生会话 id；别的机器上的是 <机器 runtime id>/<id>"
                     },
                     "text": {
                         "type": "string",
@@ -281,6 +281,11 @@ fn list_text(reply: &Value) -> String {
             .unwrap_or_default();
         let state = state_label(str_of(session, "state").unwrap_or(""));
         lines.push(format!("- {id} 〈{title}〉{engine}{machine} {state}"));
+        if let Some(history_id) =
+            str_of(session, "historySessionId").filter(|history| *history != id)
+        {
+            lines.push(format!("  原生会话 ID：{history_id}"));
+        }
         if let Some(project) = str_of(session, "project") {
             lines.push(format!("  项目：{project}"));
         }
@@ -548,5 +553,33 @@ mod tests {
     fn other_ops_are_left_alone() {
         let reply = json!({"ok": true});
         assert_eq!(present("notify", &json!({}), reply.clone()), reply);
+    }
+
+    #[test]
+    fn the_list_shows_distinct_history_session_id_only_when_different() {
+        let listed = text(
+            LIST,
+            json!({}),
+            json!({"ok": true, "machines": [], "sessions": [
+                {"id": "acp-b", "historySessionId": "native-b", "title": "修复", "state": "idle"},
+                {"id": "acp-same", "historySessionId": "acp-same", "title": "同值", "state": "idle"},
+                {"id": "acp-none", "title": "空值", "state": "idle"},
+                {"id": "rt-cc/acp-x", "historySessionId": "native-x", "title": "远端", "state": "idle", "machine": "cc"},
+            ]}),
+        );
+        assert!(
+            listed.contains("- acp-b 〈修复〉 空闲\n  原生会话 ID：native-b"),
+            "{listed}"
+        );
+        assert!(!listed.contains("原生会话 ID：acp-same"), "{listed}");
+        assert!(
+            listed.contains("- acp-none 〈空值〉 空闲\n- rt-cc/acp-x"),
+            "{listed}"
+        );
+        assert!(
+            listed.contains("- rt-cc/acp-x 〈远端〉 @ cc 空闲\n  原生会话 ID：native-x"),
+            "{listed}"
+        );
+        assert_eq!(listed.matches("原生会话 ID：").count(), 2, "{listed}");
     }
 }

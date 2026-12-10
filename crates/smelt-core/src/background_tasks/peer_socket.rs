@@ -168,12 +168,17 @@ fn accept_loop(inner: Arc<PeerSocketInner>, listener: TaskListener, mut wake_rx:
 }
 
 fn handle_client(inner: Arc<PeerSocketInner>, stream: TaskStream) {
+    // macOS 上，非阻塞监听套接字 accept 出来的连接继承 O_NONBLOCK；不切回阻塞，
+    // 请求行尚未写到时 `read_line` 会立刻返回 WouldBlock 被误当成断开。
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     if reader.read_line(&mut line).unwrap_or(0) == 0 {
         return;
     }
     let mut stream = reader.into_inner();
+    let _ = stream.set_read_timeout(None);
     let reply = match serde_json::from_str::<serde_json::Value>(line.trim()) {
         Ok(request) => {
             let op = request
@@ -279,5 +284,35 @@ mod tests {
         drop(sock);
         #[cfg(unix)]
         assert!(!path.exists(), "Drop 应清掉套接字文件");
+    }
+
+    #[test]
+    fn peer_socket_waits_for_a_delayed_request_line() {
+        let connected = Arc::new(AtomicBool::new(false));
+        let handler: PeerRequestHandler = Arc::new(|_, _| serde_json::json!({"ok": true}));
+        let sock = PeerSocket::start(handler, Arc::clone(&connected)).expect("start peer socket");
+        #[cfg(unix)]
+        let mut stream =
+            std::os::unix::net::UnixStream::connect(sock.socket_path()).expect("connect unix");
+        #[cfg(windows)]
+        let mut stream = {
+            let name = sock.socket_path().to_str().unwrap();
+            smelt_sys::named_pipe::PipeStream::connect(name).expect("connect pipe")
+        };
+
+        // 先连上不写请求行，让服务端 accept 后先进入 read_line 再收到字节。
+        thread::sleep(std::time::Duration::from_millis(50));
+        stream
+            .write_all(b"{\"op\":\"mcp_hello\"}\n")
+            .expect("write delayed request");
+        stream.flush().expect("flush delayed request");
+
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        let read = reader.read_line(&mut line).expect("read reply");
+        assert!(read > 0);
+        let reply: serde_json::Value = serde_json::from_str(line.trim()).expect("valid JSON");
+        assert_eq!(reply["ok"], true);
+        assert!(connected.load(Ordering::SeqCst));
     }
 }
