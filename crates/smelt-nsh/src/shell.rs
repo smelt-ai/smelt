@@ -234,8 +234,8 @@ pub struct MainShell {
     loaded_plugins: Vec<LoadedPluginInfo>,
     /// 插件运行时致命错误（覆盖编译成功状态以便设置页展示）。
     runtime_errors: BTreeMap<String, String>,
-    /// 上次因运行中致命错误自动重建共享内置 VM 的时间。冷却期内再崩就不再重建，免得反复崩、反复建。
-    builtins_restarted_at: Option<Instant>,
+    /// VM id → 上次因运行中致命错误自动重建它的时间。冷却期内再崩就不再重建，免得反复崩、反复建。
+    restarted_at: BTreeMap<String, Instant>,
     /// 已登记的主题文件来源，重载时整批替换。
     theme_owners: Vec<String>,
     /// 已登记的纯声明式页面与布局来源，重载时整批替换。
@@ -269,8 +269,8 @@ pub struct MainShell {
     _subscriptions: [Subscription; 3],
 }
 
-/// 自动重建共享内置 VM 的冷却期：期间再崩说明重建也救不回来，停在报错上等用户处理。
-const BUILTINS_RESTART_COOLDOWN: Duration = Duration::from_secs(10 * 60);
+/// 自动重建插件 VM 的冷却期：期间再崩说明重建也救不回来，停在报错上等用户处理。
+const RESTART_COOLDOWN: Duration = Duration::from_secs(10 * 60);
 
 impl EventEmitter<MainShellEvent> for MainShell {}
 
@@ -521,7 +521,7 @@ impl MainShell {
             plugin_roots: BTreeSet::new(),
             loaded_plugins: Vec::new(),
             runtime_errors: BTreeMap::new(),
-            builtins_restarted_at: None,
+            restarted_at: BTreeMap::new(),
             theme_owners: Vec::new(),
             layout_owners: Vec::new(),
             initial_pending: None,
@@ -718,6 +718,7 @@ impl MainShell {
                         self.plugin_roots.remove(&member);
                         self.bridge.unregister_plugin(&member, cx);
                     }
+                    self.restarted_at.remove(vm_id);
                     self.bridge.forget_vm(vm_id);
                 }
             }
@@ -880,16 +881,20 @@ impl MainShell {
                         self.live.request_builtin_fallback(mod_id, reason);
                     }
                 } else {
-                    // 共享内置 VM 运行中被判致命（多是内存超限）：会话、列表等内置界面一起停了，
-                    // 不重建就只能重启应用。同一次崩溃每个成员各报一次，只重建一回。
-                    if vm == crate::plugins::BUILTINS_VM_ID
-                        && self
-                            .builtins_restarted_at
-                            .is_none_or(|at| at.elapsed() >= BUILTINS_RESTART_COOLDOWN)
+                    // VM 运行中被判致命（多是内存超限）：不重建就只能重启应用。共享内置 VM 停了，
+                    // 会话、列表等内置界面一起停；同一次崩溃每个成员各报一次，只重建一回。
+                    if self
+                        .restarted_at
+                        .get(&vm)
+                        .is_none_or(|at| at.elapsed() >= RESTART_COOLDOWN)
                     {
-                        eprintln!("[smelt-nsh] 内置插件 VM 运行崩溃，自动重建：{message}");
-                        self.builtins_restarted_at = Some(Instant::now());
-                        self.live.request_builtins_restart();
+                        eprintln!("[smelt-nsh] 插件 VM {vm} 运行崩溃，自动重建：{message}");
+                        self.restarted_at.insert(vm.clone(), Instant::now());
+                        if vm == crate::plugins::BUILTINS_VM_ID {
+                            self.live.request_builtins_restart();
+                        } else {
+                            self.live.request_plugin_restart(plugin.clone());
+                        }
                     }
                     self.runtime_errors.insert(plugin.clone(), message);
                     self.settle_initial_plugin(&plugin, cx);
@@ -1157,6 +1162,22 @@ impl MainShell {
     #[doc(hidden)]
     pub fn plugin_vm_ids(&self) -> Vec<String> {
         self.plugins.vm_ids()
+    }
+
+    /// 运行中崩了、停在报错上的插件。编译出错的不算：重建还是同样的错。
+    pub fn crashed(&self, id: &str) -> bool {
+        self.runtime_errors.contains_key(id)
+            && self
+                .loaded_plugins
+                .iter()
+                .any(|info| info.id == id && info.error.is_none())
+    }
+
+    /// 设置「面板插件」页的「重启」：重建这个插件的 VM。自动重建冷却期内再崩时，用户靠它恢复。
+    pub fn restart_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.runtime_errors.remove(id);
+        self.live.request_plugin_restart(id.to_owned());
+        cx.emit(MainShellEvent::PluginsChanged);
     }
 
     /// 供设置「面板插件」页展示的已发现插件清单（含编译或运行错误及已登记视图）。

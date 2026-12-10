@@ -1267,6 +1267,8 @@ pub(crate) enum LiveInput {
     },
     /// 共享内置 VM 运行中被判致命（内存超限等）：成员都没变，也要重建一遍。
     RestartBuiltins,
+    /// 文件没变也重建这个插件的 VM：运行中崩了，或用户在设置页点了重启。
+    RestartPlugin(String),
 }
 
 /// 后台发现与热重载句柄：释放后自动停止文件监听与后台线程。
@@ -1321,6 +1323,7 @@ impl ShellLive {
                         cached_modules: BTreeMap::new(),
                         failed_user_overrides: BTreeMap::new(),
                         restart_builtins: false,
+                        restart_plugins: BTreeSet::new(),
                     }
                     .run(&received),
                     Err(error) => eprintln!("[smelt-nsh] 主壳打包失败：{error}"),
@@ -1344,6 +1347,10 @@ impl ShellLive {
 
     pub(crate) fn request_builtins_restart(&self) {
         let _ = self.inputs.send(LiveInput::RestartBuiltins);
+    }
+
+    pub(crate) fn request_plugin_restart(&self, id: String) {
+        let _ = self.inputs.send(LiveInput::RestartPlugin(id));
     }
 }
 
@@ -1379,6 +1386,8 @@ struct Worker {
     failed_user_overrides: BTreeMap<String, (PathBuf, String)>,
     /// 下一次扫描强制重建共享内置 VM（见 [`LiveInput::RestartBuiltins`]）。
     restart_builtins: bool,
+    /// 下一次扫描强制重建的独立插件 id 集合（见 [`LiveInput::RestartPlugin`]）。
+    restart_plugins: BTreeSet<String>,
 }
 
 struct CompileJob {
@@ -1521,10 +1530,12 @@ impl Worker {
             let mut full_rescan = false;
             let mut fallback_requests = BTreeMap::new();
             let restart_builtins = std::cell::Cell::new(false);
+            let mut restart_plugins = BTreeSet::new();
             let push = |ev: LiveInput,
                         changed: &mut BTreeSet<PathBuf>,
                         full: &mut bool,
-                        fb: &mut BTreeMap<String, String>| match ev {
+                        fb: &mut BTreeMap<String, String>,
+                        rp: &mut BTreeSet<String>| match ev {
                 LiveInput::Changed(Some(root)) => {
                     changed.insert(root);
                 }
@@ -1533,16 +1544,22 @@ impl Worker {
                     fb.insert(id, reason);
                 }
                 LiveInput::RestartBuiltins => restart_builtins.set(true),
+                LiveInput::RestartPlugin(id) => {
+                    rp.insert(id);
+                }
             };
             let wait_quiet = !matches!(
                 first,
-                LiveInput::FallbackBuiltin { .. } | LiveInput::RestartBuiltins
+                LiveInput::FallbackBuiltin { .. }
+                    | LiveInput::RestartBuiltins
+                    | LiveInput::RestartPlugin(_)
             );
             push(
                 first,
                 &mut changed_roots,
                 &mut full_rescan,
                 &mut fallback_requests,
+                &mut restart_plugins,
             );
             if wait_quiet {
                 loop {
@@ -1552,6 +1569,7 @@ impl Worker {
                             &mut changed_roots,
                             &mut full_rescan,
                             &mut fallback_requests,
+                            &mut restart_plugins,
                         ),
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => return,
@@ -1564,6 +1582,7 @@ impl Worker {
                         &mut changed_roots,
                         &mut full_rescan,
                         &mut fallback_requests,
+                        &mut restart_plugins,
                     );
                 }
             }
@@ -1572,6 +1591,13 @@ impl Worker {
             }
             let filter = (!full_rescan).then_some(&changed_roots);
             self.restart_builtins |= restart_builtins.get();
+            for id in restart_plugins {
+                self.failed_user_overrides.remove(&id);
+                if self.builtin_members.contains_key(&id) {
+                    self.restart_builtins = true;
+                }
+                self.restart_plugins.insert(id);
+            }
             let update = self.scan(filter, full_rescan, fallback_requests, false);
             if self.updates.send(update).is_err() {
                 return;
@@ -1615,6 +1641,7 @@ impl Worker {
         mut fallback_requests: BTreeMap<String, String>,
         initial: bool,
     ) -> ShellUpdate {
+        let restart_plugins = std::mem::take(&mut self.restart_plugins);
         if full_rescan {
             self.failed_user_overrides.clear();
             self.cached_modules.clear();
@@ -2173,6 +2200,7 @@ impl Worker {
                         })
                     });
                     let unchanged = !full_rescan
+                        && !restart_plugins.contains(&id)
                         && deps_match
                         && changed_roots.is_some_and(|changed| {
                             !changed.contains(&primary.root)
@@ -2479,6 +2507,7 @@ impl Worker {
                     })
                 });
                 let unchanged = !full_rescan
+                    && !restart_plugins.contains(&id)
                     && deps_match
                     && changed_roots.is_some_and(|changed| {
                         !changed.contains(&cand.discovered.root)

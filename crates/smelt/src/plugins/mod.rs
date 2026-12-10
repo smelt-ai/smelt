@@ -83,6 +83,8 @@ pub(crate) struct InstalledPlugin {
     pub(crate) fallback_to_builtin: bool,
     /// 加载失败的原因。
     pub(crate) error: Option<String>,
+    /// 运行中崩了停着，重建可能救回来。
+    pub(crate) crashed: bool,
 }
 
 /// 用户装的插件，按加载顺序。自带的是 App 的一部分，不在这里列。只读内存。

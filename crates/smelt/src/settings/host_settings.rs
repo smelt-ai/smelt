@@ -278,6 +278,7 @@ impl Workspace {
                     "detail": detail.join("\n"),
                     "error": error,
                     "overrides_builtin": plugin.overrides_builtin,
+                    "restart_label": plugin.crashed.then(|| t!("plugins.restart").into_owned()),
                     "action_label": action_label,
                     "confirm_label": confirm_label,
                 })
@@ -317,6 +318,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match action["kind"].as_str() {
+            Some("restart") => {
+                if let Some(id) = action["id"].as_str() {
+                    self.nsh_shell
+                        .update(cx, |shell, cx| shell.restart_plugin(id, cx));
+                }
+            }
             Some("open_dir") => {
                 let Some(dir) = self.host_settings.panel_plugins_dir.clone() else {
                     return;

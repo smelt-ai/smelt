@@ -899,13 +899,30 @@ function PanelPluginsSettingsView(props: { data: () => any }) {
                   <If
                     when={isPending()}
                     else={
-                      <SmeltButton
-                        variant="quiet"
-                        size="sm"
-                        label={plugin().action_label}
-                        disabled={Boolean(props.data().busy)}
-                        onPress={() => pendingDelete.set(plugin().id)}
-                      />
+                      <View class="flex-row items-center gap-1">
+                        <If when={Boolean(plugin().restart_label)}>
+                          <SmeltButton
+                            variant="quiet"
+                            size="sm"
+                            label={plugin().restart_label}
+                            disabled={Boolean(props.data().busy)}
+                            onPress={() =>
+                              sendSettingsAction({
+                                page: "panel_plugins",
+                                kind: "restart",
+                                id: plugin().id,
+                              })
+                            }
+                          />
+                        </If>
+                        <SmeltButton
+                          variant="quiet"
+                          size="sm"
+                          label={plugin().action_label}
+                          disabled={Boolean(props.data().busy)}
+                          onPress={() => pendingDelete.set(plugin().id)}
+                        />
+                      </View>
                     }
                   >
                     <SmeltButton

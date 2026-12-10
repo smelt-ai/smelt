@@ -314,6 +314,36 @@ bootTask(async () => {{
     };
     std::fs::write(i18n_plugin_dir.join("nsh.tsx"), i18n_plugin_source(1)).unwrap();
 
+    let crash_plugin_dir = user_plugins.0.join("crash");
+    std::fs::create_dir_all(&crash_plugin_dir).unwrap();
+    std::fs::write(
+        crash_plugin_dir.join("smelt-plugin.json"),
+        json!({
+            "id": "test.crash",
+            "name": "Crash",
+            "version": "1.0.0",
+            "entry": "nsh.tsx"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        crash_plugin_dir.join("nsh.tsx"),
+        r#"import { bootTask, initHost, onCommand, registerCommands } from "smelt/sdk";
+const boot = String(Math.random());
+onCommand(({ name }) => {
+  if (name === "boot") return boot;
+  if (name === "hang") while (true) {}
+  return null;
+});
+bootTask(async () => {
+  await initHost();
+  await registerCommands([{ name: "boot", title: "Boot" }, { name: "hang", title: "Hang" }]);
+});
+"#,
+    )
+    .unwrap();
+
     let bg_plugin_dir = user_plugins.0.join("bg-topic-menu");
     std::fs::create_dir_all(&bg_plugin_dir).unwrap();
     std::fs::write(
@@ -555,8 +585,13 @@ bootTask(async () => {
     vm_ids.sort();
     assert_eq!(
         vm_ids,
-        vec!["__builtins__", "test.bg-topic-menu", "test.i18n-reload"],
-        "全部 16 个内置脚本插件应共享 1 个 __builtins__ VM，2 个用户插件各自独立 VM：{vm_ids:?}"
+        vec![
+            "__builtins__",
+            "test.bg-topic-menu",
+            "test.crash",
+            "test.i18n-reload"
+        ],
+        "全部 16 个内置脚本插件应共享 1 个 __builtins__ VM，3 个用户插件各自独立 VM：{vm_ids:?}"
     );
 
     // 验证 smelt.ide 登记的项目右键菜单仅本机可见、远程不可见（验证 machine: null 解析为 Some(Local)）。
@@ -951,6 +986,114 @@ bootTask(async () => {
         Some("Hello V2"),
         "热重载后视图标题应返回最新翻译而非原始 key"
     );
+
+    // 独立插件运行中崩了自动重建一次；冷却期内再崩停在报错上，设置页「重启」能救回来。
+    let run_crash_command = |cx: &mut gpui::VisualTestContext, name: &str| {
+        let slot: Rc<RefCell<Option<Result<Value, String>>>> = Rc::new(RefCell::new(None));
+        let out = slot.clone();
+        let command = format!("test.crash/{name}");
+        cx.update(|_, cx| {
+            let task = api::run(&command, json!(null), cx);
+            cx.spawn(async move |_| {
+                *out.borrow_mut() = Some(task.await);
+            })
+            .detach();
+        });
+        let start = Instant::now();
+        while slot.borrow().is_none() && start.elapsed() < Duration::from_secs(5) {
+            cx.run_until_parked();
+            // 轮询例外：测试平台等待插件 VM 返回命令结果或被熔断；周期 20ms，上限 5s。
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        slot.borrow_mut().take()
+    };
+    let wait_for_new_boot = |cx: &mut gpui::VisualTestContext, old: &Value, what: &str| {
+        let start = Instant::now();
+        loop {
+            if let Some(Ok(boot)) = run_crash_command(cx, "boot")
+                && boot != *old
+            {
+                return boot;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            // 轮询例外：等插件 VM 重建完成；周期 50ms，上限 10s。
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let crash_error = |cx: &mut gpui::VisualTestContext| {
+        shell.read_with(cx, |s, _| {
+            s.installed_plugins()
+                .into_iter()
+                .find(|p| p.id == "test.crash")
+                .and_then(|p| p.error)
+        })
+    };
+    let first_boot = run_crash_command(cx, "boot")
+        .expect("test.crash/boot 超时")
+        .expect("test.crash 应已就绪");
+    let _ = run_crash_command(cx, "hang");
+    let second_boot = wait_for_new_boot(cx, &first_boot, "崩溃后没有自动重建 test.crash");
+    assert!(crash_error(cx).is_none(), "自动重建后不该再报错");
+
+    let _ = run_crash_command(cx, "hang");
+    let start = Instant::now();
+    while crash_error(cx).is_none() {
+        cx.run_until_parked();
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "第二次崩溃没有报错"
+        );
+        // 轮询例外：等熔断后的致命错误转回主壳；周期 20ms，上限 5s。
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // 自动重建是当场发起的，等过它通常要的时间，确认冷却期内没有再建。
+    std::thread::sleep(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(
+        crash_error(cx).is_some(),
+        "冷却期内再崩应停在报错上，不再自动重建"
+    );
+    assert!(
+        !matches!(run_crash_command(cx, "boot"), Some(Ok(_))),
+        "停在报错上的插件不该还能执行命令"
+    );
+    assert!(
+        shell.read_with(cx, |s, _| s.crashed("test.crash")),
+        "停在运行崩溃上的插件该给重启"
+    );
+
+    shell.update(cx, |shell, cx| shell.restart_plugin("test.crash", cx));
+    wait_for_new_boot(cx, &second_boot, "点重启后 test.crash 没有重建");
+    assert!(crash_error(cx).is_none(), "重启后不该再报错");
+    assert!(!shell.read_with(cx, |s, _| s.crashed("test.crash")));
+
+    // 崩着的插件改出编译错误：重建也是同样的错，不再给重启。
+    let _ = run_crash_command(cx, "hang");
+    std::fs::write(
+        crash_plugin_dir.join("nsh.tsx"),
+        "export default function (",
+    )
+    .unwrap();
+    let start = Instant::now();
+    while crash_error(cx).is_none() || shell.read_with(cx, |s, _| s.crashed("test.crash")) {
+        cx.run_until_parked();
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "改出编译错误后还在给重启"
+        );
+        // 轮询例外：等文件监听防抖和重编；周期 50ms，上限 10s。
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::remove_dir_all(&crash_plugin_dir).unwrap();
+    let start = Instant::now();
+    while shell.read_with(cx, |s, _| {
+        s.installed_plugins().iter().any(|p| p.id == "test.crash")
+    }) {
+        cx.run_until_parked();
+        assert!(start.elapsed() < Duration::from_secs(10), "删掉的插件还在");
+        // 轮询例外：同上。
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     // 回归测试：主窗口关闭（detach_window）后引擎和后台插件仍常驻运行：
     // 推来 attention.changed 时后台订阅插件照常更新菜单栏；重挂窗口（attach_window）后可恢复加载页面。

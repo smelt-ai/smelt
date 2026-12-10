@@ -375,12 +375,14 @@ impl Workspace {
                     cx.notify();
                 }
                 smelt_nsh::MainShellEvent::PluginsChanged => {
-                    let all = shell.read(cx).installed_plugins();
+                    let nsh = shell.read(cx);
+                    let all = nsh.installed_plugins();
                     plugins::status::publish(&all);
                     let user_plugins = all
                         .into_iter()
                         .filter(|p| p.source == smelt_nsh::PluginSource::User)
                         .map(|p| plugins::InstalledPlugin {
+                            crashed: nsh.crashed(&p.id),
                             id: p.id,
                             name: p.name,
                             version: p.version,
