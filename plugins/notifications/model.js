@@ -1,9 +1,3 @@
-// 通知插件的纯逻辑（不 import NSH，供 bun test 单测）：偏好开关、发过的通知、菜单栏和角标、
-// 系统授权那一行。
-//
-// 提醒是运行时判定、宿主镜像的（sessionAttention），会话名、状态、智能体图标是宿主算好的
-// （conversationFacts），这里只挑出要列的、排好、写成给人看的字。
-
 import { ACTIVATE_SESSION, OWNER, SHOW_MAIN_WINDOW } from "./contract.js";
 
 export const DEFAULT_PREFS = Object.freeze({
@@ -14,7 +8,7 @@ export const DEFAULT_PREFS = Object.freeze({
   bell: true,
 });
 
-/** 这类提醒发不发。终端通知、智能体发的消息是人家主动要告诉你的，没有开关；认不出的新类型也发。 */
+// 终端主动通知、智能体消息及未知新类型默认放行，不设独立开关。
 export function prefsAllows(prefs, kind) {
   switch (kind) {
     case "approval":
@@ -28,7 +22,6 @@ export function prefsAllows(prefs, kind) {
   }
 }
 
-/** 库里 `delivered.machine` 列：本机存空串，远程存运行时 id。 */
 export function machineColumn(machine) {
   return machine == null ? "" : String(machine);
 }
@@ -37,25 +30,15 @@ export function machineFromColumn(column) {
   return column ? String(column) : null;
 }
 
-/** 发过的一条通知在内存里的键：哪台机器的哪段会话。 */
 export function deliveredKey(machine, sessionId) {
   return `${machineColumn(machine)}\0${sessionId}`;
 }
 
-/** 通知 id：`smelt.notifications/<机器>/<会话>`，同一段会话再来就换掉上一条。 */
 export function notificationId(machine, sessionId) {
   const host = machine == null ? "local" : `remote:${machine}`;
   return `${OWNER}/${host}/${sessionId}`;
 }
 
-/**
- * 各台机器的提醒合起来：
- * - primed：收到过快照的机器（machineColumn）。没收到的说不准谁看过了。
- * - unread：有没看过的提醒的会话（deliveredKey）。
- * - bySession：要你看的会话（所有机器的），会话 id → 还等不等你处理。
- *
- * machines 是 sdk 的 machines()：[{ machine, attention }]。
- */
 export function attentionIndex(machines) {
   const primed = new Set();
   const unread = new Set();
@@ -76,13 +59,6 @@ export const TERMINAL_MENU_ICON = "icons/terminal.svg";
 
 const STATUS_RANK = { needs_you: 0, running: 1, idle: 2 };
 
-/**
- * 一台机器上没归档的对话，菜单里要用到的：
- * { machine, ids（守护会话 id：对话一个，终端每格一个）, statuses（跟 ids 一一对应）, status,
- *   title（远程的接上机器名）, icon }。一格都没起过的终端不算。
- *
- * entry 是 sdk 的 machines() 一项；statusOf(state) 是宿主的 daemonStateStatus。
- */
 export function machineRows(entry, deps) {
   const { t, statusOf } = deps;
   const directory = entry?.directory;
@@ -113,12 +89,10 @@ export function machineRows(entry, deps) {
   return rows;
 }
 
-/** 含这个守护会话的对话叫什么，和菜单里同一个名字。 */
 export function sessionTitle(rows, sessionId) {
   return rows.find((row) => row.ids.includes(sessionId))?.title ?? null;
 }
 
-/** `N@·M`：N 是要你看的会话数，M 是运行中的会话数。哪项是 0 就连同分隔点一起省掉，都是 0 只剩图标。 */
 export function statusTitle(attention, running) {
   if (attention === 0 && running === 0) return "";
   if (running === 0) return `${attention}@`;
@@ -137,14 +111,7 @@ export function statusTooltip(attention, running, t) {
   return t("tooltip.both", { attention: attentionText, running: runningText });
 }
 
-/**
- * 菜单栏的菜单：列出运行中、要你处理、有没看提醒的对话，要你处理的排前面。运行数按所有对话算，
- * 要你看的数按所有提醒算（对话已经关了的提醒也算，系统通知还在）。点一条跳到那段会话；分屏的
- * 终端跳到挂着提醒的那格，其次是和整段状态一样的那格。
- *
- * bySession 见 attentionIndex；palette 是主题色（need、run、faint）。
- * @returns {import("smelt/sdk").StatusMenuSpec}
- */
+/** @returns {import("smelt/sdk").StatusMenuSpec} */
 export function buildMenu(rows, bySession, palette, t) {
   let running = 0;
   const listed = [];
@@ -168,7 +135,6 @@ export function buildMenu(rows, bySession, palette, t) {
       },
     });
   }
-  // sort 是稳定的：同一档里保持对话的顺序。
   listed.sort((a, b) => STATUS_RANK[a.shown] - STATUS_RANK[b.shown]);
   const items = listed.map((entry) => entry.item);
   if (items.length > 0) items.push({ type: "separator" });
@@ -180,7 +146,6 @@ export function buildMenu(rows, bySession, palette, t) {
     args: null,
   });
   return {
-    // 用应用图标：这个就是 Smelt 自己的会话菜单。
     icon: null,
     title: statusTitle(bySession.size, running),
     tooltip: statusTooltip(bySession.size, running, t),
@@ -194,15 +159,10 @@ function statusColor(status, palette) {
   return palette.faint;
 }
 
-/** Dock 角标：要你看的会话数，没有就不挂。 */
 export function dockBadge(bySession) {
   return bySession.size > 0 ? String(bySession.size) : null;
 }
 
-/**
- * 「系统通知」那一行：{ text, severity: ok | warning | info | error, fix: open_settings | request | null }。
- * 还在查或这个系统没有系统通知时是 null。
- */
 export function permissionLine(permission, t) {
   switch (permission?.kind) {
     case "granted": {

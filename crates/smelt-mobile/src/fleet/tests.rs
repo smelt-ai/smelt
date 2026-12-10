@@ -65,10 +65,6 @@ const FAST: Timings = Timings {
         backoff_base: Duration::from_millis(20),
         backoff_max: Duration::from_millis(80),
     },
-    pass: crate::pass::Timing {
-        retry_base: Duration::from_millis(20),
-        retry_max: Duration::from_millis(80),
-    },
     push: crate::push::Timing {
         call_timeout: Duration::from_millis(500),
     },

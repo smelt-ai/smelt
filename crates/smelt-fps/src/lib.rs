@@ -20,32 +20,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use gpui::{App, AppContext as _, Entity, Global, Window, WindowId};
 
-/// The performance HUD, pinned to the top right of its parent.
-///
-/// The parent element must be `relative()`, since the HUD positions itself
-/// absolutely. Call this at most once per window — a second call renders the
-/// same monitor twice.
-///
-/// Whether the HUD is on screen is the caller's to decide; render this only
-/// when it should be visible:
-///
-/// ```no_run
-/// # use gpui::{prelude::*, *};
-/// # use smelt_fps::fps_monitor;
-/// # struct Example { show_fps: bool }
-/// # impl Render for Example {
-/// fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-///     div()
-///         .relative()
-///         .size_full()
-///         .child("your app")
-///         .when(self.show_fps, |this| this.child(fps_monitor(window, cx)))
-/// }
-/// # }
-/// ```
-///
-/// The monitor behind it is created on first use and reused afterwards, one per
-/// window, so this can be called straight from `render` every frame.
+/// 每窗口复用一个 [`FpsMonitor`]，可直接从 `render` 调用；父元素须是 `relative()`。
 pub fn fps_monitor(window: &mut Window, cx: &mut App) -> FpsOverlay {
     let window_id = window.window_handle().window_id();
     let existing = cx
@@ -65,20 +40,14 @@ pub fn fps_monitor(window: &mut Window, cx: &mut App) -> FpsOverlay {
     FpsOverlay::new(&monitor)
 }
 
-/// The monitor [`fps_monitor`] reuses for each window.
-///
-/// Entries outlive their window; the leak is one small entity per window that
-/// ever showed the HUD, which is not worth tracking window closes for.
 #[derive(Default)]
 struct Monitors(HashMap<WindowId, Entity<FpsMonitor>>);
 
 impl Global for Monitors {}
 
 struct TraceState {
-    /// Number of live [`FrameTraceGuard`]s.
     refs: usize,
-    /// Whether frame tracing was already on when the first guard was taken,
-    /// meaning the host application owns the switch and we must leave it alone.
+    // 首个 guard 之前宿主已开启 tracing 时不得在 drop 时关闭。
     owned_by_host: bool,
 }
 
@@ -87,25 +56,15 @@ static TRACE_STATE: Mutex<TraceState> = Mutex::new(TraceState {
     owned_by_host: false,
 });
 
-/// Keeps GPUI's frame trace enabled for as long as it is alive.
-///
-/// [`gpui::profiler::set_trace_enabled`] is a process-wide switch, and turning it
-/// off clears the recorded buffer. A monitor therefore must not disable it
-/// while another monitor — or the host application's own profiling — still
-/// depends on it, so guards are reference counted and the switch is only
-/// restored by the last one. If tracing was already on before the first guard,
-/// it is never turned off.
+// `set_trace_enabled` 是进程级开关且关闭会清空缓冲，用引用计数避免多个 HUD 互相覆盖。
 pub(crate) struct FrameTraceGuard {
     _private: (),
 }
 
 impl FrameTraceGuard {
-    /// Enables frame tracing if it isn't already on.
     pub(crate) fn acquire() -> Self {
         if let Ok(mut state) = TRACE_STATE.lock() {
             if state.refs == 0 {
-                // Returns false when the value was already `true`, which means
-                // somebody else turned tracing on and owns restoring it.
                 state.owned_by_host = !gpui::profiler::set_trace_enabled(true);
             }
             state.refs += 1;

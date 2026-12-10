@@ -734,9 +734,6 @@ class L10nEn extends L10n {
   String get commonCancel => 'Cancel';
 
   @override
-  String get commonDone => 'Done';
-
-  @override
   String get commonSave => 'Save';
 
   @override
@@ -747,9 +744,6 @@ class L10nEn extends L10n {
 
   @override
   String get commonOpen => 'Open';
-
-  @override
-  String get commonClose => 'Close';
 
   @override
   String get commonDelete => 'Delete';
@@ -768,15 +762,6 @@ class L10nEn extends L10n {
 
   @override
   String get commonNew => 'New';
-
-  @override
-  String get commonAllow => 'Allow';
-
-  @override
-  String get commonDeny => 'Deny';
-
-  @override
-  String get commonAnswer => 'Answer';
 
   @override
   String get commonView => 'View';
@@ -1064,6 +1049,19 @@ class L10nEn extends L10n {
     );
     return '$_temp0';
   }
+
+  @override
+  String conversationEditedFile(String name, int added, int removed) {
+    return '$name, $added added, $removed removed';
+  }
+
+  @override
+  String conversationEditSection(int index, int total) {
+    return 'Edit $index of $total';
+  }
+
+  @override
+  String get conversationOpenFile => 'Open file';
 
   @override
   String get conversationNewFile => 'New file';
@@ -1849,11 +1847,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String passTicketNumber(int n) {
-    return '#$n';
-  }
-
-  @override
   String passWantsToRun(String agent) {
     return '$agent wants to run';
   }
@@ -1867,14 +1860,6 @@ class L10nEn extends L10n {
   String passHasQuestion(String agent) {
     return '$agent has a question';
   }
-
-  @override
-  String passFailed(String agent) {
-    return '$agent stopped with an error';
-  }
-
-  @override
-  String get passContextYou => 'You';
 
   @override
   String get passLoadingDetails => 'Fetching what it needs…';
@@ -1924,20 +1909,6 @@ class L10nEn extends L10n {
 
   @override
   String get passScanCode => 'Scan pairing code';
-
-  @override
-  String passTriageTitle(int index, int count) {
-    return '$index of $count';
-  }
-
-  @override
-  String get passTriageDone => 'All caught up';
-
-  @override
-  String get passTriageDoneBody => 'Every ticket has been handled.';
-
-  @override
-  String get passOpenConversation => 'Open conversation';
 
   @override
   String passWorkingDir(String dir) {

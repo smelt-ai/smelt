@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'terminal/terminal_page.dart';
-import 'pass/triage_page.dart';
 import 'machines/machine_detail_page.dart';
 import 'conversation/conversation_page.dart';
 import 'package:flutter/foundation.dart';
@@ -307,12 +306,8 @@ class _HomeShellState extends State<HomeShell> implements DemoShell {
   }
 
   /// 平板详情栏的默认内容。
-  Widget _defaultDetail() => _DefaultDetail(
-    tab: _tabNotifier,
-    pinned: _pinnedDefault,
-    openSession: (runtimeId, session) =>
-        _openSession(runtimeId, session, split: true),
-  );
+  Widget _defaultDetail() =>
+      _DefaultDetail(tab: _tabNotifier, pinned: _pinnedDefault);
 
   /// 外壳自己打开会话。它的 context 在 DetailHost 之上，`openSession(context, …)`
   /// 找不到详情去处，直接走 [_open]。
@@ -423,22 +418,24 @@ class _HomeShellState extends State<HomeShell> implements DemoShell {
 
 /// 平板详情栏没选东西时显示什么：不留一大块空白。
 ///
-/// - 指挥台：有单据就嵌入逐张处理，没有就说没有。
+/// - 指挥台：最早等你的那条会话，就地处理；没有就说没有。
 /// - 会话：最近动过的那条会话；用户在列表里点了它就钉住（见 [pinned]）。
 /// - 设置：第一台机器的详情。
 /// - 智能体：一句该选什么。
+Widget _sessionDetail(String runtimeId, SessionSummary session) => KeyedSubtree(
+  key: ValueKey('latest/$runtimeId/${session.id}'),
+  child: session.isTerminal
+      ? TerminalPage(runtimeId: runtimeId, sessionId: session.id)
+      : ConversationPage(runtimeId: runtimeId, sessionId: session.id),
+);
+
 class _DefaultDetail extends StatelessWidget {
-  const _DefaultDetail({
-    required this.tab,
-    required this.pinned,
-    required this.openSession,
-  });
+  const _DefaultDetail({required this.tab, required this.pinned});
 
   final ValueListenable<HomeTab> tab;
 
   /// 钉住的会话（机器 id，会话 id）。为空时跟着「最近动过」走。
   final ValueListenable<(String, String)?> pinned;
-  final void Function(String runtimeId, SessionSummary session) openSession;
 
   @override
   Widget build(BuildContext context) {
@@ -449,14 +446,10 @@ class _DefaultDetail extends StatelessWidget {
       builder: (context, tab, _) => switch (tab) {
         HomeTab.pass => ValueListenableBuilder<Pass>(
           valueListenable: model.pass,
-          builder: (context, pass, _) => pass.tickets.isEmpty
-              ? _note(l10n.passRailEmpty, LucideIcons.check)
-              : TriagePage(
-                  key: const ValueKey('embedded-triage'),
-                  initialIndex: 0,
-                  embedded: true,
-                  onOpenSession: openSession,
-                ),
+          builder: (context, pass, _) => switch (pass.tickets.firstOrNull) {
+            null => _note(l10n.passRailEmpty, LucideIcons.check),
+            final ticket => _sessionDetail(ticket.runtimeId, ticket.session),
+          },
         ),
         HomeTab.sessions => ListenableBuilder(
           listenable: Listenable.merge([model.catalog, pinned]),
@@ -466,15 +459,7 @@ class _DefaultDetail extends StatelessWidget {
               return _note(l10n.navSessions, LucideIcons.messagesSquare);
             }
             final (runtimeId, session) = latest;
-            return KeyedSubtree(
-              key: ValueKey('latest/$runtimeId/${session.id}'),
-              child: session.isTerminal
-                  ? TerminalPage(runtimeId: runtimeId, sessionId: session.id)
-                  : ConversationPage(
-                      runtimeId: runtimeId,
-                      sessionId: session.id,
-                    ),
-            );
+            return _sessionDetail(runtimeId, session);
           },
         ),
         HomeTab.settings => ValueListenableBuilder<FleetView>(

@@ -87,17 +87,12 @@ gpui::actions!(
     [TerminalTab, TerminalBackTab, TerminalEscape]
 );
 
-/// 终端字号（px）：本插件的设置页改它（见 [`crate::settings_page`]），存在本插件的库里。
-/// 单进程只有一套终端字号，用全局原子量足够，不必给每处渲染、测量各传一份。
 static FONT_PX_ATOM: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(DEFAULT_FONT_PX);
-/// 出厂字号。
 pub const DEFAULT_FONT_PX: u32 = 13;
-/// 字号可调范围：太小认不清字形，太大一屏放不下几列，都没意义。
 pub const MIN_FONT_PX: u32 = 9;
 pub const MAX_FONT_PX: u32 = 22;
 
-/// 切换终端字号（px，自动夹到 [MIN_FONT_PX, MAX_FONT_PX]）。
 pub fn set_font_px(px: u32) {
     FONT_PX_ATOM.store(
         px.clamp(MIN_FONT_PX, MAX_FONT_PX),
@@ -105,17 +100,14 @@ pub fn set_font_px(px: u32) {
     );
 }
 
-/// 当前终端字号（px）。
 pub fn font_px() -> f32 {
     FONT_PX_ATOM.load(std::sync::atomic::Ordering::Relaxed) as f32
 }
 
-/// 行高：固定按原始 18/13 的比例跟字号一起缩放（原设计：13px 字对 18px 行高）。
 fn line_px() -> f32 {
     font_px() * (18.0 / 13.0)
 }
 
-/// 等宽字宽 ≈ 字号 × 该比例（用于从窗口宽度估算列数）。
 const CELL_W_RATIO: f32 = 0.6;
 /// 终端内容的每侧内边距（避免文字贴边被裁）。canvas 覆盖层保持满尺寸，
 /// 只把网格原点按此偏移，故鼠标/IME 坐标一致，网格可用区 = 尺寸 − 2×PAD。

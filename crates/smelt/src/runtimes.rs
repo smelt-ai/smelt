@@ -142,14 +142,14 @@ pub(crate) enum RuntimeStatus {
         detail: String,
         fix: IncompatibleFix,
     },
-    /// 正在请它升到这个桌面的版本，带着给人看的进展。
+    /// 正在请它升到 GitHub 上最新的发版，带着给人看的进展。
     Upgrading(String),
 }
 
 /// 版本对不上时该升级哪一边、怎么升。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IncompatibleFix {
-    /// 运行时旧，桌面请它自己升到这个桌面的版本（见 [`push_upgrade`]）。
+    /// 运行时旧，桌面请它自己升到最新的发版（见 [`latest_runtime_release`]、[`push_upgrade`]）。
     UpgradeRuntime,
     /// 运行时旧，但它随那台机器上的 Smelt 一起更新，桌面请不动它（见 [`upgrades_remotely`]）。
     /// 本机守护照样由桌面重启换上 App 里的那份。
@@ -302,12 +302,8 @@ pub(crate) fn local_upgrade_in_hand(cx: &gpui::App) -> bool {
 
 /// 远程机器眼下连得上（在线，或运行时旧得对不上），而且能远程升级：可以请它升级。
 /// 升级走守护协议的 `runtime_upgrade`，不经控制方法，版本对不上也发得过去。
-/// 随 Smelt 桌面更新的运行时（Windows、macOS）不给这一项，见 [`upgrades_remotely`]。开发构建
-/// 没有对应的发版可升，也不给。
+/// 随 Smelt 桌面更新的运行时（Windows、macOS）不给这一项，见 [`upgrades_remotely`]。
 pub(crate) fn runtime_can_upgrade(key: &RuntimeKey, cx: &gpui::App) -> bool {
-    if smelt_version::RELEASE.is_none() {
-        return false;
-    }
     remote_of(key, cx).is_some_and(|remote| match &remote.status {
         RuntimeStatus::Online { platform, .. } => upgrades_remotely(
             platform
@@ -952,13 +948,30 @@ fn incompatible_status(
     }
 }
 
-/// 这个桌面出自的发版：请远程运行时升级时就升到它。tag 之后的构建，完整版本号带构建信息（见
-/// `smelt_version`），升级要的是 GitHub 上真有的那个 Release。开发构建没有对应的发版，这里
-/// 退回完整版本号只为显示，[`push_upgrade`] 不拿它去请运行时升级。
-pub(crate) const DESKTOP_VERSION: &str = match smelt_version::RELEASE {
-    Some(release) => release,
-    None => smelt_version::VERSION,
-};
+/// 请远程运行时升级时的目标：GitHub 上最新的发版。运行时从 GitHub 装、从 GitHub 升，目标和
+/// 这个桌面的版本号无关：自己分发的桌面版本号不一定是 GitHub 的发版号。桌面自己是预发布版时
+/// 预发布也算，它的协议可能比最新的正式版新。阻塞，只在后台调。
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn latest_runtime_release() -> Result<String, String> {
+    use smelt_client::updater::UpdateChannel;
+
+    // `RELEASE` 不带 `+` 后的构建信息，有 `-` 就是预发布。
+    let channel = if smelt_version::RELEASE.is_some_and(|release| release.contains('-')) {
+        UpdateChannel::Dev
+    } else {
+        UpdateChannel::Prod
+    };
+    smol::block_on(smelt_sys::blocking::spawn_tokio(
+        smelt_client::updater::latest_runtime_release(channel),
+    ))
+    .and_then(|found| found)
+    .map_err(|error| format!("{error:#}"))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(crate) fn latest_runtime_release() -> Result<String, String> {
+    Err("looking up runtime releases is only built on macOS and Windows".to_string())
+}
 
 /// 请运行时升级（[`push_upgrade`]）的结局。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -978,16 +991,9 @@ pub(crate) enum PushUpgrade {
 /// 下载要走公网，慢的机器上几十 MB 要等一阵。
 const PUSH_UPGRADE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
-/// 请远程运行时升到这个桌面的版本：它自己去 GitHub Release 下载、装好、交接（协议见
+/// 请远程运行时升到 `version`：它自己去 GitHub Release 下载、装好、交接（协议见
 /// `smelt_runtime_client::protocol::runtime_upgrade`）。阻塞，只在后台调。
-pub(crate) fn push_upgrade(client: &RuntimeClient) -> PushUpgrade {
-    match smelt_version::RELEASE {
-        Some(release) => push_upgrade_to(client, release),
-        None => PushUpgrade::Failed(t!("upgrade.dev_build").into_owned()),
-    }
-}
-
-fn push_upgrade_to(client: &RuntimeClient, version: &str) -> PushUpgrade {
+pub(crate) fn push_upgrade(client: &RuntimeClient, version: &str) -> PushUpgrade {
     use smelt_runtime_client::protocol::daemon::DaemonOperation;
     use smelt_runtime_client::protocol::runtime_upgrade::RuntimeUpgradeReply;
     use std::io::BufRead as _;
@@ -1035,11 +1041,11 @@ fn push_upgrade_to(client: &RuntimeClient, version: &str) -> PushUpgrade {
     }
 }
 
-/// 运行时太旧、不会自己升级时，到那台机器上执行的命令：装这个桌面的版本。脚本也取这个
-/// 版本的 Release 里的：latest 只指向正式版，预发布期间可能是一个还没有 install.sh 的旧版。
-pub(crate) fn manual_upgrade_command() -> String {
+/// 运行时太旧、不会自己升级时，到那台机器上执行的命令：装 `version`。脚本也取这个版本的
+/// Release 里的：latest 只指向正式版，预发布期间可能是一个还没有 install.sh 的旧版。
+pub(crate) fn manual_upgrade_command(version: &str) -> String {
     format!(
-        "curl -fsSL https://github.com/smelt-ai/smelt/releases/download/v{DESKTOP_VERSION}/install.sh | SMELT_VERSION={DESKTOP_VERSION} bash"
+        "curl -fsSL https://github.com/smelt-ai/smelt/releases/download/v{version}/install.sh | SMELT_VERSION={version} bash"
     )
 }
 
@@ -2536,7 +2542,7 @@ mod tests {
     #[test]
     fn a_runtime_that_hangs_up_without_a_word_cannot_upgrade_itself() {
         assert_eq!(
-            push_upgrade_to(&runtime_replying(&[]), UPGRADE_TARGET),
+            push_upgrade(&runtime_replying(&[]), UPGRADE_TARGET),
             PushUpgrade::Unsupported
         );
     }
@@ -2545,7 +2551,7 @@ mod tests {
     #[test]
     fn hanging_up_after_accepting_means_go_look_again() {
         assert_eq!(
-            push_upgrade_to(
+            push_upgrade(
                 &runtime_replying(&[r#"{"state":"accepted"}"#]),
                 UPGRADE_TARGET
             ),
@@ -2556,7 +2562,7 @@ mod tests {
     #[test]
     fn the_runtime_says_how_the_upgrade_ended() {
         assert_eq!(
-            push_upgrade_to(
+            push_upgrade(
                 &runtime_replying(&[
                     r#"{"state":"accepted"}"#,
                     r#"{"state":"failed","error":"GitHub 上没有 v9.9.9"}"#,
@@ -2566,7 +2572,7 @@ mod tests {
             PushUpgrade::Failed("GitHub 上没有 v9.9.9".into())
         );
         assert_eq!(
-            push_upgrade_to(
+            push_upgrade(
                 &runtime_replying(&[
                     r#"{"state":"accepted"}"#,
                     r#"{"state":"staged","reason":"ACP 会话仍有未完成请求"}"#,
@@ -2576,7 +2582,7 @@ mod tests {
             PushUpgrade::Staged("ACP 会话仍有未完成请求".into())
         );
         assert_eq!(
-            push_upgrade_to(
+            push_upgrade(
                 &runtime_replying(&[r#"{"state":"current"}"#]),
                 UPGRADE_TARGET
             ),

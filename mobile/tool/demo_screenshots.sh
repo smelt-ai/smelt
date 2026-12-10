@@ -12,7 +12,7 @@ udid=${1:?模拟器 UDID}
 prefix=${2:?输出前缀，如 review/phone-ios}
 shift 2
 screens=("$@")
-[ ${#screens[@]} -eq 0 ] && screens=(pass triage conversation approval stamped terminal terminal-offline sessions agents settings machine launch files file file-md)
+[ ${#screens[@]} -eq 0 ] && screens=(pass conversation edit-diff approval stamped terminal terminal-offline sessions agents settings machine launch files file file-md)
 app=build/ios/iphonesimulator/Runner.app
 # 包名从刚构建的包里读：debug 包是 ai.smelt.mobile.dev，正式包没有后缀，写死会对不上。
 bundle="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "${app}/Info.plist")"

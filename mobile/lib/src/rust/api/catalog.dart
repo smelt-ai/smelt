@@ -907,10 +907,6 @@ class SessionSummary {
   /// 工具名或审批问句。
   final String? detail;
 
-  /// 对话会话正在等的那个审批或选择题的身份，变了就是换了一个请求。终端会话、没在等的
-  /// 会话没有。
-  final String? pendingRequest;
-
   /// 这台手机上还没读的提醒；有值就是未读。
   final AttentionItem? attention;
 
@@ -942,7 +938,6 @@ class SessionSummary {
     required this.updatedAt,
     required this.turnStartedAt,
     this.detail,
-    this.pendingRequest,
     this.attention,
     this.automation,
     this.agentDefinitionId,
@@ -967,7 +962,6 @@ class SessionSummary {
       updatedAt.hashCode ^
       turnStartedAt.hashCode ^
       detail.hashCode ^
-      pendingRequest.hashCode ^
       attention.hashCode ^
       automation.hashCode ^
       agentDefinitionId.hashCode ^
@@ -994,7 +988,6 @@ class SessionSummary {
           updatedAt == other.updatedAt &&
           turnStartedAt == other.turnStartedAt &&
           detail == other.detail &&
-          pendingRequest == other.pendingRequest &&
           attention == other.attention &&
           automation == other.automation &&
           agentDefinitionId == other.agentDefinitionId &&

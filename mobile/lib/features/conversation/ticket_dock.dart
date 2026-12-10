@@ -10,7 +10,7 @@ import '../../theme/galley.dart';
 import '../../ui/agent_glyph.dart';
 import '../../ui/ticket.dart';
 import '../../ui/time.dart';
-import '../actions/ticket_bodies.dart';
+import 'ticket_bodies.dart';
 
 /// 停靠单据上的一件事：一个待批的审批，或一个询问。
 @immutable
@@ -297,7 +297,9 @@ class _DockTicket extends StatelessWidget {
                   Row(
                     children: [
                       AgentGlyph(
-                        agent: session == null ? '' : sessionGlyphAgent(session),
+                        agent: session == null
+                            ? ''
+                            : sessionGlyphAgent(session),
                         color: c.onPaperMuted,
                         size: 14,
                       ),
@@ -323,14 +325,12 @@ class _DockTicket extends StatelessWidget {
                 runtimeId: runtimeId,
                 sessionId: sessionId,
                 permission: permission,
-                expanded: true,
                 onAnswered: onAnswered,
               )
             : ElicitationBody(
                 runtimeId: runtimeId,
                 sessionId: sessionId,
                 elicitation: item.elicitation!,
-                expanded: true,
                 onAnswered: onAnswered,
               );
 

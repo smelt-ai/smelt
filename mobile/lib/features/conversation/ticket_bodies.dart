@@ -1,8 +1,5 @@
-/// 单据上的内容与动作：审批、选择题 / 表单、失败。
-///
-/// 同一套组件出现在三处：指挥台轨上（紧凑：只有允许 / 拒绝或「回答」），逐张处理页
-/// （完整：全部选项、命令、目录、原因），对话页输入框上方的停靠单据（完整）。三处长得
-/// 一样，用户只学一次。
+/// 对话页输入框上方停靠单据的内容与动作：审批（全部选项、命令、目录、原因）和
+/// 选择题 / 表单。
 library;
 
 import 'package:flutter/material.dart';
@@ -67,16 +64,12 @@ class ApprovalBody extends StatefulWidget {
     required this.runtimeId,
     required this.sessionId,
     required this.permission,
-    this.expanded = false,
     this.onAnswered,
   });
 
   final String runtimeId;
   final String sessionId;
   final PermissionRequest permission;
-
-  /// 完整版：列出全部选项和全部细节。
-  final bool expanded;
   final VoidCallback? onAnswered;
 
   @override
@@ -89,7 +82,6 @@ class _ApprovalBodyState extends State<ApprovalBody> {
   String get runtimeId => widget.runtimeId;
   String get sessionId => widget.sessionId;
   PermissionRequest get permission => widget.permission;
-  bool get expanded => widget.expanded;
 
   @override
   Widget build(BuildContext context) {
@@ -98,9 +90,8 @@ class _ApprovalBodyState extends State<ApprovalBody> {
     final l10n = L10n.of(context);
     final d = permission.details;
     final facts = <String>[
-      if (expanded && d.cwd != null && d.cwd!.isNotEmpty)
-        l10n.passWorkingDir(d.cwd!),
-      if (expanded && d.grantRoot != null && d.grantRoot!.isNotEmpty)
+      if (d.cwd != null && d.cwd!.isNotEmpty) l10n.passWorkingDir(d.cwd!),
+      if (d.grantRoot != null && d.grantRoot!.isNotEmpty)
         l10n.passGrantRoot(d.grantRoot!),
       if (d.reason != null && d.reason!.trim().isNotEmpty) d.reason!.trim(),
       if (d.summary != null && d.summary!.trim().isNotEmpty) d.summary!.trim(),
@@ -125,86 +116,41 @@ class _ApprovalBodyState extends State<ApprovalBody> {
         _busy ? null : () => answer(option);
 
     final options = permission.options;
-    final allow = options.where(
-      (o) => o.kind == PermissionOptionKind.allowOnce,
-    );
-    final reject = options.where(
-      (o) => o.kind == PermissionOptionKind.rejectOnce,
-    );
-    final primaryAllow = allow.isNotEmpty
-        ? allow.first
-        : options.where((o) => o.isAllow).firstOrNull;
-    final primaryReject = reject.isNotEmpty
-        ? reject.first
-        : options.where((o) => o.isReject).firstOrNull;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          permission.question,
-          maxLines: expanded ? null : 2,
-          overflow: expanded ? null : TextOverflow.ellipsis,
-          style: t.body.copyWith(color: c.onPaper),
-        ),
+        Text(permission.question, style: t.body.copyWith(color: c.onPaper)),
         if (d.command != null && d.command!.trim().isNotEmpty) ...[
           const SizedBox(height: Space.sm),
-          _CommandBlock(command: d.command!.trim(), expanded: expanded),
+          _CommandBlock(command: d.command!.trim()),
         ],
-        for (final fact in facts.take(expanded ? facts.length : 1)) ...[
+        for (final fact in facts) ...[
           const SizedBox(height: Space.xs),
-          Text(
-            fact,
-            maxLines: expanded ? null : 1,
-            overflow: expanded ? null : TextOverflow.ellipsis,
-            style: t.meta.copyWith(color: c.onPaperMuted),
-          ),
+          Text(fact, style: t.meta.copyWith(color: c.onPaperMuted)),
         ],
         const SizedBox(height: Space.md),
-        if (!expanded)
-          Row(
-            children: [
-              if (primaryAllow != null)
-                Expanded(
-                  child: GalleyButton.heat(
-                    label: l10n.commonAllow,
-                    onPressed: press(primaryAllow),
-                  ),
+        Wrap(
+          spacing: Space.sm,
+          runSpacing: Space.sm,
+          children: [
+            for (final option in _ordered(options))
+              switch (option.kind) {
+                PermissionOptionKind.allowOnce => GalleyButton.heat(
+                  label: optionLabel(l10n, option),
+                  onPressed: press(option),
                 ),
-              if (primaryAllow != null && primaryReject != null)
-                const SizedBox(width: Space.sm),
-              if (primaryReject != null)
-                Expanded(
-                  child: GalleyButton.paper(
-                    label: l10n.commonDeny,
-                    onPressed: press(primaryReject),
-                  ),
+                PermissionOptionKind.rejectAlways => GalleyButton.danger(
+                  label: optionLabel(l10n, option),
+                  onPressed: press(option),
                 ),
-            ],
-          )
-        else
-          Wrap(
-            spacing: Space.sm,
-            runSpacing: Space.sm,
-            children: [
-              for (final option in _ordered(options))
-                switch (option.kind) {
-                  PermissionOptionKind.allowOnce => GalleyButton.heat(
-                    label: optionLabel(l10n, option),
-                    onPressed: press(option),
-                  ),
-                  PermissionOptionKind.rejectAlways => GalleyButton.danger(
-                    label: optionLabel(l10n, option),
-                    onPressed: press(option),
-                  ),
-                  _ => GalleyButton.paper(
-                    label: optionLabel(l10n, option),
-                    onPressed: press(option),
-                  ),
-                },
-            ],
-          ),
+                _ => GalleyButton.paper(
+                  label: optionLabel(l10n, option),
+                  onPressed: press(option),
+                ),
+              },
+          ],
+        ),
       ],
     );
   }
@@ -222,10 +168,9 @@ class _ApprovalBodyState extends State<ApprovalBody> {
 }
 
 class _CommandBlock extends StatelessWidget {
-  const _CommandBlock({required this.command, required this.expanded});
+  const _CommandBlock({required this.command});
 
   final String command;
-  final bool expanded;
 
   @override
   Widget build(BuildContext context) {
@@ -239,12 +184,9 @@ class _CommandBlock extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border(left: BorderSide(color: c.paperEdge, width: 1)),
       ),
-      // 紧凑版（轨上）只放一行、末尾省略号：命令在连字符处折行会被读错（`smelt-acp-` /
-      // `view`）。完整版照原样折行显示全文。
       child: Text(
         command,
-        maxLines: expanded ? 12 : 1,
-        softWrap: expanded,
+        maxLines: 12,
         overflow: TextOverflow.ellipsis,
         style: t.code.copyWith(color: c.onPaper),
       ),
@@ -252,25 +194,19 @@ class _CommandBlock extends StatelessWidget {
   }
 }
 
-/// 选择题 / 表单。紧凑版只有题目和「回答」，点了进完整版。
+/// 选择题 / 表单。
 class ElicitationBody extends StatefulWidget {
   const ElicitationBody({
     super.key,
     required this.runtimeId,
     required this.sessionId,
     required this.elicitation,
-    this.expanded = false,
-    this.onOpen,
     this.onAnswered,
   });
 
   final String runtimeId;
   final String sessionId;
   final Elicitation elicitation;
-  final bool expanded;
-
-  /// 紧凑版点「回答」。
-  final VoidCallback? onOpen;
   final VoidCallback? onAnswered;
 
   @override
@@ -321,26 +257,10 @@ class _ElicitationBodyState extends State<ElicitationBody> {
     final l10n = L10n.of(context);
     final model = AppScope.of(context);
     final e = widget.elicitation;
-    // 几道题一起问时没有总题面，各题自己带题面；收起时露第一道。
+    // 几道题一起问时没有总题面，各题自己带题面。
     final hasMessage = e.message.trim().isNotEmpty;
     final showFieldTitles = e.fields.length > 1 || !hasMessage;
-    final message = Text(
-      hasMessage || e.fields.isEmpty ? e.message : e.fields.first.title,
-      maxLines: widget.expanded ? null : 3,
-      overflow: widget.expanded ? null : TextOverflow.ellipsis,
-      style: t.body.copyWith(color: c.onPaper),
-    );
-    if (!widget.expanded) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          message,
-          const SizedBox(height: Space.md),
-          GalleyButton.heat(label: l10n.commonAnswer, onPressed: widget.onOpen),
-        ],
-      );
-    }
+    final message = Text(e.message, style: t.body.copyWith(color: c.onPaper));
 
     final backend = model.backend;
     final ready = e.isReadyWith(_text);
@@ -659,36 +579,6 @@ class _Choice extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// 详情还没取回来时单据上的占位：两条纸边色的短条。
-class TicketSkeleton extends StatelessWidget {
-  const TicketSkeleton({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = GalleyColors.of(context);
-    Widget bar(double f) => FractionallySizedBox(
-      widthFactor: f,
-      alignment: Alignment.centerLeft,
-      child: Container(
-        height: 10,
-        decoration: BoxDecoration(
-          color: c.paperEdge.withValues(alpha: 0.6),
-          borderRadius: const BorderRadius.all(Radii.tag),
-        ),
-      ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        bar(0.9),
-        const SizedBox(height: Space.sm),
-        bar(0.6),
-        const SizedBox(height: Space.md + Space.touch),
-      ],
     );
   }
 }

@@ -18,7 +18,6 @@ class GalleyColors extends ThemeExtension<GalleyColors> {
     required this.shelfPressed,
     required this.raised,
     required this.hairline,
-    required this.rail,
     required this.paper,
     required this.paperEdge,
     required this.onPaper,
@@ -57,9 +56,6 @@ class GalleyColors extends ThemeExtension<GalleyColors> {
   /// 浮层（底部弹层、菜单、对话框）。
   final Color raised;
   final Color hairline;
-
-  /// 单据轨：一道平涂的结构线。不用渐变去假装金属：钢只在配色里，不在质感里。
-  final Color rail;
 
   /// 单据纸。深色模式也是纸：夜里屏幕上唯一亮着的就是要你动手的事。
   final Color paper;
@@ -130,7 +126,6 @@ class GalleyColors extends ThemeExtension<GalleyColors> {
     shelfPressed: Primitives.steel97,
     raised: Primitives.white,
     hairline: Primitives.steel90,
-    rail: Primitives.steel82,
     paper: Primitives.paper99,
     paperEdge: Primitives.paperEdge84,
     onPaper: Primitives.ink12,
@@ -165,7 +160,6 @@ class GalleyColors extends ThemeExtension<GalleyColors> {
     shelfPressed: Primitives.steel14,
     raised: Primitives.steel14,
     hairline: Primitives.steel18,
-    rail: Primitives.steel24,
     paper: Primitives.paper92,
     paperEdge: Primitives.paperEdge70,
     onPaper: Primitives.ink12,
@@ -201,7 +195,6 @@ class GalleyColors extends ThemeExtension<GalleyColors> {
     Color? shelfPressed,
     Color? raised,
     Color? hairline,
-    Color? rail,
     Color? paper,
     Color? paperEdge,
     Color? onPaper,
@@ -234,7 +227,6 @@ class GalleyColors extends ThemeExtension<GalleyColors> {
     shelfPressed: shelfPressed ?? this.shelfPressed,
     raised: raised ?? this.raised,
     hairline: hairline ?? this.hairline,
-    rail: rail ?? this.rail,
     paper: paper ?? this.paper,
     paperEdge: paperEdge ?? this.paperEdge,
     onPaper: onPaper ?? this.onPaper,
@@ -273,7 +265,6 @@ class GalleyColors extends ThemeExtension<GalleyColors> {
       shelfPressed: c(shelfPressed, other.shelfPressed),
       raised: c(raised, other.raised),
       hairline: c(hairline, other.hairline),
-      rail: c(rail, other.rail),
       paper: c(paper, other.paper),
       paperEdge: c(paperEdge, other.paperEdge),
       onPaper: c(onPaper, other.onPaper),
@@ -470,11 +461,6 @@ abstract final class Space {
   static const listPane = 380.0;
   static const listPaneNarrow = 320.0;
 
-  /// 单据宽度与下一张单据的露边。
-  static const ticketMin = 240.0;
-  static const ticketMax = 340.0;
-  static const ticketPeek = 28.0;
-
   /// 顶层页大标题栏展开时的总高（工具栏 + 一行大标题）。
   static const largeTitleBar = 116.0;
 
@@ -498,7 +484,6 @@ abstract final class Strokes {
   static const hairline = 1.0;
   static const stationTape = 4.0;
   static const statusDot = 8.0;
-  static const railHeight = 4.0;
   static const ticketTear = 6.0;
   static const icon = 20.0;
   static const iconSmall = 16.0;

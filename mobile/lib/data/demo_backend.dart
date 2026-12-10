@@ -8,7 +8,6 @@
 library;
 
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'backend.dart';
 import 'demo/demo_conversation.dart';
@@ -104,7 +103,7 @@ class DemoBackend implements Backend {
       phase: SessionPhase.awaitingApproval,
       status: SessionStatus.needsYou,
       ago: const Duration(seconds: 42),
-      detail: 'Bash',
+      detail: '运行测试，确认链接解析的修复',
       attention: const AttentionItem(
         sessionId: 's-md',
         title: '等你批准',
@@ -120,6 +119,7 @@ class DemoBackend implements Backend {
       phase: SessionPhase.waitingForUser,
       status: SessionStatus.needsYou,
       ago: const Duration(minutes: 3, seconds: 10),
+      detail: '路由规则放在哪一层？',
       attention: const AttentionItem(
         sessionId: 's-route',
         title: '等你输入',
@@ -144,82 +144,16 @@ class DemoBackend implements Backend {
     );
 
     _tickets = [
-      PassTicket(
-        runtimeId: 'rt-mbp',
-        session: approval,
-        detailsLoaded: true,
-        recent: demoRecentContext('s-md', _now),
-        waitingSince: _now
-            .subtract(const Duration(seconds: 42))
-            .millisecondsSinceEpoch,
-        permission: const PermissionRequest(
-          toolCallId: 'tc-1',
-          question: '运行测试，确认链接解析的修复',
-          options: [
-            PermissionOption(
-              optionId: 'allow',
-              name: '',
-              kind: PermissionOptionKind.allowOnce,
-            ),
-            PermissionOption(
-              optionId: 'always',
-              name: '',
-              kind: PermissionOptionKind.allowAlways,
-            ),
-            PermissionOption(
-              optionId: 'reject',
-              name: '',
-              kind: PermissionOptionKind.rejectOnce,
-            ),
-          ],
-          details: ApprovalDetails(
-            kind: ApprovalKind.command,
-            command: 'cargo test -p smelt-acp-view',
-            cwd: '/Users/demo/code/smelt',
-          ),
+      for (final (runtimeId, session, ago) in [
+        ('rt-mbp', approval, const Duration(seconds: 42)),
+        ('rt-mini', question, const Duration(minutes: 3, seconds: 10)),
+        ('rt-mini', failed, const Duration(minutes: 5)),
+      ])
+        PassTicket(
+          runtimeId: runtimeId,
+          session: session,
+          waitingSince: _now.subtract(ago).millisecondsSinceEpoch,
         ),
-      ),
-      PassTicket(
-        runtimeId: 'rt-mini',
-        session: question,
-        detailsLoaded: true,
-        recent: demoRecentContext('s-route', _now),
-        waitingSince: _now
-            .subtract(const Duration(minutes: 3, seconds: 10))
-            .millisecondsSinceEpoch,
-        elicitation: Elicitation(
-          message: '路由规则放在哪一层？',
-          isReady: false,
-          fields: [
-            ElicitationField(
-              key: 'layer',
-              title: '规则来源',
-              required_: true,
-              allowCustomInput: true,
-              kind: ElicitationFieldKind.select,
-              options: const [
-                ElicitationOption(
-                  label: '订阅里的规则',
-                  description: '跟着订阅更新，本地不用维护',
-                ),
-                ElicitationOption(label: '本地 overlay', description: '只用本地写的规则'),
-                ElicitationOption(label: '两者合并'),
-              ],
-              secret: false,
-              chosen: Uint32List(0),
-            ),
-          ],
-        ),
-      ),
-      PassTicket(
-        runtimeId: 'rt-mini',
-        session: failed,
-        detailsLoaded: true,
-        recent: demoRecentContext('s-relay', _now),
-        waitingSince: _now
-            .subtract(const Duration(minutes: 5))
-            .millisecondsSinceEpoch,
-      ),
     ];
 
     _sessions = {
@@ -691,6 +625,19 @@ class DemoBackend implements Backend {
     String? cwd,
     required String target,
   }) => demoResolveFileLink(cwd, target);
+
+  /// 演示不加载 Rust 库，不上色。
+  @override
+  Future<List<List<TokenSpan>>> highlightDiff(
+    String path,
+    List<DiffLine> lines,
+  ) async => [
+    for (final line in lines)
+      [
+        if (line.text.isNotEmpty)
+          TokenSpan(text: line.text, kind: TokenKind.plain),
+      ],
+  ];
 
   WorkspaceProject _projectOf(String root) => WorkspaceProject(
     root: root,
@@ -1337,21 +1284,6 @@ class DemoBackend implements Backend {
   @override
   Future<bool> loadOlder(String runtimeId, String sessionId) async => false;
 
-  @override
-  Future<PendingActions> pendingActions(
-    String runtimeId,
-    String sessionId,
-  ) async {
-    final t = _tickets
-        .where((t) => t.runtimeId == runtimeId && t.session.id == sessionId)
-        .firstOrNull;
-    return PendingActions(
-      permissions: [?t?.permission],
-      elicitation: t?.elicitation,
-      recent: t?.recent ?? const [],
-    );
-  }
-
   int _requests = 0;
 
   @override
@@ -1390,50 +1322,14 @@ class DemoBackend implements Backend {
     _resolve(runtimeId, sessionId);
   }
 
+  /// 演示里的选择题是固定的，选了不记。
   @override
   Future<void> chooseElicitation(
     String runtimeId,
     String sessionId, {
     required int fieldIndex,
     required int optionIndex,
-  }) async {
-    final i = _tickets.indexWhere(
-      (t) => t.runtimeId == runtimeId && t.session.id == sessionId,
-    );
-    final e = i < 0 ? null : _tickets[i].elicitation;
-    if (e == null) return;
-    final fields = [
-      for (final (index, f) in e.fields.indexed)
-        index == fieldIndex
-            ? ElicitationField(
-                key: f.key,
-                title: f.title,
-                required_: f.required_,
-                allowCustomInput: f.allowCustomInput,
-                kind: f.kind,
-                options: f.options,
-                secret: f.secret,
-                url: f.url,
-                chosen: Uint32List.fromList([optionIndex]),
-                textValue: f.textValue,
-              )
-            : f,
-    ];
-    final t = _tickets[i];
-    _tickets[i] = PassTicket(
-      runtimeId: t.runtimeId,
-      session: t.session,
-      detailsLoaded: true,
-      recent: t.recent,
-      waitingSince: t.waitingSince,
-      elicitation: Elicitation(
-        message: e.message,
-        fields: fields,
-        isReady: true,
-      ),
-    );
-    _publish();
-  }
+  }) async {}
 
   @override
   Future<void> updateElicitationText(

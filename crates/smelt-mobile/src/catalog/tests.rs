@@ -1471,7 +1471,6 @@ fn cached_list_shows_until_the_live_snapshot_then_the_live_list_is_saved() {
         updated_at: 0,
         turn_started_at: 0,
         detail: None,
-        pending_request: None,
         attention: None,
         automation: None,
         agent_definition_id: None,

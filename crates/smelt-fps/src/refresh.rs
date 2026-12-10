@@ -1,31 +1,14 @@
-//! The refresh rate of the display a window is on, read from the platform.
-//!
-//! GPUI does not report it, and it cannot be recovered from the frames a
-//! window presented: those gaps are whole multiples of the panel's period, so
-//! they bound it from below and never from above — 41.7ms is six refreshes at
-//! 144Hz and one at 24Hz, and nothing in the timing says which. Every estimate
-//! tried before this read a real window wrong.
-//!
-//! So it is asked for. GPUI does hand out the platform's own display handle
-//! through [`gpui::DisplayId`], which is a `CGDirectDisplayID` on macOS and an
-//! `HMONITOR` on Windows, and on Wayland the outputs can be enumerated again
-//! and matched by the identity GPUI derives from their names.
-//!
-//! `None` means nobody could say — a platform without a query here, a virtual
-//! display, or a panel with no fixed rate — and the caller shows an uncapped
-//! reading rather than one held to a guess.
+//! 从平台接口读取窗口所在显示器的刷新周期；无法确认时返回 `None`（不猜 60Hz）。
 
 use std::time::Duration;
 
 use gpui::PlatformDisplay;
 
-/// The period between refreshes of `display`, when the platform reports one.
 pub(crate) fn display_refresh_rate(display: &dyn PlatformDisplay) -> Option<Duration> {
     platform::refresh_rate(display)
 }
 
-/// Turns a rate in hertz into the period the rest of the crate works in,
-/// rejecting the zeroes platforms use to mean "no fixed rate".
+// 0 和 1 表示平台/驱动无固定刷新率（如 ProMotion 或硬件默认），过滤掉。
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn period_from_hertz(hertz: f64) -> Option<Duration> {
     (hertz > 1.).then(|| Duration::from_secs_f64(1. / hertz))
@@ -38,10 +21,6 @@ mod platform {
 
     pub(super) fn refresh_rate(display: &dyn PlatformDisplay) -> Option<Duration> {
         let id: u64 = display.id().into();
-        // Zero rather than an error is how CoreGraphics says this display has
-        // no fixed rate, which is what a built-in panel reports: on ProMotion
-        // there genuinely is not one, and the nominal period would have to come
-        // from CoreVideo instead.
         let mode = CGDisplay::new(id as CGDirectDisplayID).display_mode()?;
         period_from_hertz(mode.refresh_rate())
     }
@@ -79,8 +58,6 @@ mod platform {
         if !unsafe { EnumDisplaySettingsW(device, ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool() {
             return None;
         }
-        // Zero and one both mean "whatever the hardware defaults to" rather
-        // than a rate, which is what a driver reports when it has none to give.
         period_from_hertz(mode.dmDisplayFrequency as f64)
     }
 }
@@ -95,17 +72,12 @@ mod platform {
         protocol::{wl_output, wl_registry},
     };
 
-    /// Wayland hands each client its own object ids, so the id GPUI reports for
-    /// an output means nothing on a second connection. What both sides can
-    /// agree on is the output's name, which GPUI folds into the display's uuid
-    /// — so the outputs are enumerated again and matched by that.
+    // Wayland 对象 id 按连接独立，跨连接按 GPUI 同款 output name → UUID v5 匹配。
     pub(super) fn refresh_rate(display: &dyn PlatformDisplay) -> Option<Duration> {
         let uuid = display.uuid().ok()?;
         outputs().get(&uuid).copied()
     }
 
-    /// Asked once. Outputs change when a monitor is plugged in or its mode is
-    /// changed, and neither happens in the middle of reading a frame counter.
     fn outputs() -> &'static HashMap<Uuid, Duration> {
         static OUTPUTS: OnceLock<HashMap<Uuid, Duration>> = OnceLock::new();
         OUTPUTS.get_or_init(|| query_outputs().unwrap_or_default())
@@ -118,7 +90,7 @@ mod platform {
         let _registry = connection.display().get_registry(&handle, ());
 
         let mut state = State::default();
-        // Once for the globals, once for the events the outputs send back.
+        // 第一次收 globals，第二次收各 wl_output 回调事件。
         queue.roundtrip(&mut state).ok()?;
         queue.roundtrip(&mut state).ok()?;
         Some(state.rates)
@@ -126,7 +98,6 @@ mod platform {
 
     #[derive(Default)]
     struct State {
-        /// Name and current mode, per output object, until its `Done`.
         pending: HashMap<u32, (Option<String>, Option<Duration>)>,
         rates: HashMap<Uuid, Duration>,
     }
@@ -147,8 +118,7 @@ mod platform {
             } = event
                 && interface == wl_output::WlOutput::interface().name
             {
-                // Version 4 is where an output started naming itself, which is
-                // the only thing this connection and GPUI's can match on.
+                // wl_output v4 才下发 Name 事件。
                 if version >= 4 {
                     registry.bind::<wl_output::WlOutput, _, _>(name, 4, handle, ());
                 }
@@ -171,8 +141,6 @@ mod platform {
                     state.pending.entry(id).or_default().0 = Some(name);
                 }
                 wl_output::Event::Mode { flags, refresh, .. } => {
-                    // Outputs advertise every mode they support; only one of
-                    // them is the one being scanned out.
                     let current = matches!(flags, WEnum::Value(mode) if mode.contains(wl_output::Mode::Current));
                     if current && refresh > 0 {
                         state.pending.entry(id).or_default().1 =
@@ -181,8 +149,6 @@ mod platform {
                 }
                 wl_output::Event::Done => {
                     if let Some((Some(name), Some(rate))) = state.pending.remove(&id) {
-                        // The same derivation GPUI uses for a Wayland display's
-                        // uuid, which is what makes the two sides comparable.
                         state
                             .rates
                             .insert(Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes()), rate);

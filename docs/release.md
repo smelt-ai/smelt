@@ -70,12 +70,13 @@ tag 带 `-` 后缀就发成预发布：不会成为 Latest，Linux 一键安装�
 - 提交正好是发版 tag `v<版本>`：版本号就是 `<版本>`，如 `2026.1027.0-rc.1`。发版流水线直接把 tag 名传进
   `SMELT_BUILD_VERSION`。
 - tag 之后的提交：最近的发版 tag 加 semver 构建信息 `+g<提交>`，如 `2026.1027.0-rc.1+g32c3172`。同一个 tag 之后打的包
-  各不相同，能直接对回代码。比新旧时不看 `+` 后面；请远程运行时升级时去掉它，升到 GitHub 上那个 Release
-  （`smelt_version::RELEASE`）。运行时本身是 `<版本>+g…` 时，不会被「升」回 `<版本>`。
+  各不相同，能直接对回代码。比新旧时不看 `+` 后面。运行时本身是 `<版本>+g…` 时，不会被「升」回 `<版本>`。
+- 桌面请远程运行时升级时，升到 GitHub 上最新的发版（桌面自己是预发布版时预发布也算），和桌面的版本号无关：
+  自己分发桌面的下游（用 `SMELT_UPDATE_MANIFEST_URL` 的）版本号可以不是 GitHub 的发版号。
 - 只合并本仓库、自己不打 tag 的下游仓库，按最近合进来的本仓库提交算（`scripts/version.sh <提交>`）：合进来的正好是
   发版提交时，打出的包版本号就等于 tag。
 - 算不出来（不在 git 仓库里、浅克隆、没有 tag）打包直接失败，不打出版本号是占位值的包。没注入版本号的开发构建
-  （`cargo run`、`make build`）显示 `0.0.0-dev`，不能请远程运行时升级。
+  （`cargo run`、`make build`）显示 `0.0.0-dev`，不参与自动更新。
 - `SMELT_BUILD_VERSION` 只管编译时注入；一键安装脚本里指定装哪个版本的是另一个变量 `SMELT_VERSION`。
 
 - 桌面与运行时：上面算出的版本号。macOS 的 `CFBundleShortVersionString` 也是它；`CFBundleVersion` 取打包时的 UTC 时间

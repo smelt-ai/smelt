@@ -107,6 +107,12 @@ abstract interface class Backend {
     String? cwd,
     required String target,
   });
+
+  /// 对话里一段 diff 的语法高亮，和 `lines` 一一对应。按 `path` 认语言，不走网络。
+  Future<List<List<TokenSpan>>> highlightDiff(
+    String path,
+    List<DiffLine> lines,
+  );
   Future<AutomationCatalog> automationCatalog(String runtimeId);
   Future<AutomationCatalog> setAutomationEnabled(
     String runtimeId,
@@ -202,7 +208,6 @@ abstract interface class Backend {
     String sessionId,
   );
   Future<bool> loadOlder(String runtimeId, String sessionId);
-  Future<PendingActions> pendingActions(String runtimeId, String sessionId);
   String newRequestId();
   Future<void> sendMessage(
     String runtimeId,
@@ -439,6 +444,12 @@ class FrbBackend implements Backend {
   }) => files.resolveFileLink(runtimeId: runtimeId, cwd: cwd, target: target);
 
   @override
+  Future<List<List<TokenSpan>>> highlightDiff(
+    String path,
+    List<DiffLine> lines,
+  ) => files.highlightDiff(path: path, lines: lines);
+
+  @override
   Future<AutomationCatalog> automationCatalog(String runtimeId) =>
       catalog.automationCatalog(runtimeId: runtimeId);
 
@@ -625,10 +636,6 @@ class FrbBackend implements Backend {
   @override
   Future<bool> loadOlder(String runtimeId, String sessionId) =>
       conversation.loadOlder(runtimeId: runtimeId, sessionId: sessionId);
-
-  @override
-  Future<PendingActions> pendingActions(String runtimeId, String sessionId) =>
-      conversation.pendingActions(runtimeId: runtimeId, sessionId: sessionId);
 
   @override
   String newRequestId() => conversation.newRequestId();

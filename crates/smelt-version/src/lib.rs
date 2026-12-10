@@ -8,8 +8,8 @@ pub const VERSION: &str = match option_env!("SMELT_BUILD_VERSION") {
     _ => "0.0.0-dev",
 };
 
-/// 这个构建出自哪次发版：[`VERSION`] 去掉 `+` 后的构建信息，GitHub 上就有 `v<它>` 这个 Release。
-/// 远程运行时升级按它下载。开发构建没有对应的发版，是 `None`。
+/// 这个构建出自哪次发版：[`VERSION`] 去掉 `+` 后的构建信息，自动更新拿它比新旧。开发构建没有
+/// 对应的发版，是 `None`。
 pub const RELEASE: Option<&str> = match option_env!("SMELT_BUILD_VERSION") {
     Some(version) if !version.is_empty() => Some(strip_build(version)),
     _ => None,

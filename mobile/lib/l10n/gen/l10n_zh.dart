@@ -697,9 +697,6 @@ class L10nZh extends L10n {
   String get commonCancel => '取消';
 
   @override
-  String get commonDone => '完成';
-
-  @override
   String get commonSave => '保存';
 
   @override
@@ -710,9 +707,6 @@ class L10nZh extends L10n {
 
   @override
   String get commonOpen => '打开';
-
-  @override
-  String get commonClose => '关闭';
 
   @override
   String get commonDelete => '删除';
@@ -731,15 +725,6 @@ class L10nZh extends L10n {
 
   @override
   String get commonNew => '新建';
-
-  @override
-  String get commonAllow => '允许';
-
-  @override
-  String get commonDeny => '拒绝';
-
-  @override
-  String get commonAnswer => '回答';
 
   @override
   String get commonView => '查看';
@@ -1014,6 +999,19 @@ class L10nZh extends L10n {
   String conversationUnchangedLines(int count) {
     return '$count 行未改动';
   }
+
+  @override
+  String conversationEditedFile(String name, int added, int removed) {
+    return '$name，新增 $added 行，删除 $removed 行';
+  }
+
+  @override
+  String conversationEditSection(int index, int total) {
+    return '第 $index 处，共 $total 处';
+  }
+
+  @override
+  String get conversationOpenFile => '打开文件';
 
   @override
   String get conversationNewFile => '新文件';
@@ -1769,11 +1767,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String passTicketNumber(int n) {
-    return '#$n';
-  }
-
-  @override
   String passWantsToRun(String agent) {
     return '$agent 想运行';
   }
@@ -1787,14 +1780,6 @@ class L10nZh extends L10n {
   String passHasQuestion(String agent) {
     return '$agent 有个问题';
   }
-
-  @override
-  String passFailed(String agent) {
-    return '$agent 出错停下了';
-  }
-
-  @override
-  String get passContextYou => '你';
 
   @override
   String get passLoadingDetails => '正在取它要什么…';
@@ -1844,20 +1829,6 @@ class L10nZh extends L10n {
 
   @override
   String get passScanCode => '扫描配对码';
-
-  @override
-  String passTriageTitle(int index, int count) {
-    return '第 $index / $count 张';
-  }
-
-  @override
-  String get passTriageDone => '都处理完了';
-
-  @override
-  String get passTriageDoneBody => '轨上的单子已经清空。';
-
-  @override
-  String get passOpenConversation => '打开对话';
 
   @override
   String passWorkingDir(String dir) {

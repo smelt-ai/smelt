@@ -26,7 +26,6 @@ import {
   SmeltPageScroll,
   SmeltSection,
   SmeltSwitch,
-  smeltVersion,
   t,
   text,
   theme,
@@ -782,7 +781,7 @@ export function remote() {
                       <SmeltButton
                         size="sm"
                         label={t("upgrade.action")}
-                        tooltip={t("upgrade.tooltip", { version: smeltVersion() })}
+                        tooltip={t("upgrade.tooltip")}
                         onPress={() => {
                           const target = conn().machine;
                           void run("smelt.app/upgrade-machine", { machine: target }).catch(

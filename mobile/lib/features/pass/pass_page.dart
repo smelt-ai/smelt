@@ -14,17 +14,16 @@ import '../../ui/page.dart';
 import '../../ui/shelf.dart';
 import '../../ui/station.dart';
 import '../../ui/status.dart';
-import '../../ui/ticket_rail.dart';
 import '../../ui/time.dart';
-import '../actions/ticket_bodies.dart';
 import '../launch/new_session_sheet.dart';
 import '../machines/pairing.dart';
 import '../session/delete_session.dart';
 import '../session/open_session.dart';
-import 'pass_ticket.dart';
-import 'triage_page.dart';
 
-/// 指挥台：单据轨 + 各灶台在做的事。
+/// 指挥台：等你处理的会话 + 各灶台在做的事。
+///
+/// 等你的事在这里只露一行，点进对话里处理：审批和询问只在对话页的输入框上方答，看得到
+/// 来龙去脉，也不会在几处摆出几种不一样的按钮。
 class PassPage extends StatefulWidget {
   const PassPage({super.key, this.onShowAllSessions});
 
@@ -68,34 +67,6 @@ class _PassPageState extends State<PassPage> {
       }
     }
     if (current != _guide) setState(() => _guide = current);
-  }
-
-  void _openTriage(BuildContext context, int index) {
-    final host = DetailHost.of(context);
-    // 平板：逐张处理就在右侧详情栏里，换到这一张。
-    if (isSplitLayout(context)) {
-      host.open(
-        'triage/$index',
-        (_) => TriagePage(
-          key: ValueKey('triage/$index'),
-          initialIndex: index,
-          embedded: true,
-          onOpenSession: (runtimeId, session) =>
-              openSessionWith(host, runtimeId, session),
-        ),
-      );
-      return;
-    }
-    Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => TriagePage(
-          initialIndex: index,
-          onOpenSession: (runtimeId, session) =>
-              openSessionWith(host, runtimeId, session),
-        ),
-      ),
-    );
   }
 
   @override
@@ -145,61 +116,9 @@ class _PassPageState extends State<PassPage> {
               ),
             ],
             slivers: [
-              // 平板分栏：单据就在右侧详情栏里逐张摆着，左栏不再挂一份轨（同一张单据不在
-              // 一屏上出现两次），只留一行告诉你有几件事、点了把右栏切到第一张。
-              if (isSplitLayout(context))
+              if (pass.tickets.isNotEmpty)
                 SliverToBoxAdapter(
-                  child: _TicketSummary(
-                    count: pass.tickets.length,
-                    onOpen: pass.tickets.isEmpty
-                        ? null
-                        : () => _openTriage(context, 0),
-                  ),
-                )
-              else
-                SliverLayoutBuilder(
-                  // 单据宽度跟着所在栏走（平板上指挥台只占列表栏），给下一张留出露边，
-                  // 一眼看出轨上不止一张。
-                  builder: (context, constraints) => SliverToBoxAdapter(
-                    child: TicketRail(
-                      ticketWidth:
-                          (constraints.crossAxisExtent -
-                                  2 * Space.page -
-                                  Space.ticketPeek)
-                              .clamp(Space.ticketMin, Space.ticketMax),
-                      stamps: {
-                        for (final entry in model.pass.stamps.entries)
-                          entry.key: ?stampFor(l10n, entry.value),
-                      },
-                      emptyChild: Row(
-                        children: [
-                          Icon(
-                            LucideIcons.check,
-                            size: Strokes.iconSmall,
-                            color: GalleyColors.of(context).inkMuted,
-                          ),
-                          const SizedBox(width: Space.sm),
-                          Text(
-                            l10n.passRailEmpty,
-                            style: GalleyText.of(context).note.copyWith(
-                              color: GalleyColors.of(context).inkMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                      entries: [
-                        for (final (index, ticket) in pass.tickets.indexed)
-                          RailEntry(
-                            id: sessionKey(ticket.runtimeId, ticket.session.id),
-                            child: PassTicketCard(
-                              ticket: ticket,
-                              number: index + 1,
-                              onOpen: () => _openTriage(context, index),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+                  child: _WaitingSection(tickets: pass.tickets, fleet: fleet),
                 ),
               for (final (index, runtime) in fleet.runtimes.indexed)
                 SliverToBoxAdapter(
@@ -207,7 +126,7 @@ class _PassPageState extends State<PassPage> {
                     key: _stationKeys.putIfAbsent(runtime.id, GlobalKey.new),
                     runtime: runtime,
                     station: stations[runtime.id],
-                    first: index == 0,
+                    first: index == 0 && pass.tickets.isEmpty,
                     onShowAll: () => widget.onShowAllSessions?.call(runtime.id),
                   ),
                 ),
@@ -215,6 +134,51 @@ class _PassPageState extends State<PassPage> {
           ),
         );
       },
+    );
+  }
+}
+
+/// 等你处理的会话：先来的在前，跨机器排在一组。
+class _WaitingSection extends StatelessWidget {
+  const _WaitingSection({required this.tickets, required this.fleet});
+
+  final List<PassTicket> tickets;
+  final FleetView fleet;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = GalleyColors.of(context);
+    final l10n = L10n.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ShelfHeader(
+          first: true,
+          leading: Icon(
+            LucideIcons.hand,
+            size: Strokes.iconSmall,
+            color: c.heatInk,
+          ),
+          title: l10n.passTicketsWaiting(tickets.length),
+        ),
+        Shelf(
+          children: [
+            for (final ticket in tickets)
+              if (fleet.runtimes
+                      .where((r) => r.id == ticket.runtimeId)
+                      .firstOrNull
+                  case final runtime?)
+                _SessionLine(
+                  runtime: runtime,
+                  session: ticket.session,
+                  waitingSince: DateTime.fromMillisecondsSinceEpoch(
+                    ticket.waitingSince,
+                  ),
+                  showMachine: fleet.runtimes.length > 1,
+                ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -330,6 +294,8 @@ class _SessionLine extends StatelessWidget {
     this.live = false,
     this.quiet = false,
     this.stale = false,
+    this.waitingSince,
+    this.showMachine = false,
   });
 
   final FleetRuntime runtime;
@@ -337,6 +303,12 @@ class _SessionLine extends StatelessWidget {
   final bool live;
   final bool quiet;
   final bool stale;
+
+  /// 在等你：副标题写在等什么，右边计等了多久。
+  final DateTime? waitingSince;
+
+  /// 不在机器分组下面（等你的那组跨机器）：副标题带上机器名。
+  final bool showMachine;
 
   @override
   Widget build(BuildContext context) {
@@ -371,12 +343,13 @@ class _SessionLine extends StatelessWidget {
             Flexible(
               child: Text(
                 [
-                  live
+                  live || waitingSince != null
                       ? (session.detail ?? phaseLabel(l10n, session.phase))
                       // 智能体和自定义 Agent 写它们自己的名字，和会话页一致。
                       : AppScope.of(
                           context,
                         ).workspaces.agentLabel(l10n, runtime.id, session),
+                  if (showMachine) runtime.name,
                   ?session.placeLabel,
                 ].join(' · '),
                 maxLines: 1,
@@ -385,7 +358,14 @@ class _SessionLine extends StatelessWidget {
             ),
           ],
         ),
-        trailing: live && turnStarted != null
+        trailing: waitingSince != null
+            ? ElapsedLabel(
+                since: waitingSince!,
+                style: GalleyText.of(
+                  context,
+                ).monoTime.copyWith(color: c.heatInk),
+              )
+            : live && turnStarted != null
             ? ElapsedLabel(
                 since: turnStarted,
                 style: GalleyText.of(context).monoTime.copyWith(color: c.ok),
@@ -428,47 +408,6 @@ class _SessionLine extends StatelessWidget {
         ),
         child: row,
       ),
-    );
-  }
-}
-
-/// 平板分栏时左栏顶上的那一行：几件事等你。琥珀只在有事时出现。
-class _TicketSummary extends StatelessWidget {
-  const _TicketSummary({required this.count, required this.onOpen});
-
-  final int count;
-  final VoidCallback? onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = GalleyColors.of(context);
-    final t = GalleyText.of(context);
-    final l10n = L10n.of(context);
-    final waiting = count > 0;
-    return Shelf(
-      children: [
-        ShelfRow(
-          leading: Icon(
-            waiting ? LucideIcons.hand : LucideIcons.check,
-            size: Strokes.icon,
-            color: waiting ? c.heatInk : c.inkMuted,
-          ),
-          title: Text(
-            waiting ? l10n.passTicketsWaiting(count) : l10n.passRailEmpty,
-          ),
-          titleStyle: waiting
-              ? t.headline.copyWith(color: c.heatInk)
-              : t.callout.copyWith(color: c.inkMuted),
-          trailing: waiting
-              ? Icon(
-                  LucideIcons.chevronRight,
-                  size: Strokes.iconSmall,
-                  color: c.inkFaint,
-                )
-              : null,
-          onTap: onOpen,
-        ),
-      ],
     );
   }
 }

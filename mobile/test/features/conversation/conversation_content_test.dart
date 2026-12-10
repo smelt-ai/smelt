@@ -5,7 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smelt_mobile/ui/status.dart';
 import 'package:image/image.dart' as img;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:smelt_mobile/data/backend.dart';
+import 'package:smelt_mobile/data/demo_backend.dart';
 import 'package:smelt_mobile/data/models.dart';
+import 'package:smelt_mobile/data/preferences.dart';
+import 'package:smelt_mobile/data/stores.dart';
 import 'package:smelt_mobile/features/conversation/conversation_images.dart';
 import 'package:smelt_mobile/features/conversation/conversation_logic.dart';
 import 'package:smelt_mobile/features/conversation/entry_views.dart';
@@ -15,15 +19,61 @@ import 'package:smelt_mobile/theme/theme.dart';
 
 import 'conversation_harness.dart' as h;
 
-Widget _host(Widget child) => MaterialApp(
-  theme: buildGalleyTheme(Brightness.dark),
-  localizationsDelegates: L10n.localizationsDelegates,
-  supportedLocales: L10n.supportedLocales,
-  builder: (context, child) => MediaQuery(
-    data: MediaQuery.of(context).copyWith(disableAnimations: true),
-    child: child!,
+Widget _host(Widget child, {Backend? backend}) => AppScope(
+  model: AppModel(backend ?? DemoBackend(), PreferencesStore.memory()),
+  child: MaterialApp(
+    theme: buildGalleyTheme(Brightness.dark),
+    localizationsDelegates: L10n.localizationsDelegates,
+    supportedLocales: L10n.supportedLocales,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: true),
+      child: child!,
+    ),
+    home: Scaffold(body: SingleChildScrollView(child: child)),
   ),
-  home: Scaffold(body: SingleChildScrollView(child: child)),
+);
+
+/// 高亮记下问了哪些文件，每行包上尖括号：看得出页面画的是内核给的片段。
+class _HighlightBackend extends DemoBackend {
+  final highlighted = <String>[];
+
+  @override
+  Future<List<List<TokenSpan>>> highlightDiff(
+    String path,
+    List<DiffLine> lines,
+  ) async {
+    highlighted.add(path);
+    return [
+      for (final line in lines)
+        [TokenSpan(text: '<${line.text}>', kind: TokenKind.keyword)],
+    ];
+  }
+}
+
+/// 一段先删后加的 diff。
+ToolOutput _diffPart(
+  String path,
+  List<String> before,
+  List<String> after, {
+  bool noNewline = false,
+}) => ToolOutput(
+  kind: ToolOutputKind.diff,
+  text: '',
+  diff: DiffView(
+    path: path,
+    newFile: before.isEmpty,
+    lines: [
+      for (final text in before)
+        DiffLine(op: DiffOp.delete, text: text, noNewline: false),
+      for (final (i, text) in after.indexed)
+        DiffLine(
+          op: DiffOp.insert,
+          text: text,
+          noNewline: noNewline && i == after.length - 1,
+        ),
+    ],
+  ),
+  truncated: false,
 );
 
 Uint8List _png(int width) => img.encodePng(img.Image(width: width, height: 1));
@@ -210,7 +260,7 @@ void main() {
   });
 
   group('工具调用', () {
-    testWidgets('diff 写出路径和增删行数', (tester) async {
+    testWidgets('改了文件的工具行下面一排文件标签，diff 不在行里展开', (tester) async {
       await tester.pumpWidget(
         _host(
           ToolCallRow(
@@ -218,51 +268,111 @@ void main() {
               'e1',
               'Update config',
               kind: ToolKind.edit,
-              output: const [
-                ToolOutput(
-                  kind: ToolOutputKind.diff,
-                  text: '',
-                  diff: DiffView(
-                    path: 'lib/config.dart',
-                    newFile: false,
-                    lines: [
-                      DiffLine(
-                        op: DiffOp.equal,
-                        text: 'keep',
-                        noNewline: false,
-                      ),
-                      DiffLine(
-                        op: DiffOp.delete,
-                        text: 'before',
-                        noNewline: true,
-                      ),
-                      DiffLine(
-                        op: DiffOp.insert,
-                        text: 'after',
-                        noNewline: false,
-                      ),
-                    ],
-                  ),
-                  truncated: false,
-                ),
+              output: [
+                _diffPart('/p/lib/config.dart', ['before'], ['after']),
               ],
             ),
           ),
         ),
       );
-      expect(find.text('Edit'), findsOneWidget);
-      expect(find.text('lib/config.dart'), findsNothing);
-
-      await tester.tap(find.text('Update config'));
-      await tester.pumpAndSettle();
-      expect(find.text('lib/config.dart'), findsOneWidget);
+      expect(find.text('config.dart'), findsOneWidget);
       expect(find.text('+1'), findsOneWidget);
       expect(find.text('-1'), findsOneWidget);
       expect(
+        find.byIcon(LucideIcons.chevronRight),
+        findsNothing,
+        reason: '只有 diff 时没有别的可展开',
+      );
+      expect(find.textContaining('after', findRichText: true), findsNothing);
+    });
+
+    testWidgets('点文件标签整页看 diff：用内核给的高亮，标出末尾没有换行', (tester) async {
+      final backend = _HighlightBackend();
+      await tester.pumpWidget(
+        _host(
+          ToolCallRow(
+            call: h.tool(
+              'e1',
+              'Update config',
+              kind: ToolKind.edit,
+              output: [
+                _diffPart(
+                  '/p/lib/config.dart',
+                  ['before'],
+                  ['after'],
+                  noNewline: true,
+                ),
+              ],
+            ),
+          ),
+          backend: backend,
+        ),
+      );
+      await tester.tap(find.text('config.dart'));
+      await tester.pumpAndSettle();
+      expect(backend.highlighted, ['/p/lib/config.dart']);
+      expect(find.text('/p/lib/config.dart'), findsOneWidget);
+      expect(
+        find.textContaining('<before>', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('<after>', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
         find.textContaining('No newline at end of file', findRichText: true),
         findsOneWidget,
-        reason: '末尾没有换行的那一行标出来',
       );
+    });
+
+    testWidgets('收着的工具组合起整组改过的文件；整页里点标签换文件', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          ToolGroup(
+            calls: [
+              h.tool(
+                'e1',
+                'Edit a',
+                kind: ToolKind.edit,
+                output: [
+                  _diffPart('/p/a.dart', ['x'], ['y']),
+                ],
+              ),
+              h.tool(
+                'e2',
+                'Edit b',
+                kind: ToolKind.edit,
+                output: [
+                  _diffPart('/p/b.dart', [], ['n1', 'n2']),
+                ],
+              ),
+              h.tool(
+                'e3',
+                'Edit a again',
+                kind: ToolKind.edit,
+                output: [
+                  _diffPart('/p/a.dart', [], ['z']),
+                ],
+              ),
+            ],
+          ),
+          backend: _HighlightBackend(),
+        ),
+      );
+      expect(find.text('a.dart'), findsOneWidget, reason: '同一个文件合成一个标签');
+      expect(find.text('+2'), findsNWidgets(2));
+
+      await tester.tap(find.text('a.dart'));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit 1 of 2'), findsOneWidget);
+      expect(find.text('Edit 2 of 2'), findsOneWidget);
+      expect(find.text('/p/a.dart'), findsOneWidget);
+
+      await tester.tap(find.text('b.dart'));
+      await tester.pumpAndSettle();
+      expect(find.text('/p/b.dart · New file'), findsOneWidget);
+      expect(find.textContaining('<n2>', findRichText: true), findsOneWidget);
     });
 
     testWidgets('终端输出写出退出码和截断', (tester) async {
@@ -497,6 +607,24 @@ void main() {
         ]),
         (2, 1),
       );
+    });
+
+    test('改过的文件按路径合并，按第一次出现排', () {
+      ToolCallView edit(String id, String path, int added) => h.tool(
+        id,
+        id,
+        output: [
+          _diffPart(path, [], [for (var i = 0; i < added; i++) 'l$i']),
+        ],
+      );
+      final files = editedFiles([
+        edit('1', '/p/b.dart', 1),
+        edit('2', '/p/a.dart', 2),
+        edit('3', '/p/b.dart', 3),
+      ]);
+      expect([for (final f in files) f.name], ['b.dart', 'a.dart']);
+      expect(files.first.added, 4);
+      expect(files.first.diffs, hasLength(2));
     });
 
     test('长的未改动段收成一行', () {

@@ -183,3 +183,51 @@ fn markdown_source_marks_headings_and_links() {
         kinds(&lines[2])
     );
 }
+
+fn diff_line(op: DiffOp, text: &str) -> DiffLine {
+    DiffLine {
+        op,
+        text: text.to_string(),
+        no_newline: false,
+    }
+}
+
+#[test]
+fn diff_sides_are_highlighted_separately() {
+    // 删掉的行开了一个没闭合的块注释：混在一起解析的话，后面新增的行会全被当成注释。
+    let lines = vec![
+        diff_line(DiffOp::Equal, "fn main() {"),
+        diff_line(DiffOp::Delete, "    /* old"),
+        diff_line(DiffOp::Insert, "    let x = 1;"),
+        diff_line(DiffOp::Equal, "}"),
+        diff_line(DiffOp::Insert, ""),
+    ];
+    let out = highlight_diff("/p/src/main.rs", &lines);
+    assert_eq!(out.len(), lines.len());
+    for (spans, line) in out.iter().zip(&lines) {
+        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+        assert_eq!(text, line.text, "每行片段拼回原文");
+    }
+    assert!(out[1].iter().any(|span| span.kind == TokenKind::Comment));
+    assert!(
+        out[2]
+            .iter()
+            .any(|span| span.text == "let" && span.kind == TokenKind::Keyword),
+        "新增行按新的一边解析，不被删掉的注释带歪：{:?}",
+        out[2]
+    );
+    assert!(out[4].is_empty(), "末尾的空行也有一项");
+}
+
+#[test]
+fn diff_of_unknown_language_is_plain() {
+    let lines = vec![diff_line(DiffOp::Insert, "hello")];
+    let out = highlight_diff("/p/notes", &lines);
+    assert_eq!(
+        out,
+        vec![vec![TokenSpan {
+            text: "hello".to_string(),
+            kind: TokenKind::Plain
+        }]]
+    );
+}

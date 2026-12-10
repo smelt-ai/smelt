@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../actions/ticket_bodies.dart';
+import 'ticket_bodies.dart';
 import '../../ui/ticket.dart';
 import '../../data/stores.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -8,16 +8,13 @@ import '../../data/models.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../theme/galley.dart';
 import '../../ui/status.dart';
-import '../files/file_links.dart';
 import 'conversation_images.dart';
 import 'conversation_logic.dart';
 import 'conversation_markdown.dart';
+import 'edit_diff.dart';
 
 /// 工具输出超过这么多行先收起，点「显示全部」再展开。
 const _foldLines = 8;
-
-/// diff 一次最多画这么多行，再多点「显示全部」。
-const _diffLineCap = 200;
 
 String toolKindLabel(L10n l10n, ToolKind kind) => switch (kind) {
   ToolKind.read => l10n.conversationToolRead,
@@ -71,7 +68,11 @@ class ConversationIdentity extends InheritedWidget {
       old.runtimeId != runtimeId || old.sessionId != sessionId;
 }
 
-/// 一行紧凑条：状态记号 + 工具名 + 一行摘要。有输出时点开看输出 / diff。
+bool _isDiff(ToolOutput part) =>
+    part.kind == ToolOutputKind.diff && part.diff != null;
+
+/// 一行紧凑条：状态记号 + 工具名 + 一行摘要。有输出时点开看输出；改了文件的，下面一排
+/// 文件标签，点开看 diff。
 /// 这次运行里你在单据上批过它，下面留一枚章（「已允许 · 14:02」）。
 class ToolCallRow extends StatefulWidget {
   const ToolCallRow({super.key, required this.call, this.loadImage});
@@ -101,7 +102,13 @@ class _ToolCallRowState extends State<ToolCallRow> {
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
     final call = widget.call;
-    final hasOutput = call.output.isNotEmpty;
+    // diff 不在这里铺开，在下面的文件标签里点开看。
+    final details = [
+      for (final part in call.output)
+        if (!_isDiff(part)) part,
+    ];
+    final hasOutput = details.isNotEmpty;
+    final files = editedFiles([call]);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -119,6 +126,14 @@ class _ToolCallRowState extends State<ToolCallRow> {
               : l10n.conversationShowOutput,
           onTap: hasOutput ? () => setState(() => _open = !_open) : null,
         ),
+        if (files.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: Strokes.icon + Space.sm,
+              bottom: Space.sm,
+            ),
+            child: EditedFileChips(files: files),
+          ),
         if (_decisionStamp(context, call.id) case final stamp?)
           Padding(
             padding: const EdgeInsets.only(
@@ -136,7 +151,7 @@ class _ToolCallRowState extends State<ToolCallRow> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (i, part) in call.output.indexed) ...[
+                for (final (i, part) in details.indexed) ...[
                   if (i > 0) const SizedBox(height: Space.sm),
                   ToolOutputView(part: part, loadImage: widget.loadImage),
                 ],
@@ -170,6 +185,7 @@ class _ToolGroupState extends State<ToolGroup> {
     final calls = widget.calls;
     final status = groupStatus(calls);
     final failed = calls.where((c) => c.status == ToolStatus.failed).length;
+    final files = _open ? const <EditedFile>[] : editedFiles(calls);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -193,6 +209,15 @@ class _ToolGroupState extends State<ToolGroup> {
               : l10n.conversationShowOutput,
           onTap: () => setState(() => _open = !_open),
         ),
+        // 收着时把整组改过的文件合在一排；展开后每次调用下面各自一排。
+        if (!_open && files.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: Strokes.icon + Space.sm,
+              bottom: Space.sm,
+            ),
+            child: EditedFileChips(files: files),
+          ),
         if (_open)
           Padding(
             padding: const EdgeInsets.only(left: Space.md),
@@ -308,7 +333,8 @@ class ToolOutputView extends StatelessWidget {
     final diff = part.diff;
     final image = part.image;
     return switch (part.kind) {
-      ToolOutputKind.diff when diff != null => DiffBlock(diff: diff),
+      // 在工具行下的文件标签里看，不走到这里。
+      ToolOutputKind.diff when diff != null => const SizedBox.shrink(),
       ToolOutputKind.image when image != null => Align(
         alignment: Alignment.centerLeft,
         child: ConversationThumbnail(image: image, loadImage: loadImage),
@@ -394,196 +420,6 @@ class _FoldedTextState extends State<FoldedText> {
               ),
             ),
       child: SelectableText(shown, style: t.code.copyWith(color: c.ink)),
-    );
-  }
-}
-
-/// 改文件的 diff：路径 + 增删行数，下面按行对齐，未改动的长段收成一行。
-class DiffBlock extends StatefulWidget {
-  const DiffBlock({super.key, required this.diff});
-
-  final DiffView diff;
-
-  @override
-  State<DiffBlock> createState() => _DiffBlockState();
-}
-
-class _DiffBlockState extends State<DiffBlock> {
-  late List<DiffHunkLine> _hunks;
-  late int _added;
-  late int _removed;
-  bool _all = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _compute();
-  }
-
-  @override
-  void didUpdateWidget(DiffBlock old) {
-    super.didUpdateWidget(old);
-    if (old.diff != widget.diff) _compute();
-  }
-
-  /// 折叠只在内容变了时算一次，不放在 build 里：流式快照每秒能来好几份。
-  void _compute() {
-    final lines = widget.diff.lines;
-    final (added, removed) = diffTotals(lines);
-    _added = added;
-    _removed = removed;
-    _hunks = foldUnchanged(lines);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = GalleyColors.of(context);
-    final t = GalleyText.of(context);
-    final l10n = L10n.of(context);
-    final shown = _all || _hunks.length <= _diffLineCap
-        ? _hunks
-        : _hunks.take(_diffLineCap).toList();
-    final code = t.code.copyWith(color: c.ink);
-
-    Widget line(DiffHunkLine h) => switch (h) {
-      DiffSkipped(:final count) => Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: Space.md,
-          vertical: Space.xxs,
-        ),
-        child: Text(
-          l10n.conversationUnchangedLines(count),
-          style: t.caption.copyWith(color: c.inkFaint),
-        ),
-      ),
-      DiffShown(:final line) => ColoredBox(
-        color: switch (line.op) {
-          DiffOp.insert => c.okWash,
-          DiffOp.delete => c.dangerWash,
-          DiffOp.equal => Colors.transparent,
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.md),
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: switch (line.op) {
-                    DiffOp.insert => '+ ',
-                    DiffOp.delete => '- ',
-                    DiffOp.equal => '  ',
-                  },
-                  style: code.copyWith(
-                    color: switch (line.op) {
-                      DiffOp.insert => c.ok,
-                      DiffOp.delete => c.danger,
-                      DiffOp.equal => c.inkFaint,
-                    },
-                  ),
-                ),
-                TextSpan(
-                  text: line.text,
-                  style: line.op == DiffOp.equal
-                      ? code.copyWith(color: c.inkMuted)
-                      : code,
-                ),
-                if (line.noNewline)
-                  TextSpan(
-                    text: '  ${l10n.conversationNoNewlineAtEnd}',
-                    style: t.caption.copyWith(color: c.inkFaint),
-                  ),
-              ],
-            ),
-            softWrap: false,
-          ),
-        ),
-      ),
-    };
-
-    final linkable = FileLinkScope.maybeOf(context) != null;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: c.shelf,
-        border: Border.all(color: c.hairline, width: Strokes.hairline),
-        borderRadius: const BorderRadius.all(Radii.control),
-      ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.all(Radii.control),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Space.md,
-                vertical: Space.sm,
-              ),
-              child: Row(
-                children: [
-                  // 能解析成那台机器上的文件时，点文件名在 App 里打开它现在的样子。
-                  Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: linkable
-                          ? () => openFileLink(context, widget.diff.path)
-                          : null,
-                      child: Text(
-                        widget.diff.path,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.monoHead.copyWith(
-                          color: linkable ? c.link : c.ink,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (widget.diff.newFile) ...[
-                    Text(
-                      l10n.conversationNewFile,
-                      style: t.caption.copyWith(color: c.inkMuted),
-                    ),
-                    const SizedBox(width: Space.sm),
-                  ],
-                  Text('+$_added', style: t.monoHead.copyWith(color: c.ok)),
-                  const SizedBox(width: Space.sm),
-                  Text(
-                    '-$_removed',
-                    style: t.monoHead.copyWith(color: c.danger),
-                  ),
-                ],
-              ),
-            ),
-            Divider(height: Strokes.hairline, color: c.hairline),
-            LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(vertical: Space.sm),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                  child: IntrinsicWidth(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [for (final h in shown) line(h)],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (_hunks.length > _diffLineCap)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => setState(() => _all = !_all),
-                  child: Text(
-                    _all
-                        ? l10n.conversationCollapse
-                        : l10n.conversationShowAllLines(_hunks.length),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
   }
 }
