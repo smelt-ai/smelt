@@ -31,8 +31,9 @@ gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", default-f
 nsh-bundler = { version = "=0.8.0", features = ["bundle"] }
 # 只读校验打包产物里剩下的外部 import 与未声明自由标识符（`src/plugins.rs`），不做改写；和 nsh-bundler 用同一版解析器。
 oxc = { version = "=0.153.0", features = ["semantic"] }
-# 插件界面远程图片的下载通道（`src/remote_images.rs`）：和 Smelt 其它请求一样探测系统代理。
-reqwest = { version = "0.13", features = ["blocking"] }
+# 插件的 fetch（`src/network.rs`）和界面远程图片（`src/remote_images.rs`）都走 reqwest：和 Smelt 其它请求一样探测系统代理。
+reqwest = { version = "0.13", features = ["blocking", "stream"] }
+futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # 校验磁盘字节码缓存完整性（`bytecode_cache.rs`）。
@@ -43,7 +44,7 @@ dunce = "1"
 notify = "9"
 # 插件目录里 locales/ 的文案，和 smelt-plugin-api 用同一个加载函数读。
 rust-i18n-support = { version = "4.2", features = ["codegen"] }
-tokio = { version = "1", default-features = false, features = ["sync"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time", "net"] }
 uuid = { version = "1", features = ["v4"] }
 # 给插件按文本生成二维码矩阵（纯算法、不带图像编码依赖）。
 qrcode = { version = "0.14", default-features = false }

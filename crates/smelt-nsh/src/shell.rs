@@ -291,6 +291,7 @@ impl MainShell {
             ..AppOptions::default()
         };
         let app = cx.new(|cx| AppView::new(options, window, cx));
+        app.read(cx).set_network(Some(crate::network::network()));
         let shared_shell_view = Rc::new(RefCell::new(ComputedShellView::default()));
         let safe_area_reader = shared_shell_view.clone();
         let initial_backdrop_placements = config
