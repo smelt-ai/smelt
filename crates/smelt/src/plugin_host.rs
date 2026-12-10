@@ -223,6 +223,18 @@ pub(crate) fn app_commands(workspace: &WorkspaceRef) -> Vec<CommandSpec> {
             if args.id.as_deref().is_some_and(str::is_empty) {
                 return Err(t!("error.empty_notification_id").into_owned());
             }
+            if args.actions.len() > api::MAX_NOTIFICATION_ACTIONS
+                || args
+                    .actions
+                    .iter()
+                    .any(|action| action.title.trim().is_empty() || action.command.is_empty())
+            {
+                return Err(t!(
+                    "error.bad_notification_actions",
+                    max = api::MAX_NOTIFICATION_ACTIONS
+                )
+                .into_owned());
+            }
             crate::status_item::deliver_plugin_notification(&args);
             Ok(())
         }),

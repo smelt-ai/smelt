@@ -25,7 +25,7 @@ await run("smelt.app/notify", { subtitle: "Build finished", body: "All tests pas
 
 | 命令 | 参数 | 说明 |
 | --- | --- | --- |
-| `smelt.app/notify` | `{ id?, subtitle, body, on_click? }` | 发系统通知，见下 |
+| `smelt.app/notify` | `{ id?, subtitle, body, on_click?, actions? }` | 发系统通知，见下 |
 | `smelt.app/withdraw-notification` | `{ id }` | 撤回给了 `id` 的通知；没有也不算错 |
 | `smelt.app/set-dock-badge` | `{ label }` | Dock 图标上的角标，`label: null` 清掉。只有 macOS 有 |
 | `smelt.app/request-notification-permission` | 无 | 还没问过用户时请系统问一次。结果从 `notification_permission_changed` 事件来 |
@@ -39,6 +39,7 @@ await run("smelt.app/notify", { subtitle: "Build finished", body: "All tests pas
 | `subtitle` | `string` | 标题下面那行 |
 | `body` | `string` | 正文 |
 | `on_click` | `{ command, args? }?` | 点通知时执行的命令，重启后点也照样执行。不给就只是把 App 拿到前面 |
+| `actions` | `{ title, command, args?, foreground? }[]?` | 通知上的按钮，最多 4 个，macOS 收在通知的「选项」里。点了执行 `command`，重启后点也照样执行；`foreground` 为真时同时把 App 拿到前面，不给就在后台执行 |
 
 显不显示由系统的通知权限决定，见[宿主状态：通知授权](../host-state.md#通知授权)。界面里能就地报的失败不要发通知，见[写界面：文案](../ui.md#文案)。
 

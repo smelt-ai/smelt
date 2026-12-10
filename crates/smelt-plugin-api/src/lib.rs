@@ -163,6 +163,9 @@ pub struct Notify {
     /// 点这条通知时执行的命令。不给就只是把应用拿到前面来。
     #[serde(default)]
     pub on_click: Option<NotificationClick>,
+    /// 通知上的按钮，最多 [`MAX_NOTIFICATION_ACTIONS`] 个。macOS 收在通知的「选项」里。
+    #[serde(default)]
+    pub actions: Vec<NotificationAction>,
 }
 
 /// 点通知执行的命令。存在通知里，应用重启后点也照样执行。
@@ -171,6 +174,20 @@ pub struct NotificationClick {
     pub command: String,
     #[serde(default)]
     pub args: serde_json::Value,
+}
+
+pub const MAX_NOTIFICATION_ACTIONS: usize = 4;
+
+/// 通知上的一个按钮：点了执行命令，和 [`NotificationClick`] 一样重启后也照样执行。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationAction {
+    pub title: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+    /// 点了把 App 拿到前面。不给就在后台执行，不打断手上的事。
+    #[serde(default)]
+    pub foreground: bool,
 }
 
 /// 撤回 [`NOTIFY`] 发过的、给了 id 的通知：还没投递的不再投递，通知中心里的撤掉。没有这条

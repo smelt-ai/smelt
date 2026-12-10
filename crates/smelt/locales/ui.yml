@@ -214,6 +214,9 @@ dock:
     en: "Expand right sidebar"
     zh-CN: "展开右侧"
 error:
+  bad_notification_actions:
+    en: "A notification takes at most %{max} buttons, each with a title and a command"
+    zh-CN: "通知最多 %{max} 个按钮，每个都要有文字和命令"
   cannot_upgrade:
     en: "This machine can't be upgraded remotely right now"
     zh-CN: "这台机器现在不能远程升级"

@@ -13,13 +13,15 @@ use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2_foundation::{
-    NSArray, NSBundle, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString,
+    NSArray, NSBundle, NSDictionary, NSError, NSObject, NSObjectProtocol, NSSet, NSString,
 };
 use objc2_user_notifications::{
     UNAlertStyle, UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
-    UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
-    UNNotificationResponse, UNNotificationSetting, UNNotificationSettings, UNNotificationSound,
-    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNNotification, UNNotificationAction, UNNotificationActionOptions, UNNotificationCategory,
+    UNNotificationCategoryOptions, UNNotificationDefaultActionIdentifier,
+    UNNotificationDismissActionIdentifier, UNNotificationPresentationOptions,
+    UNNotificationRequest, UNNotificationResponse, UNNotificationSetting, UNNotificationSettings,
+    UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ptr::NonNull;
@@ -31,9 +33,45 @@ const PLUGIN_IDENTIFIER_PREFIX: &str = "smelt.notify.";
 /// 点通知要执行的命令（[`smelt_plugin_api::NotificationClick`] 的 JSON）存在通知内容的
 /// userInfo 里这个键下，应用重启后点也找得到。
 const CLICK_COMMAND_KEY: &str = "smelt.click";
+/// 按钮要执行的命令（按按钮顺序的 [`smelt_plugin_api::NotificationClick`] 数组的 JSON）存在
+/// userInfo 里这个键下；按钮的 actionIdentifier 是它在数组里的下标。
+const ACTIONS_COMMAND_KEY: &str = "smelt.actions";
+/// 系统一次只认整组分类（`setNotificationCategories` 整组替换），这里留最近用过的这么多组。
+const MAX_REGISTERED_CATEGORIES: usize = 64;
 
 fn plugin_notification_identifier(id: &str) -> String {
     format!("{PLUGIN_IDENTIFIER_PREFIX}{id}")
+}
+
+/// 一条通知的按钮：系统那边是一个分类（按钮文字和样式），点了执行的命令跟着通知走。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PreparedActions {
+    /// 同样一组按钮共用一个分类，标识就是按钮本身，跨重启也认得。
+    category: String,
+    buttons: Vec<(String, bool)>,
+    commands_json: String,
+}
+
+fn prepare_actions(actions: &[smelt_plugin_api::NotificationAction]) -> Option<PreparedActions> {
+    if actions.is_empty() {
+        return None;
+    }
+    let buttons: Vec<(String, bool)> = actions
+        .iter()
+        .map(|action| (action.title.clone(), action.foreground))
+        .collect();
+    let commands: Vec<smelt_plugin_api::NotificationClick> = actions
+        .iter()
+        .map(|action| smelt_plugin_api::NotificationClick {
+            command: action.command.clone(),
+            args: action.args.clone(),
+        })
+        .collect();
+    Some(PreparedActions {
+        category: format!("smelt.actions.{}", serde_json::to_string(&buttons).ok()?),
+        buttons,
+        commands_json: serde_json::to_string(&commands).ok()?,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +82,7 @@ struct QueuedNotification {
     body: String,
     /// 点它执行的命令，JSON。
     on_click: Option<String>,
+    actions: Option<PreparedActions>,
     generation: u64,
 }
 
@@ -61,25 +100,40 @@ struct NotificationQueue {
 }
 
 impl NotificationQueue {
-    fn enqueue_app(&mut self, subtitle: &str, body: &str, on_click: Option<String>) {
+    fn enqueue_app(
+        &mut self,
+        subtitle: &str,
+        body: &str,
+        on_click: Option<String>,
+        actions: Option<PreparedActions>,
+    ) {
         self.enqueue_with_identifier(
             format!("{APP_IDENTIFIER}{}", uuid::Uuid::new_v4()),
             "app".to_string(),
             subtitle,
             body,
             on_click,
+            actions,
         );
     }
 
     /// 插件给了 id 的通知：同一个 id 再发换掉上一条（还在排队的直接换，投递过的由系统按同一个
     /// 标识替换），通知中心里同一个 id 归一组。
-    fn enqueue_plugin(&mut self, id: &str, subtitle: &str, body: &str, on_click: Option<String>) {
+    fn enqueue_plugin(
+        &mut self,
+        id: &str,
+        subtitle: &str,
+        body: &str,
+        on_click: Option<String>,
+        actions: Option<PreparedActions>,
+    ) {
         self.enqueue_with_identifier(
             plugin_notification_identifier(id),
             id.to_string(),
             subtitle,
             body,
             on_click,
+            actions,
         );
     }
 
@@ -90,6 +144,7 @@ impl NotificationQueue {
         subtitle: &str,
         body: &str,
         on_click: Option<String>,
+        actions: Option<PreparedActions>,
     ) {
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         self.active_identifiers.insert(identifier.clone());
@@ -101,6 +156,7 @@ impl NotificationQueue {
                 subtitle: subtitle.to_string(),
                 body: body.to_string(),
                 on_click,
+                actions,
                 generation: self.next_generation,
             },
         );
@@ -225,6 +281,8 @@ struct BridgeState {
     /// 上一次从系统读到的（[`SystemNotificationStatus::last_read`]）。
     last_read: Option<(SystemNotificationAuthorization, SystemNotificationDelivery)>,
     queue: NotificationQueue,
+    /// 登记给系统的按钮分类（分类标识，按钮）。系统整组替换，所以每次带上全部。
+    registered_categories: Vec<(String, Vec<(String, bool)>)>,
     last_error: Option<String>,
     errors: VecDeque<String>,
 }
@@ -304,7 +362,7 @@ objc2::define_class!(
                     send_state_changed();
                 }
                 drop(state);
-                click_command(response)
+                response_command(response)
             } else {
                 None
             };
@@ -319,19 +377,57 @@ objc2::define_class!(
     }
 );
 
-/// 通知里存的点击命令；没存或存的不认识是 `None`（那就只把应用拿到前面来）。
-fn click_command(response: &UNNotificationResponse) -> Option<StatusItemEvent> {
+/// 点通知本体执行 `smelt.click`，点按钮执行 `smelt.actions` 里对应下标的命令，关掉不管。
+fn response_command(response: &UNNotificationResponse) -> Option<StatusItemEvent> {
+    let action_id = response.actionIdentifier();
+    // SAFETY: Apple 提供的静态只读通知响应标识常量。
+    let (default_id, dismiss_id) = unsafe {
+        (
+            UNNotificationDefaultActionIdentifier,
+            UNNotificationDismissActionIdentifier,
+        )
+    };
+    if &*action_id == dismiss_id {
+        return None;
+    }
     let user_info = response.notification().request().content().userInfo();
-    let key = NSString::from_str(CLICK_COMMAND_KEY);
+    if &*action_id == default_id {
+        let key = NSString::from_str(CLICK_COMMAND_KEY);
+        let key: &AnyObject = &key;
+        let json = user_info.objectForKey(key)?.downcast::<NSString>().ok()?;
+        return parse_click_command(&json.to_string());
+    }
+    let key = NSString::from_str(ACTIONS_COMMAND_KEY);
     let key: &AnyObject = &key;
     let json = user_info.objectForKey(key)?.downcast::<NSString>().ok()?;
-    match serde_json::from_str::<smelt_plugin_api::NotificationClick>(&json.to_string()) {
+    let index = action_id.to_string().parse().ok()?;
+    parse_action_command(&json.to_string(), index)
+}
+
+fn parse_click_command(json: &str) -> Option<StatusItemEvent> {
+    match serde_json::from_str::<smelt_plugin_api::NotificationClick>(json) {
         Ok(click) => Some(StatusItemEvent::RunCommand {
             command: click.command,
             args: click.args,
         }),
         Err(error) => {
             eprintln!("[notifications] 通知里的点击命令认不出：{error}");
+            None
+        }
+    }
+}
+
+fn parse_action_command(json: &str, index: usize) -> Option<StatusItemEvent> {
+    match serde_json::from_str::<Vec<smelt_plugin_api::NotificationClick>>(json) {
+        Ok(mut commands) => (index < commands.len()).then(|| {
+            let click = commands.swap_remove(index);
+            StatusItemEvent::RunCommand {
+                command: click.command,
+                args: click.args,
+            }
+        }),
+        Err(error) => {
+            eprintln!("[notifications] 通知里的按钮命令认不出：{error}");
             None
         }
     }
@@ -461,6 +557,60 @@ fn request_authorization() {
     );
 }
 
+fn ensure_category_registered(actions: &PreparedActions) {
+    let snapshot = {
+        let mut state = state()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state
+            .registered_categories
+            .iter()
+            .any(|(existing, _)| *existing == actions.category)
+        {
+            return;
+        }
+        if state.registered_categories.len() >= MAX_REGISTERED_CATEGORIES {
+            state.registered_categories.remove(0);
+        }
+        state
+            .registered_categories
+            .push((actions.category.clone(), actions.buttons.clone()));
+        state.registered_categories.clone()
+    };
+
+    let empty_intents: Retained<NSArray<NSString>> = NSArray::from_slice(&[]);
+    let built: Vec<Retained<UNNotificationCategory>> = snapshot
+        .iter()
+        .map(|(id, buttons)| {
+            let ns_actions: Vec<Retained<UNNotificationAction>> = buttons
+                .iter()
+                .enumerate()
+                .map(|(index, (title, foreground))| {
+                    let opts = if *foreground {
+                        UNNotificationActionOptions::Foreground
+                    } else {
+                        UNNotificationActionOptions(0)
+                    };
+                    UNNotificationAction::actionWithIdentifier_title_options(
+                        &NSString::from_str(&index.to_string()),
+                        &NSString::from_str(title),
+                        opts,
+                    )
+                })
+                .collect();
+            let ns_action_array = NSArray::from_retained_slice(&ns_actions);
+            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+                &NSString::from_str(id),
+                &ns_action_array,
+                &empty_intents,
+                UNNotificationCategoryOptions(0),
+            )
+        })
+        .collect();
+    let set = NSSet::from_retained_slice(&built);
+    UNUserNotificationCenter::currentNotificationCenter().setNotificationCategories(&set);
+}
+
 fn submit(notification: QueuedNotification) {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str("smelt"));
@@ -468,10 +618,27 @@ fn submit(notification: QueuedNotification) {
     content.setBody(&NSString::from_str(&notification.body));
     content.setThreadIdentifier(&NSString::from_str(&notification.thread_identifier));
     content.setSound(Some(&UNNotificationSound::defaultSound()));
+    if let Some(actions) = &notification.actions {
+        ensure_category_registered(actions);
+        content.setCategoryIdentifier(&NSString::from_str(&actions.category));
+    }
+    let mut pairs: Vec<(Retained<NSString>, Retained<NSString>)> = Vec::new();
     if let Some(on_click) = &notification.on_click {
-        let key = NSString::from_str(CLICK_COMMAND_KEY);
-        let value = NSString::from_str(on_click);
-        let user_info = NSDictionary::<NSString, NSString>::from_slices(&[&*key], &[&*value]);
+        pairs.push((
+            NSString::from_str(CLICK_COMMAND_KEY),
+            NSString::from_str(on_click),
+        ));
+    }
+    if let Some(actions) = &notification.actions {
+        pairs.push((
+            NSString::from_str(ACTIONS_COMMAND_KEY),
+            NSString::from_str(&actions.commands_json),
+        ));
+    }
+    if !pairs.is_empty() {
+        let keys: Vec<&NSString> = pairs.iter().map(|(k, _)| &**k).collect();
+        let vals: Vec<&NSString> = pairs.iter().map(|(_, v)| &**v).collect();
+        let user_info = NSDictionary::<NSString, NSString>::from_slices(&keys, &vals);
         // SAFETY: userInfo 要的是能存进属性列表的键值，这里键值都是 NSString；只是把泛型参数
         // 换成 setter 声明的 AnyObject。
         unsafe {
@@ -602,7 +769,7 @@ fn deliver_app_notification(subtitle: &str, body: &str) {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // 和会话通知一样先排队：权限还没查清（刚启动）或正在问人时也不丢。被拒、不可用时
         // 查完权限会清掉排着的应用通知（[`NotificationQueue::discard_pending_app_notifications`]）。
-        state.queue.enqueue_app(subtitle, body, None);
+        state.queue.enqueue_app(subtitle, body, None, None);
         prepare_queued_notification(&mut state);
     }
     sync_system_notifications();
@@ -615,17 +782,20 @@ pub fn deliver_plugin_notification(notify: &smelt_plugin_api::Notify) {
         .on_click
         .as_ref()
         .and_then(|click| serde_json::to_string(click).ok());
+    let actions = prepare_actions(&notify.actions);
     {
         let mut state = state()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match &notify.id {
-            Some(id) => state
-                .queue
-                .enqueue_plugin(id, &notify.subtitle, &notify.body, on_click),
+            Some(id) => {
+                state
+                    .queue
+                    .enqueue_plugin(id, &notify.subtitle, &notify.body, on_click, actions)
+            }
             None => state
                 .queue
-                .enqueue_app(&notify.subtitle, &notify.body, on_click),
+                .enqueue_app(&notify.subtitle, &notify.body, on_click, actions),
         }
         prepare_queued_notification(&mut state);
     }
@@ -750,8 +920,14 @@ mod tests {
     fn plugin_notifications_replace_by_id_and_withdraw() {
         let mut queue = NotificationQueue::default();
         let click = Some(r#"{"command":"example/open","args":{}}"#.to_string());
-        queue.enqueue_plugin("smelt-notifications/s1", "完成", "第一条", None);
-        queue.enqueue_plugin("smelt-notifications/s1", "完成", "第二条", click.clone());
+        queue.enqueue_plugin("smelt-notifications/s1", "完成", "第一条", None, None);
+        queue.enqueue_plugin(
+            "smelt-notifications/s1",
+            "完成",
+            "第二条",
+            click.clone(),
+            None,
+        );
         let ready = queue.take_ready();
         assert_eq!(ready.len(), 1);
         assert_eq!(
@@ -776,9 +952,9 @@ mod tests {
     #[test]
     fn app_notifications_are_independent_and_retire_after_delivery() {
         let mut queue = NotificationQueue::default();
-        queue.enqueue_plugin("session-1", "done", "session body", None);
-        queue.enqueue_app("错误", "模型 ID 不能为空", None);
-        queue.enqueue_app("完成", "已保存", None);
+        queue.enqueue_plugin("session-1", "done", "session body", None, None);
+        queue.enqueue_app("错误", "模型 ID 不能为空", None, None);
+        queue.enqueue_app("完成", "已保存", None, None);
 
         let ready = queue.take_ready();
         assert_eq!(ready.len(), 3);
@@ -819,7 +995,7 @@ mod tests {
     #[test]
     fn failed_app_notification_is_not_retried() {
         let mut queue = NotificationQueue::default();
-        queue.enqueue_app("提示", "操作完成", None);
+        queue.enqueue_app("提示", "操作完成", None, None);
         let request = queue.take_ready().pop().unwrap();
         queue.complete(&request.identifier, request.generation, Some("rejected"));
         assert_eq!(queue.pending_count(), 0);
@@ -831,9 +1007,9 @@ mod tests {
     #[test]
     fn discarding_undeliverable_app_notifications_keeps_plugin_notifications() {
         let mut queue = NotificationQueue::default();
-        queue.enqueue_plugin("session-1", "done", "session body", None);
-        queue.enqueue_app("提示", "第一条", None);
-        queue.enqueue_app("提示", "第二条", None);
+        queue.enqueue_plugin("session-1", "done", "session body", None, None);
+        queue.enqueue_app("提示", "第一条", None, None);
+        queue.enqueue_app("提示", "第二条", None, None);
         queue.discard_pending_app_notifications();
         let ready = queue.take_ready();
         assert_eq!(ready.len(), 1);
@@ -858,7 +1034,7 @@ mod tests {
             state.authorization,
             SystemNotificationAuthorization::Unknown
         );
-        state.queue.enqueue_app("提示", "操作完成", None);
+        state.queue.enqueue_app("提示", "操作完成", None, None);
         prepare_queued_notification(&mut state);
         assert_eq!(state.queue.pending_count(), 1);
         state.queue.discard_pending_app_notifications();
@@ -868,8 +1044,8 @@ mod tests {
     #[test]
     fn queue_coalesces_and_retains_failed_delivery() {
         let mut queue = NotificationQueue::default();
-        queue.enqueue_plugin("session-1", "first", "old body", None);
-        queue.enqueue_plugin("session-1", "second", "new body", None);
+        queue.enqueue_plugin("session-1", "first", "old body", None, None);
+        queue.enqueue_plugin("session-1", "second", "new body", None, None);
 
         let mut ready = queue.take_ready();
         assert_eq!(ready.len(), 1);
@@ -889,9 +1065,9 @@ mod tests {
     #[test]
     fn failed_old_generation_does_not_block_a_newer_request() {
         let mut queue = NotificationQueue::default();
-        queue.enqueue_plugin("session-1", "old", "old body", None);
+        queue.enqueue_plugin("session-1", "old", "old body", None, None);
         let old = queue.take_ready().pop().unwrap();
-        queue.enqueue_plugin("session-1", "new", "new body", None);
+        queue.enqueue_plugin("session-1", "new", "new body", None, None);
 
         queue.complete(&old.identifier, old.generation, Some("rejected"));
 
@@ -903,12 +1079,12 @@ mod tests {
     #[test]
     fn newer_notification_waits_for_retracted_in_flight_generation() {
         let mut queue = NotificationQueue::default();
-        queue.enqueue_plugin("session-1", "old", "old body", None);
+        queue.enqueue_plugin("session-1", "old", "old body", None, None);
         let old = queue.take_ready().pop().unwrap();
 
         queue.remove_plugin("session-1");
         assert_eq!(queue.take_retractions(), vec![old.identifier.clone()]);
-        queue.enqueue_plugin("session-1", "new", "new body", None);
+        queue.enqueue_plugin("session-1", "new", "new body", None, None);
         assert!(queue.take_ready().is_empty());
 
         queue.complete(&old.identifier, old.generation, None);
@@ -916,5 +1092,49 @@ mod tests {
         let next = queue.take_ready();
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].subtitle, "new");
+    }
+
+    #[test]
+    fn notification_buttons_run_their_own_command() {
+        let action = |title: &str, command: &str, args: serde_json::Value| {
+            smelt_plugin_api::NotificationAction {
+                title: title.into(),
+                command: command.into(),
+                args,
+                foreground: false,
+            }
+        };
+        let actions = vec![
+            action(
+                "推迟 10 分钟",
+                "demo/snooze",
+                serde_json::json!({ "min": 10 }),
+            ),
+            action("活动过了", "demo/done", serde_json::Value::Null),
+        ];
+        let prepared = super::prepare_actions(&actions).unwrap();
+        // 同样一组按钮共用一个分类，系统那边不会越登记越多；按钮不同就是另一个分类。
+        assert_eq!(
+            super::prepare_actions(&actions).unwrap().category,
+            prepared.category
+        );
+        let other = super::prepare_actions(&actions[..1]).unwrap();
+        assert_ne!(other.category, prepared.category);
+
+        match super::parse_action_command(&prepared.commands_json, 0) {
+            Some(super::StatusItemEvent::RunCommand { command, args }) => {
+                assert_eq!(command, "demo/snooze");
+                assert_eq!(args, serde_json::json!({ "min": 10 }));
+            }
+            _ => panic!("第一个按钮应执行 demo/snooze"),
+        }
+        match super::parse_action_command(&prepared.commands_json, 1) {
+            Some(super::StatusItemEvent::RunCommand { command, .. }) => {
+                assert_eq!(command, "demo/done")
+            }
+            _ => panic!("第二个按钮应执行 demo/done"),
+        }
+        assert!(super::parse_action_command(&prepared.commands_json, 2).is_none());
+        assert!(super::prepare_actions(&[]).is_none());
     }
 }
