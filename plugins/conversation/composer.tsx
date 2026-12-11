@@ -224,9 +224,19 @@ export function Composer(props: {
     return true;
   };
 
-  // 弹层开着、输入框有焦点时，上下键（macOS 上还有 Ctrl+P/N）、Tab、Esc 归弹层。
+  // 输入框有焦点时 Tab、Shift+Tab 归它：补全开着时 Tab 接受补全，否则都不做事。不然 Tab 会把
+  // 焦点挪到窗口里下一个能聚焦的按钮（常是侧栏顶上的「新对话」），人以为还在输入框里，回车就按了它。
   // 输入框自己吃键，onKeyDown 到不了，所以绑在 keymap 上，先于输入框处理。
   const inputFocused = signal(false);
+  effect(() => {
+    if (!inputFocused()) return;
+    return keymap.bind(
+      { tab: () => void acceptSelected(), "shift+tab": () => {} },
+      { when: "always" },
+    );
+  });
+
+  // 弹层开着、输入框有焦点时，上下键（macOS 上还有 Ctrl+P/N）、Esc 归弹层。
   const completionOpen = computed(() => completionItems().length > 0);
   const emacsKeys = localOs() === "darwin";
   effect(() => {
@@ -242,7 +252,7 @@ export function Composer(props: {
     }
     const offMoves = keymap.bind(moves, { when: "always", repeat: true });
     const offKeys = keymap.bind(
-      { tab: () => void acceptSelected(), escape: () => completionDismissed.set(true) },
+      { escape: () => completionDismissed.set(true) },
       { when: "always" },
     );
     return () => {
