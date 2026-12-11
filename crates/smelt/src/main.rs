@@ -180,8 +180,26 @@ struct MainWindow {
     workspace: WeakEntity<Workspace>,
 }
 
-fn current_workspace(current: &Rc<RefCell<Option<MainWindow>>>) -> Option<WeakEntity<Workspace>> {
-    current.borrow().as_ref().map(|main| main.workspace.clone())
+/// 主窗口槽：开着的那扇，或者正在开。GPUI 开窗口要等下一轮事件循环，这期间再要主窗口的
+/// 排在后面等同一扇，不另开。
+enum MainSlot {
+    Closed,
+    /// 开好后依次要在主窗口里做的事。
+    Opening(Vec<Box<dyn FnOnce(&MainWindow, &mut App)>>),
+    Open(MainWindow),
+}
+
+impl MainSlot {
+    fn open(&self) -> Option<&MainWindow> {
+        match self {
+            MainSlot::Open(main) => Some(main),
+            MainSlot::Closed | MainSlot::Opening(_) => None,
+        }
+    }
+}
+
+fn current_workspace(current: &Rc<RefCell<MainSlot>>) -> Option<WeakEntity<Workspace>> {
+    current.borrow().open().map(|main| main.workspace.clone())
 }
 
 /// 窗口还在窗口表里。`is_active` 返回 `None` 表示已关，或这扇窗口正在被借用。
@@ -190,18 +208,49 @@ fn window_handle_is_open<V: 'static + Render>(window: &WindowHandle<V>, cx: &mut
     window.is_active(cx).is_some()
 }
 
-/// 主窗口还在就原样返回，已经关掉就再开一扇。
+/// 在主窗口里做 `then`：主窗口开着马上做；关着就开一扇，开好再做；正在开就排在后面。
 /// 不要在主窗口自己的 update 里调用：窗口被借用时 `is_active` 也是 `None`。
-fn ensure_main_window(current: &Rc<RefCell<Option<MainWindow>>>, cx: &mut App) -> MainWindow {
-    let existing = current.borrow().clone();
-    if let Some(main) = existing
+fn with_main_window(
+    current: &Rc<RefCell<MainSlot>>,
+    cx: &mut App,
+    then: impl FnOnce(&MainWindow, &mut App) + 'static,
+) {
+    let open = match &mut *current.borrow_mut() {
+        MainSlot::Opening(waiting) => {
+            waiting.push(Box::new(then));
+            return;
+        }
+        MainSlot::Open(main) => Some(main.clone()),
+        MainSlot::Closed => None,
+    };
+    if let Some(main) = open
         && window_handle_is_open(&main.window, cx)
     {
-        return main;
+        then(&main, cx);
+        return;
     }
-    let main = open_workspace_window(cx);
-    *current.borrow_mut() = Some(main.clone());
-    main
+    *current.borrow_mut() = MainSlot::Opening(vec![Box::new(then)]);
+    let opening = open_workspace_window(cx);
+    let current = current.clone();
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            let waiting = match std::mem::replace(&mut *current.borrow_mut(), MainSlot::Closed) {
+                MainSlot::Opening(waiting) => waiting,
+                MainSlot::Closed | MainSlot::Open(_) => Vec::new(),
+            };
+            match opened {
+                Ok(main) => {
+                    *current.borrow_mut() = MainSlot::Open(main.clone());
+                    for then in waiting {
+                        then(&main, cx);
+                    }
+                }
+                Err(error) => log::error!("打开主窗口失败：{error:#}"),
+            }
+        });
+    })
+    .detach();
 }
 
 /// 工作台根视图：主窗口里的页（每页一块 Dock，功能的视图都是里面的面板）、宿主自己的
@@ -828,26 +877,22 @@ impl Render for Workspace {
 /// 开一扇主工作台窗口（Workspace + Root 包装）。
 /// 首启和「点 Dock 图标重开」共用这一份：`Workspace::new` 本来就会从存档重新摆出布局，
 /// 功能的状态在插件和运行时里，跟正常重启应用效果一致。
-/// 返回值同时留下窗口句柄：主窗口还在不在看它，不看 Workspace 还能不能升级。
-fn open_workspace_window(cx: &mut App) -> MainWindow {
+/// 结果同时留下窗口句柄：主窗口还在不在看它，不看 Workspace 还能不能升级。
+fn open_workspace_window(cx: &mut App) -> Task<anyhow::Result<MainWindow>> {
     let window_options = workspace_frame::workspace_window_options(ui_theme::shell_padding());
-    let mut workspace = None;
-    let window_handle = cx
-        .open_window(window_options, |window, cx| {
-            // 界面文字（侧边栏/标签页/状态栏等）用的都是 text_xs/text_sm 这类相对 rem
-            // 单位。根据外观设置里的 ui_font_px（默认 16px）统一设置，全局跟着等比例缩放。
-            // 终端内容的字号归终端插件自己管，不受这个影响。
-            let ui_font_px = cx.global::<Appearance>().ui_font_px;
-            window.set_rem_size(px(ui_font_px as f32));
-            let view = cx.new(|cx| Workspace::new(window, cx));
-            workspace = Some(view.downgrade());
-            view
-        })
-        .expect("打开窗口失败");
-    MainWindow {
-        window: window_handle,
-        workspace: workspace.expect("回调里一定会设置 workspace"),
-    }
+    let opening = cx.open_window(window_options, |window, cx| {
+        // 界面文字（侧边栏/标签页/状态栏等）用的都是 text_xs/text_sm 这类相对 rem
+        // 单位。根据外观设置里的 ui_font_px（默认 16px）统一设置，全局跟着等比例缩放。
+        // 终端内容的字号归终端插件自己管，不受这个影响。
+        let ui_font_px = cx.global::<Appearance>().ui_font_px;
+        window.set_rem_size(px(ui_font_px as f32));
+        cx.new(|cx| Workspace::new(window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let window = opening.await?;
+        let workspace = cx.update(|cx| window.entity(cx))?.downgrade();
+        Ok(MainWindow { window, workspace })
+    })
 }
 
 fn main() {
@@ -898,13 +943,13 @@ fn main() {
     // 还没跑完的任务可能还握着那份实体，upgrade 仍然成功。
     // on_reopen 得在 run() 之前挂在 Application builder 上（跟 on_open_urls 一样），
     // 但它触发时 run() 早已跑起来，Rc 到时候已经被 run() 里的首启逻辑填过了。
-    let current_ws: Rc<RefCell<Option<MainWindow>>> = Rc::new(RefCell::new(None));
+    let current_ws = Rc::new(RefCell::new(MainSlot::Closed));
     {
         let current_ws = current_ws.clone();
         // 点 Dock 图标 / 双击程序图标重开：GPUI 只在系统判定「没有可见窗口」时才会调这个
         // 回调。主窗口的句柄还在就什么都不做，只有窗口真的没了才重新开一扇。
         app.on_reopen(move |cx| {
-            ensure_main_window(&current_ws, cx);
+            with_main_window(&current_ws, cx, |_, _| {});
         });
     }
 
@@ -1132,7 +1177,7 @@ fn main() {
         // 个薄客户端，Cmd+Q 直接杀整个 GUI 进程也不会带走子进程。远程访问同理跑在 smeltd
         // 里，GUI 退出不影响远程设备。
         // 首启主窗口，记入 current_ws（reopen 回调 / URL 投递循环都靠它判断当前主窗口）。
-        *current_ws.borrow_mut() = Some(open_workspace_window(cx));
+        with_main_window(&current_ws, cx, |_, _| {});
 
         // 退出时的收尾。订阅必须由 app global 持有，否则 app.run 的初始化闭包返回时会被
         // Subscription::drop 自动取消。
@@ -1167,14 +1212,15 @@ fn main() {
                     continue;
                 }
                 cx.update(|cx| {
-                    ensure_main_window(&current_ws, cx);
-                    smelt_plugin_api::emit(
-                        smelt_plugin_api::HostEvent::OpenPaths {
-                            machine: RuntimeKey::Local,
-                            paths,
-                        },
-                        cx,
-                    );
+                    with_main_window(&current_ws, cx, |_, cx| {
+                        smelt_plugin_api::emit(
+                            smelt_plugin_api::HostEvent::OpenPaths {
+                                machine: RuntimeKey::Local,
+                                paths,
+                            },
+                            cx,
+                        );
+                    });
                 });
             }
         })

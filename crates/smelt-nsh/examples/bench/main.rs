@@ -28,8 +28,8 @@ use std::{
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement,
     Modifiers, ParentElement as _, PlatformInput, Render, ScrollDelta, ScrollEvent, ScrollSource,
-    SharedString, Styled as _, Subscription, TouchPhase, Window, WindowBounds, WindowId,
-    WindowOptions, div, point, px, rgb, size,
+    SharedString, Styled as _, Subscription, TaskExt as _, TouchPhase, Window, WindowBounds,
+    WindowId, WindowOptions, div, point, px, rgb, size,
 };
 use nsh_platform_gpui::{
     App as NshApp, AppOptions, AppView, AssetBase, Bundle, ComponentContext, NativeComponent,
@@ -346,7 +346,7 @@ fn main() {
             let boot = Rc::clone(&boot_shared);
             cx.new(|cx| Bench::new(&cli, boot.as_ref().as_ref(), window, cx))
         })
-        .expect("open bench window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }

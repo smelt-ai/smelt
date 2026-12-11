@@ -15,7 +15,7 @@ doctest = false
 workspace = true
 
 [dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.19", features = ["profiler"] }
+gpui = { package = "gpui-fast", version = "=0.1.22", features = ["profiler"] }
 web-time = "1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -49,4 +49,4 @@ windows = { version = "0.58", features = [
 ] }
 
 [dev-dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.19", features = ["test-support"] }
+gpui = { package = "gpui-fast", version = "=0.1.22", features = ["test-support"] }

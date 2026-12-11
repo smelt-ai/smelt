@@ -73,14 +73,11 @@ fn daemon_ready_timeout() -> Duration {
 
 /// 查找分发物（smeltd 等）时应当参照的可执行文件位置。
 ///
-/// cargo 把测试二进制放在 `target/<profile>/deps/`，而分发物都在上一级的 profile
-/// 目录。不抹掉 `deps` 这一层，用例就只能去捞开发者真实安装的 `~/.smelt`，既污染
-/// 个人数据，在 CI 上也必然抓瞎。
+/// 测试二进制留在 cargo 的编译目录里，分发物在 profile 目录。不换到那里，用例就只能
+/// 去捞开发者真实安装的 `~/.smelt`，既污染个人数据，在 CI 上也必然抓瞎。
 fn distribution_exe() -> Option<std::path::PathBuf> {
     let exe = smelt_paths::current_exe().ok()?;
-    if smelt_paths::running_under_test()
-        && let Some(profile_dir) = exe.parent().and_then(std::path::Path::parent)
-    {
+    if let Some(profile_dir) = smelt_paths::test_profile_dir() {
         return Some(profile_dir.join(exe.file_name()?));
     }
     Some(exe)

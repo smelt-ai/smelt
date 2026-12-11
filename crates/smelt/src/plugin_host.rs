@@ -11,10 +11,10 @@ use smelt_plugin_api::{self as api, CommandSpec, HostEvent, Machine, RuntimeKey}
 use smelt_runtime_client::RuntimeClient;
 
 use crate::dir_picker::PathPick;
-use crate::{DaemonStates, MainWindow, Workspace, runtimes, status_item};
+use crate::{DaemonStates, MainSlot, Workspace, runtimes, status_item};
 
 struct SmeltHost {
-    current: Rc<RefCell<Option<MainWindow>>>,
+    current: Rc<RefCell<MainSlot>>,
 }
 
 impl api::Host for SmeltHost {
@@ -77,10 +77,7 @@ impl api::Host for SmeltHost {
     }
 
     fn main_window(&self, _cx: &App) -> Option<AnyWindowHandle> {
-        self.current
-            .borrow()
-            .as_ref()
-            .map(|main| main.window.into())
+        self.current.borrow().open().map(|main| main.window.into())
     }
 
     fn path_style(&self, machine: &RuntimeKey, cx: &App) -> api::model::runtime_path::PathStyle {
@@ -155,33 +152,26 @@ pub(crate) fn main_window(window: Option<&mut Window>) -> Result<&mut Window, St
 }
 
 /// 主窗口的槽位，跟 `main` 里管窗口的是同一份：主窗口关着时命令要能再开一扇。
-struct MainWindowSlot(Rc<RefCell<Option<MainWindow>>>);
+struct MainWindowSlot(Rc<RefCell<MainSlot>>);
 
 impl Global for MainWindowSlot {}
 
 /// 在主窗口里对工作台做 `f`，再把主窗口拿到前面来。`window` 是命令拿到的主窗口；没有就是
-/// 主窗口关着，先开一扇（命令不是在主窗口的 update 里跑的，可以开）。
-pub(crate) fn in_main_window<R>(
+/// 主窗口关着，先开一扇，开好再做（命令不是在主窗口的 update 里跑的，可以开）。
+pub(crate) fn in_main_window<R: 'static>(
     window: Option<&mut Window>,
     workspace: &WorkspaceRef,
     cx: &mut App,
-    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
-) -> Result<R, String> {
-    let result = match window {
-        Some(window) => {
-            let workspace = workspace(cx).ok_or_else(api::no_main_window)?;
-            let result = workspace.update(cx, |workspace, cx| f(workspace, window, cx));
-            // 应用前置之外再激活主窗口，macOS 才会切回它所在的原生全屏 Space。
-            window.activate_window();
-            result
-        }
-        None => {
-            let current = cx
-                .try_global::<MainWindowSlot>()
-                .map(|slot| slot.0.clone())
-                .ok_or_else(api::no_main_window)?;
-            let main = crate::ensure_main_window(&current, cx);
-            main.window
+    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R + 'static,
+) -> Task<Result<R, String>> {
+    let Some(window) = window else {
+        let Some(current) = cx.try_global::<MainWindowSlot>().map(|slot| slot.0.clone()) else {
+            return Task::ready(Err(api::no_main_window()));
+        };
+        let (done, result) = smol::channel::bounded(1);
+        crate::with_main_window(&current, cx, move |main, cx| {
+            let outcome = main
+                .window
                 .update(cx, |_, window, cx| {
                     let result = main
                         .workspace
@@ -189,12 +179,27 @@ pub(crate) fn in_main_window<R>(
                     window.activate_window();
                     result
                 })
-                .map_err(|error| t!("error.main_window", error = error).into_owned())?
-                .map_err(|_| api::no_main_window())?
-        }
+                .map_err(|error| t!("error.main_window", error = error).into_owned())
+                .and_then(|result| result.map_err(|_| api::no_main_window()));
+            crate::status_item::activate_app();
+            let _ = done.try_send(outcome);
+        });
+        // 主窗口没开成时 `done` 跟着排队的事一起扔掉。
+        return cx.spawn(async move |_| {
+            result
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err(api::no_main_window()))
+        });
     };
+    let Some(workspace) = workspace(cx) else {
+        return Task::ready(Err(api::no_main_window()));
+    };
+    let result = workspace.update(cx, |workspace, cx| f(workspace, window, cx));
+    // 应用前置之外再激活主窗口，macOS 才会切回它所在的原生全屏 Space。
+    window.activate_window();
     crate::status_item::activate_app();
-    Ok(result)
+    Task::ready(Ok(result))
 }
 
 /// 宿主的动作 `smelt.app/*`（参数、结果见 `smelt_plugin_api` 里的同名常量）。
@@ -206,7 +211,7 @@ pub(crate) fn app_commands(workspace: &WorkspaceRef) -> Vec<CommandSpec> {
     let commands = vec![
         // 开窗口、开视图、开页面只改人眼前看到的，开给命令行：智能体写完插件能把它亮出来。
         api::SHOW_MAIN_WINDOW
-            .spec(
+            .spec_async(
                 api::text!("command.show_main_window"),
                 move |_, window, cx| in_main_window(window, &shown, cx, |_, _, _| ()),
             )
@@ -286,13 +291,14 @@ pub(crate) fn app_commands(workspace: &WorkspaceRef) -> Vec<CommandSpec> {
                 let (done, received) = smol::channel::bounded(1);
                 let pick = PathPick { request, done };
                 // 远程机器在主窗口里逐级浏览，主窗口关着就先开一扇。
-                if let Err(error) = in_main_window(window, &picker, cx, |workspace, _, cx| {
+                let shown = in_main_window(window, &picker, cx, |workspace, _, cx| {
                     workspace.open_dir_picker(runtime, pick, cx)
-                }) {
-                    return Task::ready(Err(error));
-                }
+                });
                 // 取消时选择框连同 `done` 一起扔掉，这边收到关闭。
-                cx.spawn(async move |_| Ok(received.recv().await.ok()))
+                cx.spawn(async move |_| {
+                    shown.await?;
+                    Ok(received.recv().await.ok())
+                })
             },
         ),
         api::SET_VIEW_BADGE.spec(api::text!("command.set_view_badge"), |args, _, cx| {
@@ -399,12 +405,12 @@ fn remote_id(machine: &RuntimeKey, cx: &App) -> Result<String, String> {
 }
 
 /// 启动时、开主窗口之前调一次：装好宿主服务，登记内置插件。
-pub(crate) fn install(current: Rc<RefCell<Option<MainWindow>>>, cx: &mut App) {
+pub(crate) fn install(current: Rc<RefCell<MainSlot>>, cx: &mut App) {
     cx.set_global(MainWindowSlot(current.clone()));
     {
         let current = current.clone();
         run_commands_outside_main_window(
-            move |_| current.borrow().as_ref().map(|main| main.window.into()),
+            move |_| current.borrow().open().map(|main| main.window.into()),
             cx,
         );
     }
@@ -772,7 +778,7 @@ mod tests {
         let (owner_a, owner_b) = cx.update(|cx| {
             api::install(
                 SmeltHost {
-                    current: Rc::new(RefCell::new(None)),
+                    current: Rc::new(RefCell::new(crate::MainSlot::Closed)),
                 },
                 cx,
             );

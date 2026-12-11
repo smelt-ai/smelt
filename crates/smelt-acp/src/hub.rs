@@ -515,12 +515,15 @@ mod tests {
 
     /// 节流窗里先到的完整帧被后到的省略信封帧顶掉时，信封的更新不能丢；之后单独到的
     /// 省略帧发给插件时去掉信封键，插件照旧沿用手里的那份。
+    ///
+    /// 两帧落不落进同一个节流窗看调度（CPU 吃紧时常落不进），所以按插件的做法把收到的
+    /// 帧叠起来看信封，不管中间合没合并。
     #[test]
     fn coalescing_keeps_envelope_of_replaced_full_frame_and_strips_omitted_envelope() {
-        let received = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
-        let recv_clone = Arc::clone(&received);
-        let sink: AcpEventSink = Arc::new(move |owner, val| {
-            recv_clone.lock().unwrap().push((owner.to_owned(), val));
+        let (tx, rx) = std::sync::mpsc::channel::<Value>();
+        let tx = Mutex::new(tx);
+        let sink: AcpEventSink = Arc::new(move |_, val| {
+            let _ = tx.lock().unwrap().send(val);
         });
         let hub = AcpHub::new(ImageStore::new(), sink);
         let (handle, _action_rx, event_tx) = ConversationClientHandle::detached();
@@ -529,6 +532,14 @@ mod tests {
             event_tx
                 .try_send(ConversationClientEvent::Snapshot(Box::new(snap)))
                 .unwrap();
+        };
+        let next_snapshot = || loop {
+            let event = rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("等快照帧超时");
+            if let Some(snapshot) = event.get("snapshot") {
+                break snapshot.clone();
+            }
         };
 
         let mut full = fallback_snapshot("", 0);
@@ -546,21 +557,24 @@ mod tests {
         omitted.envelope_omitted = true;
         omitted.snapshot_revision = 3;
         send(omitted.clone());
-        std::thread::sleep(Duration::from_millis(60));
 
-        let last = received.lock().unwrap().last().unwrap().1["snapshot"].clone();
-        assert_eq!(last["snapshot_revision"], 3);
-        assert_eq!(
-            last["available_commands"].as_array().map(Vec::len),
-            Some(2),
-            "被顶掉的完整帧里的命令更新丢了：{last}"
-        );
+        // 插件只在帧带着信封键时换掉手里那份。
+        let mut commands = None;
+        let last = loop {
+            let snapshot = next_snapshot();
+            if let Some(list) = snapshot.get("available_commands") {
+                commands = list.as_array().map(Vec::len);
+            }
+            if snapshot["snapshot_revision"] == 3 {
+                break snapshot;
+            }
+        };
+        assert_eq!(commands, Some(2), "被顶掉的完整帧里的命令更新丢了：{last}");
 
         // 单独到的省略帧：去掉信封键，留着正文和相位。
         omitted.snapshot_revision = 4;
         send(omitted);
-        std::thread::sleep(Duration::from_millis(60));
-        let last = received.lock().unwrap().last().unwrap().1["snapshot"].clone();
+        let last = next_snapshot();
         assert_eq!(last["snapshot_revision"], 4);
         assert_eq!(last["envelope_omitted"], true);
         for key in ConversationSnapshot::ENVELOPE_KEYS {

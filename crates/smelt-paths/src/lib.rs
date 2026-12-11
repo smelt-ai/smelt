@@ -163,21 +163,33 @@ fn canonicalize_path(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// 当前进程是不是 cargo 构建出来的测试二进制。
-///
-/// 判据是 `argv[0]` 落在 `target/<profile>/deps/` 下：cargo 的 test/bench 可执行文件
-/// 固定放这里，而 `cargo run`（`target/debug/smelt`）和安装后的二进制都不在 `deps/`。
 pub fn running_under_test() -> bool {
-    static UNDER_TEST: OnceLock<bool> = OnceLock::new();
-    *UNDER_TEST.get_or_init(|| {
-        current_exe().is_ok_and(|exe| {
-            exe.parent().is_some_and(|parent| {
-                parent.file_name().is_some_and(|name| name == "deps")
-                    && parent
-                        .ancestors()
-                        .any(|ancestor| ancestor.file_name().is_some_and(|name| name == "target"))
-            })
+    test_profile_dir().is_some()
+}
+
+/// 测试二进制所属的 cargo profile 目录（`target/<profile>`），`cargo build` 出的 smeltd
+/// 等分发物就在这里。不是测试二进制返回 `None`。
+///
+/// 判据是可执行文件还留在 `target/<profile>/build/<包>/<哈希>/out/` 里：cargo 的
+/// test/bench 可执行文件只在这里，`cargo run`（`target/debug/smelt`）和安装后的二进制
+/// 都是拷出来的。cargo 换布局时这里会悄悄判错、用例直接写开发者真实的 `~/.smelt`
+/// （升 Rust 1.100 时出过一次），由下面测试里的
+/// `this_very_test_binary_is_detected_and_sandboxed_away_from_real_home` 拦。
+pub fn test_profile_dir() -> Option<&'static Path> {
+    static PROFILE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PROFILE
+        .get_or_init(|| {
+            let exe = current_exe().ok()?;
+            let out = exe.parent()?;
+            let build = out.parent()?.parent()?.parent()?;
+            let under_target = build
+                .ancestors()
+                .any(|ancestor| ancestor.file_name().is_some_and(|name| name == "target"));
+            (out.file_name()? == "out" && build.file_name()? == "build" && under_target)
+                .then(|| build.parent().map(Path::to_path_buf))
+                .flatten()
         })
-    })
+        .as_deref()
 }
 
 const SANDBOX_PREFIX: &str = "smelt-test-home-";
@@ -278,7 +290,7 @@ fn pid_is_alive(pid: u32) -> bool {
 
 /// 把当前解析结果显式传给子进程。
 ///
-/// 沙箱是**按进程**判定的：子进程的 `argv[0]` 不在 `deps/` 下，自己会认定"非测试"从而
+/// 沙箱是**按进程**判定的：子进程不在 cargo 的编译目录里，自己会认定"非测试"从而
 /// 回落到真实 home。所以隔离必须沿进程树传播，否则第一个子进程就漏了——测试拉起的
 /// smeltd 会直接跑去开发者真实的 `~/.smelt` 开库，正是这套机制要拦的事故。
 ///

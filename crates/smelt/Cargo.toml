@@ -37,11 +37,11 @@ url = "2"
 anyhow = "1"
 uuid = { version = "1", features = ["v4"] }
 futures-util = { version = "0.3", features = ["sink", "async-await"] }
-# GPUI Fast（gpui-fast =0.1.19）：保留模式，一个视图变了只重画它自己，
+# GPUI Fast（gpui-fast =0.1.22）：保留模式，一个视图变了只重画它自己，
 # 窗口其余部分沿用上一帧，侧栏一个动画不会拖着整窗每帧重画。
 # gpui_platform 开 runtime_shaders 免装完整 Xcode。
-gpui = { package = "gpui-fast", version = "=0.1.19" }
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui = { package = "gpui-fast", version = "=0.1.22" }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 # 调试 HUD（Cmd+Shift+F）：帧耗时取自 GPUI 自己的帧追踪，不靠连续重绘去量。
 smelt-fps = { path = "../smelt-fps" }
 libc = "0.2"
@@ -69,7 +69,7 @@ raw-window-handle = "0.6"
 [dev-dependencies]
 # 测试要用运行时的归约器和存储层校验格式；正式代码不依赖它们（设计文档 P1）。
 smelt-store = { path = "../smelt-store" }
-gpui = { package = "gpui-fast", version = "=0.1.19", features = ["test-support"] }
+gpui = { package = "gpui-fast", version = "=0.1.22", features = ["test-support"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 
 # smelt-core 是 smeltd 的进程和套接字层，第 1 步不移植到 Windows。测试里用到它的
@@ -79,7 +79,7 @@ smelt-core = { path = "../smelt-core" }
 
 # 插件资源的渲染测试离屏真画一帧、取像素（同 smelt-ui 的快照）。
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { package = "gpui-fast-apple", version = "=0.1.19", features = ["font-kit", "runtime_shaders", "test-support"] }
+gpui_apple = { package = "gpui-fast-apple", version = "=0.1.22", features = ["font-kit", "runtime_shaders", "test-support"] }
 
 # Windows 11 的 Mica 要按窗口设深浅，系统版本要绕过兼容层读真的（见 window_backdrop.rs）。
 [target.'cfg(windows)'.dependencies]
