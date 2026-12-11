@@ -1012,6 +1012,18 @@ export declare function SmeltMarkdown(props: {
   onFileLinkPress?: (link: FileLinkPress) => void;
 }): JSX.Element;
 
+/** 大图预览里的一张图。给了 `copy` 才有复制按钮：剪贴板只收内存里的图（对话附图、`data:` 地址）。 */
+export interface ImagePreview {
+  src: string;
+  copy?: ClipboardImageInput | null;
+}
+
+/** 点开一张图看大图。对话附图、Markdown 里的图（`SmeltMarkdown` 自带）、Mermaid 图都用它。 */
+export declare function SmeltImagePreview(props: {
+  image: () => ImagePreview | null;
+  onClose: () => void;
+}): JSX.Element;
+
 export declare function SmeltEditor(props: {
   editorRef?: (api: any) => void;
   value?: string;

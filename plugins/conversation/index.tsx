@@ -5,7 +5,6 @@ import {
   cleanup,
   computed,
   effect,
-  Image,
   LayoutAnimation,
   type LayoutAnimationConfig,
   signal,
@@ -17,15 +16,14 @@ import {
   acpImageUri,
   agentCatalog,
   call,
-  clipboardWriteImage,
-  DIALOG_SURFACE_CLASS,
+  type ImagePreview,
   isInterruptMarker,
   pathFileName,
   pathStartsWith,
   pathStyle,
   SmeltButton,
-  SmeltDialog,
   SmeltIcon,
+  SmeltImagePreview,
   SmeltNativeWindowDrag,
   theme,
   workspaceDirectory,
@@ -209,9 +207,7 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
   const loadedMcpServers = computed<string[]>(() => snapshot()?.mcp_servers ?? []);
   const diffDialog = signal<EditDiffDialogState | null>(null);
   const inspectedSubagent = signal<{ id: string; title: string } | null>(null);
-  const imagePreview = signal<{ uri: string; loading: boolean; img: any } | null>(null);
-  const imagePreviewCopied = signal(false);
-  let imagePreviewCopyTimer: ReturnType<typeof setTimeout> | null = null;
+  const imagePreview = signal<{ uri: string; img: any } | null>(null);
 
   let listApi: any = null;
   cleanup(() => props.conversationRef?.(null));
@@ -319,43 +315,22 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
 
   const sendAction = (action: unknown, imageRefs?: string[]) => model.sendAction(action, imageRefs);
 
-  const clearImagePreviewCopyTimer = () => {
-    if (imagePreviewCopyTimer != null) {
-      clearTimeout(imagePreviewCopyTimer);
-      imagePreviewCopyTimer = null;
-    }
-    imagePreviewCopied.set(false);
-  };
-
-  cleanup(clearImagePreviewCopyTimer);
-
-  const closeImagePreview = () => {
-    clearImagePreviewCopyTimer();
-    imagePreview.set(null);
-  };
-
-  const handleCopyPreviewImage = () => {
+  // 附图有 ref_id / data_b64 时复制原图，否则复制看到的这张。
+  const previewImage = computed((): ImagePreview | null => {
     const preview = imagePreview();
-    if (!preview) return;
+    if (!preview) return null;
     const img = preview.img;
-    const payload = {
+    const copy = {
       ref_id: typeof img?.ref_id === "string" && img.ref_id.length > 0 ? img.ref_id : null,
       data_b64: typeof img?.data_b64 === "string" && img.data_b64.length > 0 ? img.data_b64 : null,
       mime: typeof img?.mime === "string" && img.mime.length > 0 ? img.mime : null,
-      data_uri: typeof preview.uri === "string" && preview.uri.length > 0 ? preview.uri : null,
+      data_uri: preview.uri.length > 0 ? preview.uri : null,
     };
-    if (!payload.ref_id && !payload.data_b64 && !payload.data_uri) return;
-    void clipboardWriteImage(payload)
-      .then(() => {
-        imagePreviewCopied.set(true);
-        if (imagePreviewCopyTimer != null) clearTimeout(imagePreviewCopyTimer);
-        imagePreviewCopyTimer = setTimeout(() => {
-          imagePreviewCopied.set(false);
-          imagePreviewCopyTimer = null;
-        }, 1500);
-      })
-      .catch(() => {});
-  };
+    return {
+      src: preview.uri,
+      copy: copy.ref_id || copy.data_b64 || copy.data_uri ? copy : null,
+    };
+  });
 
   const handlePreviewImage = (img: any) => {
     const quick =
@@ -365,22 +340,21 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
           ? `data:${img.mime || "image/png"};base64,${img.data_b64}`
           : "";
     if (!quick && !img?.ref_id) return;
-    clearImagePreviewCopyTimer();
-    imagePreview.set({ uri: quick, loading: Boolean(img?.ref_id), img });
+    imagePreview.set({ uri: quick, img });
     if (img?.ref_id) {
       acpImageUri(img.ref_id)
         .then((fullUri) => {
           const cur = imagePreview();
           if (cur == null || cur.img !== img) return;
           if (fullUri) {
-            imagePreview.set({ uri: fullUri, loading: false, img });
+            imagePreview.set({ uri: fullUri, img });
           } else {
-            imagePreview.set({ uri: quick, loading: false, img });
+            imagePreview.set({ uri: quick, img });
           }
         })
         .catch(() => {
           const cur = imagePreview();
-          if (cur != null && cur.img === img) imagePreview.set({ uri: quick, loading: false, img });
+          if (cur != null && cur.img === img) imagePreview.set({ uri: quick, img });
         });
     }
   };
@@ -984,49 +958,7 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
       <EditDiffDialog dialog={diffDialog} onClose={() => diffDialog.set(null)} />
 
       {/* 大图预览弹窗 */}
-      <SmeltDialog
-        open={imagePreview() != null}
-        onOpenChange={({ open }: any) => {
-          if (!open) closeImagePreview();
-        }}
-        class="m-auto"
-      >
-        <If when={imagePreview() != null}>
-          <View
-            class={`${DIALOG_SURFACE_CLASS} p-3.5 gap-2.5`}
-            style={{
-              width: 860,
-              maxWidth: "90%",
-              height: 620,
-              maxHeight: "84%",
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-              <Text class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground">
-                {ct("image.preview")}
-              </Text>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                <SmeltButton
-                  variant="quiet"
-                  size="sm"
-                  icon={imagePreviewCopied() ? "icons/check.svg" : "icons/copy.svg"}
-                  label={imagePreviewCopied() ? ct("action.copied") : ct("action.copy_image")}
-                  onPress={handleCopyPreviewImage}
-                />
-                <SmeltButton variant="quiet" size="sm" icon="icons/close.svg" onPress={closeImagePreview} />
-              </View>
-            </View>
-            <View style={{ flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center" }}>
-              <If when={Boolean(imagePreview()?.uri)}>
-                <Image
-                  src={imagePreview()!.uri}
-                  style={{ width: "100%", height: "100%", objectFit: "contain" }}
-                />
-              </If>
-            </View>
-          </View>
-        </If>
-      </SmeltDialog>
+      <SmeltImagePreview image={previewImage} onClose={() => imagePreview.set(null)} />
     </View>
   );
 }
