@@ -136,6 +136,7 @@
 | `POPUP_CLASS`、`MENU_CLASS`、`MENU_ITEM_CLASS`、`TOOLTIP_CLASS`、`INPUT_CLASS`、`DIALOG_SURFACE_CLASS` | 浮层的样子 |
 | `SmeltDisclosure`、`SmeltDisclosureChevron` | 展开收起 |
 | `SmeltMarkdown` | Markdown |
+| `SmeltImagePreview`、`ImagePreview` | 看大图 |
 | `SmeltEditor` | 代码编辑器 |
 | `SmeltDiffView` | 差异 |
 | `SmeltWindowBar` | 自己画顶栏时让出红绿灯 |

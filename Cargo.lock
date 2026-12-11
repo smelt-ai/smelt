@@ -7063,7 +7063,7 @@ dependencies = [
 [[package]]
 name = "nsh-base"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "chrono",
  "html5ever 0.27.0",
@@ -7090,7 +7090,7 @@ dependencies = [
 [[package]]
 name = "nsh-bundler"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "anyhow",
  "dunce",
@@ -7121,7 +7121,7 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -7156,7 +7156,7 @@ dependencies = [
 [[package]]
 name = "nsh-engine"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "crossbeam-channel",
  "env_filter 2.1.0",
@@ -7178,7 +7178,7 @@ dependencies = [
 [[package]]
 name = "nsh-i18n"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "jiff-tzdb 1.0.0",
  "rust-i18n-support",
@@ -7188,7 +7188,7 @@ dependencies = [
 [[package]]
 name = "nsh-js"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -7209,7 +7209,7 @@ dependencies = [
 [[package]]
 name = "nsh-macros"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "imagesize 0.15.0",
  "proc-macro2",
@@ -7222,7 +7222,7 @@ dependencies = [
 [[package]]
 name = "nsh-package"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -7236,7 +7236,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-gpui"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7275,7 +7275,7 @@ dependencies = [
 [[package]]
 name = "nsh-updater"
 version = "0.9.0"
-source = "git+https://github.com/smelt-ai/nsh?rev=03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1#03dbfcb1153dcb1cbef1e6f59f5fc821695f62b1"
+source = "git+https://github.com/smelt-ai/nsh?rev=3adc66adcba57b7bf42fe53207889e013e7102c7#3adc66adcba57b7bf42fe53207889e013e7102c7"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

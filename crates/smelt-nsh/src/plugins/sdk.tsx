@@ -2706,6 +2706,10 @@ function MermaidDiagramBlock(props: { source: string }) {
     | null
   >(null);
   const previewOpen = signal(false);
+  const preview = computed((): ImagePreview | null => {
+    const r = result();
+    return previewOpen() && r?.ok ? { src: r.data_uri, copy: { data_uri: r.data_uri } } : null;
+  });
 
   effect(() => {
     const src = String(props.source ?? "").trim();
@@ -2778,28 +2782,7 @@ function MermaidDiagramBlock(props: { source: string }) {
               }}
             />
           </View>
-          <SmeltDialog
-            open={previewOpen()}
-            onOpenChange={({ open }: any) => previewOpen.set(Boolean(open))}
-            class="m-auto"
-          >
-            <If when={previewOpen() && Boolean(result()?.ok)}>
-              <View
-                class={`${DIALOG_SURFACE_CLASS} p-4 items-center justify-center`}
-                style={{
-                  width: 920,
-                  maxWidth: "92%",
-                  height: 640,
-                  maxHeight: "84%",
-                }}
-              >
-                <Image
-                  src={(result() as any)?.data_uri ?? ""}
-                  style={{ width: "100%", height: "100%", objectFit: "contain" }}
-                />
-              </View>
-            </If>
-          </SmeltDialog>
+          <SmeltImagePreview image={preview} onClose={() => previewOpen.set(false)} />
         </If>
       </If>
     </View>
@@ -2876,43 +2859,161 @@ export function SmeltMarkdown(props: {
   const rootStyle = computed(() =>
     props.style ? { ...DEFAULT_MARKDOWN_STYLE, ...props.style } : DEFAULT_MARKDOWN_STYLE,
   );
+  const preview = signal<ImagePreview | null>(null);
+  // 点过图才挂预览：多数段落从不点图，不必各挂一个。
+  const previewMounted = computed((prev: boolean | undefined) => Boolean(prev) || preview() != null);
   return (
-    <TextView
-      markdown={props.markdown}
-      markdownUrl={props.markdownUrl}
-      options={props.streaming ? STREAMING_MARKDOWN_OPTIONS : undefined}
-      streamingFade={Boolean(props.streaming)}
-      selectable={props.selectable ?? true}
-      links="report"
-      extensions={MERMAID_EXTENSIONS}
-      renderCustom={renderMermaidCustom}
-      styles={tvStyles()}
-      style={rootStyle()}
-      onLinkPress={(event: { url?: string; modifiers?: FileLinkPress["modifiers"] }) => {
-        const url = event?.url ?? "";
-        if (!url || url.startsWith("#")) return;
-        const machine = props.machine ?? null;
-        const parsed = parseFileLink(pathStyle(machine), url, props.cwd ?? null);
-        if (parsed && props.onFileLinkPress) {
-          props.onFileLinkPress({
-            machine,
-            path: parsed.path,
-            line: parsed.line ?? null,
-            modifiers: event?.modifiers ?? {},
-          });
-        } else if (parsed) {
-          openFile({ machine, path: parsed.path, line: parsed.line }).catch((error) => {
-            if (props.onLinkError) props.onLinkError(error);
-            else console.error("[smelt/sdk] openFile failed:", error);
-          });
-        } else {
-          openUrl(url).catch((error) => {
-            if (props.onLinkError) props.onLinkError(error);
-            else console.error("[smelt/sdk] openUrl failed:", error);
-          });
-        }
+    <>
+      <TextView
+        markdown={props.markdown}
+        markdownUrl={props.markdownUrl}
+        options={props.streaming ? STREAMING_MARKDOWN_OPTIONS : undefined}
+        streamingFade={Boolean(props.streaming)}
+        selectable={props.selectable ?? true}
+        links="report"
+        extensions={MERMAID_EXTENSIONS}
+        renderCustom={renderMermaidCustom}
+        styles={tvStyles()}
+        style={rootStyle()}
+        onLinkPress={(event: { url?: string; modifiers?: FileLinkPress["modifiers"] }) => {
+          const url = event?.url ?? "";
+          if (!url || url.startsWith("#")) return;
+          const machine = props.machine ?? null;
+          const parsed = parseFileLink(pathStyle(machine), url, props.cwd ?? null);
+          if (parsed && props.onFileLinkPress) {
+            props.onFileLinkPress({
+              machine,
+              path: parsed.path,
+              line: parsed.line ?? null,
+              modifiers: event?.modifiers ?? {},
+            });
+          } else if (parsed) {
+            openFile({ machine, path: parsed.path, line: parsed.line }).catch((error) => {
+              if (props.onLinkError) props.onLinkError(error);
+              else console.error("[smelt/sdk] openFile failed:", error);
+            });
+          } else {
+            openUrl(url).catch((error) => {
+              if (props.onLinkError) props.onLinkError(error);
+              else console.error("[smelt/sdk] openUrl failed:", error);
+            });
+          }
+        }}
+        onImagePress={(event: { image?: { src?: string } }) => {
+          const src = event?.image?.src ?? "";
+          if (src) preview.set({ src, copy: src.startsWith("data:") ? { data_uri: src } : null });
+        }}
+      />
+      <If when={previewMounted()}>
+        <SmeltImagePreview image={preview} onClose={() => preview.set(null)} />
+      </If>
+    </>
+  );
+}
+
+/** SDK 自带组件的文字；插件自己的文案在各自的 locales 里。 */
+const SDK_TEXTS: Record<string, Record<string, string>> = {
+  en: {
+    "image.preview": "Image preview",
+    "image.copy": "Copy image",
+    "image.copied": "Copied",
+    close: "Close",
+  },
+  zh: {
+    "image.preview": "图片预览",
+    "image.copy": "复制图片",
+    "image.copied": "已复制",
+    close: "关闭",
+  },
+};
+
+function sdkText(key: string): string {
+  return resolveTranslation(SDK_TEXTS, locale(), key);
+}
+
+/** 大图预览里的一张图。给了 `copy` 才有复制按钮：剪贴板只收内存里的图（对话附图、`data:` 地址）。 */
+export interface ImagePreview {
+  src: string;
+  copy?: ClipboardImageInput | null;
+}
+
+/** 点开一张图看大图。对话附图、Markdown 里的图、Mermaid 图都用它，点哪儿都一个样。 */
+export function SmeltImagePreview(props: {
+  image: () => ImagePreview | null;
+  onClose: () => void;
+}) {
+  // 关上时留着上一张：淡出途中不变样。
+  const shown = computed(
+    (prev: ImagePreview | null | undefined) => props.image() ?? prev ?? null,
+  );
+  const copied = signal(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearCopied = () => {
+    if (copiedTimer != null) clearTimeout(copiedTimer);
+    copiedTimer = null;
+    copied.set(false);
+  };
+  cleanup(clearCopied);
+  effect(() => {
+    props.image();
+    clearCopied();
+  });
+  const copy = () => {
+    const payload = shown()?.copy;
+    if (!payload) return;
+    void clipboardWriteImage(payload)
+      .then(() => {
+        clearCopied();
+        copied.set(true);
+        copiedTimer = setTimeout(clearCopied, 1500);
+      })
+      .catch((error) => console.error("[smelt/sdk] clipboardWriteImage failed:", error));
+  };
+  return (
+    <SmeltDialog
+      open={props.image() != null}
+      onOpenChange={({ open }: any) => {
+        if (!open) props.onClose();
       }}
-    />
+      class="m-auto"
+    >
+      <View
+        class={`${DIALOG_SURFACE_CLASS} p-3.5 gap-2.5`}
+        style={{ width: 860, maxWidth: "90%", height: 620, maxHeight: "84%" }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <Text class="text-(length:--type-ui) leading-(--leading-ui) text-muted-foreground">
+            {sdkText("image.preview")}
+          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <If when={shown()?.copy != null}>
+              <SmeltButton
+                variant="quiet"
+                size="sm"
+                icon={copied() ? "icons/check.svg" : "icons/copy.svg"}
+                label={copied() ? sdkText("image.copied") : sdkText("image.copy")}
+                onPress={copy}
+              />
+            </If>
+            <SmeltButton
+              variant="quiet"
+              size="sm"
+              icon="icons/close.svg"
+              accessibilityLabel={sdkText("close")}
+              onPress={props.onClose}
+            />
+          </View>
+        </View>
+        <View style={{ flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center" }}>
+          <If when={Boolean(shown()?.src)}>
+            <Image
+              src={shown()!.src}
+              style={{ width: "100%", height: "100%", objectFit: "contain" }}
+            />
+          </If>
+        </View>
+      </View>
+    </SmeltDialog>
   );
 }
 
