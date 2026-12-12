@@ -819,6 +819,7 @@ export function buildAcpLaunchPayload({
     cwd: cwd ?? null,
     launch: launchSpec,
     engine_kind: agentId,
+    provider_key: providerKey({ agent: agentId, ...dirAcp }),
     ephemeral_env: {},
     resume_id: dirAcp?.history_session_id ?? null,
     fork_id: start?.fork?.provider_session_id ?? null,
@@ -1492,4 +1493,26 @@ export function takeCachedConversation(cache, key) {
   cache.delete(key);
   cache.set(key, hit);
   return hit;
+}
+
+// Keep the identity identical to the runtime's provider_key; a profile is a separate native thread.
+/** @param {any} provider */
+export function providerKey(provider) {
+  if (provider?.agent_definition_id != null) return `agent:${provider.agent_definition_id}`;
+  if (provider?.profile_id != null) return `profile:${provider.profile_id}`;
+  return provider?.agent ?? "";
+}
+
+/** @param {any} snapshot
+ * @param {{readOnly?: boolean, pending?: boolean, provider?: any}} [options] */
+export function canSwitchProvider(snapshot, { readOnly = false, pending = false, provider = null } = {}) {
+  if (!snapshot || readOnly || pending || snapshot.phase !== "idle" || provider?.automation_id) return false;
+  const binding = snapshot.conversation_state?.binding;
+  if (binding && binding.type !== "direct") return false;
+  if (snapshot.compacting || snapshot.replaying_history || snapshot.awaiting_user_echo || snapshot.turn_started_at_ms != null) return false;
+  if (snapshot.pending_elicitation || (snapshot.pending_permissions ?? []).length > 0) return false;
+  if ([snapshot.pending_prompts, snapshot.queued_steering, snapshot.queued_follow_up].some((q) => q?.length > 0)) return false;
+  if ((snapshot.background_tasks ?? []).some((t) => t.status === "running")) return false;
+  if ((snapshot.subagents ?? []).some((t) => t.status === "running")) return false;
+  return !(snapshot.peer_inbox ?? []).some((m) => m.status === "pending");
 }

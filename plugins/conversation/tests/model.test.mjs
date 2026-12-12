@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   applyPendingConfigSelection,
+  providerKey,
+  canSwitchProvider,
   buildAcpLaunchPayload,
   buildCompletionCandidates,
   buildConversationLayout,
@@ -730,5 +732,53 @@ describe("对话尾部缓存", () => {
     cacheConversationTail(cache, "b", [item], { offset: 0 }, [], { budget: 100 });
     cacheConversationTail(cache, "c", [item], { offset: 0 }, [], { budget: 100 });
     expect([...cache.keys()]).toEqual(["b", "c"]);
+  });
+});
+
+describe("provider switching", () => {
+  test("native identity distinguishes profiles and agent definitions", () => {
+    expect(providerKey({ agent: "codex" })).toBe("codex");
+    expect(providerKey({ agent: "codex", profile_id: "work" })).toBe("profile:work");
+    expect(providerKey({ agent: "codex", profile_id: "work", agent_definition_id: "review" })).toBe("agent:review");
+    expect(providerKey(null)).toBe("");
+  });
+
+  test("idle direct conversations can switch without sending or mutating a draft", () => {
+    const snapshot = { phase: "idle", conversation_state: { binding: { type: "direct" } } };
+    const before = structuredClone(snapshot);
+    expect(canSwitchProvider(snapshot)).toBe(true);
+    expect(snapshot).toEqual(before);
+    expect(canSwitchProvider(snapshot, { pending: true })).toBe(false);
+    expect(canSwitchProvider(snapshot, { readOnly: true })).toBe(false);
+    expect(canSwitchProvider(snapshot, { provider: { automation_id: "a" } })).toBe(false);
+  });
+
+  test("busy, unresolved and managed states prevent switching", () => {
+    const states = [
+      null, { phase: "thinking" }, { phase: "connecting" }, { phase: "dead" },
+      ...[
+        { compacting: true }, { replaying_history: true }, { awaiting_user_echo: true },
+        { turn_started_at_ms: 1 }, { pending_elicitation: {} }, { pending_permissions: [{}] },
+        { pending_prompts: [{}] }, { queued_steering: ["next"] }, { queued_follow_up: ["next"] },
+        { background_tasks: [{ status: "running" }] }, { subagents: [{ status: "running" }] },
+        { peer_inbox: [{ status: "pending" }] },
+        { conversation_state: { binding: { type: "automation", run_id: "r" } } },
+      ].map((state) => ({ phase: "idle", ...state })),
+    ];
+    for (const state of states) expect(canSwitchProvider(state)).toBe(false);
+    expect(canSwitchProvider({ phase: "idle", subagents: [{ status: "completed" }], background_tasks: [{ status: "failed" }] })).toBe(true);
+  });
+
+  test("reconnects carry the selected provider identity and its own native ID", () => {
+    const payload = buildAcpLaunchPayload({ sessionId: "same", cwd: "/repo", agentId: "claude",
+      launchSpec: { command: "claude", env: {} },
+      dirAcp: { agent: "claude", profile_id: "work", history_session_id: "native-B" },
+    });
+    expect(payload.id).toBe("same");
+    expect(payload.cwd).toBe("/repo");
+    expect(payload.provider_key).toBe("profile:work");
+    expect(payload.resume_id).toBe("native-B");
+    expect(payload.initial_prompt).toBeNull();
+    expect(buildAcpLaunchPayload({ sessionId: "s", agentId: "codex", launchSpec: {} }).provider_key).toBe("codex");
   });
 });

@@ -383,12 +383,43 @@ fn conversation_state_follows_session_not_view(cx: &mut TestAppContext) {
     assert!(shows_text(cx, "条目-00"), "实时条目到了不该跳走");
     assert!(!shows_text(cx, "条目-39"));
 
+    // Provider identity comes from the conversation stream, even if the embedding props are stale.
+    let mut switched = snapshot_with_entries(&again.sub_id, 3);
+    switched["snapshot"]["conversation_state"] = json!({"provider": {
+        "sid": "acp-a", "agent": "codex", "profile_id": "work", "cwd": "/repo",
+        "history_session_id": "native-codex", "launch": {"command": "codex", "env": {}}
+    }});
+    host.send_to("probe", "smelt.acp.event", switched);
+    settle(cx);
+    host.send_to(
+        "probe",
+        "smelt.acp.event",
+        json!({"sub_id": again.sub_id, "kind": "closed"}),
+    );
+    wait_until(cx, "provider 切换后重连", &|_| subscribe_count() == 4);
+    let switched_again = last_subscribe();
+    assert_eq!(switched_again.launch.id, "acp-a");
+    assert_eq!(switched_again.launch.cwd.as_deref(), Some("/repo"));
+    assert_eq!(
+        switched_again.launch.provider_key.as_deref(),
+        Some("profile:work")
+    );
+    assert_eq!(switched_again.launch.engine_kind.id(), "codex");
+    assert_eq!(
+        switched_again.launch.resume_id.as_deref(),
+        Some("native-codex")
+    );
+    assert_eq!(switched_again.launch.fork_id, None);
+    assert!(switched_again.launch.initial_prompt.is_none());
+    settle(cx);
+    assert_eq!(composer_text(cx).as_deref(), Some("预填 草稿"));
+
     // 3. 整个卸下：退订。
     host.broadcast("test.show", json!(false));
-    wait_until(cx, "卸下后退订", &|_| unsubscribed().len() == 3);
-    assert_eq!(unsubscribed()[2], again.sub_id);
+    wait_until(cx, "卸下后退订", &|_| unsubscribed().len() == 4);
+    assert_eq!(unsubscribed()[3], switched_again.sub_id);
     settle(cx);
-    assert_eq!(subscribe_count(), 3);
+    assert_eq!(subscribe_count(), 4);
 
     let errs = app_errors.lock().unwrap();
     assert!(errs.is_empty(), "unexpected app_errors: {errs:?}");

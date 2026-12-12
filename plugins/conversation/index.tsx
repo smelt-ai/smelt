@@ -40,6 +40,8 @@ import { EditDiffDialog, type EditDiffDialogState } from "./edit_diff_dialog.tsx
 import { ct } from "./i18n.ts";
 import {
   applyPendingConfigSelection,
+  canSwitchProvider,
+  providerKey,
   buildConversationLayout,
   buildDisplayRows,
   confirmedConfigValue,
@@ -218,8 +220,21 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
   // 不报的话上一次挂载留下的那条没人纠正。
   untracked(() => props.onAtLatestChange?.(lastNotifiedAtLatest));
 
+  const { providerOptions, providerSwitchPending, providerSwitchError } = model;
+  const currentProvider = computed(() =>
+    snapshot()?.conversation_state?.provider ?? props.directoryAcp ?? props.spec,
+  );
+  const providerSwitchAllowed = computed(() => canSwitchProvider(snapshot(), {
+    readOnly: Boolean(props.readOnly),
+    pending: providerSwitchPending(),
+    provider: currentProvider(),
+  }));
+  const switchProvider = (target: string) => {
+    if (providerSwitchAllowed()) void model.switchProvider(target);
+  };
+
   const agentId = computed(() => {
-    const dir = props.directoryAcp;
+    const dir = currentProvider();
     if (dir?.agent) return String(dir.agent);
     if (props.spec?.agent) return String(props.spec.agent);
     return "claude";
@@ -243,7 +258,7 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
   });
   const settled = computed(() => !connecting() && !turnActive());
   const dead = computed(() => phase() === "dead");
-  const capabilitiesByAgent = computed(() => Boolean(props.directoryAcp?.agent_definition_id));
+  const capabilitiesByAgent = computed(() => Boolean(currentProvider()?.agent_definition_id));
 
   const effectiveModel = computed(() =>
     overlayModelState(snapshot()?.model ?? null, pendingConfigs()),
@@ -301,7 +316,7 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
   });
 
   const canFork = computed(() =>
-    Boolean(props.onFork && snapshot()?.acp_session_id && !props.embedded),
+    Boolean(props.onFork && snapshot()?.acp_session_id && !props.embedded && !snapshot()?.conversation_state?.provider),
   );
 
   // 响应外部模型刷新信号（如 Pi 配置变化）
@@ -865,7 +880,16 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
           machine={() => props.machine ?? null}
           cwd={cwd}
           visible={visible}
-          readOnly={() => Boolean(props.readOnly)}
+          readOnly={() => Boolean(props.readOnly) || providerSwitchPending()}
+          providerOptions={providerOptions}
+          providerKey={() => providerKey(currentProvider())}
+          providerLabel={() => providerOptions().find(
+            (option) => option.id === providerKey(currentProvider()),
+          )?.label ?? agentShortLabel(agentId())}
+          providerSwitchAllowed={providerSwitchAllowed}
+          providerSwitchPending={providerSwitchPending}
+          providerSwitchError={providerSwitchError}
+          onSwitchProvider={(target) => void switchProvider(target)}
           turnActive={turnActive}
           dead={dead}
           supportsImage={() => snapshot()?.supports_image !== false}

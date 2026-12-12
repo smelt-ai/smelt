@@ -266,6 +266,7 @@ fn conversation_subscribe_wire_contract(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(ws_launch.id, "acp-ws-1");
+    assert_eq!(ws_launch.provider_key.as_deref(), Some("pi"));
     assert_eq!(ws_launch.conversation_binding, ConversationBinding::Direct);
     assert_eq!(
         ws_launch.initial_prompt.as_ref().map(|p| p.text.as_str()),
@@ -443,6 +444,7 @@ fn conversation_subscribe_wire_contract(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(auto_launch.id, "acp-auto-1");
+    assert_eq!(auto_launch.provider_key.as_deref(), Some("pi"));
     assert_eq!(
         auto_launch.conversation_binding,
         ConversationBinding::Automation {

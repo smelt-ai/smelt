@@ -23,6 +23,8 @@ import {
 } from "smelt/sdk";
 import {
   buildAcpLaunchPayload,
+  canSwitchProvider,
+  providerKey,
   cacheConversationTail,
   consumeComposerRestore,
   EMPTY_ENTRY_WINDOW,
@@ -141,6 +143,9 @@ export class ConversationModel {
   readonly streamingText = signal("");
   /** 上次缓存的最后一段：实时条目到手之前先显示它，到手就丢掉。 */
   readonly cachedView = signal<CachedConversation | null>(null);
+  readonly providerOptions = signal<any[]>([]);
+  readonly providerSwitchPending = signal(false);
+  readonly providerSwitchError = signal<string | null>(null);
   readonly pendingConfigs = signal<Array<[string, string]>>([]);
   readonly permissionSubmitting = signal(false);
   readonly loadingOlder = signal(false);
@@ -236,6 +241,28 @@ export class ConversationModel {
     acpRestart(this.machine, this.sessionId)
       .catch(() => {})
       .finally(() => this.reconnect());
+  }
+
+  async switchProvider(target: string) {
+    const provider = untracked(this.snapshot)?.conversation_state?.provider
+      ?? this.launch?.directoryAcp ?? this.launch?.spec;
+    const expected = providerKey(provider);
+    if (expected === target || !canSwitchProvider(untracked(this.snapshot), {
+      pending: untracked(this.providerSwitchPending), provider,
+    })) return;
+    this.providerSwitchPending.set(true);
+    this.providerSwitchError.set(null);
+    try {
+      await call(this.machine, "conversation.switch_provider", {
+        session_id: this.sessionId, expected_provider: expected, agent_option_id: target,
+      }, 60_000);
+      // The subscription owns the active provider and its model/configuration.
+      this.pendingConfigs.set([]);
+    } catch (error) {
+      this.providerSwitchError.set(String(error));
+    } finally {
+      this.providerSwitchPending.set(false);
+    }
   }
 
   /** 把没发出去的东西放回输入框：文字放在现有草稿前面，图片接在已有附件后面，并要焦点。 */
@@ -362,12 +389,17 @@ export class ConversationModel {
       }
     });
 
+    void call(this.machine, "new_session.catalog", {}).then((catalog) => {
+      if (!sub.cancelled) this.providerOptions.set(catalog?.agents ?? []);
+    }).catch((error) => {
+      if (!sub.cancelled) this.providerSwitchError.set(String(error));
+    });
     void this.startLaunch(sub, launch);
   }
 
   private async startLaunch(sub: Subscription, launch: ConversationLaunch) {
     const machine = this.machine;
-    const dirAcp = launch.directoryAcp;
+    const dirAcp = this.latestSnapshot?.conversation_state?.provider ?? launch.directoryAcp;
     const directSpec = launch.spec;
     const start = this.startConsumed ? null : launch.start;
     try {

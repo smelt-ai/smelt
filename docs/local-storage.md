@@ -18,6 +18,10 @@ Smelt 自有的结构化状态分两份 SQLite，都在 `~/.smelt/`（Windows �
 
 这台机器上的会话、项目、智能体、自动化、配对设备和远程开关。schema 版本存在 `user_version`，当前值是 `crates/smelt-store/src/lib.rs` 的 `STORE_SCHEMA_VERSION`。WAL，5 秒 busy timeout，库文件和 `-wal`/`-shm` 在 Unix 上收紧为 `0600`。
 
+本分支新增的 provider 原生身份、混合历史引用与交接状态由三张关系表保存。
+已有 provider 切换预览版也会补齐上游迁移并保留这些记录；升级与备份回退边界见
+[同一 session 切换 provider](session-provider-switching.md#升级兼容与回退)。
+
 建库只发生在主文件和 sidecar 都不存在时。主文件没了但 sidecar 还在时拒绝建空库。非空的 `user_version = 0`、形状不符或版本过新的库只拒绝打开，不删表、不重建。以后改已发布结构必须加版本号并写迁移（完整迁移史见 `crates/smelt-store/src/lib.rs`）。
 
 名字只存一处：认得出 provider 身份的对话（ACP 有 `history_session_id`）名字在 `history_title`，历史页、侧栏、手机看到的同一份；还认不出的写在 `session_group.custom_title`（终端分屏是 `session.custom_title`），守护确认身份时在同一事务里搬进 `history_title`。读工作区目录时按身份合起来，不另存。名字只经 `workspace.rename`（命令行按会话 id 改、历史页按身份改的也是同一套写入）写，客户端 `workspace.conversation.create` / `update` 带来的名字不算数。`acp_detail.session_title` 是 agent 报的标题，只由守护在标题变化时写。

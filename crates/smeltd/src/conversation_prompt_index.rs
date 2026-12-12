@@ -24,6 +24,28 @@ pub(crate) fn prompt_index(
     let before = before
         .and_then(|before| usize::try_from(before).ok())
         .unwrap_or(usize::MAX);
+    let gone =
+        || ControlError::because(ControlErrorCode::NotFound, ControlReason::ConversationGone);
+    let slot = acp_sessions.get(&session_id).ok_or_else(gone)?;
+    if slot.value.provider_timeline.lock().is_some() {
+        let snapshot = crate::acp_host::read_history_page(
+            &session_id,
+            acp_sessions,
+            subscribers,
+            before,
+            usize::MAX,
+            false,
+        )
+        .map_err(|error| match error {
+            crate::acp_host::HistoryReadError::SessionMissing => gone(),
+            crate::acp_host::HistoryReadError::Failed(error) => {
+                ControlError::new(ControlErrorCode::OperationFailed, error)
+            }
+        })?;
+        return Ok(ConversationPromptIndexResult {
+            prompts: smelt_core::acp_chat::prompt_index(&snapshot.entries, snapshot.entries_offset),
+        });
+    }
     with_entries(
         &session_id,
         before > 0,
@@ -48,6 +70,15 @@ pub(crate) fn fork_cut(
         entry_index,
         side,
     } = params;
+    if acp_sessions
+        .get(&session_id)
+        .is_some_and(|slot| slot.value.provider_timeline.lock().is_some())
+    {
+        return Err(ControlError::new(
+            ControlErrorCode::FailedPrecondition,
+            "fork is unavailable for mixed-provider conversations",
+        ));
+    }
     let entry_index = usize::try_from(entry_index).unwrap_or(usize::MAX);
     let cut = with_entries(
         &session_id,

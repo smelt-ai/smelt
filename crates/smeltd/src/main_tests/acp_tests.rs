@@ -2993,6 +2993,7 @@ fn dormant_open_request_matches_the_desktop_open() {
     acp.pending_prompt = Some("先看看".into());
     acp.pending_agent_preset = Some("preset".into());
     let request = dormant_open_request(acp);
+    assert_eq!(request.provider_key.as_deref(), Some("pi"));
     assert_eq!(request.id, "acp-dormant");
     assert_eq!(request.cwd.as_deref(), Some("/tmp"));
     assert_eq!(request.launch.command, "sleep 30");

@@ -12,3 +12,6 @@ workspace = true
 rusqlite = { version = "0.41", features = ["bundled"] }
 serde_json = "1"
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

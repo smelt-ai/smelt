@@ -20,6 +20,10 @@ mod launch;
 mod memory;
 mod migrate_v18;
 mod peers;
+mod providers;
+pub use providers::{
+    ContextHandoffRecord, ProviderHistory, ProviderSegmentRecord, ProviderThreadRecord,
+};
 mod push;
 mod schema;
 mod snapshots;
@@ -47,7 +51,7 @@ pub fn memory_scope_for_agent(agent_definition_id: &str) -> String {
 
 /// 智能体记忆元数据的 scope：跨智能体的用户全局层。
 pub const USER_MEMORY_SCOPE: &str = "user";
-pub const STORE_SCHEMA_VERSION: u32 = 43;
+pub const STORE_SCHEMA_VERSION: u32 = 44;
 
 /// 主库文件与 WAL sidecar 的存在情况。
 ///
@@ -189,6 +193,36 @@ pub enum StoredHistoryIdentity {
 }
 
 impl Store {
+    /// 当前 session 下的原生会话身份、历史分段和交接回执。
+    pub fn provider_history(&self, sid: &str) -> Result<ProviderHistory, StoreError> {
+        imp::read(&self.backend, |connection| providers::read(connection, sid))
+    }
+
+    /// 原子提交活动 provider 与其历史引用。expected 是切换前的 agent option id。
+    pub fn switch_provider(
+        &self,
+        sid: &str,
+        expected: &str,
+        active: &WorkspaceAcpRecord,
+        history: &ProviderHistory,
+    ) -> Result<WorkspaceDirectoryCommit, StoreError> {
+        imp::write(&self.backend, |tx| {
+            providers::switch(tx, sid, expected, active, history)?;
+            Ok(WorkspaceDirectoryCommit {
+                changed: true,
+                revision: config::bump_workspace_catalog_revision(tx)?,
+            })
+        })
+    }
+
+    pub fn remember_context_handoff(
+        &self,
+        sid: &str,
+        handoff: &ContextHandoffRecord,
+    ) -> Result<(), StoreError> {
+        imp::write(&self.backend, |tx| providers::handoff(tx, sid, handoff))
+    }
+
     /// 打开已有库。文件不在、或只剩 WAL/SHM sidecar 时失败，绝不建空库。
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
         let path = path.into();
@@ -572,7 +606,7 @@ mod imp {
             })
     }
 
-    fn read<T>(
+    pub(super) fn read<T>(
         backend: &Backend,
         read: impl FnOnce(&Connection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
@@ -580,7 +614,7 @@ mod imp {
         read(&connection)
     }
 
-    fn write<T>(
+    pub(super) fn write<T>(
         backend: &Backend,
         write: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
@@ -967,8 +1001,10 @@ mod imp {
             38 => apply_v39(transaction),
             39 => apply_v40(transaction),
             40 => apply_v41(transaction),
-            41 => apply_v42(transaction),
+            // The early provider-switch preview also used v41, before the quota scope column.
+            41 => apply_v41(transaction),
             42 => apply_v43(transaction),
+            43 => apply_v44_providers(transaction),
             _ => Err(unrecognized_schema_error(from)),
         }
     }
@@ -1418,7 +1454,28 @@ mod imp {
     /// v43 自动化改按行写（`schema::MIGRATE_V42_TO_V43`），顺带把早已删掉的通知目标从定义里去掉。
     fn apply_v43(transaction: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
         transaction.execute_batch(crate::schema::MIGRATE_V42_TO_V43)?;
-        crate::automation::drop_retired_sinks(transaction)
+        crate::automation::drop_retired_sinks(transaction)?;
+        apply_v44_providers(transaction)
+    }
+
+    fn apply_v44_providers(transaction: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
+        let has_providers = table_names(transaction)?
+            .iter()
+            .any(|table| table == "acp_provider_thread");
+        if has_providers {
+            // The previous provider-switch preview used v43 with the upstream v42 automation tables.
+            let has_run_fk: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_list('automation_state') WHERE [table] = 'automation_run')",
+                [], |row| row.get(0),
+            )?;
+            if !has_run_fk {
+                transaction.execute_batch(crate::schema::MIGRATE_V42_TO_V43)?;
+                crate::automation::drop_retired_sinks(transaction)?;
+            }
+        } else {
+            transaction.execute_batch(include_str!("provider_schema.sql"))?;
+        }
+        Ok(())
     }
 
     /// v34 时一家 agent 在迁移里要用到的东西。这是冻结的历史，以后改出厂命令、改数据目录变量
@@ -4632,6 +4689,8 @@ CREATE TABLE published_session (
         connection
             .execute_batch(crate::schema::CREATE_SCHEMA)
             .unwrap();
+        // Provider references are absent from this historical fixture.
+        connection.execute_batch("DROP TABLE acp_context_handoff; DROP TABLE acp_provider_segment; DROP TABLE acp_provider_thread;").unwrap();
         connection.execute_batch(V34_AGENT_COMMAND).unwrap();
         connection.execute_batch(V30_AGENT_PROFILE).unwrap();
         connection.execute_batch(V28_WORKSPACE_EPOCH).unwrap();
@@ -7984,6 +8043,8 @@ CREATE TABLE worktree_inherit_skip_pattern (
         let path = dir.join(DATABASE_FILE_NAME);
         drop(Store::open_or_create(&path).unwrap());
         let connection = rusqlite::Connection::open(&path).unwrap();
+        // Provider references are absent from this historical fixture.
+        connection.execute_batch("DROP TABLE acp_context_handoff; DROP TABLE acp_provider_segment; DROP TABLE acp_provider_thread;").unwrap();
         connection
             .execute_batch(&format!(
                 "{V28_WORKSPACE_EPOCH}
@@ -8327,6 +8388,8 @@ VALUES ('g0:0', 'group:0:term-1', NULL, 0, 'split', 'horizontal', NULL, NULL),
             let path = dir.join(DATABASE_FILE_NAME);
             drop(Store::open_or_create(&path).unwrap());
             let connection = rusqlite::Connection::open(&path).unwrap();
+            // Provider references are absent from this historical fixture.
+            connection.execute_batch("DROP TABLE acp_context_handoff; DROP TABLE acp_provider_segment; DROP TABLE acp_provider_thread;").unwrap();
             connection
                 .execute_batch(&format!(
                     "{V28_WORKSPACE_EPOCH}
