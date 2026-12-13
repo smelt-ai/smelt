@@ -594,6 +594,69 @@ fn a_cache_that_does_not_reach_the_end_resumes_without_known_entries() {
 }
 
 #[test]
+fn a_reset_frame_with_a_lower_revision_replaces_stale_cached_header_and_entries() {
+    let runtime = FakeRuntime::new();
+    let cache = Arc::new(Cache::in_memory());
+    let mut cached = snapshot(
+        0,
+        2,
+        500,
+        &["hi", "Topaz Video AI（Proteus / Rhea 模型，顺便"],
+    );
+    cached.phase = smelt_model::daemon_state::DaemonPhase::Thinking;
+    cache.save_snapshot(ENDPOINT, SESSION, &cached);
+    let source = FakeSource::connected(&runtime, Some(Arc::clone(&cache)));
+    let conversations = Conversations::new(source, FAST);
+    let events = watch(&conversations);
+
+    let first = events.next();
+    assert!(first.cached);
+    assert_eq!(
+        first.view.as_ref().unwrap().phase,
+        ConversationPhase::Thinking
+    );
+
+    let watcher = runtime.watcher(1);
+    let request = &runtime.requests("acp_watch")[0];
+    assert_eq!(request["snapshot_revision"], 500);
+    assert_eq!(request["known_entries"], 2);
+
+    let mut reset = snapshot_json(
+        0,
+        2,
+        1,
+        &[
+            assistant("hi"),
+            assistant("Topaz Video AI（Proteus / Rhea 模型，顺便还能稳帧或插 60fps）。"),
+        ],
+    );
+    reset["entries_reset"] = true.into();
+    reset["phase"] = "succeeded".into();
+    watcher.full(reset);
+
+    let live = events.snapshot_where("重置帧覆盖旧缓存头和条目", |event| {
+        !event.cached
+    });
+    assert_eq!(
+        live.view.as_ref().unwrap().phase,
+        ConversationPhase::Succeeded
+    );
+    assert_eq!(
+        texts(&live),
+        [
+            "hi",
+            "Topaz Video AI（Proteus / Rhea 模型，顺便还能稳帧或插 60fps）。"
+        ]
+    );
+
+    wait_until("重置后的快照写入缓存", || {
+        cache
+            .load_snapshot::<ConversationSnapshot>(ENDPOINT, SESSION)
+            .is_some_and(|saved| saved.value.snapshot_revision == 1)
+    });
+}
+
+#[test]
 fn only_the_last_page_is_cached() {
     let runtime = FakeRuntime::new();
     let cache = Arc::new(Cache::in_memory());

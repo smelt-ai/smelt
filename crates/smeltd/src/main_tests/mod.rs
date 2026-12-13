@@ -6,6 +6,7 @@ use crate::acp_registry::SessionLock;
 mod acp_idle_tests;
 #[cfg(unix)]
 mod acp_tests;
+mod acp_watch_tests;
 #[cfg(unix)]
 mod action_integration_tests;
 mod action_tests;
@@ -50,7 +51,6 @@ fn make_acp_session_value(
     AcpSession {
         instance,
         reduced: Watched::new(reduced),
-        snapshot_revision: AtomicU64::new(0),
         connection_generation: AtomicU64::new(0),
         turn_completion: SessionLock::new(()),
         prompt_in_flight: AtomicBool::new(false),

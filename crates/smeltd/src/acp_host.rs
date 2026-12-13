@@ -165,10 +165,9 @@ impl AcpRestoreState {
 
 pub(crate) struct AcpSession {
     pub(crate) instance: u64,
-    /// 改过就自动叫醒等待者。要等相位或配置落定的地方用 `wait_timeout_while` 等，
-    /// 不再隔一会儿查一次，也不靠改值的地方记得发快照。
+    /// 改过就自动推进快照版本号并叫醒等待者。要等相位或配置落定的地方用
+    /// `wait_timeout_while` 等，不再隔一会儿查一次，也不靠改值的地方记得发快照。
     pub(crate) reduced: Watched<smelt_core::acp_session::AcpSessionState>,
-    pub(crate) snapshot_revision: AtomicU64,
     pub(crate) connection_generation: AtomicU64,
     /// 串行化回合收尾与 prompt 闸门释放。看门狗和迟到的 ACP 更新可能同时
     /// 判定同一回合结束；必须在同一临界区内重新检查状态并派发下一条 prompt，
@@ -1581,7 +1580,7 @@ pub(crate) fn encode_acp_snapshot(
         if !included_tool_debug {
             snapshot.tool_debug = None;
         }
-        snapshot.snapshot_revision = sess.snapshot_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        snapshot.snapshot_revision = reduced.revision();
         (
             snapshot,
             entries_delta,
@@ -2456,6 +2455,19 @@ pub(crate) fn retire_acp_runtime(sess: &AcpSession) -> bool {
     false
 }
 
+static SNAPSHOT_REVISION_FLOOR: AtomicU64 = AtomicU64::new(0);
+
+fn initial_snapshot_revision() -> u64 {
+    // 用微秒时间戳作起点：重启重建会话后不会回落或撞号，且远低于 JS 安全整数上限；
+    // 同进程内再与共享 SNAPSHOT_REVISION_FLOOR 联动，防止短时突发写入后新建会话回落。
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+        })
+        .max(1)
+}
+
 pub(crate) fn make_acp_session(
     id: &str,
     cwd: Option<String>,
@@ -2465,8 +2477,11 @@ pub(crate) fn make_acp_session(
     let instance = next_session_instance();
     AcpSession {
         instance,
-        reduced: Watched::new(smelt_core::acp_session::AcpSessionState::default()),
-        snapshot_revision: AtomicU64::new(0),
+        reduced: Watched::with_revision_floor(
+            smelt_core::acp_session::AcpSessionState::default(),
+            initial_snapshot_revision(),
+            &SNAPSHOT_REVISION_FLOOR,
+        ),
         connection_generation: AtomicU64::new(0),
         turn_completion: SessionLock::new(()),
         prompt_in_flight: AtomicBool::new(false),
@@ -4383,7 +4398,7 @@ pub(crate) fn handle_acp_open<C: ClientSocket>(
                 include_debug,
                 true,
             );
-            snapshot.snapshot_revision = sess.snapshot_revision.load(Ordering::SeqCst);
+            snapshot.snapshot_revision = reduced.revision();
             drop(reduced);
             set_conversation_snapshot(sess, &mut snapshot);
             apply_entry_version(&mut snapshot, entry_version);
@@ -4760,6 +4775,7 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
         let sess = &slot.value;
         let _output_gate = sess.output_gate.lock();
         let reduced = sess.reduced.lock();
+        let current_revision = reduced.revision();
         let entries_total = reduced.entries_total();
         let current_history_id = reduced
             .history_session_id
@@ -4771,10 +4787,13 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
             .is_some_and(|(known, current)| known == current);
         let known_entries = v["known_entries"].as_u64().map(|n| n as usize);
         let tail_limit = v["tail_limit"].as_u64().map(|n| n as usize);
-        let revision_matches =
-            v["snapshot_revision"].as_u64() == Some(sess.snapshot_revision.load(Ordering::SeqCst));
-        let offset = if history_matches && revision_matches {
-            known_entries.unwrap_or(0).min(entries_total)
+        let requested_revision = v["snapshot_revision"].as_u64();
+        let revision_matches = requested_revision == Some(current_revision);
+        let offset = if history_matches
+            && revision_matches
+            && let Some(known) = known_entries
+        {
+            known.min(entries_total)
         } else if let Some(limit) = tail_limit {
             entries_total.saturating_sub(limit)
         } else {
@@ -4794,7 +4813,12 @@ pub(crate) fn handle_acp_watch<C: ClientSocket>(
             // 摘要上面都已算好，这里只是就地替换副本。
             apply_image_refs(&mut snapshot);
         }
-        snapshot.snapshot_revision = sess.snapshot_revision.load(Ordering::SeqCst);
+        snapshot.snapshot_revision = current_revision;
+        if requested_revision.is_some_and(|rev| rev > current_revision) {
+            // 客户端缓存版本比当前高（例如守护重启前旧版本或时钟回拨）：强制整窗替换，
+            // 让客户端把版本号和头部一并复位下来。
+            snapshot.entries_reset = true;
+        }
         set_conversation_snapshot(sess, &mut snapshot);
         apply_entry_version(&mut snapshot, entry_version);
         let (initial, mirror) = full_frame(&serde_json::json!({ "snapshot": snapshot }));
@@ -5072,7 +5096,7 @@ pub(crate) fn read_history_page(
             // runtime debug 只是账本，历史页不带；不要调试数据时工具参数表也不克隆。
             let mut snapshot =
                 reduced.to_snapshot_range_selective(false, start, end, include_debug, false, true);
-            snapshot.snapshot_revision = session.snapshot_revision.load(Ordering::SeqCst);
+            snapshot.snapshot_revision = reduced.revision();
             drop(reduced);
             set_conversation_snapshot(session, &mut snapshot);
             snapshot
