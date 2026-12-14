@@ -1,6 +1,5 @@
-//! 历史会话的展示数据（列表概览、对话轮次）和把它转成交接上下文的规则。扫描、解析各家存档在运行时。
+//! 历史会话的展示数据（列表概览、对话轮次）。扫描、解析各家存档在运行时。
 
-use crate::session_handoff::HandoffTurn;
 use chrono::{DateTime, Utc};
 
 #[derive(Clone)]
@@ -24,9 +23,6 @@ pub struct Turn {
     pub timestamp: Option<DateTime<Utc>>,
     pub text: String,
     pub tools: Vec<String>,
-    /// 工具入参里的去重文件路径，供会话迁移告知下一个 agent 动过哪些文件。
-    /// Codex 工具只有整条 shell 命令，不从命令行猜测，留空。
-    pub tool_paths: Vec<String>,
 }
 
 impl Turn {
@@ -36,58 +32,12 @@ impl Turn {
             timestamp,
             text,
             tools: Vec::new(),
-            tool_paths: Vec::new(),
         }
     }
 }
 
 pub struct SessionDetail {
     pub turns: Vec<Turn>,
-    /// 仅写入迁移交接头部交代来源，不用于设置目标 agent 的模型。
+    /// 原会话用的模型（读得到才有）。只用来交代来源，不用于设置目标 agent 的模型。
     pub model: Option<String>,
-}
-
-fn summarize_tool_names(names: &[String]) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let mut count = 1usize;
-    for (ix, name) in names.iter().enumerate() {
-        if names.get(ix + 1) == Some(name) {
-            count += 1;
-            continue;
-        }
-        parts.push(if count > 1 {
-            format!("{name} ×{count}")
-        } else {
-            name.clone()
-        });
-        count = 1;
-    }
-    parts.join("、")
-}
-
-/// 将历史存档转为中立的交接轮次；存档不含逐工具状态和图片，`detail` 恒为 `None`、`images` 恒为 0。
-pub fn handoff_turns_from_history(detail: &SessionDetail) -> Vec<HandoffTurn> {
-    let mut turns = Vec::new();
-    for turn in &detail.turns {
-        if turn.is_user {
-            if !turn.text.trim().is_empty() {
-                turns.push(HandoffTurn::User {
-                    text: turn.text.clone(),
-                    images: 0,
-                });
-            }
-            continue;
-        }
-        if !turn.text.trim().is_empty() {
-            turns.push(HandoffTurn::Assistant(turn.text.clone()));
-        }
-        if !turn.tools.is_empty() {
-            turns.push(HandoffTurn::Tool {
-                title: summarize_tool_names(&turn.tools),
-                detail: None,
-                paths: turn.tool_paths.clone(),
-            });
-        }
-    }
-    turns
 }

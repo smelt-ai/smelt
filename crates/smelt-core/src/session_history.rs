@@ -136,27 +136,6 @@ pub fn load_agent_session_detail(agent: HistorySourceKind, path: &Path) -> Optio
     history_provider(agent)?.load_detail(path)
 }
 
-/// 从工具入参里挑出看着像文件/目录路径的值。只认各家实测存在的结构化参数名，
-/// 不做启发式猜测——猜错了写进交接记录，会把下一个 agent 引到不存在的文件上。
-fn tool_path_args(input: &Value) -> Vec<String> {
-    const PATH_KEYS: [&str; 4] = ["file_path", "target_file", "path", "target_directory"];
-    PATH_KEYS
-        .iter()
-        .filter_map(|key| input.get(key).and_then(|v| v.as_str()))
-        .filter(|p| !p.trim().is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-/// 追加路径并去重（同一轮里 Read 完再 Edit 同一个文件很常见）。
-fn push_unique_paths(target: &mut Vec<String>, paths: Vec<String>) {
-    for path in paths {
-        if !target.contains(&path) {
-            target.push(path);
-        }
-    }
-}
-
 /// 列出某个项目目录下的所有历史会话，按最近活跃时间降序。
 /// 只读扫描，可能要几十毫秒（视会话数量），调用方应放后台线程跑。
 ///
@@ -416,16 +395,10 @@ pub fn load_session_detail_with(fs: &dyn FileSystem, path: &Path) -> Option<Sess
             let tool_blocks = blocks
                 .iter()
                 .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"));
-            let mut tools = Vec::new();
-            let mut tool_paths = Vec::new();
-            for block in tool_blocks {
-                if let Some(name) = block.get("name").and_then(|n| n.as_str()) {
-                    tools.push(name.to_string());
-                }
-                if let Some(input) = block.get("input") {
-                    push_unique_paths(&mut tool_paths, tool_path_args(input));
-                }
-            }
+            let tools: Vec<String> = tool_blocks
+                .filter_map(|block| block.get("name").and_then(|n| n.as_str()))
+                .map(str::to_string)
+                .collect();
             if text.trim().is_empty() && tools.is_empty() {
                 continue;
             }
@@ -434,7 +407,6 @@ pub fn load_session_detail_with(fs: &dyn FileSystem, path: &Path) -> Option<Sess
                 timestamp,
                 text,
                 tools,
-                tool_paths,
             });
         }
     }
@@ -741,9 +713,6 @@ pub fn load_codex_session_detail_with(fs: &dyn FileSystem, path: &Path) -> Optio
                 // 工具调用挂到「上一条 assistant 轮次」上——Codex 的日志比 Claude 更碎，
                 // 一次 assistant 发言常拆成「先一条 message 说要干嘛，再几条 function_call」，
                 // 没有上一条 assistant 轮次就单独开一条只带工具名、没有正文的轮次。
-                // 文件路径这里取不到：Codex 的工具是 `exec_command`，入参只有一条
-                // shell 命令字符串（实测 arg keys 是 cmd/workdir/max_output_tokens），
-                // 没有结构化的文件参数可读，`tool_paths` 一律留空。
                 match turns.last_mut() {
                     Some(t) if !t.is_user => t.tools.push(name.to_string()),
                     _ => turns.push(Turn {
@@ -751,7 +720,6 @@ pub fn load_codex_session_detail_with(fs: &dyn FileSystem, path: &Path) -> Optio
                         timestamp,
                         text: String::new(),
                         tools: vec![name.to_string()],
-                        tool_paths: Vec::new(),
                     }),
                 }
             }
@@ -938,27 +906,14 @@ pub fn load_grok_session_detail_with(
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string();
-                let mut tools: Vec<String> = Vec::new();
-                let mut tool_paths: Vec<String> = Vec::new();
-                for call in row
+                let tools: Vec<String> = row
                     .get("tool_calls")
                     .and_then(|v| v.as_array())
                     .into_iter()
                     .flatten()
-                {
-                    if let Some(name) = call.get("name").and_then(|n| n.as_str()) {
-                        tools.push(name.to_string());
-                    }
-                    // Grok 的 arguments 是 JSON **字符串**（实测
-                    // `{"target_directory":"."}`），不是对象，得再解一层。
-                    if let Some(args) = call
-                        .get("arguments")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                    {
-                        push_unique_paths(&mut tool_paths, tool_path_args(&args));
-                    }
-                }
+                    .filter_map(|call| call.get("name").and_then(|n| n.as_str()))
+                    .map(str::to_string)
+                    .collect();
                 if text.trim().is_empty() && tools.is_empty() {
                     continue;
                 }
@@ -970,7 +925,6 @@ pub fn load_grok_session_detail_with(
                     timestamp: None,
                     text,
                     tools,
-                    tool_paths,
                 });
             }
             _ => {} // reasoning / system / tool_result：跳过，同 Claude 对 tool_result 的处理
@@ -1169,22 +1123,14 @@ pub fn load_copilot_session_detail_with(
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string();
-                let mut tools: Vec<String> = Vec::new();
-                let mut tool_paths: Vec<String> = Vec::new();
-                for req in data
+                let tools: Vec<String> = data
                     .get("toolRequests")
                     .and_then(|v| v.as_array())
                     .into_iter()
                     .flatten()
-                {
-                    if let Some(name) = req.get("name").and_then(|n| n.as_str()) {
-                        tools.push(name.to_string());
-                    }
-                    // Copilot 的 arguments 已经是对象（不像 Grok 是 JSON 字符串）。
-                    if let Some(args) = req.get("arguments") {
-                        push_unique_paths(&mut tool_paths, tool_path_args(args));
-                    }
-                }
+                    .filter_map(|req| req.get("name").and_then(|n| n.as_str()))
+                    .map(str::to_string)
+                    .collect();
                 if text.trim().is_empty() && tools.is_empty() {
                     continue;
                 }
@@ -1193,7 +1139,6 @@ pub fn load_copilot_session_detail_with(
                     timestamp: None,
                     text,
                     tools,
-                    tool_paths,
                 });
             }
             _ => {} // tool.execution_*/hook.*/session.*/system.*：跳过，工具名已从 toolRequests 拿到
@@ -1382,32 +1327,20 @@ fn pi_content_text(content: Option<&Value>) -> String {
     }
 }
 
-fn pi_tool_call_parts(block: &Value) -> Option<(String, Value)> {
-    let name = block
+fn pi_tool_call_name(block: &Value) -> Option<String> {
+    block
         .get("name")
         .or_else(|| block.get("toolName"))
         .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())?
-        .to_string();
-    let args = block
-        .get("arguments")
-        .or_else(|| block.get("input"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let args = if let Value::String(raw) = args {
-        serde_json::from_str(&raw).unwrap_or(Value::Null)
-    } else {
-        args
-    };
-    Some((name, args))
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_string)
 }
 
-fn pi_assistant_parts(message: &Value) -> (String, Vec<String>, Vec<String>) {
+fn pi_assistant_parts(message: &Value) -> (String, Vec<String>) {
     let mut text = String::new();
     let mut tools = Vec::new();
-    let mut paths = Vec::new();
     let Some(blocks) = message.get("content").and_then(Value::as_array) else {
-        return (pi_content_text(message.get("content")), tools, paths);
+        return (pi_content_text(message.get("content")), tools);
     };
     for block in blocks {
         match block.get("type").and_then(Value::as_str) {
@@ -1420,15 +1353,14 @@ fn pi_assistant_parts(message: &Value) -> (String, Vec<String>, Vec<String>) {
                 }
             }
             Some("toolCall") | Some("tool_call") => {
-                if let Some((name, args)) = pi_tool_call_parts(block) {
+                if let Some(name) = pi_tool_call_name(block) {
                     tools.push(name);
-                    push_unique_paths(&mut paths, tool_path_args(&args));
                 }
             }
             _ => {}
         }
     }
-    (text, tools, paths)
+    (text, tools)
 }
 
 fn pi_usage_total(usage: &Value) -> u64 {
@@ -1748,7 +1680,7 @@ fn summarize_pi_session_with(
                 }
             }
             Some("assistant") => {
-                let (text, tools, _) = pi_assistant_parts(message);
+                let (text, tools) = pi_assistant_parts(message);
                 if !text.trim().is_empty() || !tools.is_empty() {
                     message_count += 1;
                 }
@@ -1817,7 +1749,7 @@ fn parse_pi_session_detail(text: &str) -> Option<SessionDetail> {
                         {
                             model = Some(value.to_string());
                         }
-                        let (text, tools, tool_paths) = pi_assistant_parts(message);
+                        let (text, tools) = pi_assistant_parts(message);
                         if text.trim().is_empty() && tools.is_empty() {
                             continue;
                         }
@@ -1826,7 +1758,6 @@ fn parse_pi_session_detail(text: &str) -> Option<SessionDetail> {
                             timestamp,
                             text,
                             tools,
-                            tool_paths,
                         });
                     }
                     _ => {}
@@ -1920,7 +1851,6 @@ pub fn load_antigravity_session_detail(path: &Path) -> Option<SessionDetail> {
                 timestamp: None,
                 text: turn.text,
                 tools: turn.tools,
-                tool_paths: turn.tool_paths,
             })
             .collect(),
         // 模型名是每步生成配置的一部分，不在会话级元数据里，读不到就不写。
@@ -2336,8 +2266,6 @@ mod tests {
             detail.turns[1].tools,
             vec!["Bash".to_string(), "Edit".to_string(), "Read".to_string()]
         );
-        // 同一轮里 Edit 完再 Read 同一个文件，交接记录里只该出现一次
-        assert_eq!(detail.turns[1].tool_paths, vec!["src/main.rs".to_string()]);
         assert!(detail.turns[2].is_user);
         assert_eq!(detail.turns[2].text, "block-array 格式的真实发言");
         assert_eq!(detail.model.as_deref(), Some("claude-opus-5"));
@@ -2389,8 +2317,6 @@ mod tests {
         assert!(!detail.turns[1].is_user);
         assert_eq!(detail.turns[1].text, "我来看看");
         assert_eq!(detail.turns[1].tools, vec!["exec_command".to_string()]); // 工具调用挂在上一条 assistant 轮上
-        // Codex 的工具入参只有一条 shell 命令，没有结构化文件参数可读
-        assert!(detail.turns[1].tool_paths.is_empty());
         // 模型在 turn_context 里，不在 session_meta
         assert_eq!(detail.model.as_deref(), Some("gpt-5.6-sol"));
     }
@@ -2436,8 +2362,6 @@ mod tests {
             detail.turns[1].tools,
             vec!["grep".to_string(), "read_file".to_string()]
         );
-        // Grok 的 arguments 是 JSON 字符串，得再解一层才能拿到 target_file
-        assert_eq!(detail.turns[1].tool_paths, vec!["src/lib.rs".to_string()]);
         assert_eq!(detail.model.as_deref(), Some("grok-4.5"));
     }
 
@@ -2498,7 +2422,6 @@ mod tests {
         assert_eq!(detail.turns[0].text, "检查这个文件");
         assert_eq!(detail.turns[1].text, "我来检查");
         assert_eq!(detail.turns[1].tools, ["read"]);
-        assert_eq!(detail.turns[1].tool_paths, ["src/lib.rs"]);
     }
 
     #[test]
@@ -2625,8 +2548,6 @@ mod tests {
         // transformedContent（带 IDE 上下文）不该混进来，只取干净的 content。
         assert_eq!(detail.turns[0].text, "真实问题");
         assert_eq!(detail.turns[1].tools, vec!["bash".to_string()]);
-        // Copilot 的 arguments 已经是对象，不用像 Grok 那样再解一层字符串
-        assert_eq!(detail.turns[2].tool_paths, vec!["src/app.ts".to_string()]);
         // 同一份会话里换过模型：交接头部要交代的是最后在用的那个
         assert_eq!(detail.model.as_deref(), Some("claude-opus-5"));
     }

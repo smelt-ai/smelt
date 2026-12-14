@@ -50,7 +50,6 @@ pub mod redact;
 pub mod remote_config;
 pub mod runtime_path;
 pub mod session_control;
-pub mod session_handoff;
 pub mod session_history;
 pub mod session_title;
 pub mod term_config;

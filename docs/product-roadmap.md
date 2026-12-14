@@ -109,7 +109,7 @@ flowchart LR
 
 ### 待做
 
-- [x] **P0 消息流工作面**（对标 Codex/Claude 桌面）：tool 卡片折叠 · 行内/附件 diff · turn 中 prompt 排队 · 交接与分叉（`session_handoff.rs` / Pi `--fork`）
+- [x] **P0 消息流工作面**（对标 Codex/Claude 桌面）：tool 卡片折叠 · 行内/附件 diff · turn 中 prompt 排队 · 交接与分叉（`smelt-core/src/session_handoff.rs` / Pi `--fork`）
 - [ ] **P1 多会话指挥**：同项目多线程体验打磨 · 一键再开/换 provider · 文件/diff content block
 - [ ] **P2** 会话内搜索 · `terminal/*` 代跑真 PTY + 会话内终端面板
 

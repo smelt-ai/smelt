@@ -184,11 +184,6 @@ pub struct ConversationAgentDescriptor {
     pub label: &'static str,
     /// 短名：会话标题这种窄地方用（「Copilot 对话 · smelt」）。
     pub short_label: &'static str,
-    /// 这家 agent 收不收图片。Grok 的 `promptCapabilities.image = false`（实测，
-    /// 见 `default_acp_grok_cmd` 的注释），是唯一不收图的。会话交接时据此决定
-    /// 图片占位文案怎么写——目标收不了图还只说「未复制」，新会话会一直等一张
-    /// 永远不会到的图。
-    pub accepts_images: bool,
     /// 出厂启动命令。用函数指针而不是 `&'static str`：几家的默认命令都带着
     /// 版本锁和长注释，留在各自的函数里比塞进表里可读。
     pub default_cmd: fn() -> String,
@@ -226,7 +221,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "claude",
         label: "Claude Code",
         short_label: "Claude",
-        accepts_images: true,
         default_cmd: default_acp_cmd,
         previous_default_cmds: &[
             "bunx --bun @agentclientprotocol/claude-agent-acp@0.59.0",
@@ -250,7 +244,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "copilot",
         label: "GitHub Copilot",
         short_label: "Copilot",
-        accepts_images: true,
         default_cmd: default_acp_copilot_cmd,
         previous_default_cmds: &["copilot --acp"],
         default_env: &[],
@@ -276,7 +269,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "codex",
         label: "Codex",
         short_label: "Codex",
-        accepts_images: true,
         default_cmd: default_acp_codex_cmd,
         previous_default_cmds: &[
             "bunx --bun @zed-industries/codex-acp@0.16.0",
@@ -302,7 +294,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "grok",
         label: "Grok",
         short_label: "Grok",
-        accepts_images: false,
         default_cmd: default_acp_grok_cmd,
         previous_default_cmds: &["grok agent stdio"],
         default_env: &[],
@@ -328,7 +319,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "antigravity",
         label: "Antigravity",
         short_label: "Antigravity",
-        accepts_images: true,
         default_cmd: default_acp_antigravity_cmd,
         previous_default_cmds: &[],
         default_env: &[],
@@ -355,7 +345,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "cursor",
         label: "Cursor Agent",
         short_label: "Cursor",
-        accepts_images: true,
         default_cmd: default_acp_cursor_cmd,
         previous_default_cmds: &["cursor-agent acp"],
         default_env: &[],
@@ -383,7 +372,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "opencode",
         label: "OpenCode",
         short_label: "OpenCode",
-        accepts_images: true,
         default_cmd: default_acp_opencode_cmd,
         previous_default_cmds: &[],
         // `--auto` 只属于 TUI，ACP 子命令会拒绝它。OpenCode 的配置层接受
@@ -411,7 +399,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "kiro",
         label: "Kiro",
         short_label: "Kiro",
-        accepts_images: true,
         default_cmd: default_acp_kiro_cmd,
         previous_default_cmds: &[
             "kiro-cli acp",
@@ -442,7 +429,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "pi",
         label: "Pi",
         short_label: "Pi",
-        accepts_images: true,
         default_cmd: default_acp_pi_cmd,
         previous_default_cmds: &["bunx --bun pi-acp@0.0.33"],
         default_env: &[],
@@ -466,7 +452,6 @@ pub static CONVERSATION_AGENTS: &[ConversationAgentDescriptor] = &[
         id: "omp",
         label: "Oh My Pi",
         short_label: "Oh My Pi",
-        accepts_images: true,
         default_cmd: default_acp_oh_my_pi_cmd,
         previous_default_cmds: &[],
         default_env: &[],
@@ -496,8 +481,6 @@ pub static CUSTOM_AGENT: ConversationAgentDescriptor = ConversationAgentDescript
     id: "custom",
     label: "自定义 Agent",
     short_label: "自定义",
-    // 认不出能力时按 ACP 的常见情况处理；真不收图的 agent 会在 prompt 时报错。
-    accepts_images: true,
     default_cmd: String::new,
     previous_default_cmds: &[],
     default_env: &[],
@@ -580,11 +563,6 @@ impl ConversationAgentKind {
     /// 短名：会话标题这种窄地方用（「Copilot 对话 · smelt」）。
     pub fn short_label(self) -> &'static str {
         self.descriptor().short_label
-    }
-
-    /// 这家 agent 收不收图片。
-    pub fn accepts_images(self) -> bool {
-        self.descriptor().accepts_images
     }
 
     /// 出厂启动命令。
@@ -1932,20 +1910,6 @@ mod tests {
                 "pi",
                 "omp"
             ]
-        );
-    }
-
-    /// 表驱动之后属性仍要保持原值：Grok 是唯一不收图的。
-    #[test]
-    fn only_grok_rejects_images() {
-        for kind in ConversationAgentKind::ALL {
-            assert_eq!(kind.accepts_images(), kind != ConversationAgentKind::Grok);
-        }
-        assert_eq!(ConversationAgentKind::Claude.label(), "Claude Code");
-        assert_eq!(ConversationAgentKind::Copilot.short_label(), "Copilot");
-        assert_eq!(
-            ConversationAgentKind::Codex.default_cmd(),
-            default_acp_codex_cmd()
         );
     }
 
