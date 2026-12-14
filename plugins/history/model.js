@@ -154,26 +154,31 @@ export function submittedTitle(initial, text) {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-export function handoffTargets(sourceAcpId, sourceProfileId, conversationAgents, profiles) {
-  const targets = [];
-  for (const agent of conversationAgents) {
-    if (agent.id === sourceAcpId && sourceProfileId == null) continue;
-    targets.push({
-      agent: agent.id,
-      profile_id: null,
-      profile_label: null,
-      label: agent.label,
-    });
+// 和运行时 `profile_id_from_option_id` 同一条约定。
+const PROFILE_OPTION_PREFIX = "profile:";
+
+/**
+ * 「迁移到」只列新建菜单里那些对话入口：运行时已按本机 CLI 探测筛过，这里不再另探测。
+ * 产品智能体不是迁移目标。按目录 `agents` 的顺序排，不跟常用置顶走。
+ */
+export function handoffTargets(sourceAcpId, sourceProfileId, catalog) {
+  if (!catalog || !Array.isArray(catalog.agents) || !catalog.sections) return [];
+  const offered = new Set();
+  for (const section of [catalog.sections.common, catalog.sections.conversation]) {
+    for (const action of section ?? []) {
+      if (action?.target === "conversation") offered.add(action.agentOptionId);
+    }
   }
-  if (Array.isArray(profiles)) {
-    for (const profile of profiles) {
-      if (sourceProfileId === profile.id || !profile.launchable || !profile.kind) continue;
-      targets.push({
-        agent: profile.kind,
-        profile_id: profile.id,
-        profile_label: profile.label,
-        label: profile.label,
-      });
+  const targets = [];
+  for (const option of catalog.agents) {
+    if (!offered.has(option.id) || option.agentDefinitionId != null) continue;
+    if (option.profile) {
+      const profileId = option.id.slice(PROFILE_OPTION_PREFIX.length);
+      if (profileId === sourceProfileId) continue;
+      targets.push({ agent: option.kind, profile_id: profileId, profile_label: option.label, label: option.label });
+    } else {
+      if (option.kind === sourceAcpId && sourceProfileId == null) continue;
+      targets.push({ agent: option.kind, profile_id: null, profile_label: null, label: option.label });
     }
   }
   return targets;
