@@ -196,37 +196,172 @@ fn opencode_plugin_path() -> Option<std::path::PathBuf> {
 }
 
 fn provider_hook_command(provider: &str, event: &str) -> String {
-    format!(
-        "SMELT_HOOK_PROVIDER={provider} SMELT_HOOK_EVENT={event} {}",
-        shell_words::quote(&smelt_notify_path().to_string_lossy())
+    format_hook_command(
+        &smelt_notify_path().to_string_lossy(),
+        provider,
+        event,
+        cfg!(windows),
     )
 }
 
-pub(crate) fn command_uses_smelt_notify(command: &str) -> bool {
-    let Ok(words) = shell_words::split(command) else {
-        return false;
-    };
-    words
-        .iter()
-        .find(|word| {
-            let Some((name, _)) = word.split_once('=') else {
-                return true;
-            };
-            name.is_empty()
-                || !name
-                    .chars()
-                    .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
-        })
-        .and_then(|word| std::path::Path::new(word).file_name())
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            name.eq_ignore_ascii_case("smelt-notify")
-                || name.eq_ignore_ascii_case("smelt-notify.exe")
+fn format_hook_command(notify_path: &str, provider: &str, event: &str, windows: bool) -> String {
+    if windows {
+        // Windows 上 Antigravity/Cursor 等通过 `cmd /c` 调 hook，Claude/Copilot 可能走 Git Bash，
+        // Codex 走 PowerShell：统一用正斜杠；不含空白、控制符和 shell 元字符时（含常规中文用户名）
+        // 不加引号，三者通吃；需要加引号时 Codex 用 PowerShell `& "..."` 调用运算符，其余用 `"..."`。
+        let normalized = notify_path.replace('\\', "/");
+        if !windows_path_needs_quoting(&normalized) {
+            return format!("{normalized} --provider {provider} --event {event}");
+        }
+        if provider == "codex" {
+            return format!("& \"{normalized}\" --provider {provider} --event {event}");
+        }
+        return format!("\"{normalized}\" --provider {provider} --event {event}");
+    }
+    format!(
+        "{} --provider {provider} --event {event}",
+        shell_words::quote(notify_path)
+    )
+}
+
+fn windows_path_needs_quoting(path: &str) -> bool {
+    path.is_empty()
+        || path.chars().any(|ch| {
+            ch.is_whitespace()
+                || ch.is_control()
+                || matches!(
+                    ch,
+                    '\'' | '"'
+                        | '&'
+                        | '|'
+                        | '<'
+                        | '>'
+                        | '('
+                        | ')'
+                        | '^'
+                        | '%'
+                        | '!'
+                        | '$'
+                        | '`'
+                        | ';'
+                        | ','
+                        | '='
+                        | '@'
+                        | '#'
+                        | '*'
+                        | '?'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '~'
+                )
         })
 }
 
-fn command_uses_current_smelt_hook(command: &str, event: &str) -> bool {
-    command_uses_smelt_notify(command) && command.contains(&format!("SMELT_HOOK_EVENT={event}"))
+fn executable_is_smelt_notify(word: &str) -> bool {
+    word.rsplit(['/', '\\']).next().is_some_and(|name| {
+        name.eq_ignore_ascii_case("smelt-notify") || name.eq_ignore_ascii_case("smelt-notify.exe")
+    })
+}
+
+fn is_env_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+}
+
+fn first_raw_windows_executable(command: &str) -> Option<&str> {
+    let mut rest = command.trim_start();
+    if let Some(after_amp) = rest.strip_prefix('&')
+        && after_amp.starts_with(char::is_whitespace)
+    {
+        rest = after_amp.trim_start();
+    } else {
+        loop {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let token = &rest[..end];
+            if is_env_assignment(token) {
+                rest = rest[end..].trim_start();
+            } else {
+                break;
+            }
+        }
+    }
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some(quote) = rest.chars().next().filter(|ch| matches!(ch, '"' | '\'')) {
+        let after = &rest[quote.len_utf8()..];
+        let end = after.find(quote)?;
+        return Some(&after[..end]);
+    }
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+pub(crate) fn command_uses_smelt_notify(command: &str) -> bool {
+    if let Ok(words) = shell_words::split(command) {
+        let found = if words.first().map(String::as_str) == Some("&") {
+            words.get(1).map(String::as_str)
+        } else {
+            words
+                .iter()
+                .find(|word| !is_env_assignment(word))
+                .map(String::as_str)
+        };
+        if found.is_some_and(executable_is_smelt_notify) {
+            return true;
+        }
+    }
+    first_raw_windows_executable(command).is_some_and(executable_is_smelt_notify)
+}
+
+fn command_uses_current_smelt_hook(command: &str, provider: &str, event: &str) -> bool {
+    command_uses_current_smelt_hook_for_platform(command, provider, event, cfg!(windows))
+}
+
+fn command_uses_current_smelt_hook_for_platform(
+    command: &str,
+    provider: &str,
+    event: &str,
+    windows: bool,
+) -> bool {
+    let trimmed = command.trim_start();
+    if windows {
+        if trimmed.starts_with('\'') {
+            return false;
+        }
+        if provider == "codex" && trimmed.starts_with('"') {
+            return false;
+        }
+    }
+    let Ok(words) = shell_words::split(command) else {
+        return false;
+    };
+    let exe_word = if windows && provider == "codex" {
+        if words.first().map(String::as_str) == Some("&") {
+            words.get(1)
+        } else {
+            words.first()
+        }
+    } else {
+        if words.first().map(String::as_str) == Some("&") {
+            return false;
+        }
+        words.first()
+    };
+    exe_word.is_some_and(|word| executable_is_smelt_notify(word))
+        && words
+            .windows(2)
+            .any(|pair| pair[0] == "--provider" && pair[1] == provider)
+        && words
+            .windows(2)
+            .any(|pair| pair[0] == "--event" && pair[1] == event)
 }
 
 fn smelt_notify_available() -> bool {
@@ -251,7 +386,7 @@ pub fn hooks_status() -> AgentHooksStatus {
     }
 }
 
-fn hook_file_installed(path: Option<std::path::PathBuf>, events: &[&str]) -> bool {
+fn hook_file_installed(path: Option<std::path::PathBuf>, events: &[&str], provider: &str) -> bool {
     if !smelt_notify_available() {
         return false;
     }
@@ -278,7 +413,11 @@ fn hook_file_installed(path: Option<std::path::PathBuf>, events: &[&str]) -> boo
                             handlers.iter().any(|handler| {
                                 ["command", "bash"].iter().any(|key| {
                                     handler.get(*key).and_then(|v| v.as_str()).is_some_and(
-                                        |command| command_uses_current_smelt_hook(command, event),
+                                        |command| {
+                                            command_uses_current_smelt_hook(
+                                                command, provider, event,
+                                            )
+                                        },
                                     )
                                 })
                             })
@@ -467,14 +606,16 @@ pub fn copilot_hooks_installed() -> bool {
                     handler
                         .get("bash")
                         .and_then(|v| v.as_str())
-                        .is_some_and(|command| command_uses_current_smelt_hook(command, event))
+                        .is_some_and(|command| {
+                            command_uses_current_smelt_hook(command, "copilot", event)
+                        })
                 })
             })
     })
 }
 
 pub fn codex_hooks_installed() -> bool {
-    hook_file_installed(codex_hooks_path(), CODEX_HOOK_EVENTS)
+    hook_file_installed(codex_hooks_path(), CODEX_HOOK_EVENTS, "codex")
 }
 
 pub(crate) fn antigravity_event_installed(definition: &serde_json::Value, event: &str) -> bool {
@@ -491,7 +632,9 @@ pub(crate) fn antigravity_event_installed(definition: &serde_json::Value, event:
                         handler
                             .get("command")
                             .and_then(|value| value.as_str())
-                            .is_some_and(|command| command_uses_current_smelt_hook(command, event))
+                            .is_some_and(|command| {
+                                command_uses_current_smelt_hook(command, "antigravity", event)
+                            })
                     })
                 })
         })
@@ -500,7 +643,9 @@ pub(crate) fn antigravity_event_installed(definition: &serde_json::Value, event:
             handler
                 .get("command")
                 .and_then(|value| value.as_str())
-                .is_some_and(|command| command_uses_current_smelt_hook(command, event))
+                .is_some_and(|command| {
+                    command_uses_current_smelt_hook(command, "antigravity", event)
+                })
         })
     }
 }
@@ -769,7 +914,7 @@ pub fn uninstall_codex_hooks() -> Result<(), String> {
 
 /// Claude Code settings 是否已完整装上 smelt-notify。
 pub fn claude_hooks_installed() -> bool {
-    hook_file_installed(claude_settings_path(), CLAUDE_HOOK_EVENTS)
+    hook_file_installed(claude_settings_path(), CLAUDE_HOOK_EVENTS, "claude")
 }
 
 /// 把 smelt-notify 写入 Claude settings（幂等）。
@@ -789,8 +934,8 @@ pub fn uninstall_claude_hooks() -> Result<(), String> {
 }
 
 fn grok_hooks_installed() -> bool {
-    hook_file_installed(grok_hooks_path(), CLAUDE_HOOK_EVENTS)
-        && hook_file_installed(grok_hooks_path(), GROK_ONLY_HOOK_EVENTS)
+    hook_file_installed(grok_hooks_path(), CLAUDE_HOOK_EVENTS, "grok")
+        && hook_file_installed(grok_hooks_path(), GROK_ONLY_HOOK_EVENTS, "grok")
 }
 
 /// 把 smelt-notify 写入 Grok 自己的 hooks 目录（幂等）。
@@ -830,7 +975,9 @@ fn cursor_event_installed(root: &serde_json::Value, event: &str) -> bool {
                 handler
                     .get("command")
                     .and_then(serde_json::Value::as_str)
-                    .is_some_and(|command| command_uses_current_smelt_hook(command, event))
+                    .is_some_and(|command| {
+                        command_uses_current_smelt_hook(command, "cursor", event)
+                    })
             })
         })
 }
@@ -941,7 +1088,9 @@ fn kiro_event_installed(root: &serde_json::Value, event: &str) -> bool {
                     && hook
                         .pointer("/action/command")
                         .and_then(serde_json::Value::as_str)
-                        .is_some_and(|command| command_uses_current_smelt_hook(command, event))
+                        .is_some_and(|command| {
+                            command_uses_current_smelt_hook(command, "kiro", event)
+                        })
             })
         })
 }
@@ -1779,11 +1928,183 @@ mod hook_file_tests {
             "SMELT_HOOK_PROVIDER=copilot /Users/test/.smelt/bin/smelt-notify"
         ));
         assert!(command_uses_smelt_notify(
+            "SMELT_HOOK_PROVIDER=antigravity SMELT_HOOK_EVENT=Stop 'C:\\Users\\Administrator\\.smelt\\bin\\smelt-notify.exe'"
+        ));
+        assert!(command_uses_smelt_notify(
+            "C:/Users/Administrator/.smelt/bin/smelt-notify.exe --provider antigravity --event Stop"
+        ));
+        assert!(command_uses_smelt_notify(
+            "\"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider antigravity --event Stop"
+        ));
+        assert!(command_uses_smelt_notify(
+            "& \"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop"
+        ));
+        assert!(command_uses_smelt_notify(
+            r"C:\Users\Administrator\.smelt\bin\smelt-notify.exe --provider antigravity --event Stop"
+        ));
+        assert!(command_uses_smelt_notify(
             "'/Applications/Smelt App/smelt-notify'"
         ));
         assert!(!command_uses_smelt_notify("echo smelt-notify"));
+        assert!(!command_uses_smelt_notify("& echo smelt-notify"));
         assert!(!command_uses_smelt_notify(
             "if test -x /tmp/smelt-notify; then /tmp/other-hook; fi"
+        ));
+    }
+
+    #[test]
+    fn hook_command_format_is_shell_safe_on_windows_and_unix() {
+        assert_eq!(
+            format_hook_command(
+                r"C:\Users\Administrator\.smelt\bin\smelt-notify.exe",
+                "antigravity",
+                "PreInvocation",
+                true,
+            ),
+            "C:/Users/Administrator/.smelt/bin/smelt-notify.exe --provider antigravity --event PreInvocation"
+        );
+        // 常规非 ASCII 用户名不含空白和元字符，保持不加引号以兼容 cmd /c、PowerShell 与 Git Bash。
+        assert_eq!(
+            format_hook_command(
+                r"C:\Users\张三\.smelt\bin\smelt-notify.exe",
+                "codex",
+                "Stop",
+                true,
+            ),
+            "C:/Users/张三/.smelt/bin/smelt-notify.exe --provider codex --event Stop"
+        );
+        assert_eq!(
+            format_hook_command(
+                r"C:\Users\张三\.smelt\bin\smelt-notify.exe",
+                "antigravity",
+                "Stop",
+                true,
+            ),
+            "C:/Users/张三/.smelt/bin/smelt-notify.exe --provider antigravity --event Stop"
+        );
+        assert_eq!(
+            format_hook_command(
+                r"C:\Users\John Doe\.smelt\bin\smelt-notify.exe",
+                "antigravity",
+                "Stop",
+                true,
+            ),
+            "\"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider antigravity --event Stop"
+        );
+        assert_eq!(
+            format_hook_command(
+                r"C:\Users\John Doe\.smelt\bin\smelt-notify.exe",
+                "codex",
+                "Stop",
+                true,
+            ),
+            "& \"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop"
+        );
+        assert_eq!(
+            format_hook_command(
+                r"C:\Users\张三\O'Brien\.smelt\bin\smelt-notify.exe",
+                "claude",
+                "Stop",
+                true,
+            ),
+            "\"C:/Users/张三/O'Brien/.smelt/bin/smelt-notify.exe\" --provider claude --event Stop"
+        );
+        assert_eq!(
+            format_hook_command(
+                r"C:\Users\张三\O'Brien\.smelt\bin\smelt-notify.exe",
+                "codex",
+                "Stop",
+                true,
+            ),
+            "& \"C:/Users/张三/O'Brien/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop"
+        );
+        assert_eq!(
+            format_hook_command(
+                "/Users/test/.smelt/bin/smelt-notify",
+                "antigravity",
+                "Stop",
+                false,
+            ),
+            "/Users/test/.smelt/bin/smelt-notify --provider antigravity --event Stop"
+        );
+        assert_eq!(
+            format_hook_command(
+                "/Applications/Smelt App/smelt-notify",
+                "antigravity",
+                "Stop",
+                false,
+            ),
+            "'/Applications/Smelt App/smelt-notify' --provider antigravity --event Stop"
+        );
+    }
+
+    #[test]
+    fn current_smelt_hook_rejects_legacy_env_prefix_single_quotes_and_prefix_collisions() {
+        let legacy_win = "SMELT_HOOK_PROVIDER=antigravity SMELT_HOOK_EVENT=Stop 'C:\\Users\\Administrator\\.smelt\\bin\\smelt-notify.exe'";
+        assert!(command_uses_smelt_notify(legacy_win));
+        assert!(!command_uses_current_smelt_hook_for_platform(
+            legacy_win,
+            "antigravity",
+            "Stop",
+            true,
+        ));
+        assert!(!command_uses_current_smelt_hook_for_platform(
+            legacy_win,
+            "antigravity",
+            "Stop",
+            false,
+        ));
+
+        let single_quoted_win = "'C:/Users/Administrator/.smelt/bin/smelt-notify.exe' --provider antigravity --event Stop";
+        assert!(!command_uses_current_smelt_hook_for_platform(
+            single_quoted_win,
+            "antigravity",
+            "Stop",
+            true,
+        ));
+
+        let codex_ps_quoted =
+            "& \"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop";
+        assert!(command_uses_current_smelt_hook_for_platform(
+            codex_ps_quoted,
+            "codex",
+            "Stop",
+            true,
+        ));
+        let codex_bare_double_quoted =
+            "\"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop";
+        assert!(!command_uses_current_smelt_hook_for_platform(
+            codex_bare_double_quoted,
+            "codex",
+            "Stop",
+            true,
+        ));
+        let antigravity_with_amp = "& \"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider antigravity --event Stop";
+        assert!(!command_uses_current_smelt_hook_for_platform(
+            antigravity_with_amp,
+            "antigravity",
+            "Stop",
+            true,
+        ));
+
+        let stop_failure = "C:/Users/Administrator/.smelt/bin/smelt-notify.exe --provider claude --event StopFailure";
+        assert!(!command_uses_current_smelt_hook_for_platform(
+            stop_failure,
+            "claude",
+            "Stop",
+            true,
+        ));
+        assert!(command_uses_current_smelt_hook_for_platform(
+            stop_failure,
+            "claude",
+            "StopFailure",
+            true,
+        ));
+        assert!(!command_uses_current_smelt_hook_for_platform(
+            stop_failure,
+            "antigravity",
+            "StopFailure",
+            true,
         ));
     }
 
@@ -1854,8 +2175,31 @@ mod hook_file_tests {
                 "Stop": [{"type":"command","command":"/tmp/other-stop-hook"}]
             },
             "smelt-status-notifications": {
+                "PreInvocation": [
+                    {
+                        "type": "command",
+                        "command": "SMELT_HOOK_PROVIDER=antigravity SMELT_HOOK_EVENT=PreInvocation 'C:\\Users\\Administrator\\.smelt\\bin\\smelt-notify.exe'"
+                    }
+                ],
                 "PostInvocation": [
                     {"type":"command","command":"/tmp/other-invocation-hook"}
+                ],
+                "PostToolUse": [
+                    {
+                        "matcher": "",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": "SMELT_HOOK_PROVIDER=antigravity SMELT_HOOK_EVENT=PostToolUse 'C:\\Users\\Administrator\\.smelt\\bin\\smelt-notify.exe'"
+                            }
+                        ]
+                    }
+                ],
+                "Stop": [
+                    {
+                        "type": "command",
+                        "command": "SMELT_HOOK_PROVIDER=antigravity SMELT_HOOK_EVENT=Stop 'C:\\Users\\Administrator\\.smelt\\bin\\smelt-notify.exe'"
+                    }
                 ]
             }
         });

@@ -27,6 +27,8 @@ pub(crate) struct ResumeLaunch {
     /// 续接的新终端沿用原来的身份，不等下一次 hook 才能再次续接。
     pub(crate) provider: String,
     pub(crate) conversation_id: String,
+    /// 上一次停机前记下的会话标题（若有），重新打开终端时立即还原，不等下一次 hook。
+    pub(crate) title: Option<String>,
 }
 
 /// 这个终端能不能续接、怎么续接。
@@ -64,7 +66,53 @@ pub(crate) fn resume_launch(
         launch: launch.map(str::to_string),
         provider: provider.to_string(),
         conversation_id: conversation_id.to_string(),
+        title: None,
     })
+}
+
+/// 从启动命令本身解析续接身份（如历史页「CLI/TUI 继续」拼出的 `agy ... --conversation '<id>'`）。
+///
+/// 不依赖 hook 才能认出这段终端对应的对话：Antigravity 续接已有对话时不触发 `SessionStart`，
+/// 用户发下一条消息前都不会有 hook；提前解析出身份即可在终端打开瞬间查到标题和用户改名。
+pub(crate) fn launch_resume_identity(launch: &str) -> Option<(TerminalAgentKind, String)> {
+    let words = words(launch)?;
+    let (prog_index, kind) = program(&words)?;
+    let syntax = kind.cli_resume_syntax()?;
+    let takes_value = |index: usize| {
+        words
+            .get(index)
+            .is_some_and(|word| !word.value.starts_with('-'))
+    };
+    let mut found: Option<&str> = None;
+    match flag_of(syntax) {
+        Some(flag) => {
+            let mut index = prog_index + 1;
+            while index < words.len() {
+                let value = &words[index].value;
+                if value == flag {
+                    if takes_value(index + 1) {
+                        found = Some(&words[index + 1].value);
+                        index += 1;
+                    }
+                } else if let Some(rest) =
+                    value.strip_prefix(flag).and_then(|r| r.strip_prefix('='))
+                {
+                    found = Some(rest);
+                }
+                index += 1;
+            }
+        }
+        None => {
+            if let Some(index) =
+                (prog_index + 1..words.len()).find(|&index| words[index].value == "resume")
+                && takes_value(index + 1)
+            {
+                found = Some(&words[index + 1].value);
+            }
+        }
+    }
+    let id = found?.trim();
+    (!id.is_empty()).then(|| (kind, id.to_string()))
 }
 
 /// 启动命令里的一个词：`raw` 是原文（带引号），`value` 是 shell 去掉引号后的值。
@@ -379,5 +427,39 @@ mod tests {
             run(Some("claude"), "claude", "a b").as_deref(),
             Some("claude --resume 'a b'")
         );
+    }
+
+    #[test]
+    fn launch_resume_identity_extracts_provider_and_id_from_cli_resume_commands() {
+        assert_eq!(
+            launch_resume_identity(
+                "agy --dangerously-skip-permissions --conversation 'a6480b37-946d-4684-b32a-d8de18ccbaa5'"
+            ),
+            Some((
+                TerminalAgentKind::Antigravity,
+                "a6480b37-946d-4684-b32a-d8de18ccbaa5".to_string()
+            ))
+        );
+        assert_eq!(
+            launch_resume_identity("agy --conversation=conv-2"),
+            Some((TerminalAgentKind::Antigravity, "conv-2".to_string()))
+        );
+        assert_eq!(
+            launch_resume_identity("claude --dangerously-skip-permissions --resume 'c-1'"),
+            Some((TerminalAgentKind::Claude, "c-1".to_string()))
+        );
+        assert_eq!(
+            launch_resume_identity("codex --full-auto resume 't-9'"),
+            Some((TerminalAgentKind::Codex, "t-9".to_string()))
+        );
+        assert_eq!(
+            launch_resume_identity("copilot --allow-all --resume='cp-3'"),
+            Some((TerminalAgentKind::Copilot, "cp-3".to_string()))
+        );
+        assert_eq!(
+            launch_resume_identity("agy --dangerously-skip-permissions"),
+            None
+        );
+        assert_eq!(launch_resume_identity("claude --resume --model opus"), None);
     }
 }
