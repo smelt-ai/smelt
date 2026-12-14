@@ -935,46 +935,6 @@ export function MessageList(props: {
                 </View>
               </If>
 
-              {/* 2b. /compact 静默压缩进度或完成提示 */}
-              <If when={kind() === "compact_status"}>
-                <If
-                  when={Boolean(r().active)}
-                  else={
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 10,
-                        paddingVertical: 10,
-                      }}
-                    >
-                      <View class="h-px flex-1 bg-border" />
-                      <Text class="text-(length:--type-text-xsmall) text-faint">
-                        {r().elapsedMs != null
-                          ? `${ct("entry.compacted")} · ${formatDuration(r().elapsedMs)}`
-                          : ct("entry.compacted")}
-                      </Text>
-                      <View class="h-px flex-1 bg-border" />
-                    </View>
-                  }
-                >
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      paddingVertical: 4,
-                      paddingHorizontal: 8,
-                    }}
-                  >
-                    <SmeltIcon spin={isVisible()} size={12} color={look().palette.muted} />
-                    <Text class="text-(length:--type-text-xsmall) text-muted-foreground">
-                      {ct("usage.compacting")}
-                    </Text>
-                  </View>
-                </If>
-              </If>
-
               {/* 3. 具体消息条目 */}
               <If when={kind() === "entry"}>
                 <View style={{ width: "100%", paddingLeft: r().inProcess ? 14 : 0 }}>

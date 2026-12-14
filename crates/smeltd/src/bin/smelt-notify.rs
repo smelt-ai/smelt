@@ -24,38 +24,30 @@ use smelt_runtime_client::protocol::daemon::DaemonOperation;
 fn main() {
     // 用户级 hooks 在 Smelt 外也会运行；即使下方因缺少 SMELT_* 环境变量而退出，
     // 仍要给 agent 一个合法、无副作用的 hook 响应。
-    let (cli_provider, cli_event) = parse_hook_cli_args(std::env::args());
-    let provider = cli_provider
-        .or_else(|| std::env::var("SMELT_HOOK_PROVIDER").ok())
-        .unwrap_or_else(|| "claude".into());
-    let fallback_event = cli_event.or_else(|| std::env::var("SMELT_HOOK_EVENT").ok());
-    if let Some(response) = hook_response(&provider, fallback_event.as_deref().unwrap_or_default())
-    {
+    let Some((provider, event)) = hook_args(std::env::args().skip(1)) else {
+        // 升级前装的旧格式 hook 不带参数：先放行，桌面端启动时会重装成新格式。
+        println!("{{}}");
+        return;
+    };
+    if let Some(response) = hook_response(&provider, &event) {
         println!("{response}");
     }
-    let _ = run(&provider, fallback_event.as_deref());
+    let _ = run(&provider, &event);
 }
 
-fn parse_hook_cli_args(args: impl IntoIterator<Item = String>) -> (Option<String>, Option<String>) {
+/// 装 hook 时写进命令行的 `--provider <agent> --event <注册的事件>`。不用环境变量传：
+/// Windows 上 agent 用 cmd 或 PowerShell 跑 hook，`NAME=value 命令` 是 POSIX shell 的写法。
+fn hook_args(mut args: impl Iterator<Item = String>) -> Option<(String, String)> {
     let mut provider = None;
     let mut event = None;
-    let mut iter = args.into_iter().skip(1);
-    while let Some(arg) = iter.next() {
-        if arg == "--provider" {
-            if let Some(value) = iter.next() {
-                provider = Some(value);
-            }
-        } else if let Some(value) = arg.strip_prefix("--provider=") {
-            provider = Some(value.to_string());
-        } else if arg == "--event" {
-            if let Some(value) = iter.next() {
-                event = Some(value);
-            }
-        } else if let Some(value) = arg.strip_prefix("--event=") {
-            event = Some(value.to_string());
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--provider" => provider = args.next(),
+            "--event" => event = args.next(),
+            _ => {}
         }
     }
-    (provider, event)
+    Some((provider?, event?))
 }
 
 fn hook_response(provider: &str, event: &str) -> Option<&'static str> {
@@ -72,7 +64,7 @@ fn hook_response(provider: &str, event: &str) -> Option<&'static str> {
     }
 }
 
-fn run(provider: &str, fallback_event: Option<&str>) -> Option<()> {
+fn run(provider: &str, registered_event: &str) -> Option<()> {
     // 没设这两个 env 说明不在 smelt 会话里跑（用户在别的终端直接用 Claude Code），
     // 静默退出——这不是错误，是正常情况。
     let session_id = std::env::var("SMELT_SESSION_ID").ok()?;
@@ -82,7 +74,8 @@ fn run(provider: &str, fallback_event: Option<&str>) -> Option<()> {
     std::io::stdin().read_to_string(&mut input).ok()?;
     let hook: serde_json::Value = serde_json::from_str(&input).ok()?;
 
-    let event = normalize_hook_event(&hook, provider, fallback_event)?;
+    let event_name = hook_event_name(&hook, registered_event);
+    let event = normalize_hook_event(&hook, provider, &event_name)?;
     // 一条只发一次，并等 daemon 确认 reducer 已提交。provider 的 hooks 是同步
     // 生命周期边沿；本 helper 退出后它才会继续下一步，因此确认把原始事件顺序
     // 延伸到 daemon。超时/断线也绝不重放，避免“结果未知”变成重复事件。
@@ -97,9 +90,9 @@ fn run(provider: &str, fallback_event: Option<&str>) -> Option<()> {
     // 生命周期事件先发，再去查标题：标题要读文件或别人的库，hook 有超时，被拖住时宁可
     // 丢标题，不丢状态。
     send(&event);
-    let title = claude_title_event_with_fallback(&hook, provider, fallback_event)
-        .or_else(|| antigravity_title_event_with_fallback(&hook, provider, fallback_event, None))
-        .or_else(|| codex_title_event_with_fallback(&hook, provider, fallback_event, None));
+    let title = claude_title_event(&hook, provider, &event_name)
+        .or_else(|| antigravity_title_event(&hook, provider, &event_name, None))
+        .or_else(|| codex_title_event(&hook, provider, &event_name, None));
     if let Some(title) = title {
         send(&title);
     }
@@ -143,40 +136,22 @@ fn normalize_hook_event_name(event: &str) -> &str {
     }
 }
 
-/// Grok 原生 payload 用 hookEventName + snake_case；其它兼容来源常用
-/// hook_event_name。CLI `--event` 或环境变量只作为缺少原生字段时的兜底。
-fn hook_event_name_with_fallback(
-    hook: &serde_json::Value,
-    fallback_event: Option<&str>,
-) -> Option<String> {
-    hook["hook_event_name"]
+/// 以 hook 自带的事件名为准（Grok 原生 payload 用 hookEventName + snake_case，其它兼容
+/// 来源常用 hook_event_name）；不带的（Copilot）用装 hook 时注册的。
+fn hook_event_name(hook: &serde_json::Value, registered: &str) -> String {
+    let name = hook["hook_event_name"]
         .as_str()
         .or_else(|| hook["hookEventName"].as_str())
-        .map(str::to_string)
-        .or_else(|| {
-            fallback_event
-                .map(str::trim)
-                .filter(|event| !event.is_empty())
-                .map(str::to_string)
-        })
-        .map(|event| normalize_hook_event_name(&event).to_string())
-}
-
-#[cfg(test)]
-fn normalize_hook_event_for_provider(
-    hook: &serde_json::Value,
-    provider: &str,
-) -> Option<AgentEvent> {
-    normalize_hook_event(hook, provider, None)
+        .unwrap_or(registered);
+    normalize_hook_event_name(name).to_string()
 }
 
 fn normalize_hook_event(
     hook: &serde_json::Value,
     provider: &str,
-    fallback_event: Option<&str>,
+    event: &str,
 ) -> Option<AgentEvent> {
-    let event = hook_event_name_with_fallback(hook, fallback_event)?;
-    let kind_and_message = match event.as_str() {
+    let kind_and_message = match event {
         // 会话刚起、hooks 链路第一次有机会发声——不上报的话，Idle 态和「hooks
         // 根本没装/装的是旧配置/socket 连不上」在 UI 上长得一模一样；有这一条，
         // DaemonStates 里出现记录本身就是「链路确认通了」的信号。
@@ -369,13 +344,11 @@ fn build_agent_event(
     match kind {
         AgentEventKind::PromptSubmitted => {
             // 后台子智能体跑完，Claude 用一条 `<task-notification>` prompt 叫醒主回合。它照样
-            // 打开回合，但不是用户说的话，不能拿来起名。Antigravity 新对话在摘要标题落库前，
-            // 先用 `lastUserInput` 兜底（已有标题时 reducer 的 `note_prompt_fallback` 不会覆盖）。
-            let prompt = hook["prompt"].as_str().or_else(|| {
-                (provider == "antigravity" && !is_antigravity_subagent(hook, provider))
-                    .then(|| hook["lastUserInput"].as_str())
-                    .flatten()
-            });
+            // 打开回合，但不是用户说的话，不能拿来起名。Antigravity 的 PreInvocation 不带
+            // `prompt`，用户最后说的话在 `lastUserInput`。
+            let prompt = hook["prompt"]
+                .as_str()
+                .or_else(|| hook["lastUserInput"].as_str());
             event.conversation_title = prompt
                 .filter(|prompt| !prompt.trim_start().starts_with("<task-notification>"))
                 .and_then(smelt_core::session_title::prompt_title);
@@ -525,6 +498,18 @@ fn describe_antigravity_progress(hook: &serde_json::Value) -> Option<String> {
     })
 }
 
+/// agy 1.5 的 `terminationReason` 里表示这一轮没做完的几种。其余（`NO_TOOL_CALL` 正常说完、
+/// `TERMINAL_STEP_TYPE` 等）都是正常收尾。
+const ANTIGRAVITY_FAILED_TERMINATIONS: &[&str] = &[
+    "ERROR",
+    "MAX_INVOCATIONS",
+    "MAX_FORCED_INVOCATIONS",
+    "MAX_TOKEN_BUDGET_EXCEEDED",
+    "USER_CANCELED",
+];
+
+/// 主会话的 Stop。`fullyIdle: false` 是还有后台子智能体或命令在跑：agy 等它们跑完会再调一次
+/// 主会话，那次 Stop 才是收尾。
 fn normalize_antigravity_stop(
     hook: &serde_json::Value,
 ) -> Option<(AgentEventKind, Option<String>)> {
@@ -532,20 +517,10 @@ fn normalize_antigravity_stop(
         .as_str()
         .map(str::trim)
         .filter(|error| !error.is_empty());
-    let reason = hook["terminationReason"]
+    let failed_reason = hook["terminationReason"]
         .as_str()
-        .map(str::trim)
-        .filter(|reason| !reason.is_empty());
-    let reason_is_failure = reason.is_some_and(|reason| {
-        let reason = reason.to_ascii_lowercase();
-        reason.contains("error")
-            || reason.contains("fail")
-            || reason.contains("max_")
-            || reason.contains("cancel")
-            || reason.contains("abort")
-    });
-    if error.is_some() || reason_is_failure {
-        let detail = error.or(reason).unwrap_or("unknown error");
+        .filter(|reason| ANTIGRAVITY_FAILED_TERMINATIONS.contains(reason));
+    if let Some(detail) = error.or(failed_reason) {
         return Some((
             AgentEventKind::TurnFailed,
             Some(format!(
@@ -554,32 +529,24 @@ fn normalize_antigravity_stop(
             )),
         ));
     }
-    let background_running = match hook["fullyIdle"].as_bool() {
-        Some(false) => true,
-        Some(true) => false,
-        // agy 的 StopHookArgs.fully_idle 是 proto3 非 optional bool，protojson 默认省略 false。
-        // 正常结束一轮（带 terminationReason）却未显式给出 fullyIdle: true，说明还有后台子任务在跑。
-        None => reason.is_some(),
-    };
-    if background_running {
-        Some((
+    if hook["fullyIdle"].as_bool() == Some(false) {
+        return Some((
             AgentEventKind::ToolFinished,
             Some("Background tasks are still running".to_string()),
-        ))
-    } else {
-        Some((AgentEventKind::TurnSucceeded, None))
+        ));
     }
+    Some((AgentEventKind::TurnSucceeded, None))
 }
 
-/// Antigravity 的子智能体是一段独立的会话，hook 带的是它自己的 id，也不带上级是谁
-/// （`parentConversationId` 这类字段定义里有、实际不填）。照原样上报，守护会当成用户在
-/// 终端里换了一段对话，把名字清掉。能认出它的是 `lastUserInput`：子智能体的任务是主会话
-/// 派的，这一项一直是空；主会话的每条 hook 都带着用户最后说的话。
+/// Antigravity 的子智能体是一段独立的会话，hook 带的是它自己的 `conversationId`；
+/// `rootConversationId` 指向主会话（主会话两者相同）。照原样上报，守护会当成用户在终端里
+/// 换了一段对话；它的 Stop 也不是主回合收尾。
 fn is_antigravity_subagent(hook: &serde_json::Value, provider: &str) -> bool {
     provider == "antigravity"
-        && hook["lastUserInput"]
+        && hook["rootConversationId"]
             .as_str()
-            .is_none_or(|input| input.trim().is_empty())
+            .filter(|root| !root.is_empty())
+            .is_some_and(|root| hook["conversationId"].as_str() != Some(root))
 }
 
 /// Claude Stop / SubagentStop 的 `background_tasks` 里还在跑的子智能体和 workflow 个数。
@@ -603,23 +570,11 @@ fn running_background_agents(hook: &serde_json::Value) -> usize {
 ///
 /// `/rename`、`--name` 起的名优先：SessionStart、UserPromptSubmit 的 `session_title`
 /// 直接带着，Stop 不带，从转录里读。其次是 Claude 自己生成的标题，只有转录里有。
-#[cfg(test)]
-fn claude_title_event(hook: &serde_json::Value, provider: &str) -> Option<AgentEvent> {
-    claude_title_event_with_fallback(hook, provider, None)
-}
-
-fn claude_title_event_with_fallback(
-    hook: &serde_json::Value,
-    provider: &str,
-    fallback_event: Option<&str>,
-) -> Option<AgentEvent> {
+fn claude_title_event(hook: &serde_json::Value, provider: &str, event: &str) -> Option<AgentEvent> {
     if provider != "claude" {
         return None;
     }
-    if !matches!(
-        hook_event_name_with_fallback(hook, fallback_event)?.as_str(),
-        "SessionStart" | "UserPromptSubmit" | "Stop"
-    ) {
+    if !matches!(event, "SessionStart" | "UserPromptSubmit" | "Stop") {
         return None;
     }
     let title = hook["session_title"]
@@ -636,28 +591,16 @@ fn claude_title_event_with_fallback(
 /// Antigravity 不发标题变更事件；生成的摘要标题和 `/rename` 都存在它的会话索引库里。
 /// agy 第一轮前后才生成标题，所以每轮开头（PreInvocation）和结束（Stop）都查一次。
 /// `root` 只给测试指定数据目录；正常运行时跟 agy 一样认 `GEMINI_HOME`。
-#[cfg(test)]
 fn antigravity_title_event(
     hook: &serde_json::Value,
     provider: &str,
-    root: Option<&str>,
-) -> Option<AgentEvent> {
-    antigravity_title_event_with_fallback(hook, provider, None, root)
-}
-
-fn antigravity_title_event_with_fallback(
-    hook: &serde_json::Value,
-    provider: &str,
-    fallback_event: Option<&str>,
+    event: &str,
     root: Option<&str>,
 ) -> Option<AgentEvent> {
     if provider != "antigravity" || is_antigravity_subagent(hook, provider) {
         return None;
     }
-    if !matches!(
-        hook_event_name_with_fallback(hook, fallback_event)?.as_str(),
-        "PreInvocation" | "Stop" | "stop"
-    ) {
+    if !matches!(event, "PreInvocation" | "Stop" | "stop") {
         return None;
     }
     let conversation_id = hook_conversation_id(hook)?;
@@ -671,28 +614,16 @@ fn antigravity_title_event_with_fallback(
 /// `session_history::codex_thread_title`。名字在首条消息之后异步生成，所以会话开始
 /// （续接时已有名字）、每轮开头和结束都查一次。`codex_home` 只给测试指定目录；正常运行时
 /// 跟 Codex 一样认 `CODEX_HOME`。
-#[cfg(test)]
 fn codex_title_event(
     hook: &serde_json::Value,
     provider: &str,
-    codex_home: Option<&str>,
-) -> Option<AgentEvent> {
-    codex_title_event_with_fallback(hook, provider, None, codex_home)
-}
-
-fn codex_title_event_with_fallback(
-    hook: &serde_json::Value,
-    provider: &str,
-    fallback_event: Option<&str>,
+    event: &str,
     codex_home: Option<&str>,
 ) -> Option<AgentEvent> {
     if provider != "codex" {
         return None;
     }
-    if !matches!(
-        hook_event_name_with_fallback(hook, fallback_event)?.as_str(),
-        "SessionStart" | "UserPromptSubmit" | "Stop"
-    ) {
+    if !matches!(event, "SessionStart" | "UserPromptSubmit" | "Stop") {
         return None;
     }
     let thread_id = hook_conversation_id(hook)?;
@@ -789,8 +720,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// hook 事件 → (kind, message)：断言用的形状适配，包的是
-    /// prod 的 `normalize_hook_event_for_provider`。
+    /// 测试 payload 都带事件名，注册时的事件名用不上。
+    fn normalize_hook_event_for_provider(
+        hook: &serde_json::Value,
+        provider: &str,
+    ) -> Option<AgentEvent> {
+        normalize_hook_event(hook, provider, &hook_event_name(hook, ""))
+    }
+
+    /// hook 事件 → (kind, message)：断言用的形状适配。
     fn map_hook_event(hook: &serde_json::Value) -> Option<(AgentEventKind, Option<String>)> {
         map_hook_event_for_provider(hook, "claude")
     }
@@ -1483,35 +1421,23 @@ mod tests {
     }
 
     #[test]
-    fn cli_args_parse_provider_and_event_flags() {
+    fn hook_args_need_provider_and_event() {
+        let args = |list: &[&str]| hook_args(list.iter().map(|arg| arg.to_string()));
         assert_eq!(
-            parse_hook_cli_args([
-                "smelt-notify".into(),
-                "--provider".into(),
-                "antigravity".into(),
-                "--event".into(),
-                "Stop".into(),
-            ]),
-            (Some("antigravity".into()), Some("Stop".into()))
+            args(&["--provider", "antigravity", "--event", "Stop"]),
+            Some(("antigravity".into(), "Stop".into()))
         );
-        assert_eq!(
-            parse_hook_cli_args([
-                "smelt-notify.exe".into(),
-                "--provider=codex".into(),
-                "--unknown".into(),
-                "--event=SessionStart".into(),
-            ]),
-            (Some("codex".into()), Some("SessionStart".into()))
-        );
-        assert_eq!(parse_hook_cli_args(["smelt-notify".into()]), (None, None));
-        let event = normalize_hook_event(
-            &json!({ "conversationId": "c1", "lastUserInput": "继续" }),
-            "antigravity",
-            Some("PreInvocation"),
-        )
-        .unwrap();
-        assert_eq!(event.kind, AgentEventKind::PromptSubmitted);
-        assert_eq!(event.conversation_id.as_deref(), Some("c1"));
+        assert_eq!(args(&["--provider", "codex"]), None);
+        assert_eq!(args(&[]), None);
+    }
+
+    /// Copilot 的 payload 不带事件名，只能用注册时写进命令行的。
+    #[test]
+    fn registered_event_covers_payloads_without_an_event_name() {
+        let hook = json!({ "sessionId": "s1" });
+        assert_eq!(hook_event_name(&hook, "sessionStart"), "sessionStart");
+        let grok = json!({ "hookEventName": "session_start" });
+        assert_eq!(hook_event_name(&grok, "SessionStart"), "SessionStart");
     }
 
     #[test]
@@ -1520,6 +1446,7 @@ mod tests {
             "hook_event_name": "PreInvocation",
             "invocationNum": 0,
             "conversationId": "conversation-1",
+            "rootConversationId": "conversation-1",
             "lastUserInput": "  修复 agy 标题\n和状态  "
         });
         let event = normalize_hook_event_for_provider(&hook, "antigravity").unwrap();
@@ -1535,7 +1462,9 @@ mod tests {
         let subagent = json!({
             "hook_event_name": "PreInvocation",
             "invocationNum": 0,
-            "conversationId": "child-1"
+            "conversationId": "child-1",
+            "rootConversationId": "conversation-1",
+            "lastUserInput": ""
         });
         let subagent_event = normalize_hook_event_for_provider(&subagent, "antigravity").unwrap();
         assert_eq!(subagent_event.kind, AgentEventKind::SubagentStarted);
@@ -1582,98 +1511,118 @@ mod tests {
 
     #[test]
     fn antigravity_stop_distinguishes_idle_background_and_failure() {
+        let stop = |fields: serde_json::Value| {
+            let mut hook = json!({
+                "hookEventName": "Stop",
+                "conversationId": "main",
+                "rootConversationId": "main",
+                "fullyIdle": true,
+                "terminationReason": "NO_TOOL_CALL",
+                "error": ""
+            });
+            for (key, value) in fields.as_object().unwrap() {
+                hook[key] = value.clone();
+            }
+            map_hook_event_for_provider(&hook, "antigravity")
+        };
+        assert_eq!(stop(json!({})), Some((AgentEventKind::TurnSucceeded, None)));
         assert_eq!(
-            map_hook_event_for_provider(
-                &json!({
-                    "hook_event_name": "Stop",
-                    "fullyIdle": true,
-                    "terminationReason": "NO_TOOL_CALL",
-                    "lastUserInput": "继续",
-                    "error": ""
-                }),
-                "antigravity"
-            ),
-            Some((AgentEventKind::TurnSucceeded, None))
-        );
-        assert_eq!(
-            map_hook_event_for_provider(
-                &json!({
-                    "hook_event_name": "Stop",
-                    "fullyIdle": false,
-                    "terminationReason": "NO_TOOL_CALL",
-                    "lastUserInput": "继续"
-                }),
-                "antigravity"
-            ),
-            Some((
-                AgentEventKind::ToolFinished,
-                Some("Background tasks are still running".to_string())
-            ))
-        );
-        // proto3 protojson 默认省略 false：主会话停下但还有后台子智能体在跑时，不带 fullyIdle。
-        assert_eq!(
-            map_hook_event_for_provider(
-                &json!({
-                    "hookEventName": "Stop",
-                    "terminationReason": "NO_TOOL_CALL",
-                    "lastUserInput": "继续"
-                }),
-                "antigravity"
-            ),
+            stop(json!({ "fullyIdle": false })),
             Some((
                 AgentEventKind::ToolFinished,
                 Some("Background tasks are still running".to_string())
             ))
         );
         assert_eq!(
-            map_hook_event_for_provider(
-                &json!({
-                    "hook_event_name": "Stop",
-                    "fullyIdle": true,
-                    "terminationReason": "error",
-                    "lastUserInput": "继续",
-                    "error": "rate limited"
-                }),
-                "antigravity"
-            ),
+            stop(json!({ "terminationReason": "ERROR", "error": "rate limited" })),
             Some((
                 AgentEventKind::TurnFailed,
                 Some("⚠ Antigravity stopped: rate limited".to_string())
             ))
         );
-        for reason in ["ERROR", "USER_CANCELED", "MAX_INVOCATIONS"] {
+        for reason in [
+            "ERROR",
+            "MAX_INVOCATIONS",
+            "MAX_FORCED_INVOCATIONS",
+            "MAX_TOKEN_BUDGET_EXCEEDED",
+            "USER_CANCELED",
+        ] {
             assert_eq!(
-                map_hook_event_for_provider(
-                    &json!({
-                        "hookEventName": "Stop",
-                        "terminationReason": reason,
-                        "lastUserInput": "继续"
-                    }),
-                    "antigravity"
-                ),
+                stop(json!({ "terminationReason": reason, "fullyIdle": false })),
                 Some((
                     AgentEventKind::TurnFailed,
                     Some(format!("⚠ Antigravity stopped: {reason}"))
                 )),
-                "失败/中断即便省略 fullyIdle 也应标为失败: {reason}"
             );
         }
         assert_eq!(
-            map_hook_event_for_provider(
-                &json!({
-                    "hook_event_name": "stop",
-                    "fullyIdle": false,
-                    "terminationReason": "model_stop",
-                    "lastUserInput": "继续"
-                }),
-                "antigravity"
-            ),
-            Some((
-                AgentEventKind::ToolFinished,
-                Some("Background tasks are still running".to_string())
-            )),
-            "Antigravity 小写 stop 也必须看 fullyIdle"
+            stop(json!({ "terminationReason": "TERMINAL_STEP_TYPE" })),
+            Some((AgentEventKind::TurnSucceeded, None))
         );
+    }
+
+    /// agy 1.5.28 实抓的 hook 序列（只留用到的字段）。前台子智能体的 Stop 夹在主会话第 3 次
+    /// 模型调用中间；后台子智能体跑完后 agy 再调一次主会话。两种都只有主会话最后那次 Stop 收尾。
+    #[test]
+    fn antigravity_subagent_stops_never_end_the_main_turn() {
+        const FOREGROUND: &str = r#"
+{"hookEventName":"SessionStart","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent"}
+{"hookEventName":"PreInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":0}
+{"hookEventName":"SessionStart","conversationId":"sub","rootConversationId":"main","lastUserInput":""}
+{"hookEventName":"PostToolUse","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","error":""}
+{"hookEventName":"PreInvocation","conversationId":"sub","rootConversationId":"main","lastUserInput":"","invocationNum":0}
+{"hookEventName":"PostInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":0}
+{"hookEventName":"PreInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":1}
+{"hookEventName":"PostToolUse","conversationId":"sub","rootConversationId":"main","lastUserInput":"","error":""}
+{"hookEventName":"PostInvocation","conversationId":"sub","rootConversationId":"main","lastUserInput":"","invocationNum":0}
+{"hookEventName":"PreInvocation","conversationId":"sub","rootConversationId":"main","lastUserInput":"","invocationNum":1}
+{"hookEventName":"PostInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":1}
+{"hookEventName":"PreInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":2}
+{"hookEventName":"PostInvocation","conversationId":"sub","rootConversationId":"main","lastUserInput":"","invocationNum":1}
+{"hookEventName":"Stop","conversationId":"sub","rootConversationId":"main","lastUserInput":"","fullyIdle":true,"terminationReason":"NO_TOOL_CALL","error":""}
+{"hookEventName":"PostInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":2}
+{"hookEventName":"Stop","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","fullyIdle":true,"terminationReason":"NO_TOOL_CALL","error":""}
+"#;
+        const BACKGROUND: &str = r#"
+{"hookEventName":"SessionStart","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent"}
+{"hookEventName":"PreInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":0}
+{"hookEventName":"PostToolUse","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","error":""}
+{"hookEventName":"SessionStart","conversationId":"sub","rootConversationId":"main","lastUserInput":""}
+{"hookEventName":"PostInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":0}
+{"hookEventName":"PreInvocation","conversationId":"sub","rootConversationId":"main","lastUserInput":"","invocationNum":0}
+{"hookEventName":"PreInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":1}
+{"hookEventName":"PostInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":1}
+{"hookEventName":"Stop","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","fullyIdle":false,"terminationReason":"NO_TOOL_CALL","error":""}
+{"hookEventName":"PostInvocation","conversationId":"sub","rootConversationId":"main","lastUserInput":"","invocationNum":0}
+{"hookEventName":"Stop","conversationId":"sub","rootConversationId":"main","lastUserInput":"","fullyIdle":true,"terminationReason":"NO_TOOL_CALL","error":""}
+{"hookEventName":"PreInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":0}
+{"hookEventName":"PostInvocation","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","invocationNum":0}
+{"hookEventName":"Stop","conversationId":"main","rootConversationId":"main","lastUserInput":"Delegate to a subagent","fullyIdle":true,"terminationReason":"NO_TOOL_CALL","error":""}
+"#;
+        for (name, sequence) in [("foreground", FOREGROUND), ("background", BACKGROUND)] {
+            let events: Vec<AgentEvent> = sequence
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(|line| serde_json::from_str(line).unwrap())
+                .filter_map(|hook| normalize_hook_event_for_provider(&hook, "antigravity"))
+                .collect();
+            let finished: Vec<usize> = events
+                .iter()
+                .enumerate()
+                .filter(|(_, event)| {
+                    event.kind.occupancy()
+                        == smelt_core::agent_event::Occupancy::Finish { failed: false }
+                })
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(finished, vec![events.len() - 1], "{name}");
+            assert!(
+                events
+                    .iter()
+                    .all(|event| event.conversation_id.as_deref() != Some("sub")),
+                "{name}"
+            );
+        }
     }
 
     /// 实测顺序：派出后台子智能体 → 主回合 Stop（子智能体都还在跑）→ 几分钟后子智能体结束、
@@ -1804,7 +1753,8 @@ mod tests {
                 "session_id": "s",
                 "transcript_path": transcript_path,
             });
-            let event = claude_title_event(&hook, "claude").expect(name);
+            let event =
+                claude_title_event(&hook, "claude", &hook_event_name(&hook, "")).expect(name);
             assert_eq!(event.kind, AgentEventKind::SessionTitleChanged);
             assert_eq!(event.conversation_id.as_deref(), Some("s"));
             assert_eq!(
@@ -1820,7 +1770,7 @@ mod tests {
             "transcript_path": transcript_path,
         });
         assert_eq!(
-            claude_title_event(&renamed, "claude")
+            claude_title_event(&renamed, "claude", &hook_event_name(&renamed, ""))
                 .and_then(|event| event.conversation_title)
                 .as_deref(),
             Some("我起的名")
@@ -1828,13 +1778,13 @@ mod tests {
 
         let tool = json!({ "hook_event_name": "PreToolUse", "transcript_path": transcript_path });
         assert_eq!(
-            claude_title_event(&tool, "claude"),
+            claude_title_event(&tool, "claude", &hook_event_name(&tool, "")),
             None,
             "工具事件不读转录"
         );
         let codex = json!({ "hook_event_name": "Stop", "transcript_path": transcript_path });
         assert_eq!(
-            claude_title_event(&codex, "codex"),
+            claude_title_event(&codex, "codex", &hook_event_name(&codex, "")),
             None,
             "转录格式只认 Claude 的"
         );
@@ -1855,17 +1805,27 @@ mod tests {
         let dir = home.to_str();
         for name in ["SessionStart", "UserPromptSubmit", "Stop"] {
             let hook = json!({ "hook_event_name": name, "session_id": "t1" });
-            let event = codex_title_event(&hook, "codex", dir).expect(name);
+            let event =
+                codex_title_event(&hook, "codex", &hook_event_name(&hook, ""), dir).expect(name);
             assert_eq!(event.kind, AgentEventKind::SessionTitleChanged);
             assert_eq!(event.conversation_id.as_deref(), Some("t1"));
             assert_eq!(event.conversation_title.as_deref(), Some("修复侧栏标题"));
         }
         let tool = json!({ "hook_event_name": "PostToolUse", "session_id": "t1" });
-        assert_eq!(codex_title_event(&tool, "codex", dir), None);
+        assert_eq!(
+            codex_title_event(&tool, "codex", &hook_event_name(&tool, ""), dir),
+            None
+        );
         let other = json!({ "hook_event_name": "Stop", "session_id": "t1" });
-        assert_eq!(codex_title_event(&other, "claude", dir), None);
+        assert_eq!(
+            codex_title_event(&other, "claude", &hook_event_name(&other, ""), dir),
+            None
+        );
         let unknown = json!({ "hook_event_name": "Stop", "session_id": "t2" });
-        assert_eq!(codex_title_event(&unknown, "codex", dir), None);
+        assert_eq!(
+            codex_title_event(&unknown, "codex", &hook_event_name(&unknown, ""), dir),
+            None
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1885,18 +1845,29 @@ mod tests {
         for name in ["PreInvocation", "Stop"] {
             let hook =
                 json!({ "hook_event_name": name, "conversationId": "c1", "lastUserInput": "hi" });
-            let event = antigravity_title_event(&hook, "antigravity", dir).expect(name);
+            let event =
+                antigravity_title_event(&hook, "antigravity", &hook_event_name(&hook, ""), dir)
+                    .expect(name);
             assert_eq!(event.kind, AgentEventKind::SessionTitleChanged);
             assert_eq!(event.conversation_id.as_deref(), Some("c1"));
             assert_eq!(event.conversation_title.as_deref(), Some("Scheduled Post"));
         }
         let tool = json!({ "hook_event_name": "PostToolUse", "conversationId": "c1" });
-        assert_eq!(antigravity_title_event(&tool, "antigravity", dir), None);
+        assert_eq!(
+            antigravity_title_event(&tool, "antigravity", &hook_event_name(&tool, ""), dir),
+            None
+        );
         let other = json!({ "hook_event_name": "Stop", "conversationId": "c1" });
-        assert_eq!(antigravity_title_event(&other, "claude", dir), None);
+        assert_eq!(
+            antigravity_title_event(&other, "claude", &hook_event_name(&other, ""), dir),
+            None
+        );
         let unknown =
             json!({ "hook_event_name": "Stop", "conversationId": "c2", "lastUserInput": "hi" });
-        assert_eq!(antigravity_title_event(&unknown, "antigravity", dir), None);
+        assert_eq!(
+            antigravity_title_event(&unknown, "antigravity", &hook_event_name(&unknown, ""), dir),
+            None
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1906,22 +1877,26 @@ mod tests {
     fn antigravity_subagent_hooks_do_not_rebind_the_conversation() {
         let main = json!({
             "hookEventName": "PreInvocation", "invocationNum": 0, "initialNumSteps": 1,
-            "conversationId": "main", "lastUserInput": "Start two research subagents"
+            "conversationId": "main", "rootConversationId": "main",
+            "lastUserInput": "Start two research subagents"
         });
         let child = json!({
             "hookEventName": "PreInvocation", "invocationNum": 0, "initialNumSteps": 0,
-            "conversationId": "child", "lastUserInput": ""
+            "conversationId": "child", "rootConversationId": "main", "lastUserInput": ""
         });
         let child_stop = json!({
             "hookEventName": "Stop", "fullyIdle": true, "terminationReason": "NO_TOOL_CALL",
-            "conversationId": "child"
+            "conversationId": "child", "rootConversationId": "main"
         });
         let main = normalize_hook_event_for_provider(&main, "antigravity").unwrap();
         assert_eq!(main.conversation_id.as_deref(), Some("main"));
         let child_event = normalize_hook_event_for_provider(&child, "antigravity").unwrap();
         assert_eq!(child_event.kind, AgentEventKind::SubagentStarted);
         assert_eq!(child_event.conversation_id, None);
-        assert_eq!(antigravity_title_event(&child, "antigravity", None), None);
+        assert_eq!(
+            antigravity_title_event(&child, "antigravity", &hook_event_name(&child, ""), None),
+            None
+        );
         let child_stop_event =
             normalize_hook_event_for_provider(&child_stop, "antigravity").unwrap();
         assert_eq!(
@@ -1931,7 +1906,12 @@ mod tests {
         );
         assert_eq!(child_stop_event.conversation_id, None);
         assert_eq!(
-            antigravity_title_event(&child_stop, "antigravity", None),
+            antigravity_title_event(
+                &child_stop,
+                "antigravity",
+                &hook_event_name(&child_stop, ""),
+                None
+            ),
             None
         );
         // 只认 Antigravity：别家的 hook 不带这一项也照常绑定。

@@ -1,19 +1,11 @@
-//! 交互终端起哪个 shell、怎么起，往它的命令行里拼参数时怎么引用。
+//! 交互终端起哪个 shell、怎么起；往命令行里拼参数的引用见 `smelt_core::shell`。
 //!
 //! Unix 用 `$SHELL`，起成 login + interactive。Windows 和 Windows Terminal、VS Code 的
 //! 默认一致：PowerShell 7（`pwsh`）→ 系统自带的 Windows PowerShell 5.1 → `COMSPEC`（cmd）。
 //! `COMSPEC` 是给批处理和 `system()` 用的命令解释器，不是用户的交互 shell；自动化和后台
 //! 任务的单行命令仍走 `cmd /d /c`（见 `smelt_model::automation`）。
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ShellKind {
-    Posix,
-    // 只有 Windows 的 `detect` 会挑出这两种；别的平台也留着，让拼参数和引用的测试在 Mac 上照跑。
-    #[cfg_attr(not(windows), allow(dead_code))]
-    PowerShell,
-    #[cfg_attr(not(windows), allow(dead_code))]
-    Cmd,
-}
+pub(crate) use smelt_core::shell::ShellKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TerminalShell {
@@ -66,35 +58,6 @@ impl TerminalShell {
                 vec!["/d".to_string(), "/k".to_string(), launch.to_string()]
             }
             (ShellKind::Cmd, None) => vec!["/d".to_string(), "/k".to_string()],
-        }
-    }
-
-    /// 把一个参数作为单个词拼进 [`Self::launch_args`] 的命令。只含字母数字和 `-_.` 的
-    /// 原样返回。cmd 没有能转义 `"` 和 `%` 的引号，碰到它们返回 None，调用方别拼。
-    pub(crate) fn quote(&self, value: &str) -> Option<String> {
-        if !value.is_empty()
-            && value
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-        {
-            return Some(value.to_string());
-        }
-        match self.kind {
-            ShellKind::Posix => Some(format!("'{}'", value.replace('\'', "'\"'\"'"))),
-            // PowerShell 把弯引号也当单引号，单引号字符串里一律写两遍。
-            ShellKind::PowerShell => {
-                let mut quoted = String::with_capacity(value.len() + 2);
-                quoted.push('\'');
-                for ch in value.chars() {
-                    if matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
-                        quoted.push(ch);
-                    }
-                    quoted.push(ch);
-                }
-                quoted.push('\'');
-                Some(quoted)
-            }
-            ShellKind::Cmd => (!value.contains(['"', '%'])).then(|| format!("\"{value}\"")),
         }
     }
 }
@@ -185,28 +148,6 @@ mod tests {
             ["/d", "/k", "claude --dangerously-skip-permissions"]
         );
         assert_eq!(shell("cmd.exe", ShellKind::Cmd).launch_args(None), ["/d", "/k"]);
-    }
-
-    #[test]
-    fn quoting_follows_the_shell() {
-        let posix = shell("/bin/zsh", ShellKind::Posix);
-        let powershell = shell("pwsh.exe", ShellKind::PowerShell);
-        let cmd = shell("cmd.exe", ShellKind::Cmd);
-        for shell in [&posix, &powershell, &cmd] {
-            assert_eq!(shell.quote("abc-1_2.3").as_deref(), Some("abc-1_2.3"));
-        }
-        assert_eq!(posix.quote("it's").as_deref(), Some(r#"'it'"'"'s'"#));
-        assert_eq!(
-            powershell.quote(r"C:\Users\o'neil\a b.ts").as_deref(),
-            Some(r"'C:\Users\o''neil\a b.ts'")
-        );
-        assert_eq!(powershell.quote("a\u{2019}b").as_deref(), Some("'a\u{2019}\u{2019}b'"));
-        assert_eq!(
-            cmd.quote(r"C:\Users\w\a b.ts").as_deref(),
-            Some(r#""C:\Users\w\a b.ts""#)
-        );
-        assert_eq!(cmd.quote("50%"), None);
-        assert_eq!(cmd.quote(r#"a"b"#), None);
     }
 
     #[cfg(windows)]

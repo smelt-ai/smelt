@@ -46,7 +46,6 @@ import {
   createBottomStickController,
   entryUserText,
   extractTurnAnswerPreview,
-  hasSlashCommand,
   isTransportEnd,
   isTurnActive,
   isUserEntry,
@@ -260,7 +259,6 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
 
   const displayRows = computed(() => {
     const view = viewEntries();
-    const snap = snapshot();
     return buildDisplayRows(
       view.entries,
       layout(),
@@ -268,13 +266,6 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
       expandedTurnFolds(),
       expandedProcessGroups(),
       diffPartStats,
-      {
-        compactCommandAvailable: hasSlashCommand(snap?.available_commands, "compact"),
-        compacting: Boolean(snap?.compacting),
-        turnActive: turnActive(),
-        turnOutcome: snap?.turn_outcome ?? null,
-        turnTimings: view.turnTimings,
-      },
     );
   });
 

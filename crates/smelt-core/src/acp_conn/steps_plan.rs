@@ -8,9 +8,17 @@
 use std::collections::HashSet;
 
 use agent_client_protocol::v1::schema::{
-    Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus, ToolCall, ToolCallStatus, ToolCallUpdate,
-    ToolKind,
+    Implementation, Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus, ToolCall, ToolCallStatus,
+    ToolCallUpdate, ToolKind,
 };
+
+/// agy 1.5 在 `initialize` 的 `agentInfo.name` 里报的名字。按 agent 自报的身份认，不按启动
+/// 命令猜：路径、包装脚本里带别家的名字很常见。
+const ANTIGRAVITY_AGENT_NAME: &str = "Antigravity ACP Server";
+
+pub(super) fn sends_steps_as_tool_calls(agent: Option<&Implementation>) -> bool {
+    agent.is_some_and(|agent| agent.name == ANTIGRAVITY_AGENT_NAME)
+}
 
 /// `tracked` 的软上限：长会话超过该条数时清空已跟踪 ID，避免无界增长。
 const MAX_TRACKED_TOOLS: usize = 1024;
@@ -107,13 +115,10 @@ fn plan_from_update_steps(raw_input: &serde_json::Value) -> Option<Plan> {
             if title.is_empty() {
                 return None;
             }
-            let status = match step
-                .get("status")
-                .and_then(serde_json::Value::as_str)
-                .map(|s| s.trim().to_ascii_lowercase())
-                .as_deref()
-            {
-                Some("done" | "completed") => PlanEntryStatus::Completed,
+            // agy 的状态是 pending / in_progress / done / skipped / failed；ACP v1 只有三种，
+            // skipped、failed 都没做成，不能打勾。
+            let status = match step.get("status").and_then(serde_json::Value::as_str) {
+                Some("done") => PlanEntryStatus::Completed,
                 Some("in_progress") => PlanEntryStatus::InProgress,
                 _ => PlanEntryStatus::Pending,
             };
@@ -213,7 +218,7 @@ mod tests {
             ToolCallUpdateFields::new()
                 .status(ToolCallStatus::Completed)
                 .raw_input(json!({
-                    "steps": [{"status": "completed", "title": "Finished step"}]
+                    "steps": [{"status": "done", "title": "Finished step"}]
                 })),
         );
         let StepsPlanDecision::Plan(plan) = translator.intercept_tool_call_update(&update, true)

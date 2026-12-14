@@ -453,16 +453,17 @@ pub(crate) fn open_terminal_runtime<R>(
                     resume.provider, resume.conversation_id
                 ));
             }
-            // 新 runtime 的第一条状态会覆盖恢复记录；续接（停机恢复或历史页 CLI/TUI 继续）
-            // 提前带入身份、用户改名与 provider 原生标题，不等下一条 hook 到达。
-            // 查库放在状态锁外执行。
-            let initial_identity =
-                initial_terminal_identity(resume.as_ref(), launch.as_deref(), None, None);
-            if let Some(initial) = initial_identity {
+            // 新 runtime 的状态从空开始。续接的（停机恢复，或历史页的启动命令就选了对话）
+            // 现在就带上身份和名字，不等下一条 hook：agy 续接时一直到用户发消息都没有 hook。
+            // 名字只在对话 id 变了时才查（`terminal_names::refresh`），之后 hook 报的还是这段
+            // 对话，所以这里先查上。
+            if let Some(initial) =
+                initial_terminal_identity(resume.as_ref(), launch.as_deref(), None, None)
+            {
                 let mut state = sess.state.lock().unwrap();
                 state.provider = Some(initial.provider);
                 state.conversation_id = Some(initial.conversation_id);
-                state.custom_title = initial.custom_title;
+                state.custom_title = crate::terminal_names::lookup(&state);
                 state.title = initial.title;
             }
             let sess = Arc::new(sess);
@@ -851,10 +852,10 @@ pub(crate) fn handle_watch<C: ClientSocket>(
 struct InitialTerminalIdentity {
     provider: String,
     conversation_id: String,
-    custom_title: Option<String>,
     title: Option<String>,
 }
 
+/// 续接终端一打开就知道的身份和会话名。库里的名字比停机前记下的新，有就用库里的。
 fn initial_terminal_identity(
     resume: Option<&crate::terminal_resume::ResumeLaunch>,
     launch: Option<&str>,
@@ -869,18 +870,17 @@ fn initial_terminal_identity(
             launch.and_then(crate::terminal_resume::launch_resume_identity)?;
         (kind, conversation_id, None)
     };
-    let custom_title =
-        smelt_core::session_metadata::custom_title(kind.into(), None, &conversation_id);
     let title = native_conversation_title(kind, &conversation_id, antigravity_root, codex_home)
         .or_else(|| dormant_title.filter(|title| !title.trim().is_empty()));
     Some(InitialTerminalIdentity {
         provider: kind.id().to_string(),
         conversation_id,
-        custom_title,
         title,
     })
 }
 
+/// agy、Codex 把会话名存在自己的库里（smelt-notify 每次 hook 也查这里）；Claude 的在转录里，
+/// 要 hook 带来转录路径才找得到。
 fn native_conversation_title(
     kind: smelt_core::agent_kind::TerminalAgentKind,
     conversation_id: &str,

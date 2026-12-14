@@ -4102,13 +4102,11 @@ fn rewind_truncates_projection_and_adopts_the_new_provider_identity() {
         user_index: 4,
         started_at_ms: 1,
         ended_at_ms: Some(2),
-        outcome: None,
     });
     state.turn_timings.push(TurnTiming {
         user_index: 0,
         started_at_ms: 3,
         ended_at_ms: None,
-        outcome: None,
     });
     state.completed_unread = true;
     state.completed_delivery_id = Some("delivery-9".into());
@@ -4993,62 +4991,4 @@ fn stopping_cancels_the_waiting_questions_too() {
     assert_eq!(answered(&first_answer), Some(false));
     assert_eq!(answered(&second_answer), Some(false));
     assert_eq!(shown_question(&state), None);
-}
-
-#[test]
-fn turn_timings_record_and_preserve_per_turn_outcome() {
-    let mut s = fresh_state();
-    note_prompt_sent(&mut s, "/compact".into(), Vec::new());
-    note_cancel_requested(&mut s);
-    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::Cancelled));
-    assert_eq!(s.turn_timings[0].outcome, Some(AcpTurnOutcome::Cancelled));
-
-    note_prompt_sent(&mut s, "/compact".into(), Vec::new());
-    apply_event(&mut s, ConversationEvent::TurnEnded(StopReason::EndTurn));
-    assert_eq!(s.turn_timings[1].outcome, Some(AcpTurnOutcome::Succeeded));
-    assert_eq!(s.turn_timings[0].outcome, Some(AcpTurnOutcome::Cancelled));
-
-    note_prompt_sent(&mut s, "/compact".into(), Vec::new());
-    assert!(interrupt_open_turn(&mut s));
-    assert_eq!(s.turn_timings[2].outcome, Some(AcpTurnOutcome::Interrupted));
-}
-
-#[test]
-fn force_end_and_reset_for_restart_mark_open_turn_timing_as_interrupted() {
-    let mut s = fresh_state();
-    note_prompt_sent(&mut s, "/compact".into(), Vec::new());
-    apply_event(&mut s, ConversationEvent::Fatal("crash".into()));
-    assert!(s.turn_timings[0].ended_at_ms.is_some());
-    assert_eq!(s.turn_timings[0].outcome, Some(AcpTurnOutcome::Interrupted));
-
-    let mut idle = fresh_state();
-    note_prompt_sent(&mut idle, "/compact".into(), Vec::new());
-    apply_event(&mut idle, ConversationEvent::TurnEnded(StopReason::EndTurn));
-    apply_event(
-        &mut idle,
-        ConversationEvent::Fatal("crash while idle".into()),
-    );
-    assert_eq!(
-        idle.turn_timings[0].outcome,
-        Some(AcpTurnOutcome::Succeeded)
-    );
-
-    let mut restarting = fresh_state();
-    note_prompt_sent(&mut restarting, "/compact".into(), Vec::new());
-    reset_for_restart(&mut restarting);
-    assert!(restarting.turn_timings[0].ended_at_ms.is_some());
-    assert_eq!(
-        restarting.turn_timings[0].outcome,
-        Some(AcpTurnOutcome::Interrupted)
-    );
-
-    let mut cancelled = fresh_state();
-    note_prompt_sent(&mut cancelled, "/compact".into(), Vec::new());
-    note_cancel_requested(&mut cancelled);
-    apply_event(&mut cancelled, ConversationEvent::Fatal("crash".into()));
-    assert!(cancelled.turn_timings[0].ended_at_ms.is_some());
-    assert_eq!(
-        cancelled.turn_timings[0].outcome,
-        Some(AcpTurnOutcome::Cancelled)
-    );
 }

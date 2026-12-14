@@ -748,15 +748,13 @@ fn cap_task_output(text: String) -> String {
     text[start..].to_string()
 }
 
-/// 一次用户 prompt 对应的回合计时。旧快照没有这个字段或 `outcome`。
+/// 一次用户 prompt 对应的回合计时。旧快照没有这个字段。
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TurnTiming {
     pub user_index: usize,
     pub started_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<AcpTurnOutcome>,
 }
 
 impl TurnTiming {

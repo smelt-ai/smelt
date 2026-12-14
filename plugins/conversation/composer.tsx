@@ -34,12 +34,9 @@ import type { AttachedImage, ConversationModel } from "./conversation_model.ts";
 import { ct } from "./i18n.ts";
 import {
   buildCompletionCandidates,
-  canTriggerCompact,
   colorWithAlpha,
   detectCompletionTrigger,
-  hasSlashCommand,
   isNewConversationCommand,
-  shouldUseNativeCompact,
   STOP_RING_INSET,
   STOP_RING_SIZE,
   stopRingMarkup,
@@ -276,14 +273,6 @@ export function Composer(props: {
       props.onNewSession?.();
       return;
     }
-    if (shouldUseNativeCompact(text, atts.length, props.supportsCompaction())) {
-      draft.set("");
-      caretPos.set(0);
-      inputHeight.set(40);
-      props.onCompact();
-      return;
-    }
-
     const refs = atts.map((a) => a.ref_id);
     draft.set("");
     caretPos.set(0);
@@ -395,26 +384,6 @@ export function Composer(props: {
   );
 
   const hasPendingConfig = computed(() => props.pendingConfigCount() > 0 && props.turnActive());
-
-  const canCompact = computed(() =>
-    canTriggerCompact({
-      readOnly: props.readOnly(),
-      dead: props.dead(),
-      supportsCompaction: props.supportsCompaction(),
-      availableCommands: props.availableCommands(),
-    }),
-  );
-  const compactDisabled = computed(
-    () => props.compacting() || (!props.supportsCompaction() && props.turnActive()),
-  );
-  const handleCompact = () => {
-    if (props.readOnly() || props.dead() || props.compacting()) return;
-    if (props.supportsCompaction()) {
-      props.onCompact();
-    } else if (hasSlashCommand(props.availableCommands(), "compact") && !props.turnActive()) {
-      props.onSend("/compact", [], false);
-    }
-  };
 
   // 在跑：停止按钮外圈转（和侧栏「在跑＝中性色转圈」同一种表达）；等你时不转，边框换琥珀色。
   const isVisible = () => (props.visible ? props.visible() : true);
@@ -859,9 +828,8 @@ export function Composer(props: {
                 breakdown={props.usageBreakdown}
                 compacting={props.compacting}
                 visible={isVisible}
-                supportsCompaction={canCompact}
-                compactDisabled={compactDisabled}
-                onCompact={handleCompact}
+                supportsCompaction={props.supportsCompaction}
+                onCompact={props.onCompact}
               />
 
               {/* 主操作始终唯一：运行中是停止，空闲是发送 */}

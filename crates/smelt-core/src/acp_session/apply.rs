@@ -1524,7 +1524,12 @@ fn finish_interrupted_turn(state: &mut AcpSessionState) {
     state.completed_delivery_id = state.active_delivery_id.take();
     state.completed_unread = true;
     state.turn_outcome = Some(AcpTurnOutcome::Interrupted);
-    super::record_last_turn_timing(state, AcpTurnOutcome::Interrupted);
+    let ended_at_ms = super::unix_time_ms();
+    if let Some(timing) = state.turn_timings.last_mut()
+        && timing.ended_at_ms.is_none()
+    {
+        timing.ended_at_ms = Some(ended_at_ms);
+    }
     state.turn_started_at_ms = None;
 }
 
@@ -1765,7 +1770,12 @@ fn finish_turn_with(state: &mut AcpSessionState, outcome: AcpTurnOutcome) -> Opt
         state.completed_unread = !(outcome.is_success() && state.background_work_running());
     }
     state.turn_outcome = Some(outcome);
-    super::record_last_turn_timing(state, outcome);
+    let ended_at_ms = super::unix_time_ms();
+    if let Some(timing) = state.turn_timings.last_mut()
+        && timing.ended_at_ms.is_none()
+    {
+        timing.ended_at_ms = Some(ended_at_ms);
+    }
     state.turn_started_at_ms = None;
     tool_offset
 }

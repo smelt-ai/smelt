@@ -17,55 +17,55 @@ pub use smelt_model::acp_conn::*;
 mod read_image;
 mod steps_plan;
 
+/// 连接层对各家线上格式的就地修正。
 struct UpdateTranslators {
     read_images: read_image::ReadImageHydrator,
-    steps_plan: steps_plan::StepsPlanTranslator,
-    advertises_compact: bool,
-    compacting_prompt: bool,
+    /// 只对发步骤清单工具的 agent 开，见 [`steps_plan::sends_steps_as_tool_calls`]。
+    steps_plan: Option<steps_plan::StepsPlanTranslator>,
 }
 
 impl UpdateTranslators {
-    fn new(cwd: std::path::PathBuf) -> Self {
+    fn new(cwd: std::path::PathBuf, agent: Option<&Implementation>) -> Self {
         Self {
             read_images: read_image::ReadImageHydrator::new(cwd),
-            steps_plan: steps_plan::StepsPlanTranslator::default(),
-            advertises_compact: false,
-            compacting_prompt: false,
+            steps_plan: steps_plan::sends_steps_as_tool_calls(agent)
+                .then(steps_plan::StepsPlanTranslator::default),
         }
     }
 
-    fn note_available_commands(&mut self, commands: &[AvailableCommand]) {
-        self.advertises_compact = commands
-            .iter()
-            .any(|command| command.name.eq_ignore_ascii_case("compact"));
-    }
-
-    fn start_compact_prompt(&mut self, event_tx: &smol::channel::Sender<ConversationEvent>) {
-        if self.advertises_compact && !self.compacting_prompt {
-            self.compacting_prompt = true;
-            let _ = event_tx.try_send(ConversationEvent::Compaction {
-                running: true,
-                used: None,
-                size: None,
-            });
+    fn tool_call(&mut self, mut call: ToolCall, top_level: bool) -> Option<ConversationEvent> {
+        let decision = match self.steps_plan.as_mut() {
+            Some(steps) => steps.intercept_tool_call(&call, top_level),
+            None => steps_plan::StepsPlanDecision::PassThrough,
+        };
+        match decision {
+            steps_plan::StepsPlanDecision::Plan(plan) => Some(ConversationEvent::Plan(plan)),
+            steps_plan::StepsPlanDecision::Suppress => None,
+            steps_plan::StepsPlanDecision::PassThrough => {
+                self.read_images.hydrate_tool_call(&mut call);
+                Some(ConversationEvent::ToolCall(call))
+            }
         }
     }
 
-    fn finish_compact_prompt(&mut self, event_tx: &smol::channel::Sender<ConversationEvent>) {
-        if std::mem::take(&mut self.compacting_prompt) {
-            let _ = event_tx.try_send(ConversationEvent::Compaction {
-                running: false,
-                used: None,
-                size: None,
-            });
+    fn tool_call_update(
+        &mut self,
+        mut update: ToolCallUpdate,
+        top_level: bool,
+    ) -> Option<ConversationEvent> {
+        let decision = match self.steps_plan.as_mut() {
+            Some(steps) => steps.intercept_tool_call_update(&update, top_level),
+            None => steps_plan::StepsPlanDecision::PassThrough,
+        };
+        match decision {
+            steps_plan::StepsPlanDecision::Plan(plan) => Some(ConversationEvent::Plan(plan)),
+            steps_plan::StepsPlanDecision::Suppress => None,
+            steps_plan::StepsPlanDecision::PassThrough => {
+                self.read_images.hydrate_tool_call_update(&mut update);
+                Some(ConversationEvent::ToolCallUpdate(update))
+            }
         }
     }
-}
-
-fn is_compact_slash_prompt(text: &str) -> bool {
-    text.split_whitespace()
-        .next()
-        .is_some_and(|command| command.eq_ignore_ascii_case("/compact"))
 }
 
 use std::future::Future;
@@ -77,28 +77,29 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use futures::{AsyncBufReadExt, AsyncWriteExt, StreamExt};
 
+use agent_client_protocol::v1::schema::{
+    AgentRequest, BooleanConfigOptionCapabilities, CancelNotification, ClientCapabilities,
+    ClientSessionCapabilities, ContentBlock, CreateElicitationRequest, CreateElicitationResponse,
+    CreateTerminalRequest, CreateTerminalResponse, ElicitationAcceptAction, ElicitationAction,
+    ElicitationCapabilities, ElicitationContentValue, ElicitationFormCapabilities, ElicitationMode,
+    ElicitationPropertySchema, ElicitationSchema, ElicitationUrlCapabilities, EnvVariable,
+    FileSystemCapabilities, ImageContent, Implementation, InitializeRequest, KillTerminalRequest,
+    KillTerminalResponse, LoadSessionRequest, McpServer, McpServerStdio, MultiSelectItems,
+    NewSessionRequest, Plan,
+    PlanCapabilities, PlanEntry, PlanEntryPriority, PlanEntryStatus, PlanUpdate, PlanUpdateContent,
+    PromptRequest, PromptResponse, ReadTextFileRequest, ReadTextFileResponse,
+    ReleaseTerminalRequest, ReleaseTerminalResponse, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
+    SessionConfigId, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+    SessionConfigOptionValue, SessionConfigOptionsCapabilities, SessionConfigSelectOption,
+    SessionConfigSelectOptions, SessionConfigValueId, SessionId, SessionModeState,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, StopReason,
+    TerminalOutputRequest, TerminalOutputResponse, ToolCall, ToolCallId, ToolCallUpdate,
+    WaitForTerminalExitRequest, WaitForTerminalExitResponse, WriteTextFileRequest,
+    WriteTextFileResponse,
+};
 use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::util::MatchDispatch;
-use agent_client_protocol::v1::schema::{
-    AgentRequest, AvailableCommand, BooleanConfigOptionCapabilities, CancelNotification,
-    ClientCapabilities, ClientSessionCapabilities, ContentBlock, CreateElicitationRequest,
-    CreateElicitationResponse, CreateTerminalRequest, CreateTerminalResponse,
-    ElicitationAcceptAction, ElicitationAction, ElicitationCapabilities, ElicitationContentValue,
-    ElicitationFormCapabilities, ElicitationMode, ElicitationPropertySchema, ElicitationSchema,
-    ElicitationUrlCapabilities, EnvVariable, FileSystemCapabilities, ImageContent, Implementation,
-    InitializeRequest, KillTerminalRequest, KillTerminalResponse, LoadSessionRequest, McpServer,
-    McpServerStdio, MultiSelectItems, NewSessionRequest, Plan, PlanCapabilities, PlanEntry,
-    PlanEntryPriority, PlanEntryStatus, PlanUpdate, PlanUpdateContent, PromptRequest,
-    PromptResponse, ReadTextFileRequest, ReadTextFileResponse, ReleaseTerminalRequest,
-    ReleaseTerminalResponse, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigId, SessionConfigKind,
-    SessionConfigOption, SessionConfigOptionCategory, SessionConfigOptionValue,
-    SessionConfigOptionsCapabilities, SessionConfigSelectOption, SessionConfigSelectOptions,
-    SessionConfigValueId, SessionId, SessionModeState, SessionNotification, SessionUpdate,
-    SetSessionConfigOptionRequest, StopReason, TerminalOutputRequest, TerminalOutputResponse,
-    ToolCall, ToolCallId, ToolCallUpdate, WaitForTerminalExitRequest, WaitForTerminalExitResponse,
-    WriteTextFileRequest, WriteTextFileResponse,
-};
 use agent_client_protocol::v1::{
     ActiveSession, ConnectionTo, Responder, SessionMessage, SessionSetup,
 };
@@ -2167,7 +2168,8 @@ async fn run_connection(
                     _ => (None, Vec::new()),
                 };
 
-            let mut translators = UpdateTranslators::new(std::path::PathBuf::from(&cwd));
+            let mut translators =
+                UpdateTranslators::new(std::path::PathBuf::from(&cwd), init.agent_info.as_ref());
             // 冷恢复只有一条路径：`session/load`。agent 的 session store 是历史
             // 唯一持久化来源，load 重放的更新负责重建 smeltd 的 entries 投影。
             // `session/resume` 不重放历史，不能拿来冷恢复；smeltd 仍持有完整活体
@@ -2577,7 +2579,6 @@ async fn drive_session<S: SessionDrive>(
                 // 窄，但正文落到「已结束」回合之后是用户可见且极难查的故障，
                 // 不值得用「测不出来」当作不存在。
                 drain_ready_updates(&mut session, &channels.event_tx, &mut translators).await?;
-                translators.finish_compact_prompt(&channels.event_tx);
                 let event = match settled {
                     Ok(stop_reason) => ConversationEvent::TurnEnded(stop_reason),
                     Err(msg) => ConversationEvent::TurnFailed(msg),
@@ -2596,7 +2597,6 @@ async fn drive_session<S: SessionDrive>(
             Next::Cmd(Some(ConversationCommand::Prompt { text, images })) => {
                 // 发起新一轮 prompt 前先排空队列里已经到达的更新，避免迟到通知落进新回合。
                 drain_ready_updates(&mut session, &channels.event_tx, &mut translators).await?;
-                let is_compact_prompt = images.is_empty() && is_compact_slash_prompt(&text);
                 // 文本和带图走同一条自己拼请求的路径。曾经纯文本走 SDK 的
                 // `send_prompt`，但它的回调对错误响应做 `?`：agent 回一个
                 // JSON-RPC error（比如「没配 API key」）会让回调任务失败，
@@ -2627,9 +2627,6 @@ async fn drive_session<S: SessionDrive>(
                         Ok(())
                     })?;
                 turn_active = true;
-                if is_compact_prompt {
-                    translators.start_compact_prompt(&channels.event_tx);
-                }
             }
             // 通用 ACP 不该收到 Steer（daemon 按 `supports_mid_turn_input` 过滤）。
             // 万一漏进来，当成新一轮 prompt 会破坏回合闸门，这里只出个提示。
@@ -3088,7 +3085,6 @@ async fn translate_update(
                     let notif_parent = parent_tool_id_from_meta(notif.meta.as_ref());
                     let event = match notif.update {
                         SessionUpdate::AgentMessageChunk(chunk) => {
-                            translators.finish_compact_prompt(event_tx);
                             Some(ConversationEvent::AgentChunk {
                                 thought: false,
                                 text: content_text(&chunk.content),
@@ -3097,7 +3093,6 @@ async fn translate_update(
                             })
                         }
                         SessionUpdate::AgentThoughtChunk(chunk) => {
-                            translators.finish_compact_prompt(event_tx);
                             Some(ConversationEvent::AgentChunk {
                                 thought: true,
                                 text: content_text(&chunk.content),
@@ -3105,41 +3100,15 @@ async fn translate_update(
                                     .or(notif_parent),
                             })
                         }
-                        SessionUpdate::ToolCall(mut tc) => {
-                            let is_top_level = notif_parent.is_none()
+                        SessionUpdate::ToolCall(tc) => {
+                            let top_level = notif_parent.is_none()
                                 && parent_tool_id_from_meta(tc.meta.as_ref()).is_none();
-                            match translators
-                                .steps_plan
-                                .intercept_tool_call(&tc, is_top_level)
-                            {
-                                steps_plan::StepsPlanDecision::Plan(plan) => {
-                                    Some(ConversationEvent::Plan(plan))
-                                }
-                                steps_plan::StepsPlanDecision::Suppress => None,
-                                steps_plan::StepsPlanDecision::PassThrough => {
-                                    translators.finish_compact_prompt(event_tx);
-                                    translators.read_images.hydrate_tool_call(&mut tc);
-                                    Some(ConversationEvent::ToolCall(tc))
-                                }
-                            }
+                            translators.tool_call(tc, top_level)
                         }
-                        SessionUpdate::ToolCallUpdate(mut u) => {
-                            let is_top_level = notif_parent.is_none()
+                        SessionUpdate::ToolCallUpdate(u) => {
+                            let top_level = notif_parent.is_none()
                                 && parent_tool_id_from_meta(u.meta.as_ref()).is_none();
-                            match translators
-                                .steps_plan
-                                .intercept_tool_call_update(&u, is_top_level)
-                            {
-                                steps_plan::StepsPlanDecision::Plan(plan) => {
-                                    Some(ConversationEvent::Plan(plan))
-                                }
-                                steps_plan::StepsPlanDecision::Suppress => None,
-                                steps_plan::StepsPlanDecision::PassThrough => {
-                                    translators.finish_compact_prompt(event_tx);
-                                    translators.read_images.hydrate_tool_call_update(&mut u);
-                                    Some(ConversationEvent::ToolCallUpdate(u))
-                                }
-                            }
+                            translators.tool_call_update(u, top_level)
                         }
                         SessionUpdate::UserMessageChunk(chunk) => match chunk.content {
                             ContentBlock::Image(image) => Some(ConversationEvent::UserImage(
@@ -3148,7 +3117,6 @@ async fn translate_update(
                             content => Some(ConversationEvent::UserChunk(content_text(&content))),
                         },
                         SessionUpdate::AvailableCommandsUpdate(u) => {
-                            translators.note_available_commands(&u.available_commands);
                             Some(ConversationEvent::AvailableCommands(
                                 u.available_commands
                                     .into_iter()
@@ -3193,11 +3161,9 @@ async fn translate_update(
         // 只有 SDK 的 send_prompt 发的回合会把响应放进这条流；我们自己拼的
         // session/prompt 走 PromptSettled。两条路收尾的方式保持一致。
         SessionMessage::PromptResponse(Ok(response)) => {
-            translators.finish_compact_prompt(event_tx);
             let _ = event_tx.try_send(ConversationEvent::TurnEnded(response.stop_reason));
         }
         SessionMessage::PromptResponse(Err(error)) => {
-            translators.finish_compact_prompt(event_tx);
             let _ = event_tx.try_send(ConversationEvent::TurnFailed(describe_prompt_error(&error)));
         }
         _ => {} // SessionMessage #[non_exhaustive]
@@ -6892,22 +6858,5 @@ mod permission_view_tests {
         );
         assert!(question.ends_with('…'));
         assert!(question.chars().count() < 320);
-    }
-}
-
-#[cfg(test)]
-mod compact_slash_tests {
-    use super::is_compact_slash_prompt;
-
-    #[test]
-    fn matches_compact_slash_prompts_only() {
-        assert!(is_compact_slash_prompt("/compact"));
-        assert!(is_compact_slash_prompt("  /compact  "));
-        assert!(is_compact_slash_prompt("/COMPACT"));
-        assert!(is_compact_slash_prompt("/compact keep rust"));
-        assert!(!is_compact_slash_prompt("/compaction"));
-        assert!(!is_compact_slash_prompt("compact"));
-        assert!(!is_compact_slash_prompt("please /compact"));
-        assert!(!is_compact_slash_prompt(""));
     }
 }

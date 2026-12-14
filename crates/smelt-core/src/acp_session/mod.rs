@@ -1149,32 +1149,12 @@ pub fn force_end_because(
     end_with(state, kind, Some(reason), detail.into());
 }
 
-fn close_abort_turn_timing(state: &mut AcpSessionState) {
-    let outcome = if state.cancel_requested {
-        AcpTurnOutcome::Cancelled
-    } else {
-        AcpTurnOutcome::Interrupted
-    };
-    record_last_turn_timing(state, outcome);
-}
-
-pub(super) fn record_last_turn_timing(state: &mut AcpSessionState, outcome: AcpTurnOutcome) {
-    let ended_at_ms = unix_time_ms();
-    if let Some(timing) = state.turn_timings.last_mut()
-        && timing.ended_at_ms.is_none()
-    {
-        timing.ended_at_ms = Some(ended_at_ms);
-        timing.outcome = Some(outcome);
-    }
-}
-
 fn end_with(
     state: &mut AcpSessionState,
     kind: AcpEndKind,
     code: Option<ConversationEndReason>,
     detail: String,
 ) {
-    close_abort_turn_timing(state);
     state.permissions.clear();
     drop_elicitations(state);
     state.phase = DaemonPhase::Dead;
@@ -1188,7 +1168,6 @@ fn end_with(
 /// 「重新开始」/新建时的相位重置：跟旧版 `AcpView::restart` 里那几行对应（cmd/
 /// spawn 那部分是 smeltd 的事，不在这个纯状态函数里）。
 pub fn reset_for_restart(state: &mut AcpSessionState) {
-    close_abort_turn_timing(state);
     state.abandon_replay_scratch();
     state.permissions.clear();
     state.runtime_debug = RuntimeDebug::default();
@@ -1309,7 +1288,6 @@ pub fn begin_turn(state: &mut AcpSessionState, input: TurnInput, delivery_id: Op
         user_index: state.entries_base + state.entries.len().saturating_sub(1),
         started_at_ms,
         ended_at_ms: None,
-        outcome: None,
     });
 }
 
@@ -1404,7 +1382,6 @@ pub fn note_prompt_resent(
         && timing.user_index == last_index
     {
         timing.ended_at_ms = None;
-        timing.outcome = None;
     }
     if state.turn_started_at_ms.is_some() {
         return moved;

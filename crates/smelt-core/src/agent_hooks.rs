@@ -6,6 +6,8 @@
 
 pub use smelt_model::agent_hooks::*;
 
+use crate::shell::ShellKind;
+
 type HookOperation = fn() -> Result<(), String>;
 
 struct HookIntegration {
@@ -195,173 +197,84 @@ fn opencode_plugin_path() -> Option<std::path::PathBuf> {
     })
 }
 
-fn provider_hook_command(provider: &str, event: &str) -> String {
-    format_hook_command(
-        &smelt_notify_path().to_string_lossy(),
-        provider,
-        event,
-        cfg!(windows),
-    )
-}
-
-fn format_hook_command(notify_path: &str, provider: &str, event: &str, windows: bool) -> String {
-    if windows {
-        // Windows 上 Antigravity/Cursor 等通过 `cmd /c` 调 hook，Claude/Copilot 可能走 Git Bash，
-        // Codex 走 PowerShell：统一用正斜杠；不含空白、控制符和 shell 元字符时（含常规中文用户名）
-        // 不加引号，三者通吃；需要加引号时 Codex 用 PowerShell `& "..."` 调用运算符，其余用 `"..."`。
-        let normalized = notify_path.replace('\\', "/");
-        if !windows_path_needs_quoting(&normalized) {
-            return format!("{normalized} --provider {provider} --event {event}");
-        }
-        if provider == "codex" {
-            return format!("& \"{normalized}\" --provider {provider} --event {event}");
-        }
-        return format!("\"{normalized}\" --provider {provider} --event {event}");
+/// 各家在 Windows 上用什么跑 hook 命令。常规安装路径在三种 shell 里写法一样，只有路径带
+/// 空格等字符、要加引号时才分方言。
+fn windows_hook_shell(provider: &str) -> ShellKind {
+    match provider {
+        // Codex 用 `COMSPEC /C`，agy 用 `cmd /c`。
+        "codex" | "antigravity" => ShellKind::Cmd,
+        // Claude 有 Git Bash 就用它（没有时退到 PowerShell，路径加了引号就跑不起来）；
+        // Grok、Cursor、Kiro 没有查证。
+        _ => ShellKind::Posix,
     }
-    format!(
-        "{} --provider {provider} --event {event}",
-        shell_words::quote(notify_path)
-    )
 }
 
-fn windows_path_needs_quoting(path: &str) -> bool {
-    path.is_empty()
-        || path.chars().any(|ch| {
-            ch.is_whitespace()
-                || ch.is_control()
-                || matches!(
-                    ch,
-                    '\'' | '"'
-                        | '&'
-                        | '|'
-                        | '<'
-                        | '>'
-                        | '('
-                        | ')'
-                        | '^'
-                        | '%'
-                        | '!'
-                        | '$'
-                        | '`'
-                        | ';'
-                        | ','
-                        | '='
-                        | '@'
-                        | '#'
-                        | '*'
-                        | '?'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                        | '~'
-                )
-        })
+/// hook 命令里的 smelt-notify 路径。Windows 换成正斜杠：Git Bash 把反斜杠当转义，cmd 和
+/// PowerShell 两种都认。
+fn hook_notify_path() -> String {
+    let path = smelt_notify_path().to_string_lossy().into_owned();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path
+    }
 }
 
-fn executable_is_smelt_notify(word: &str) -> bool {
-    word.rsplit(['/', '\\']).next().is_some_and(|name| {
+fn provider_hook_command(provider: &str, event: &str) -> Result<String, String> {
+    let shell = if cfg!(windows) {
+        windows_hook_shell(provider)
+    } else {
+        ShellKind::Posix
+    };
+    hook_command(&hook_notify_path(), shell, provider, event)
+}
+
+fn hook_command(
+    notify_path: &str,
+    shell: ShellKind,
+    provider: &str,
+    event: &str,
+) -> Result<String, String> {
+    let program = shell
+        .program(notify_path)
+        .ok_or_else(|| format!("{notify_path} can't be quoted for cmd"))?;
+    Ok(format!("{program} --provider {provider} --event {event}"))
+}
+
+fn is_env_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+    })
+}
+
+/// hook 命令跑的程序和它后面的参数。跳过开头的环境变量赋值（升级前的写法，认出来才能换掉）
+/// 和 PowerShell 的调用运算符 `&`。
+fn hook_program_words(command: &str) -> Option<Vec<String>> {
+    let mut words = shell_words::split(command).ok()?;
+    let start = words
+        .iter()
+        .position(|word| word != "&" && !is_env_assignment(word))?;
+    Some(words.split_off(start))
+}
+
+fn is_smelt_notify(program: &str) -> bool {
+    program.rsplit(['/', '\\']).next().is_some_and(|name| {
         name.eq_ignore_ascii_case("smelt-notify") || name.eq_ignore_ascii_case("smelt-notify.exe")
     })
 }
 
-fn is_env_assignment(word: &str) -> bool {
-    let Some((name, _)) = word.split_once('=') else {
-        return false;
-    };
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
-}
-
-fn first_raw_windows_executable(command: &str) -> Option<&str> {
-    let mut rest = command.trim_start();
-    if let Some(after_amp) = rest.strip_prefix('&')
-        && after_amp.starts_with(char::is_whitespace)
-    {
-        rest = after_amp.trim_start();
-    } else {
-        loop {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            let token = &rest[..end];
-            if is_env_assignment(token) {
-                rest = rest[end..].trim_start();
-            } else {
-                break;
-            }
-        }
-    }
-    if rest.is_empty() {
-        return None;
-    }
-    if let Some(quote) = rest.chars().next().filter(|ch| matches!(ch, '"' | '\'')) {
-        let after = &rest[quote.len_utf8()..];
-        let end = after.find(quote)?;
-        return Some(&after[..end]);
-    }
-    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-    Some(&rest[..end])
-}
-
 pub(crate) fn command_uses_smelt_notify(command: &str) -> bool {
-    if let Ok(words) = shell_words::split(command) {
-        let found = if words.first().map(String::as_str) == Some("&") {
-            words.get(1).map(String::as_str)
-        } else {
-            words
-                .iter()
-                .find(|word| !is_env_assignment(word))
-                .map(String::as_str)
-        };
-        if found.is_some_and(executable_is_smelt_notify) {
-            return true;
-        }
-    }
-    first_raw_windows_executable(command).is_some_and(executable_is_smelt_notify)
+    hook_program_words(command).is_some_and(|words| is_smelt_notify(&words[0]))
 }
 
+/// 装的是不是这一版的写法。不比路径：调试实例和正式安装的路径不同，不该互相改写。
 fn command_uses_current_smelt_hook(command: &str, provider: &str, event: &str) -> bool {
-    command_uses_current_smelt_hook_for_platform(command, provider, event, cfg!(windows))
-}
-
-fn command_uses_current_smelt_hook_for_platform(
-    command: &str,
-    provider: &str,
-    event: &str,
-    windows: bool,
-) -> bool {
-    let trimmed = command.trim_start();
-    if windows {
-        if trimmed.starts_with('\'') {
-            return false;
-        }
-        if provider == "codex" && trimmed.starts_with('"') {
-            return false;
-        }
-    }
-    let Ok(words) = shell_words::split(command) else {
-        return false;
-    };
-    let exe_word = if windows && provider == "codex" {
-        if words.first().map(String::as_str) == Some("&") {
-            words.get(1)
-        } else {
-            words.first()
-        }
-    } else {
-        if words.first().map(String::as_str) == Some("&") {
-            return false;
-        }
-        words.first()
-    };
-    exe_word.is_some_and(|word| executable_is_smelt_notify(word))
-        && words
-            .windows(2)
-            .any(|pair| pair[0] == "--provider" && pair[1] == provider)
-        && words
-            .windows(2)
-            .any(|pair| pair[0] == "--event" && pair[1] == event)
+    hook_program_words(command).is_some_and(|words| {
+        is_smelt_notify(&words[0]) && words[1..] == ["--provider", provider, "--event", event]
+    })
 }
 
 fn smelt_notify_available() -> bool {
@@ -503,7 +416,7 @@ fn install_hook_file(
         .as_object_mut()
         .ok_or_else(|| "hooks isn't an object".to_string())?;
     for event in events {
-        let command = provider_hook_command(provider, event);
+        let command = provider_hook_command(provider, event)?;
         let groups = hooks
             .entry(*event)
             .or_insert_with(|| serde_json::json!([]))
@@ -603,12 +516,14 @@ pub fn copilot_hooks_installed() -> bool {
             .and_then(|v| v.as_array())
             .is_some_and(|handlers| {
                 handlers.iter().any(|handler| {
-                    handler
-                        .get("bash")
-                        .and_then(|v| v.as_str())
-                        .is_some_and(|command| {
-                            command_uses_current_smelt_hook(command, "copilot", event)
-                        })
+                    ["bash", "powershell"].iter().all(|key| {
+                        handler
+                            .get(*key)
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|command| {
+                                command_uses_current_smelt_hook(command, "copilot", event)
+                            })
+                    })
                 })
             })
     })
@@ -723,7 +638,7 @@ pub(crate) fn merge_antigravity_hooks(root: &mut serde_json::Value) -> Result<()
     definition.insert("enabled".into(), serde_json::json!(true));
 
     for event in ANTIGRAVITY_HOOK_EVENTS {
-        let command = provider_hook_command("antigravity", event);
+        let command = provider_hook_command("antigravity", event)?;
         let handler = serde_json::json!({
             "type": "command",
             "command": command,
@@ -844,8 +759,8 @@ pub fn install_copilot_hooks() -> Result<(), String> {
             hooks.remove(*event);
         }
     }
+    let notify = hook_notify_path();
     for event in COPILOT_HOOK_EVENTS {
-        let command = provider_hook_command("copilot", event);
         let handlers = hooks
             .entry(*event)
             .or_insert_with(|| serde_json::json!([]))
@@ -857,7 +772,13 @@ pub fn install_copilot_hooks() -> Result<(), String> {
                 .and_then(|v| v.as_str())
                 .is_some_and(command_uses_smelt_notify)
         });
-        handlers.push(serde_json::json!({ "type": "command", "bash": command, "timeoutSec": 3 }));
+        // Copilot 在 Unix 上跑 `bash`，在 Windows 上跑 `powershell`。
+        handlers.push(serde_json::json!({
+            "type": "command",
+            "bash": hook_command(&notify, ShellKind::Posix, "copilot", event)?,
+            "powershell": hook_command(&notify, ShellKind::PowerShell, "copilot", event)?,
+            "timeoutSec": 3,
+        }));
     }
     write_json_atomic(&path, &root)
 }
@@ -868,7 +789,7 @@ pub fn install_codex_hooks() -> Result<(), String> {
     let commands = CODEX_HOOK_EVENTS
         .iter()
         .map(|event| provider_hook_command("codex", event))
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()?;
     let cwd = std::env::current_dir()
         .map_err(|error| format!("couldn't read the current directory: {error}"))?;
     crate::codex_app_server::grant_codex_hook_trust(&path, &cwd, &commands)
@@ -1027,7 +948,7 @@ fn merge_cursor_hooks(root: &mut serde_json::Value) -> Result<(), String> {
             .as_array_mut()
             .ok_or_else(|| format!("Cursor hooks.{event} isn't an array"))?;
         handlers.push(serde_json::json!({
-            "command": provider_hook_command("cursor", event),
+            "command": provider_hook_command("cursor", event)?,
             "timeout": 3,
         }));
     }
@@ -1128,7 +1049,7 @@ fn merge_kiro_hooks(root: &mut serde_json::Value) -> Result<(), String> {
             "trigger": event,
             "action": {
                 "type": "command",
-                "command": provider_hook_command("kiro", event),
+                "command": provider_hook_command("kiro", event)?,
             },
             "timeout": 3,
             "enabled": true,
@@ -1232,12 +1153,7 @@ const isSubagentSession = (sessionID) =>
 const forward = async (hookEvent, payload = {}) => {
   if (!process.env.SMELT_SESSION_ID || !process.env.SMELT_SOCK) return;
   try {
-    const child = Bun.spawn([SMELT_NOTIFY], {
-      env: {
-        ...process.env,
-        SMELT_HOOK_PROVIDER: "opencode",
-        SMELT_HOOK_EVENT: hookEvent,
-      },
+    const child = Bun.spawn([SMELT_NOTIFY, "--provider", "opencode", "--event", hookEvent], {
       stdin: "pipe",
       stdout: "ignore",
       stderr: "ignore",
@@ -1937,10 +1853,7 @@ mod hook_file_tests {
             "\"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider antigravity --event Stop"
         ));
         assert!(command_uses_smelt_notify(
-            "& \"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop"
-        ));
-        assert!(command_uses_smelt_notify(
-            r"C:\Users\Administrator\.smelt\bin\smelt-notify.exe --provider antigravity --event Stop"
+            "& 'C:/Users/John Doe/.smelt/bin/smelt-notify.exe' --provider copilot --event sessionStart"
         ));
         assert!(command_uses_smelt_notify(
             "'/Applications/Smelt App/smelt-notify'"
@@ -1952,160 +1865,75 @@ mod hook_file_tests {
         ));
     }
 
+    /// 路径要加引号时按跑 hook 的那个 shell 写；不用加引号的常规路径三种 shell 一样。
     #[test]
-    fn hook_command_format_is_shell_safe_on_windows_and_unix() {
+    fn hook_command_quotes_the_path_for_the_shell_that_runs_it() {
+        let plain = "C:/Users/张三/.smelt/bin/smelt-notify.exe";
+        for shell in [ShellKind::Posix, ShellKind::PowerShell, ShellKind::Cmd] {
+            assert_eq!(
+                hook_command(plain, shell, "antigravity", "Stop").unwrap(),
+                "C:/Users/张三/.smelt/bin/smelt-notify.exe --provider antigravity --event Stop"
+            );
+        }
+        let spaced = "C:/Users/John Doe/.smelt/bin/smelt-notify.exe";
         assert_eq!(
-            format_hook_command(
-                r"C:\Users\Administrator\.smelt\bin\smelt-notify.exe",
-                "antigravity",
-                "PreInvocation",
-                true,
-            ),
-            "C:/Users/Administrator/.smelt/bin/smelt-notify.exe --provider antigravity --event PreInvocation"
-        );
-        // 常规非 ASCII 用户名不含空白和元字符，保持不加引号以兼容 cmd /c、PowerShell 与 Git Bash。
-        assert_eq!(
-            format_hook_command(
-                r"C:\Users\张三\.smelt\bin\smelt-notify.exe",
-                "codex",
-                "Stop",
-                true,
-            ),
-            "C:/Users/张三/.smelt/bin/smelt-notify.exe --provider codex --event Stop"
+            hook_command(spaced, ShellKind::Cmd, "codex", "Stop").unwrap(),
+            "\"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop"
         );
         assert_eq!(
-            format_hook_command(
-                r"C:\Users\张三\.smelt\bin\smelt-notify.exe",
-                "antigravity",
-                "Stop",
-                true,
-            ),
-            "C:/Users/张三/.smelt/bin/smelt-notify.exe --provider antigravity --event Stop"
+            hook_command(spaced, ShellKind::PowerShell, "copilot", "sessionStart").unwrap(),
+            "& 'C:/Users/John Doe/.smelt/bin/smelt-notify.exe' --provider copilot --event sessionStart"
         );
         assert_eq!(
-            format_hook_command(
-                r"C:\Users\John Doe\.smelt\bin\smelt-notify.exe",
-                "antigravity",
-                "Stop",
-                true,
-            ),
-            "\"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider antigravity --event Stop"
-        );
-        assert_eq!(
-            format_hook_command(
-                r"C:\Users\John Doe\.smelt\bin\smelt-notify.exe",
-                "codex",
-                "Stop",
-                true,
-            ),
-            "& \"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop"
-        );
-        assert_eq!(
-            format_hook_command(
-                r"C:\Users\张三\O'Brien\.smelt\bin\smelt-notify.exe",
-                "claude",
-                "Stop",
-                true,
-            ),
-            "\"C:/Users/张三/O'Brien/.smelt/bin/smelt-notify.exe\" --provider claude --event Stop"
-        );
-        assert_eq!(
-            format_hook_command(
-                r"C:\Users\张三\O'Brien\.smelt\bin\smelt-notify.exe",
-                "codex",
-                "Stop",
-                true,
-            ),
-            "& \"C:/Users/张三/O'Brien/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop"
-        );
-        assert_eq!(
-            format_hook_command(
-                "/Users/test/.smelt/bin/smelt-notify",
-                "antigravity",
-                "Stop",
-                false,
-            ),
-            "/Users/test/.smelt/bin/smelt-notify --provider antigravity --event Stop"
-        );
-        assert_eq!(
-            format_hook_command(
+            hook_command(
                 "/Applications/Smelt App/smelt-notify",
-                "antigravity",
-                "Stop",
-                false,
-            ),
-            "'/Applications/Smelt App/smelt-notify' --provider antigravity --event Stop"
+                ShellKind::Posix,
+                "claude",
+                "Stop"
+            )
+            .unwrap(),
+            "'/Applications/Smelt App/smelt-notify' --provider claude --event Stop"
+        );
+        assert!(
+            hook_command(
+                "C:/Users/50%/smelt-notify.exe",
+                ShellKind::Cmd,
+                "codex",
+                "Stop"
+            )
+            .is_err()
         );
     }
 
+    /// 升级前的环境变量写法认得出是 smelt 的（才能换掉），但不算当前写法；事件、agent 要对上。
     #[test]
-    fn current_smelt_hook_rejects_legacy_env_prefix_single_quotes_and_prefix_collisions() {
-        let legacy_win = "SMELT_HOOK_PROVIDER=antigravity SMELT_HOOK_EVENT=Stop 'C:\\Users\\Administrator\\.smelt\\bin\\smelt-notify.exe'";
-        assert!(command_uses_smelt_notify(legacy_win));
-        assert!(!command_uses_current_smelt_hook_for_platform(
-            legacy_win,
+    fn only_the_current_arguments_count_as_installed() {
+        let legacy = "SMELT_HOOK_PROVIDER=antigravity SMELT_HOOK_EVENT=Stop 'C:\\Users\\w\\.smelt\\bin\\smelt-notify.exe'";
+        assert!(command_uses_smelt_notify(legacy));
+        assert!(!command_uses_current_smelt_hook(
+            legacy,
             "antigravity",
-            "Stop",
-            true,
+            "Stop"
         ));
-        assert!(!command_uses_current_smelt_hook_for_platform(
-            legacy_win,
-            "antigravity",
-            "Stop",
-            false,
-        ));
-
-        let single_quoted_win = "'C:/Users/Administrator/.smelt/bin/smelt-notify.exe' --provider antigravity --event Stop";
-        assert!(!command_uses_current_smelt_hook_for_platform(
-            single_quoted_win,
-            "antigravity",
-            "Stop",
-            true,
-        ));
-
-        let codex_ps_quoted =
-            "& \"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop";
-        assert!(command_uses_current_smelt_hook_for_platform(
-            codex_ps_quoted,
-            "codex",
-            "Stop",
-            true,
-        ));
-        let codex_bare_double_quoted =
-            "\"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider codex --event Stop";
-        assert!(!command_uses_current_smelt_hook_for_platform(
-            codex_bare_double_quoted,
-            "codex",
-            "Stop",
-            true,
-        ));
-        let antigravity_with_amp = "& \"C:/Users/John Doe/.smelt/bin/smelt-notify.exe\" --provider antigravity --event Stop";
-        assert!(!command_uses_current_smelt_hook_for_platform(
-            antigravity_with_amp,
-            "antigravity",
-            "Stop",
-            true,
-        ));
-
-        let stop_failure = "C:/Users/Administrator/.smelt/bin/smelt-notify.exe --provider claude --event StopFailure";
-        assert!(!command_uses_current_smelt_hook_for_platform(
-            stop_failure,
-            "claude",
-            "Stop",
-            true,
-        ));
-        assert!(command_uses_current_smelt_hook_for_platform(
-            stop_failure,
-            "claude",
-            "StopFailure",
-            true,
-        ));
-        assert!(!command_uses_current_smelt_hook_for_platform(
-            stop_failure,
-            "antigravity",
-            "StopFailure",
-            true,
-        ));
+        for shell in [ShellKind::Posix, ShellKind::PowerShell, ShellKind::Cmd] {
+            let current = hook_command(
+                "C:/Users/John Doe/smelt-notify.exe",
+                shell,
+                "claude",
+                "Stop",
+            )
+            .unwrap();
+            assert!(
+                command_uses_current_smelt_hook(&current, "claude", "Stop"),
+                "{current}"
+            );
+            assert!(!command_uses_current_smelt_hook(
+                &current,
+                "claude",
+                "StopFailure"
+            ));
+            assert!(!command_uses_current_smelt_hook(&current, "grok", "Stop"));
+        }
     }
 
     #[test]
