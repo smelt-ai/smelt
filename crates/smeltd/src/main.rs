@@ -3053,7 +3053,7 @@ fn launch_with_terminal_status_bridge(
             if launch.contains(extension.as_ref()) {
                 return launch.to_string();
             }
-            let Some(extension) = shell.quote(&extension) else {
+            let Some(extension) = shell.kind.quote(&extension) else {
                 return launch.to_string();
             };
             let option = format!("--extension {extension}");

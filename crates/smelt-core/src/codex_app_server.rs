@@ -234,19 +234,19 @@ mod tests {
         let response = serde_json::json!({"result":{"data":[{"hooks":[
             {
                 "key":"/tmp/smelt-hooks.json:Stop:0:0",
-                "command":"SMELT_HOOK_EVENT=Stop smelt-notify",
+                "command":"smelt-notify --provider codex --event Stop",
                 "currentHash":"sha256:stop",
                 "trustStatus":"pending"
             },
             {
                 "key":"/tmp/smelt-hooks.json:SessionStart:0:0",
-                "command":"SMELT_HOOK_EVENT=SessionStart smelt-notify",
+                "command":"smelt-notify --provider codex --event SessionStart",
                 "currentHash":"sha256:start",
                 "trustStatus":"trusted"
             },
             {
                 "key":"/tmp/other-hooks.json:Stop:0:0",
-                "command":"SMELT_HOOK_EVENT=Stop smelt-notify",
+                "command":"smelt-notify --provider codex --event Stop",
                 "currentHash":"sha256:other",
                 "trustStatus":"pending"
             },
@@ -258,8 +258,8 @@ mod tests {
             }
         ]}]}});
         let commands = vec![
-            "SMELT_HOOK_EVENT=Stop smelt-notify".to_string(),
-            "SMELT_HOOK_EVENT=SessionStart smelt-notify".to_string(),
+            "smelt-notify --provider codex --event Stop".to_string(),
+            "smelt-notify --provider codex --event SessionStart".to_string(),
         ];
         let matched = matching_hook_trust_listings(
             &response,
@@ -272,7 +272,7 @@ mod tests {
             hook.key.starts_with("/tmp/smelt-hooks.json:") && commands.contains(&hook.command)
         }));
 
-        let missing = vec!["SMELT_HOOK_EVENT=Missing smelt-notify".to_string()];
+        let missing = vec!["smelt-notify --provider codex --event Missing".to_string()];
         assert!(
             matching_hook_trust_listings(
                 &response,

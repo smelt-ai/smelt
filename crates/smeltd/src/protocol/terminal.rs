@@ -452,14 +452,19 @@ pub(crate) fn open_terminal_runtime<R>(
                     "terminal: 会话 {id} 续接 {} 对话 {}",
                     resume.provider, resume.conversation_id
                 ));
-                // 新 runtime 的第一条状态会覆盖恢复记录；保留续接身份，避免 CLI 还没
-                // 上报 hook 就再次停机时丢掉对话。只在实际选择续接时继承。
+            }
+            // 新 runtime 的状态从空开始。续接的（停机恢复，或历史页的启动命令就选了对话）
+            // 现在就带上身份和名字，不等下一条 hook：agy 续接时一直到用户发消息都没有 hook。
+            // 名字只在对话 id 变了时才查（`terminal_names::refresh`），之后 hook 报的还是这段
+            // 对话，所以这里先查上。
+            if let Some(initial) =
+                initial_terminal_identity(resume.as_ref(), launch.as_deref(), None, None)
+            {
                 let mut state = sess.state.lock().unwrap();
-                state.provider = Some(resume.provider.clone());
-                state.conversation_id = Some(resume.conversation_id.clone());
-                // 名字只在对话 id 变了时才查（`terminal_names::refresh`）。身份是带进来的，
-                // 之后 hook 报的还是这段对话，不会再查，所以这里先查上。
+                state.provider = Some(initial.provider);
+                state.conversation_id = Some(initial.conversation_id);
                 state.custom_title = crate::terminal_names::lookup(&state);
+                state.title = initial.title;
             }
             let sess = Arc::new(sess);
             // lifecycle 锁同时挡住 kill，提交之前没人看得到这个 runtime。
@@ -840,5 +845,115 @@ pub(crate) fn handle_watch<C: ClientSocket>(
     if let Some(pos) = out.watchers.iter().position(|w| w.fd == attached_fd) {
         let watcher = out.watchers.swap_remove(pos);
         watcher.close();
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct InitialTerminalIdentity {
+    provider: String,
+    conversation_id: String,
+    title: Option<String>,
+}
+
+/// 续接终端一打开就知道的身份和会话名。库里的名字比停机前记下的新，有就用库里的。
+fn initial_terminal_identity(
+    resume: Option<&crate::terminal_resume::ResumeLaunch>,
+    launch: Option<&str>,
+    antigravity_root: Option<&str>,
+    codex_home: Option<&str>,
+) -> Option<InitialTerminalIdentity> {
+    let (kind, conversation_id, dormant_title) = if let Some(resume) = resume {
+        let kind = smelt_core::agent_kind::TerminalAgentKind::from_id(&resume.provider)?;
+        (kind, resume.conversation_id.clone(), resume.title.clone())
+    } else {
+        let (kind, conversation_id) =
+            launch.and_then(crate::terminal_resume::launch_resume_identity)?;
+        (kind, conversation_id, None)
+    };
+    let title = native_conversation_title(kind, &conversation_id, antigravity_root, codex_home)
+        .or_else(|| dormant_title.filter(|title| !title.trim().is_empty()));
+    Some(InitialTerminalIdentity {
+        provider: kind.id().to_string(),
+        conversation_id,
+        title,
+    })
+}
+
+/// agy、Codex 把会话名存在自己的库里（smelt-notify 每次 hook 也查这里）；Claude 的在转录里，
+/// 要 hook 带来转录路径才找得到。
+fn native_conversation_title(
+    kind: smelt_core::agent_kind::TerminalAgentKind,
+    conversation_id: &str,
+    antigravity_root: Option<&str>,
+    codex_home: Option<&str>,
+) -> Option<String> {
+    match kind {
+        smelt_core::agent_kind::TerminalAgentKind::Antigravity => {
+            smelt_core::antigravity_history::conversation_title(antigravity_root, conversation_id)
+        }
+        smelt_core::agent_kind::TerminalAgentKind::Codex => {
+            smelt_core::session_history::codex_thread_title(codex_home, conversation_id)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_identity_reads_antigravity_title_from_resume_launch_command() {
+        let root = std::env::temp_dir().join(format!(
+            "smelt-terminal-init-agy-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let conn = rusqlite::Connection::open(root.join("conversation_summaries.db")).unwrap();
+        conn.execute_batch(
+            "create table conversation_summaries (conversation_id text primary key, \
+             title text not null default '');
+             insert into conversation_summaries values ('a6480b37', 'Ep18 动态壁纸设计方案');",
+        )
+        .unwrap();
+        drop(conn);
+        let dir = root.to_str();
+
+        let initial = initial_terminal_identity(
+            None,
+            Some("agy --dangerously-skip-permissions --conversation 'a6480b37'"),
+            dir,
+            None,
+        )
+        .expect("应从续接命令解析出 Antigravity 身份与标题");
+        assert_eq!(initial.provider, "antigravity");
+        assert_eq!(initial.conversation_id, "a6480b37");
+        assert_eq!(initial.title.as_deref(), Some("Ep18 动态壁纸设计方案"));
+
+        // 停机恢复时库里已有更新后的原生标题，应覆盖缓存的旧标题；库里没有（如未知会话或
+        // Claude 这类无独立标题库的 CLI）时回退保留停机前记录的标题。
+        let dormant = crate::terminal_resume::ResumeLaunch {
+            run: "agy --conversation a6480b37".into(),
+            launch: Some("agy".into()),
+            provider: "antigravity".into(),
+            conversation_id: "a6480b37".into(),
+            title: Some("旧的兜底标题".into()),
+        };
+        let restored = initial_terminal_identity(Some(&dormant), None, dir, None).unwrap();
+        assert_eq!(restored.title.as_deref(), Some("Ep18 动态壁纸设计方案"));
+
+        let dormant_without_db = crate::terminal_resume::ResumeLaunch {
+            run: "claude --resume c-1".into(),
+            launch: Some("claude".into()),
+            provider: "claude".into(),
+            conversation_id: "c-1".into(),
+            title: Some("停机前记录的标题".into()),
+        };
+        let restored_fallback =
+            initial_terminal_identity(Some(&dormant_without_db), None, dir, None).unwrap();
+        assert_eq!(restored_fallback.title.as_deref(), Some("停机前记录的标题"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

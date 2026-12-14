@@ -7,7 +7,8 @@ import path from "node:path";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smelt-pi-status-"));
 const log = path.join(dir, "events.log");
 const notify = path.join(dir, "notify.sh");
-fs.writeFileSync(notify, `#!/bin/sh\ncat > /dev/null\necho "$SMELT_HOOK_EVENT" >> "${log}"\n`, {
+// 参数是 `--provider pi --event <事件>`。
+fs.writeFileSync(notify, `#!/bin/sh\ncat > /dev/null\necho "$4" >> "${log}"\n`, {
 	mode: 0o755,
 });
 process.env.SMELT_NOTIFY_BIN = notify;

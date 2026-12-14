@@ -27,6 +27,8 @@ pub(crate) struct ResumeLaunch {
     /// 续接的新终端沿用原来的身份，不等下一次 hook 才能再次续接。
     pub(crate) provider: String,
     pub(crate) conversation_id: String,
+    /// 停机前显示的会话名。新 runtime 的状态从空开始，不带过来就要等下一次 hook。
+    pub(crate) title: Option<String>,
 }
 
 /// 这个终端能不能续接、怎么续接。
@@ -64,7 +66,18 @@ pub(crate) fn resume_launch(
         launch: launch.map(str::to_string),
         provider: provider.to_string(),
         conversation_id: conversation_id.to_string(),
+        title: None,
     })
+}
+
+/// 启动命令本身就选了哪段对话（历史页「CLI 继续」起的 `agy --conversation <id>`）。agy 续接
+/// 已有对话时不发 `SessionStart`，用户发下一条消息前都没有 hook 报身份。
+pub(crate) fn launch_resume_identity(launch: &str) -> Option<(TerminalAgentKind, String)> {
+    let words = words(launch)?;
+    let (_, kind) = program(&words)?;
+    let (_, id) = resume_words(&words, kind.cli_resume_syntax()?);
+    let id = id?.trim();
+    (!id.is_empty()).then(|| (kind, id.to_string()))
 }
 
 /// 启动命令里的一个词：`raw` 是原文（带引号），`value` 是 shell 去掉引号后的值。
@@ -134,12 +147,30 @@ fn program(words: &[Word<'_>]) -> Option<(usize, TerminalAgentKind)> {
 /// 启动命令去掉这家 CLI 选对话的那段，剩下的是「怎么起这家 CLI」。启动命令可能本来就是
 /// 续接：侧栏「在终端继续」起的是 `claude --resume X`，用户在启动项里也可能写着。原样往后接
 /// 就成了 `--resume X --resume Y`。剩下的词按原文拼回去，不重新加引号，`~`、引号都保持原样。
-///
-/// 认的是 `syntax` 这一种写法，两种书写都认（`--resume X` 和 `--resume=X`）；值可省的
-/// （`claude --resume` 打开选单）后面是别的参数时只去掉开关本身。子命令是程序名后第一个
-/// `resume` 和它后面的 id。
 fn without_resume(launch: &str, words: &[Word<'_>], syntax: CliResumeSyntax) -> String {
-    let mut skip = vec![false; words.len()];
+    let (taken, _) = resume_words(words, syntax);
+    if taken.is_empty() {
+        return launch.to_string();
+    }
+    words
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !taken.contains(index))
+        .map(|(_, word)| word.raw)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 这家 CLI 选对话的那段是哪几个词，选的是哪段对话。认的是 `syntax` 这一种写法，两种书写
+/// 都认（`--resume X` 和 `--resume=X`），写了几次以最后一次为准；值可省的（`claude --resume`
+/// 打开选单）后面是别的参数时只有开关本身，没有对话。子命令是程序名后第一个 `resume` 和它
+/// 后面的 id。
+fn resume_words<'w>(
+    words: &'w [Word<'_>],
+    syntax: CliResumeSyntax,
+) -> (Vec<usize>, Option<&'w str>) {
+    let mut taken = Vec::new();
+    let mut id = None;
     let takes_value = |index: usize| {
         words
             .get(index)
@@ -151,16 +182,18 @@ fn without_resume(launch: &str, words: &[Word<'_>], syntax: CliResumeSyntax) -> 
             while index < words.len() {
                 let value = &words[index].value;
                 if value == flag {
-                    skip[index] = true;
+                    taken.push(index);
                     if takes_value(index + 1) {
-                        skip[index + 1] = true;
+                        taken.push(index + 1);
+                        id = Some(words[index + 1].value.as_str());
                         index += 1;
                     }
-                } else if value
+                } else if let Some(rest) = value
                     .strip_prefix(flag)
-                    .is_some_and(|rest| rest.starts_with('='))
+                    .and_then(|rest| rest.strip_prefix('='))
                 {
-                    skip[index] = true;
+                    taken.push(index);
+                    id = Some(rest);
                 }
                 index += 1;
             }
@@ -169,23 +202,15 @@ fn without_resume(launch: &str, words: &[Word<'_>], syntax: CliResumeSyntax) -> 
             let start = program(words).map_or(0, |(index, _)| index + 1);
             if let Some(index) = (start..words.len()).find(|&index| words[index].value == "resume")
             {
-                skip[index] = true;
+                taken.push(index);
                 if takes_value(index + 1) {
-                    skip[index + 1] = true;
+                    taken.push(index + 1);
+                    id = Some(words[index + 1].value.as_str());
                 }
             }
         }
     }
-    if !skip.contains(&true) {
-        return launch.to_string();
-    }
-    words
-        .iter()
-        .zip(skip)
-        .filter(|(_, skip)| !skip)
-        .map(|(word, _)| word.raw)
-        .collect::<Vec<_>>()
-        .join(" ")
+    (taken, id)
 }
 
 /// 这种续接写法的开关名。子命令没有开关，是 `None`。
@@ -212,7 +237,9 @@ fn quote_id(id: &str) -> Option<String> {
     if id.is_empty() {
         return None;
     }
-    crate::terminal_shell::TerminalShell::detect().quote(id)
+    crate::terminal_shell::TerminalShell::detect()
+        .kind
+        .quote(id)
 }
 
 #[cfg(test)]
@@ -379,5 +406,39 @@ mod tests {
             run(Some("claude"), "claude", "a b").as_deref(),
             Some("claude --resume 'a b'")
         );
+    }
+
+    #[test]
+    fn launch_resume_identity_extracts_provider_and_id_from_cli_resume_commands() {
+        assert_eq!(
+            launch_resume_identity(
+                "agy --dangerously-skip-permissions --conversation 'a6480b37-946d-4684-b32a-d8de18ccbaa5'"
+            ),
+            Some((
+                TerminalAgentKind::Antigravity,
+                "a6480b37-946d-4684-b32a-d8de18ccbaa5".to_string()
+            ))
+        );
+        assert_eq!(
+            launch_resume_identity("agy --conversation=conv-2"),
+            Some((TerminalAgentKind::Antigravity, "conv-2".to_string()))
+        );
+        assert_eq!(
+            launch_resume_identity("claude --dangerously-skip-permissions --resume 'c-1'"),
+            Some((TerminalAgentKind::Claude, "c-1".to_string()))
+        );
+        assert_eq!(
+            launch_resume_identity("codex --full-auto resume 't-9'"),
+            Some((TerminalAgentKind::Codex, "t-9".to_string()))
+        );
+        assert_eq!(
+            launch_resume_identity("copilot --allow-all --resume='cp-3'"),
+            Some((TerminalAgentKind::Copilot, "cp-3".to_string()))
+        );
+        assert_eq!(
+            launch_resume_identity("agy --dangerously-skip-permissions"),
+            None
+        );
+        assert_eq!(launch_resume_identity("claude --resume --model opus"), None);
     }
 }

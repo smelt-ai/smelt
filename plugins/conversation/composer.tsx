@@ -273,12 +273,6 @@ export function Composer(props: {
       props.onNewSession?.();
       return;
     }
-    if (text.toLowerCase() === "/compact" && atts.length === 0) {
-      draft.set("");
-      props.onCompact();
-      return;
-    }
-
     const refs = atts.map((a) => a.ref_id);
     draft.set("");
     caretPos.set(0);

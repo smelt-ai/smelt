@@ -505,11 +505,13 @@ fn resume_of(entry: &SessionState) -> Option<ResumeLaunch> {
     if entry.cli_exited {
         return None;
     }
-    resume_launch(
+    let mut resume = resume_launch(
         entry.launch.as_deref(),
         entry.provider.as_deref(),
         entry.conversation_id.as_deref(),
-    )
+    )?;
+    resume.title = entry.title.clone();
+    Some(resume)
 }
 
 fn now_unix() -> u64 {

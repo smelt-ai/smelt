@@ -33,11 +33,9 @@ function invokeNotify(eventName: string, payload: HookPayload): Promise<void> {
 
 		let child: ReturnType<typeof spawn>;
 		try {
-			child = spawn(NOTIFY_BIN, [], {
+			child = spawn(NOTIFY_BIN, ["--provider", "pi", "--event", eventName], {
 				env: {
 					...process.env,
-					SMELT_HOOK_PROVIDER: "pi",
-					SMELT_HOOK_EVENT: eventName,
 					...(SESSION_ID ? { SMELT_SESSION_ID: SESSION_ID } : {}),
 					...(SOCK ? { SMELT_SOCK: SOCK } : {}),
 				},
