@@ -69,6 +69,15 @@ pub fn build_handoff_prompt(ctx: &HandoffContext<'_>) -> String {
         "这是 {agent} 自己的存档（文件或目录，可能很大）。先读最后一段弄清做到哪、下一步是什么，需要细节再往前找，别整份读进来。",
         agent = ctx.source.agent.label(),
     ));
+    // agy 的存档是 SQLite，正文是 protobuf（见 `antigravity_history`），按文件读只有乱码；
+    // 其它几家都是 JSONL，直接读就行。
+    if ctx.source.agent == ConversationAgentKind::Antigravity {
+        lines.push(format!(
+            "它是 SQLite，正文是二进制，直接读不出来：运行 `smelt history get --agent {agent} {path}` 拿到解析好的对话（JSON）。",
+            agent = ctx.source.agent.id(),
+            path = shell_words::quote(ctx.archive_path),
+        ));
+    }
     lines.push(String::new());
     // 跨 agent 时这句是必要的：模型、推理档位、权限模式、MCP 配置、各家自己注入的规则
     // 文件都留在原会话，目标 agent 按自己的环境重新来一遍才是对的。
@@ -110,5 +119,33 @@ mod tests {
         );
         assert!(prompt.contains("这是 Claude Code 自己的存档"), "{prompt}");
         assert!(prompt.contains("不随迁移带过来"), "{prompt}");
+    }
+
+    #[test]
+    fn antigravity_archive_is_read_through_the_cli() {
+        let ctx = |agent, archive_path| HandoffContext {
+            source_title: "t",
+            source: HandoffPeer::new(agent, None),
+            target: HandoffPeer::new(ConversationAgentKind::Pi, None),
+            cwd: "/tmp/project",
+            source_model: None,
+            archive_path,
+        };
+        let path = "/Users/u/gemini home/conversations/c.db";
+        let prompt = build_handoff_prompt(&ctx(ConversationAgentKind::Antigravity, path));
+        let command = prompt
+            .lines()
+            .find_map(|line| {
+                line.split('`')
+                    .find(|part| part.starts_with("smelt history get"))
+            })
+            .unwrap_or_else(|| panic!("{prompt}"));
+        assert_eq!(
+            shell_words::split(command).unwrap(),
+            ["smelt", "history", "get", "--agent", "antigravity", path]
+        );
+
+        let prompt = build_handoff_prompt(&ctx(ConversationAgentKind::Claude, "/x/s.jsonl"));
+        assert!(!prompt.contains("smelt history get"), "{prompt}");
     }
 }
