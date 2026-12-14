@@ -29,8 +29,8 @@ history_calls! {
     HistoryListCall => HistoryList(HistoryListParams) -> HistoryListResult;
     /// 一份历史会话的对话内容，按轮次分页。存档已被删或格式认不出时 `detail` 为 `None`。
     HistoryDetailCall => HistoryDetail(HistoryDetailParams) -> HistoryDetailResult;
-    /// 把一份历史会话压成交接给另一个 agent 的首条 prompt（规则在 `smelt-model`
-    /// `session_handoff`）。存档已被删或格式认不出时 `prompt` 为 `None`。
+    /// 一份历史会话交接给另一个 agent 的首条 prompt：只给存档路径，不抄内容（规则在
+    /// `smelt-core` `session_handoff`）。存档已被删或格式认不出时 `prompt` 为 `None`。
     HistoryHandoffCall => HistoryHandoff(HistoryHandoffParams) -> HistoryHandoffResult;
     /// 删除一份历史存档，连同它的自定义标题。只删这个项目的历史列表里确实有的那一份。
     HistoryDeleteCall => HistoryDelete(HistoryDeleteParams) -> EmptyParams;

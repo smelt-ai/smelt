@@ -181,7 +181,6 @@ pub struct AntigravityTurn {
     pub is_user: bool,
     pub text: String,
     pub tools: Vec<String>,
-    pub tool_paths: Vec<String>,
 }
 
 /// 读取单个会话正文库里的所有对话轮次，按 `idx` 升序。
@@ -224,7 +223,6 @@ fn decode_step(step_type: i64, payload: &[u8]) -> Option<AntigravityTurn> {
             is_user: true,
             text: text.to_string(),
             tools: Vec::new(),
-            tool_paths: Vec::new(),
         });
     }
 
@@ -236,14 +234,7 @@ fn decode_step(step_type: i64, payload: &[u8]) -> Option<AntigravityTurn> {
         .or_else(|| fields.get("20.8"))
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    let mut tools = Vec::new();
-    let mut tool_paths = Vec::new();
-    if let Some(tool) = fields.get("20.7.2") {
-        tools.push(tool.clone());
-    }
-    if let Some(args) = fields.get("20.7.3") {
-        tool_paths = tool_arg_paths(args);
-    }
+    let tools: Vec<String> = fields.get("20.7.2").cloned().into_iter().collect();
     if text.is_empty() && tools.is_empty() {
         return None;
     }
@@ -251,36 +242,7 @@ fn decode_step(step_type: i64, payload: &[u8]) -> Option<AntigravityTurn> {
         is_user: false,
         text,
         tools,
-        tool_paths,
     })
-}
-
-/// 从工具入参 JSON 里挑出像文件路径的值。
-///
-/// 只认实测存在的结构化键，不从命令行里猜路径——猜错了写进交接记录，会把下一个
-/// agent 引到不存在的文件上。`run_command` 的 `CommandLine` 是一整条 shell 命令，
-/// 故意不取；`Cwd` 是工作目录，属于结构化路径，取。
-fn tool_arg_paths(args_json: &str) -> Vec<String> {
-    const PATH_KEYS: [&str; 5] = [
-        "TargetFile",
-        "AbsolutePath",
-        "Cwd",
-        "target_file",
-        "file_path",
-    ];
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(args_json) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for key in PATH_KEYS {
-        if let Some(path) = value.get(key).and_then(|v| v.as_str())
-            && !path.trim().is_empty()
-            && !out.iter().any(|existing| existing == path)
-        {
-            out.push(path.to_string());
-        }
-    }
-    out
 }
 
 // ===================== 最小 protobuf 遍历 =====================
@@ -453,7 +415,6 @@ mod tests {
         let payload = len_delimited(20, &inner);
         let turn = decode_step(STEP_TYPE_ASSISTANT, &payload).expect("只调工具的轮次也要保留");
         assert_eq!(turn.tools, vec!["run_command".to_string()]);
-        assert_eq!(turn.tool_paths, vec!["/tmp/x".to_string()]);
         assert!(turn.text.is_empty());
     }
 
@@ -470,16 +431,6 @@ mod tests {
         let inner = len_delimited(2, &[0x1b, 0x00, 0xff, 0xfe]);
         let payload = len_delimited(19, &inner);
         assert!(decode_step(STEP_TYPE_USER, &payload).is_none());
-    }
-
-    #[test]
-    fn 工具入参不从命令行里猜路径() {
-        let paths = tool_arg_paths(r#"{"CommandLine":"cat /etc/passwd","Cwd":"/tmp"}"#);
-        assert_eq!(
-            paths,
-            vec!["/tmp".to_string()],
-            "只取结构化的 Cwd，不从 CommandLine 里猜"
-        );
     }
 
     #[test]

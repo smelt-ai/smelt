@@ -75,7 +75,7 @@ mod quota_http;
 pub mod quota_service;
 pub mod remote_config;
 pub mod session_control;
-pub use smelt_model::session_handoff;
+pub mod session_handoff;
 pub mod session_history;
 pub mod session_metadata;
 pub mod skills;

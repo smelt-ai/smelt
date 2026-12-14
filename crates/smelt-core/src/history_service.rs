@@ -15,7 +15,6 @@ use crate::acp_chat::is_interrupt_marker;
 use crate::agent_kind::{ConversationAgentKind, HistorySourceKind};
 use crate::fs::{FileSystem as _, LocalFs};
 use crate::session_handoff::{HandoffContext, HandoffPeer, build_handoff_prompt};
-use crate::session_history::handoff_turns_from_history;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum HistoryError {
@@ -112,8 +111,8 @@ pub fn detail(params: &HistoryDetailParams) -> Result<Option<HistoryDetail>, His
     }))
 }
 
-/// 一份历史会话压成交接给 `target_agent` 的首条 prompt。全文留在运行时：客户端只给路径，
-/// 拿回的是按预算裁剪过的 prompt。
+/// 一份历史会话交接给 `target_agent` 的首条 prompt：只给存档路径，内容留给新 agent
+/// 按需读。读一遍存档是为了确认它还在、取原模型。
 pub fn handoff(params: &HistoryHandoffParams) -> Result<Option<String>, HistoryError> {
     let kind = source(&params.agent)?;
     let source_agent = kind
@@ -127,12 +126,12 @@ pub fn handoff(params: &HistoryHandoffParams) -> Result<Option<String>, HistoryE
         return Ok(None);
     };
     Ok(Some(build_handoff_prompt(&HandoffContext {
-        turns: handoff_turns_from_history(&detail),
         source_title: &params.source_title,
         source: HandoffPeer::new(source_agent, params.source_profile_label.as_deref()),
         target: HandoffPeer::new(target_agent, params.target_profile_label.as_deref()),
-        cwd: Some(&params.cwd),
-        source_model: detail.model,
+        cwd: &params.cwd,
+        source_model: detail.model.as_deref(),
+        archive_path: &params.path,
     })))
 }
 
@@ -317,7 +316,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 交接提示按存档路径在运行时拼好：原会话是谁由来源推出来，全文不经客户端。
+    /// 交接提示只给存档路径：原会话是谁由来源推出来，对话内容一句不抄。
     #[test]
     fn handoff_builds_the_prompt_from_the_archive() {
         let (dir, path) = claude_archive("handoff");
@@ -341,9 +340,12 @@ mod tests {
             "{prompt}"
         );
         assert!(
-            prompt.contains("第二问") && prompt.contains("答完了"),
+            prompt.contains(&format!("存档在：`{}`", path.display())),
             "{prompt}"
         );
+        for said in ["第一问", "第二问", "答完了"] {
+            assert!(!prompt.contains(said), "对话内容不进 prompt：{prompt}");
+        }
 
         assert_eq!(
             handoff(&HistoryHandoffParams {

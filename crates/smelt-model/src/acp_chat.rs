@@ -1373,8 +1373,7 @@ pub fn is_active_agent_tool(kind: ToolKind, status: ToolCallStatus, children: &[
             || has_unfinished_tool_call(children))
 }
 
-/// 完成信号里那段给人看的总结（diff 不算总结，跳过）。渲染层和会话交接
-/// （`session_handoff`）都要读它，放这里避免两处各写一份切分规则。
+/// 完成信号里那段给人看的总结（diff 不算总结，跳过）。
 pub fn completion_summary_text(output: &[ToolOutputPart]) -> String {
     output
         .iter()
