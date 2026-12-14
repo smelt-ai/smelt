@@ -27,6 +27,16 @@ const SCRIPT_STREAM: &str = "stream";
 const SCRIPT_READ_IMAGE_LIVE: &str = "read-image-live";
 /// `session/load` 重放已完成 `read_file` 读图但不带 `content`（模拟 `agy acp` 重放）。
 const SCRIPT_READ_IMAGE_REPLAY: &str = "read-image-replay";
+/// 实时 `agy acp` 的 `update_steps` 工具调用（含后续 `tool_call_update`）与普通工具混合。
+const SCRIPT_UPDATE_STEPS_LIVE: &str = "update-steps-live";
+/// `session/load` 重放多条已完成 `update_steps` 与普通工具混合。
+const SCRIPT_UPDATE_STEPS_REPLAY: &str = "update-steps-replay";
+/// 声明 `compact` 命令的 agent 收到 `/compact` 时静默返回 `usage_update` + `end_turn`。
+const SCRIPT_COMPACT_SILENT: &str = "compact-silent";
+/// 声明 `compact` 命令的 agent 收到 `/compact <说明>` 后发出正文回复。
+const SCRIPT_COMPACT_WITH_REPLY: &str = "compact-with-reply";
+/// 未声明 `compact` 命令的 agent 收到 `/compact` 时当作普通消息处理。
+const SCRIPT_COMPACT_UNADVERTISED: &str = "compact-unadvertised";
 
 /// 一轮回复拆成多段：一次性吐完整段就测不出「正文必须排在回合结束之前」。
 const STREAM_CHUNKS: [&str; 3] = ["你", "好", "，世界"];
@@ -62,6 +72,32 @@ fn serve(script: &str) {
                 "protocolVersion": 1,
                 "agentCapabilities": {"loadSession": true},
             }),
+            "session/new"
+                if matches!(script, SCRIPT_COMPACT_SILENT | SCRIPT_COMPACT_WITH_REPLY) =>
+            {
+                let sid = json!("fake-session");
+                send(
+                    &mut out,
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"sessionId": sid}}),
+                );
+                send(
+                    &mut out,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": sid,
+                            "update": {
+                                "sessionUpdate": "available_commands_update",
+                                "availableCommands": [
+                                    {"name": "compact", "description": "Compact context"}
+                                ]
+                            }
+                        }
+                    }),
+                );
+                continue;
+            }
             "session/new" => json!({"sessionId": "fake-session"}),
             "session/load" if script == SCRIPT_REPLAY => {
                 // ACP 规范要求重放先于响应。
@@ -126,6 +162,49 @@ fn serve(script: &str) {
                 );
                 json!({})
             }
+            "session/load" if script == SCRIPT_UPDATE_STEPS_REPLAY => {
+                send(
+                    &mut out,
+                    update_steps_wire(
+                        session_id,
+                        "tool_call",
+                        "call_replay_step_1",
+                        "completed",
+                        Some(json!({
+                            "steps": [
+                                {"status": "in_progress", "title": "Inspect schema"},
+                                {"status": "pending", "title": "Patch translator"}
+                            ]
+                        })),
+                    ),
+                );
+                send(
+                    &mut out,
+                    read_tool_update(
+                        session_id,
+                        "tool_call",
+                        "call_replay_read",
+                        "completed",
+                        "src/lib.rs",
+                    ),
+                );
+                send(
+                    &mut out,
+                    update_steps_wire(
+                        session_id,
+                        "tool_call",
+                        "call_replay_step_2",
+                        "completed",
+                        Some(json!({
+                            "steps": [
+                                {"status": "done", "title": "Inspect schema"},
+                                {"status": "in_progress", "title": "Patch translator"}
+                            ]
+                        })),
+                    ),
+                );
+                json!({})
+            }
             "session/prompt" if script == SCRIPT_STREAM => {
                 // 增量和收尾响应背靠背写出，两条路的先后竞争压到最紧。
                 for chunk in STREAM_CHUNKS {
@@ -154,6 +233,89 @@ fn serve(script: &str) {
                         "completed",
                         &path,
                     ),
+                );
+                json!({"stopReason": "end_turn"})
+            }
+            "session/prompt" if script == SCRIPT_UPDATE_STEPS_LIVE => {
+                send(
+                    &mut out,
+                    update_steps_wire(
+                        session_id,
+                        "tool_call",
+                        "call_live_step_1",
+                        "in_progress",
+                        Some(json!({
+                            "steps": [
+                                {"status": "done", "title": "Step A"},
+                                {"status": "in_progress", "title": "Step B"},
+                                {"status": "pending", "title": "Step C"}
+                            ]
+                        })),
+                    ),
+                );
+                send(
+                    &mut out,
+                    update_steps_wire(
+                        session_id,
+                        "tool_call_update",
+                        "call_live_step_1",
+                        "completed",
+                        None,
+                    ),
+                );
+                send(
+                    &mut out,
+                    read_tool_update(
+                        session_id,
+                        "tool_call",
+                        "call_live_read",
+                        "completed",
+                        "Cargo.toml",
+                    ),
+                );
+                json!({"stopReason": "end_turn"})
+            }
+            "session/prompt" if script == SCRIPT_COMPACT_SILENT => {
+                send(
+                    &mut out,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": session_id,
+                            "update": {
+                                "sessionUpdate": "usage_update",
+                                "used": 17409,
+                                "size": 1048576
+                            }
+                        }
+                    }),
+                );
+                json!({"stopReason": "end_turn"})
+            }
+            "session/prompt" if script == SCRIPT_COMPACT_WITH_REPLY => {
+                send(
+                    &mut out,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": session_id,
+                            "update": {
+                                "sessionUpdate": "usage_update",
+                                "used": 15898,
+                                "size": 1048576
+                            }
+                        }
+                    }),
+                );
+                send(&mut out, update(session_id, "agent_message_chunk", "OK"));
+                json!({"stopReason": "end_turn"})
+            }
+            "session/prompt" if script == SCRIPT_COMPACT_UNADVERTISED => {
+                send(
+                    &mut out,
+                    update(session_id, "agent_message_chunk", "普通文本"),
                 );
                 json!({"stopReason": "end_turn"})
             }
@@ -204,6 +366,34 @@ fn read_tool_update(
                 "locations": [{"path": path}],
                 "rawInput": {"Path": path},
             },
+        },
+    })
+}
+
+fn update_steps_wire(
+    session_id: &Value,
+    session_update: &str,
+    tool_call_id: &str,
+    status: &str,
+    raw_input: Option<Value>,
+) -> Value {
+    let mut update = serde_json::Map::new();
+    update.insert("sessionUpdate".into(), json!(session_update));
+    update.insert("toolCallId".into(), json!(tool_call_id));
+    update.insert("name".into(), json!("update_steps"));
+    update.insert("status".into(), json!(status));
+    update.insert("kind".into(), json!("other"));
+    update.insert("title".into(), json!("Run update_steps"));
+    if let Some(input) = raw_input {
+        update.insert("args".into(), input.clone());
+        update.insert("rawInput".into(), input);
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": session_id,
+            "update": update,
         },
     })
 }
@@ -571,5 +761,274 @@ fn updates_arriving_before_set_config_response_precede_config_options() {
     assert!(
         matches!((agent_pos, config_pos), (Some(a), Some(c)) if a < c),
         "配置响应前到达的更新必须先于 ConfigOptions 送达：agent={agent_pos:?} config={config_pos:?}"
+    );
+}
+
+#[test]
+fn agy_live_update_steps_becomes_plan_and_regular_tools_pass_through() {
+    use smelt_model::acp_session::PlanEntryStatusView;
+
+    let handle = launch_fake_agent(SCRIPT_UPDATE_STEPS_LIVE, None);
+    let mut state = crate::acp_session::AcpSessionState::default();
+    for event in collect_events_until(&handle, connection_settled) {
+        let _ = crate::acp_session::apply_event(&mut state, event);
+    }
+    handle
+        .cmd_tx
+        .send_blocking(ConversationCommand::Prompt {
+            text: "执行步骤".to_string(),
+            images: Vec::new(),
+        })
+        .expect("发 prompt");
+    let turn_events = collect_events_until(&handle, |event| {
+        event.ends_turn() || matches!(event, ConversationEvent::Fatal(_))
+    });
+    let _ = handle.cmd_tx.send_blocking(ConversationCommand::Shutdown);
+
+    let event_tags: Vec<&str> = turn_events
+        .iter()
+        .map(|event| match event {
+            ConversationEvent::Plan(_) => "Plan",
+            ConversationEvent::ToolCall(_) => "ToolCall",
+            ConversationEvent::ToolCallUpdate(_) => "ToolCallUpdate",
+            other => event_name(other),
+        })
+        .collect();
+    assert!(
+        turn_events
+            .iter()
+            .any(|event| matches!(event, ConversationEvent::Plan(_))),
+        "实时 update_steps 必须产出 ConversationEvent::Plan：{event_tags:?}"
+    );
+    assert!(
+        !turn_events.iter().any(|event| matches!(
+            event,
+            ConversationEvent::ToolCall(tc) if tc.title == "Run update_steps"
+        ) || matches!(
+            event,
+            ConversationEvent::ToolCallUpdate(u) if u.tool_call_id.to_string() == "call_live_step_1"
+        )),
+        "update_steps 的工具调用与后续更新不应透传成普通 ToolCall：{event_tags:?}"
+    );
+    for event in turn_events {
+        let _ = crate::acp_session::apply_event(&mut state, event);
+    }
+
+    let plan = state.plan.as_ref().expect("会话状态里应有 plan");
+    let summary: Vec<(&str, PlanEntryStatusView)> = plan
+        .entries
+        .iter()
+        .map(|entry| (entry.content.as_str(), entry.status))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("Step A", PlanEntryStatusView::Completed),
+            ("Step B", PlanEntryStatusView::InProgress),
+            ("Step C", PlanEntryStatusView::Pending),
+        ]
+    );
+    assert!(
+        state.entries().iter().any(|entry| matches!(
+            entry,
+            crate::acp_chat::AcpEntry::ToolCall {
+                kind: crate::acp_chat::ToolKind::Read,
+                title,
+                ..
+            } if title == "File Cargo.toml"
+        )),
+        "普通工具调用必须正常保留：{:?}",
+        state.entries()
+    );
+    assert!(
+        !state.entries().iter().any(|entry| matches!(
+            entry,
+            crate::acp_chat::AcpEntry::ToolCall { title, .. }
+                if title == "Run update_steps" || title.is_empty()
+        )),
+        "正文中不应出现 update_steps 或空标题残影：{:?}",
+        state.entries()
+    );
+}
+
+#[test]
+fn agy_replayed_update_steps_restores_latest_plan_without_tool_cards() {
+    use smelt_model::acp_session::PlanEntryStatusView;
+
+    let handle = launch_fake_agent(SCRIPT_UPDATE_STEPS_REPLAY, Some("session-from-disk"));
+    let mut state = crate::acp_session::AcpSessionState::default();
+    let replay_events = collect_events_until(&handle, connection_settled);
+    let _ = handle.cmd_tx.send_blocking(ConversationCommand::Shutdown);
+
+    assert!(
+        !replay_events.iter().any(|event| matches!(
+            event,
+            ConversationEvent::ToolCall(tc) if tc.title == "Run update_steps"
+        )),
+        "重放的 update_steps 不应透传成 ToolCall"
+    );
+    for event in replay_events {
+        let _ = crate::acp_session::apply_event(&mut state, event);
+    }
+
+    let plan = state.plan.as_ref().expect("重放后应恢复最新 plan");
+    let summary: Vec<(&str, PlanEntryStatusView)> = plan
+        .entries
+        .iter()
+        .map(|entry| (entry.content.as_str(), entry.status))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("Inspect schema", PlanEntryStatusView::Completed),
+            ("Patch translator", PlanEntryStatusView::InProgress),
+        ]
+    );
+    assert!(
+        state.entries().iter().any(|entry| matches!(
+            entry,
+            crate::acp_chat::AcpEntry::ToolCall {
+                kind: crate::acp_chat::ToolKind::Read,
+                title,
+                ..
+            } if title == "File src/lib.rs"
+        )),
+        "重放的普通工具调用应保留：{:?}",
+        state.entries()
+    );
+    assert!(
+        !state.entries().iter().any(|entry| matches!(
+            entry,
+            crate::acp_chat::AcpEntry::ToolCall { title, .. }
+                if title == "Run update_steps"
+        )),
+        "重放正文中不应出现 Run update_steps 工具卡片：{:?}",
+        state.entries()
+    );
+}
+
+#[test]
+fn agy_slash_compact_emits_compaction_running_then_clears_on_silent_end_turn() {
+    let handle = launch_fake_agent(SCRIPT_COMPACT_SILENT, None);
+    let mut state = crate::acp_session::AcpSessionState::default();
+    for event in collect_events_until(&handle, |event| {
+        matches!(
+            event,
+            ConversationEvent::AvailableCommands(_)
+                | ConversationEvent::Fatal(_)
+                | ConversationEvent::RestoreFailed(_)
+        )
+    }) {
+        let _ = crate::acp_session::apply_event(&mut state, event);
+    }
+
+    handle
+        .cmd_tx
+        .send_blocking(ConversationCommand::Prompt {
+            text: "/compact".to_string(),
+            images: Vec::new(),
+        })
+        .expect("发 /compact");
+    let turn_events = collect_events_until(&handle, |event| {
+        event.ends_turn() || matches!(event, ConversationEvent::Fatal(_))
+    });
+    let _ = handle.cmd_tx.send_blocking(ConversationCommand::Shutdown);
+
+    let tags: Vec<&str> = turn_events
+        .iter()
+        .map(|event| match event {
+            ConversationEvent::Compaction { running: true, .. } => "CompactionStart",
+            ConversationEvent::Compaction { running: false, .. } => "CompactionEnd",
+            ConversationEvent::Usage { .. } => "Usage",
+            other => event_name(other),
+        })
+        .collect();
+    assert_eq!(
+        tags,
+        vec!["CompactionStart", "Usage", "CompactionEnd", "TurnEnded"]
+    );
+
+    let mut compacting_seen = false;
+    for event in turn_events {
+        let _ = crate::acp_session::apply_event(&mut state, event);
+        if state.compacting {
+            compacting_seen = true;
+        }
+    }
+    assert!(compacting_seen, "压缩过程应置位 state.compacting");
+    assert!(
+        !state.compacting,
+        "静默 TurnEnded 后必须清掉 state.compacting"
+    );
+    assert_eq!(state.usage, Some((17409, 1048576)));
+}
+
+#[test]
+fn agy_slash_compact_clears_compacting_when_assistant_output_arrives() {
+    let handle = launch_fake_agent(SCRIPT_COMPACT_WITH_REPLY, None);
+    let _ = collect_events_until(&handle, |event| {
+        matches!(
+            event,
+            ConversationEvent::AvailableCommands(_)
+                | ConversationEvent::Fatal(_)
+                | ConversationEvent::RestoreFailed(_)
+        )
+    });
+
+    handle
+        .cmd_tx
+        .send_blocking(ConversationCommand::Prompt {
+            text: "/compact keep summary".to_string(),
+            images: Vec::new(),
+        })
+        .expect("发 /compact 带参数");
+    let turn_events = collect_events_until(&handle, |event| {
+        event.ends_turn() || matches!(event, ConversationEvent::Fatal(_))
+    });
+    let _ = handle.cmd_tx.send_blocking(ConversationCommand::Shutdown);
+
+    let tags: Vec<&str> = turn_events
+        .iter()
+        .map(|event| match event {
+            ConversationEvent::Compaction { running: true, .. } => "CompactionStart",
+            ConversationEvent::Compaction { running: false, .. } => "CompactionEnd",
+            ConversationEvent::Usage { .. } => "Usage",
+            other => event_name(other),
+        })
+        .collect();
+    assert_eq!(
+        tags,
+        vec![
+            "CompactionStart",
+            "Usage",
+            "CompactionEnd",
+            "Agent",
+            "TurnEnded"
+        ]
+    );
+}
+
+#[test]
+fn unadvertised_slash_compact_does_not_emit_compaction_events() {
+    let handle = launch_fake_agent(SCRIPT_COMPACT_UNADVERTISED, None);
+    let _ = collect_events_until(&handle, connection_settled);
+
+    handle
+        .cmd_tx
+        .send_blocking(ConversationCommand::Prompt {
+            text: "/compact".to_string(),
+            images: Vec::new(),
+        })
+        .expect("发未声明的 /compact");
+    let turn_events = collect_events_until(&handle, |event| {
+        event.ends_turn() || matches!(event, ConversationEvent::Fatal(_))
+    });
+    let _ = handle.cmd_tx.send_blocking(ConversationCommand::Shutdown);
+
+    assert!(
+        !turn_events
+            .iter()
+            .any(|event| matches!(event, ConversationEvent::Compaction { .. })),
+        "未在 available_commands 声明 compact 时不应发 Compaction 事件"
     );
 }

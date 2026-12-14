@@ -122,6 +122,7 @@ const TABLE: Record<string, { en: string; zh: string }> = {
   "choice.no": { en: "No", zh: "否" },
   "entry.turn_failed": { en: "Turn failed", zh: "本轮执行失败" },
   "entry.new_session": { en: "New session · %{at}", zh: "新会话 · %{at}" },
+  "entry.compacted": { en: "Context compacted", zh: "已压缩上下文" },
   "turn_hint.no_api_key": { en: "API key is not configured. Check your agent settings.", zh: "尚未配置 API Key，请前往智能体设置检查。" },
   "turn_hint.api_key_rejected": { en: "API key was rejected by the provider.", zh: "API Key 被模型服务拒绝，请检查凭据。" },
   "turn_hint.connection_refused": { en: "Could not reach the model endpoint.", zh: "无法连接模型服务，请检查网络或服务地址。" },

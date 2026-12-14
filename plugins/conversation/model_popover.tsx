@@ -521,6 +521,7 @@ export function UsagePopover(props: {
   compacting: () => boolean;
   visible?: () => boolean;
   supportsCompaction: () => boolean;
+  compactDisabled?: () => boolean;
   onCompact: () => void;
 }) {
   const look = theme;
@@ -703,7 +704,7 @@ export function UsagePopover(props: {
               <SmeltButton
                 fill
                 size="sm"
-                disabled={props.compacting()}
+                disabled={props.compactDisabled ? props.compactDisabled() : props.compacting()}
                 label={props.compacting() ? ct("usage.compacting") : ct("usage.compact")}
                 onPress={() => {
                   open.set(false);

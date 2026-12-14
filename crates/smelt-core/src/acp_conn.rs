@@ -15,6 +15,58 @@
 pub use smelt_model::acp_conn::*;
 
 mod read_image;
+mod steps_plan;
+
+struct UpdateTranslators {
+    read_images: read_image::ReadImageHydrator,
+    steps_plan: steps_plan::StepsPlanTranslator,
+    advertises_compact: bool,
+    compacting_prompt: bool,
+}
+
+impl UpdateTranslators {
+    fn new(cwd: std::path::PathBuf) -> Self {
+        Self {
+            read_images: read_image::ReadImageHydrator::new(cwd),
+            steps_plan: steps_plan::StepsPlanTranslator::default(),
+            advertises_compact: false,
+            compacting_prompt: false,
+        }
+    }
+
+    fn note_available_commands(&mut self, commands: &[AvailableCommand]) {
+        self.advertises_compact = commands
+            .iter()
+            .any(|command| command.name.eq_ignore_ascii_case("compact"));
+    }
+
+    fn start_compact_prompt(&mut self, event_tx: &smol::channel::Sender<ConversationEvent>) {
+        if self.advertises_compact && !self.compacting_prompt {
+            self.compacting_prompt = true;
+            let _ = event_tx.try_send(ConversationEvent::Compaction {
+                running: true,
+                used: None,
+                size: None,
+            });
+        }
+    }
+
+    fn finish_compact_prompt(&mut self, event_tx: &smol::channel::Sender<ConversationEvent>) {
+        if std::mem::take(&mut self.compacting_prompt) {
+            let _ = event_tx.try_send(ConversationEvent::Compaction {
+                running: false,
+                used: None,
+                size: None,
+            });
+        }
+    }
+}
+
+fn is_compact_slash_prompt(text: &str) -> bool {
+    text.split_whitespace()
+        .next()
+        .is_some_and(|command| command.eq_ignore_ascii_case("/compact"))
+}
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -25,29 +77,28 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use futures::{AsyncBufReadExt, AsyncWriteExt, StreamExt};
 
-use agent_client_protocol::v1::schema::{
-    AgentRequest, BooleanConfigOptionCapabilities, CancelNotification, ClientCapabilities,
-    ClientSessionCapabilities, ContentBlock, CreateElicitationRequest, CreateElicitationResponse,
-    CreateTerminalRequest, CreateTerminalResponse, ElicitationAcceptAction, ElicitationAction,
-    ElicitationCapabilities, ElicitationContentValue, ElicitationFormCapabilities, ElicitationMode,
-    ElicitationPropertySchema, ElicitationSchema, ElicitationUrlCapabilities, EnvVariable,
-    FileSystemCapabilities, ImageContent, Implementation, InitializeRequest, KillTerminalRequest,
-    KillTerminalResponse, LoadSessionRequest, McpServer, McpServerStdio, MultiSelectItems,
-    NewSessionRequest, Plan,
-    PlanCapabilities, PlanEntry, PlanEntryPriority, PlanEntryStatus, PlanUpdate, PlanUpdateContent,
-    PromptRequest, PromptResponse, ReadTextFileRequest, ReadTextFileResponse,
-    ReleaseTerminalRequest, ReleaseTerminalResponse, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
-    SessionConfigId, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigOptionValue, SessionConfigOptionsCapabilities, SessionConfigSelectOption,
-    SessionConfigSelectOptions, SessionConfigValueId, SessionId, SessionModeState,
-    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, StopReason,
-    TerminalOutputRequest, TerminalOutputResponse, ToolCall, ToolCallId, ToolCallUpdate,
-    WaitForTerminalExitRequest, WaitForTerminalExitResponse, WriteTextFileRequest,
-    WriteTextFileResponse,
-};
 use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::util::MatchDispatch;
+use agent_client_protocol::v1::schema::{
+    AgentRequest, AvailableCommand, BooleanConfigOptionCapabilities, CancelNotification,
+    ClientCapabilities, ClientSessionCapabilities, ContentBlock, CreateElicitationRequest,
+    CreateElicitationResponse, CreateTerminalRequest, CreateTerminalResponse,
+    ElicitationAcceptAction, ElicitationAction, ElicitationCapabilities, ElicitationContentValue,
+    ElicitationFormCapabilities, ElicitationMode, ElicitationPropertySchema, ElicitationSchema,
+    ElicitationUrlCapabilities, EnvVariable, FileSystemCapabilities, ImageContent, Implementation,
+    InitializeRequest, KillTerminalRequest, KillTerminalResponse, LoadSessionRequest, McpServer,
+    McpServerStdio, MultiSelectItems, NewSessionRequest, Plan, PlanCapabilities, PlanEntry,
+    PlanEntryPriority, PlanEntryStatus, PlanUpdate, PlanUpdateContent, PromptRequest,
+    PromptResponse, ReadTextFileRequest, ReadTextFileResponse, ReleaseTerminalRequest,
+    ReleaseTerminalResponse, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigId, SessionConfigKind,
+    SessionConfigOption, SessionConfigOptionCategory, SessionConfigOptionValue,
+    SessionConfigOptionsCapabilities, SessionConfigSelectOption, SessionConfigSelectOptions,
+    SessionConfigValueId, SessionId, SessionModeState, SessionNotification, SessionUpdate,
+    SetSessionConfigOptionRequest, StopReason, TerminalOutputRequest, TerminalOutputResponse,
+    ToolCall, ToolCallId, ToolCallUpdate, WaitForTerminalExitRequest, WaitForTerminalExitResponse,
+    WriteTextFileRequest, WriteTextFileResponse,
+};
 use agent_client_protocol::v1::{
     ActiveSession, ConnectionTo, Responder, SessionMessage, SessionSetup,
 };
@@ -2116,8 +2167,7 @@ async fn run_connection(
                     _ => (None, Vec::new()),
                 };
 
-            let mut read_images =
-                read_image::ReadImageHydrator::new(std::path::PathBuf::from(&cwd));
+            let mut translators = UpdateTranslators::new(std::path::PathBuf::from(&cwd));
             // 冷恢复只有一条路径：`session/load`。agent 的 session store 是历史
             // 唯一持久化来源，load 重放的更新负责重建 smeltd 的 entries 投影。
             // `session/resume` 不重放历史，不能拿来冷恢复；smeltd 仍持有完整活体
@@ -2202,7 +2252,7 @@ async fn run_connection(
                                 &mut session,
                                 &channels.event_tx,
                                 &mut ReplayCursor::default(),
-                                &mut read_images,
+                                &mut translators,
                             )
                             .await?;
                             let _ = channels
@@ -2214,7 +2264,7 @@ async fn run_connection(
                                 ReadyKind::ResumedWithReplay,
                                 supports_image,
                                 in_flight_rpc,
-                                read_images,
+                                translators,
                             )
                             .await;
                         }
@@ -2275,7 +2325,7 @@ async fn run_connection(
                 ReadyKind::Fresh,
                 supports_image,
                 in_flight_rpc,
-                read_images,
+                translators,
             )
             .await
         })
@@ -2296,7 +2346,7 @@ async fn drain_loaded_replay<S: SessionDrive>(
     session: &mut S,
     event_tx: &smol::channel::Sender<ConversationEvent>,
     replay: &mut ReplayCursor,
-    read_images: &mut read_image::ReadImageHydrator,
+    translators: &mut UpdateTranslators,
 ) -> Result<(), agent_client_protocol::Error> {
     loop {
         let ready = {
@@ -2308,7 +2358,7 @@ async fn drain_loaded_replay<S: SessionDrive>(
             Some(update) => {
                 let update = update?;
                 observe_replay(&update, replay);
-                translate_update(update, event_tx, read_images).await?;
+                translate_update(update, event_tx, translators).await?;
             }
             None => break,
         }
@@ -2334,7 +2384,7 @@ async fn drain_loaded_replay<S: SessionDrive>(
             Some(update) => {
                 let update = update?;
                 observe_replay(&update, replay);
-                translate_update(update, event_tx, read_images).await?;
+                translate_update(update, event_tx, translators).await?;
             }
             None => break,
         }
@@ -2481,7 +2531,7 @@ async fn drive_session<S: SessionDrive>(
     // 握手时 agent 声明的收图能力（promptCapabilities.image），随 Ready 转给 UI。
     supports_image: bool,
     in_flight_rpc: Arc<AtomicUsize>,
-    mut read_images: read_image::ReadImageHydrator,
+    mut translators: UpdateTranslators,
 ) -> Result<(), agent_client_protocol::Error> {
     let _ = channels.event_tx.try_send(ConversationEvent::Ready {
         session_id: session.session_id().clone(),
@@ -2526,7 +2576,8 @@ async fn drive_session<S: SessionDrive>(
                 // 实测（假 LLM 端点跑真回合）抖 5 次都没能触发乱序——窗口很
                 // 窄，但正文落到「已结束」回合之后是用户可见且极难查的故障，
                 // 不值得用「测不出来」当作不存在。
-                drain_ready_updates(&mut session, &channels.event_tx, &mut read_images).await?;
+                drain_ready_updates(&mut session, &channels.event_tx, &mut translators).await?;
+                translators.finish_compact_prompt(&channels.event_tx);
                 let event = match settled {
                     Ok(stop_reason) => ConversationEvent::TurnEnded(stop_reason),
                     Err(msg) => ConversationEvent::TurnFailed(msg),
@@ -2538,13 +2589,14 @@ async fn drive_session<S: SessionDrive>(
                     &mut session,
                     &channels.event_tx,
                     &in_flight_rpc,
-                    &mut read_images,
+                    &mut translators,
                 )
                 .await?;
             }
             Next::Cmd(Some(ConversationCommand::Prompt { text, images })) => {
                 // 发起新一轮 prompt 前先排空队列里已经到达的更新，避免迟到通知落进新回合。
-                drain_ready_updates(&mut session, &channels.event_tx, &mut read_images).await?;
+                drain_ready_updates(&mut session, &channels.event_tx, &mut translators).await?;
+                let is_compact_prompt = images.is_empty() && is_compact_slash_prompt(&text);
                 // 文本和带图走同一条自己拼请求的路径。曾经纯文本走 SDK 的
                 // `send_prompt`，但它的回调对错误响应做 `?`：agent 回一个
                 // JSON-RPC error（比如「没配 API key」）会让回调任务失败，
@@ -2575,6 +2627,9 @@ async fn drive_session<S: SessionDrive>(
                         Ok(())
                     })?;
                 turn_active = true;
+                if is_compact_prompt {
+                    translators.start_compact_prompt(&channels.event_tx);
+                }
             }
             // 通用 ACP 不该收到 Steer（daemon 按 `supports_mid_turn_input` 过滤）。
             // 万一漏进来，当成新一轮 prompt 会破坏回合闸门，这里只出个提示。
@@ -2633,7 +2688,7 @@ async fn drive_session<S: SessionDrive>(
                         value,
                         &channels.event_tx,
                         Arc::clone(&in_flight_rpc),
-                        &mut read_images,
+                        &mut translators,
                     )
                     .await?;
                 }
@@ -2641,7 +2696,7 @@ async fn drive_session<S: SessionDrive>(
             Next::Update(update) => {
                 let update = (*update)?;
                 let completes_prompt = matches!(&update, SessionMessage::PromptResponse(_));
-                translate_update(update, &channels.event_tx, &mut read_images).await?;
+                translate_update(update, &channels.event_tx, &mut translators).await?;
                 if completes_prompt {
                     turn_active = false;
                     finish_rpc(&in_flight_rpc);
@@ -2650,7 +2705,7 @@ async fn drive_session<S: SessionDrive>(
                         &mut session,
                         &channels.event_tx,
                         &in_flight_rpc,
-                        &mut read_images,
+                        &mut translators,
                     )
                     .await?;
                 }
@@ -2665,7 +2720,7 @@ async fn drive_session<S: SessionDrive>(
 async fn drain_ready_updates<S: SessionDrive>(
     session: &mut S,
     event_tx: &smol::channel::Sender<ConversationEvent>,
-    read_images: &mut read_image::ReadImageHydrator,
+    translators: &mut UpdateTranslators,
 ) -> Result<(), agent_client_protocol::Error> {
     loop {
         let ready = {
@@ -2674,7 +2729,7 @@ async fn drain_ready_updates<S: SessionDrive>(
             smol::future::poll_once(read).await
         };
         match ready {
-            Some(update) => translate_update(update?, event_tx, read_images).await?,
+            Some(update) => translate_update(update?, event_tx, translators).await?,
             None => return Ok(()),
         }
     }
@@ -2795,7 +2850,7 @@ async fn send_config_option<S: SessionDrive>(
     value: ConfigValue,
     event_tx: &smol::channel::Sender<ConversationEvent>,
     in_flight_rpc: Arc<AtomicUsize>,
-    read_images: &mut read_image::ReadImageHydrator,
+    translators: &mut UpdateTranslators,
 ) -> Result<(), agent_client_protocol::Error> {
     let _guard = RpcCompletionGuard(in_flight_rpc);
     let connection = session.connection().clone();
@@ -2807,7 +2862,7 @@ async fn send_config_option<S: SessionDrive>(
     let response = connection.send_request(req).block_task().await;
     // 配置请求阻塞等待响应期间，agent 线序上更早发出的 session/update 会留在
     // update 队列里；先排空再发配置确认，避免确认事件超车唤醒守护开闸。
-    drain_ready_updates(session, event_tx, read_images).await?;
+    drain_ready_updates(session, event_tx, translators).await?;
     match response {
         Ok(resp) => {
             publish_config_options(Some(&resp.config_options), event_tx);
@@ -2828,7 +2883,7 @@ async fn flush_pending_config_options<S: SessionDrive>(
     session: &mut S,
     event_tx: &smol::channel::Sender<ConversationEvent>,
     in_flight_rpc: &Arc<AtomicUsize>,
-    read_images: &mut read_image::ReadImageHydrator,
+    translators: &mut UpdateTranslators,
 ) -> Result<(), agent_client_protocol::Error> {
     let pending = std::mem::take(pending);
     for (config_id, value) in pending {
@@ -2838,7 +2893,7 @@ async fn flush_pending_config_options<S: SessionDrive>(
             value,
             event_tx,
             Arc::clone(in_flight_rpc),
-            read_images,
+            translators,
         )
         .await?;
     }
@@ -3024,7 +3079,7 @@ fn session_title_update(title: MaybeUndefined<String>) -> Option<Option<String>>
 async fn translate_update(
     message: SessionMessage,
     event_tx: &smol::channel::Sender<ConversationEvent>,
-    read_images: &mut read_image::ReadImageHydrator,
+    translators: &mut UpdateTranslators,
 ) -> Result<(), agent_client_protocol::Error> {
     match message {
         SessionMessage::Message(dispatch) => {
@@ -3033,6 +3088,7 @@ async fn translate_update(
                     let notif_parent = parent_tool_id_from_meta(notif.meta.as_ref());
                     let event = match notif.update {
                         SessionUpdate::AgentMessageChunk(chunk) => {
+                            translators.finish_compact_prompt(event_tx);
                             Some(ConversationEvent::AgentChunk {
                                 thought: false,
                                 text: content_text(&chunk.content),
@@ -3041,6 +3097,7 @@ async fn translate_update(
                             })
                         }
                         SessionUpdate::AgentThoughtChunk(chunk) => {
+                            translators.finish_compact_prompt(event_tx);
                             Some(ConversationEvent::AgentChunk {
                                 thought: true,
                                 text: content_text(&chunk.content),
@@ -3049,12 +3106,40 @@ async fn translate_update(
                             })
                         }
                         SessionUpdate::ToolCall(mut tc) => {
-                            read_images.hydrate_tool_call(&mut tc);
-                            Some(ConversationEvent::ToolCall(tc))
+                            let is_top_level = notif_parent.is_none()
+                                && parent_tool_id_from_meta(tc.meta.as_ref()).is_none();
+                            match translators
+                                .steps_plan
+                                .intercept_tool_call(&tc, is_top_level)
+                            {
+                                steps_plan::StepsPlanDecision::Plan(plan) => {
+                                    Some(ConversationEvent::Plan(plan))
+                                }
+                                steps_plan::StepsPlanDecision::Suppress => None,
+                                steps_plan::StepsPlanDecision::PassThrough => {
+                                    translators.finish_compact_prompt(event_tx);
+                                    translators.read_images.hydrate_tool_call(&mut tc);
+                                    Some(ConversationEvent::ToolCall(tc))
+                                }
+                            }
                         }
                         SessionUpdate::ToolCallUpdate(mut u) => {
-                            read_images.hydrate_tool_call_update(&mut u);
-                            Some(ConversationEvent::ToolCallUpdate(u))
+                            let is_top_level = notif_parent.is_none()
+                                && parent_tool_id_from_meta(u.meta.as_ref()).is_none();
+                            match translators
+                                .steps_plan
+                                .intercept_tool_call_update(&u, is_top_level)
+                            {
+                                steps_plan::StepsPlanDecision::Plan(plan) => {
+                                    Some(ConversationEvent::Plan(plan))
+                                }
+                                steps_plan::StepsPlanDecision::Suppress => None,
+                                steps_plan::StepsPlanDecision::PassThrough => {
+                                    translators.finish_compact_prompt(event_tx);
+                                    translators.read_images.hydrate_tool_call_update(&mut u);
+                                    Some(ConversationEvent::ToolCallUpdate(u))
+                                }
+                            }
                         }
                         SessionUpdate::UserMessageChunk(chunk) => match chunk.content {
                             ContentBlock::Image(image) => Some(ConversationEvent::UserImage(
@@ -3063,6 +3148,7 @@ async fn translate_update(
                             content => Some(ConversationEvent::UserChunk(content_text(&content))),
                         },
                         SessionUpdate::AvailableCommandsUpdate(u) => {
+                            translators.note_available_commands(&u.available_commands);
                             Some(ConversationEvent::AvailableCommands(
                                 u.available_commands
                                     .into_iter()
@@ -3107,9 +3193,11 @@ async fn translate_update(
         // 只有 SDK 的 send_prompt 发的回合会把响应放进这条流；我们自己拼的
         // session/prompt 走 PromptSettled。两条路收尾的方式保持一致。
         SessionMessage::PromptResponse(Ok(response)) => {
+            translators.finish_compact_prompt(event_tx);
             let _ = event_tx.try_send(ConversationEvent::TurnEnded(response.stop_reason));
         }
         SessionMessage::PromptResponse(Err(error)) => {
+            translators.finish_compact_prompt(event_tx);
             let _ = event_tx.try_send(ConversationEvent::TurnFailed(describe_prompt_error(&error)));
         }
         _ => {} // SessionMessage #[non_exhaustive]
@@ -6804,5 +6892,22 @@ mod permission_view_tests {
         );
         assert!(question.ends_with('…'));
         assert!(question.chars().count() < 320);
+    }
+}
+
+#[cfg(test)]
+mod compact_slash_tests {
+    use super::is_compact_slash_prompt;
+
+    #[test]
+    fn matches_compact_slash_prompts_only() {
+        assert!(is_compact_slash_prompt("/compact"));
+        assert!(is_compact_slash_prompt("  /compact  "));
+        assert!(is_compact_slash_prompt("/COMPACT"));
+        assert!(is_compact_slash_prompt("/compact keep rust"));
+        assert!(!is_compact_slash_prompt("/compaction"));
+        assert!(!is_compact_slash_prompt("compact"));
+        assert!(!is_compact_slash_prompt("please /compact"));
+        assert!(!is_compact_slash_prompt(""));
     }
 }

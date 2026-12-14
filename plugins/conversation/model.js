@@ -8,6 +8,45 @@ export function isNewConversationCommand(text) {
   return typeof text === "string" && text.trim().toLowerCase() === "/clear";
 }
 
+export function hasSlashCommand(availableCommands, name) {
+  if (!Array.isArray(availableCommands) || typeof name !== "string" || !name) return false;
+  const target = name.toLowerCase();
+  return availableCommands.some((item) => {
+    const cmd = Array.isArray(item) ? item[0] : item?.name;
+    return typeof cmd === "string" && cmd.toLowerCase() === target;
+  });
+}
+
+export function canTriggerCompact({ readOnly, dead, supportsCompaction, availableCommands }) {
+  if (readOnly || dead) return false;
+  return Boolean(supportsCompaction) || hasSlashCommand(availableCommands, "compact");
+}
+
+export function shouldUseNativeCompact(text, attachmentCount, supportsCompaction) {
+  return (
+    Boolean(supportsCompaction) &&
+    attachmentCount === 0 &&
+    typeof text === "string" &&
+    text.trim().toLowerCase() === "/compact"
+  );
+}
+
+export function isBareCompactEntry(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if ("User" in entry) {
+    return typeof entry.User === "string" && entry.User.trim().toLowerCase() === "/compact";
+  }
+  if ("UserWithImages" in entry) {
+    const images = entry.UserWithImages?.images;
+    if (Array.isArray(images) && images.length > 0) return false;
+    return (
+      typeof entry.UserWithImages?.text === "string" &&
+      entry.UserWithImages.text.trim().toLowerCase() === "/compact"
+    );
+  }
+  return false;
+}
+
 /** 对话流断了自动重连的次数预算，规则同 smeltd 重连 provider：最多连续 6 次，连上撑过 30 秒再断才回满。 */
 export const RECONNECT_ATTEMPTS = 6;
 export const RECONNECT_STABLE_AFTER_MS = 30_000;
@@ -252,6 +291,26 @@ export function tallyTools(entries, indices) {
   return tally;
 }
 
+function indexTurnTimings(turnTimings) {
+  if (!Array.isArray(turnTimings) || turnTimings.length === 0) return null;
+  const map = new Map();
+  for (const item of turnTimings) {
+    if (item && item.user_index != null) {
+      map.set(item.user_index, item);
+    }
+  }
+  return map;
+}
+
+function turnTimingElapsedMs(turnTimingByUserIndex, globalUserIndex) {
+  const timing = turnTimingByUserIndex?.get(globalUserIndex);
+  const endedAt = timing?.ended_at_ms ?? timing?.finished_at_ms;
+  if (timing && timing.started_at_ms != null && endedAt != null) {
+    return Math.max(0, endedAt - timing.started_at_ms);
+  }
+  return null;
+}
+
 /**
  * 将 `entries` 归约为每条的渲染布局元数据（对齐 `view.rs:build_conversation_layout_with_timings`）。
  */
@@ -268,15 +327,7 @@ export function buildConversationLayout(
     processGroup: null,
   }));
 
-  let turnTimingByUserIndex = null;
-  if (Array.isArray(turnTimings) && turnTimings.length > 0) {
-    turnTimingByUserIndex = new Map();
-    for (const item of turnTimings) {
-      if (item && item.user_index != null) {
-        turnTimingByUserIndex.set(item.user_index, item);
-      }
-    }
-  }
+  const turnTimingByUserIndex = indexTurnTimings(turnTimings);
 
   let start = 0;
   while (start < entries.length) {
@@ -323,12 +374,7 @@ export function buildConversationLayout(
         }
       }
       if (userIndex !== null) {
-        const globalIx = entriesOffset + userIndex;
-        const timing = turnTimingByUserIndex.get(globalIx);
-        const endedAt = timing?.ended_at_ms ?? timing?.finished_at_ms;
-        if (timing && timing.started_at_ms != null && endedAt != null) {
-          turnElapsedMs = Math.max(0, endedAt - timing.started_at_ms);
-        }
+        turnElapsedMs = turnTimingElapsedMs(turnTimingByUserIndex, entriesOffset + userIndex);
       }
     }
 
@@ -482,7 +528,16 @@ export function buildDisplayRows(
   expandedTurnFolds,
   expandedProcessGroups,
   lineStats,
+  options = {},
 ) {
+  const {
+    compactCommandAvailable = false,
+    compacting = false,
+    turnActive = false,
+    turnOutcome = null,
+    turnTimings = [],
+  } = options ?? {};
+  const turnTimingByUserIndex = indexTurnTimings(turnTimings);
   const rows = [];
   let i = 0;
   while (i < entries.length) {
@@ -540,6 +595,56 @@ export function buildDisplayRows(
       presentation: pres,
       inProcess: Boolean(group),
     });
+
+    if (isBareCompactEntry(entry)) {
+      let turnEnd = entries.length;
+      let hasVisibleFollowing = false;
+      for (let j = i + 1; j < entries.length; j += 1) {
+        if (isUserEntry(entries[j]) || isDividerEntry(entries[j])) {
+          turnEnd = j;
+          break;
+        }
+        if (!drawsNothing(entries[j])) {
+          hasVisibleFollowing = true;
+        }
+      }
+      if (!hasVisibleFollowing) {
+        const isLastTurn = turnEnd === entries.length;
+        const timing = turnTimingByUserIndex?.get(entriesOffset + i) ?? null;
+        const timingUnclosed =
+          timing != null &&
+          timing.ended_at_ms == null &&
+          timing.finished_at_ms == null &&
+          timing.outcome == null;
+        const effectiveOutcome = timing?.outcome ?? (isLastTurn ? turnOutcome : null);
+        if (isLastTurn && turnActive) {
+          if (compacting) {
+            rows.push({
+              key: `cs:${entriesOffset + i}`,
+              kind: "compact_status",
+              entryIndex: i,
+              globalIndex: entriesOffset + i,
+              active: true,
+              elapsedMs: null,
+            });
+          }
+        } else if (
+          compactCommandAvailable &&
+          !timingUnclosed &&
+          (effectiveOutcome == null || effectiveOutcome === "succeeded")
+        ) {
+          rows.push({
+            key: `cs:${entriesOffset + i}`,
+            kind: "compact_status",
+            entryIndex: i,
+            globalIndex: entriesOffset + i,
+            active: false,
+            elapsedMs: turnTimingElapsedMs(turnTimingByUserIndex, entriesOffset + i),
+          });
+        }
+      }
+    }
+
     i += 1;
   }
   return rows;
