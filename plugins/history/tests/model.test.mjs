@@ -38,11 +38,35 @@ const HISTORY_SOURCES = [
   { id: "pi", short_label: "Pi", acp_id: "pi", deletable: true },
 ];
 
-const CONV_AGENTS = [
-  { id: "claude", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "pi", label: "Pi" },
-];
+function conversationAction(option, pinned = false) {
+  return {
+    key: `conversation:${option.id}`,
+    label: option.label,
+    kind: "conversation",
+    pinned,
+    target: "conversation",
+    agentOptionId: option.id,
+    agentKind: option.kind,
+  };
+}
+
+// 新建会话目录（`new_session.catalog_changed` 的载荷）：Pi 没装，Codex 被置顶到常用。
+const WRITER = { id: "agent:writer", kind: "claude", label: "Writer", profile: false, agentDefinitionId: "writer" };
+const CLAUDE = { id: "claude", kind: "claude", label: "Claude Code", profile: false };
+const CODEX = { id: "codex", kind: "codex", label: "Codex", profile: false };
+const PI = { id: "pi", kind: "pi", label: "Pi", profile: false };
+const QUANT = { id: "profile:quant", kind: "claude", label: "Claude Quant", profile: true };
+const OTHER = { id: "profile:other", kind: "claude", label: "Claude Other", profile: true };
+const PI_WORK = { id: "profile:pi-work", kind: "pi", label: "Pi Work", profile: true };
+const NEW_SESSION_CATALOG = {
+  agents: [WRITER, CLAUDE, CODEX, PI, QUANT, OTHER, PI_WORK],
+  sections: {
+    common: [conversationAction(CODEX, true)],
+    terminal: [{ key: "terminal:blank", label: "Shell", kind: "terminal", pinned: false, target: "blankTerminal" }],
+    conversation: [WRITER, CLAUDE, QUANT, OTHER].map((option) => conversationAction(option)),
+  },
+  restrictable_agent_ids: [],
+};
 
 describe("smelt.history model", () => {
   test("listKey separates machines, agents, profiles, and cwds", () => {
@@ -133,22 +157,24 @@ describe("smelt.history model", () => {
     expect(submittedTitle("旧名", "   ")).toBeNull();
   });
 
-  test("handoffTargets skips source itself unless profile differs", () => {
-    const targets = handoffTargets("claude", null, CONV_AGENTS, []);
-    expect(targets.every((item) => item.agent !== "claude")).toBe(true);
-    expect(targets.length).toBe(CONV_AGENTS.length - 1);
-
-    const fromProfile = handoffTargets("claude", "quant", CONV_AGENTS, [
-      { id: "quant", label: "Claude Quant", kind: "claude", launchable: true },
-      { id: "other", label: "Claude Other", kind: "claude", launchable: true },
-      { id: "broken", label: "Broken", kind: "codex", launchable: false },
+  test("handoffTargets lists only what the new-session menu offers, minus the source", () => {
+    expect(handoffTargets("claude", null, NEW_SESSION_CATALOG).map((item) => item.label)).toEqual([
+      "Codex",
+      "Claude Quant",
+      "Claude Other",
     ]);
-    expect(fromProfile.some((item) => item.agent === "claude" && item.profile_id == null)).toBe(
-      true,
-    );
-    expect(fromProfile.some((item) => item.profile_id === "quant")).toBe(false);
-    expect(fromProfile.some((item) => item.profile_id === "other")).toBe(true);
-    expect(fromProfile.some((item) => item.profile_id === "broken")).toBe(false);
+
+    const fromProfile = handoffTargets("claude", "quant", NEW_SESSION_CATALOG);
+    expect(fromProfile.map((item) => item.label)).toEqual(["Claude Code", "Codex", "Claude Other"]);
+    expect(fromProfile[0]).toEqual({ agent: "claude", profile_id: null, profile_label: null, label: "Claude Code" });
+    expect(fromProfile[2]).toEqual({
+      agent: "claude",
+      profile_id: "other",
+      profile_label: "Claude Other",
+      label: "Claude Other",
+    });
+
+    expect(handoffTargets("claude", null, null)).toEqual([]);
   });
 
   test("knownBindings keeps only definitions still present on that machine", () => {

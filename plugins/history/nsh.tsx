@@ -63,6 +63,7 @@ import {
 
 const VIEW_ID = "smelt.history/main";
 const TOPIC_HISTORY_CHANGED = "history.changed";
+const TOPIC_NEW_SESSION_CATALOG = "new_session.catalog_changed";
 
 // 约定：smelt.agents 的命令与事件（权威定义在 plugins/agents/contract.js）。
 const AGENT_SETTINGS_CMD = "smelt.agents/agent-settings";
@@ -226,6 +227,23 @@ function applyAgentSettingsEvent(payload: any) {
   }
   agentSettingsByMachine.set(next);
   onAgentSettingsChanged();
+}
+
+// ---- 新建会话目录（运行时按 CLI 探测筛过的对话入口），按机器缓存，跟话题推送走 ----
+
+const newSessionCatalogs = signal<Record<string, any>>({});
+
+function applyNewSessionCatalog(machine: string | null | undefined, message: any) {
+  const key = machineKey(machine);
+  const next = { ...newSessionCatalogs() };
+  if (message?.kind === "snapshot" || message?.kind === "event") {
+    next[key] = message.payload;
+  } else if (message?.kind === "unavailable") {
+    delete next[key];
+  } else {
+    return;
+  }
+  newSessionCatalogs.set(next);
 }
 
 // ---- 历史面板状态 ----
@@ -702,6 +720,10 @@ onEvent(
       event.message?.kind !== "unavailable"
     ) {
       markStale(event.machine);
+      return;
+    }
+    if (event.type === "runtime_topic" && event.topic === TOPIC_NEW_SESSION_CATALOG) {
+      applyNewSessionCatalog(event.machine, event.message);
     }
   },
   [
@@ -715,7 +737,7 @@ onEvent(
 
 bootTask(async () => {
   await initHost(["commands", "views", "active_context", "machines_meta"]);
-  await registerTopics([TOPIC_HISTORY_CHANGED]);
+  await registerTopics([TOPIC_HISTORY_CHANGED, TOPIC_NEW_SESSION_CATALOG]);
   await registerViews([
     {
       name: "main",
@@ -980,8 +1002,7 @@ export function Main() {
     return handoffTargets(
       acpId,
       activeSource().profile_id,
-      catalog.conversation_agents,
-      profilesFor(project.machine),
+      newSessionCatalogs()[machineKey(project.machine)] ?? null,
     );
   });
 
