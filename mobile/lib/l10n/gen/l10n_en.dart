@@ -931,6 +931,9 @@ class L10nEn extends L10n {
   String get conversationCopyAnswer => 'Copy answer';
 
   @override
+  String get conversationCopyCode => 'Copy code';
+
+  @override
   String conversationTook(String duration) {
     return 'Took $duration';
   }

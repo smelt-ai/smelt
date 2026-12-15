@@ -1627,6 +1627,12 @@ abstract class L10n {
   /// **'Copy answer'**
   String get conversationCopyAnswer;
 
+  /// No description provided for @conversationCopyCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy code'**
+  String get conversationCopyCode;
+
   /// No description provided for @conversationTook.
   ///
   /// In en, this message translates to:
