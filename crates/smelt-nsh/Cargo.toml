@@ -17,8 +17,9 @@ smelt-desktop = { path = "../smelt-desktop" }
 smelt-terminal = { path = "../smelt-terminal" }
 smelt-acp = { path = "../smelt-acp" }
 smelt-plugin-api = { path = "../smelt-plugin-api" }
-# 跑 JS + SVG + 一等文本/代码/差异视图（`Editor`、`DiffView`、`TextView` + `syntect` 语法高亮）。
-nsh-platform-gpui = { version = "=0.9.0", default-features = false, features = ["js", "svg", "editor", "highlight"] }
+# 跑 JS + SVG + 一等文本/代码/差异视图（`Editor`、`DiffView`、`TextView` + `syntect` 语法高亮）+ 插件的
+# `WebView`（wry；Linux 要 GTK 3 和 WebKitGTK 4.1，跑在 X11 上）。
+nsh-platform-gpui = { version = "=0.9.0", default-features = false, features = ["js", "svg", "editor", "highlight", "webview"] }
 nsh-core = { version = "=0.9.0", features = ["svg", "declarations"] }
 # 离线插件类型声明与 QuickJS 字节码编译校验（关掉 zlib/crypto，和引擎特性一致）。
 nsh-js = { version = "=0.9.0", default-features = false }
