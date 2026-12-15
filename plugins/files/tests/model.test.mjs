@@ -4,6 +4,7 @@ import {
   breadcrumbSegments,
   buildSearchTree,
   collectFileTreeRows,
+  copyCandidateName,
   editorLanguageForPath,
   fileTreeRowId,
   fileTreeRowPath,
@@ -239,6 +240,63 @@ describe("collectFileTreeRows", () => {
       { kind: "root_header", path: "/b", open: true, pinned: false },
       { kind: "loading", depth: 1, root: "/b" },
     ]);
+  });
+
+  test("新建文件的输入行排在那个目录的子项最前面，没有路径", () => {
+    const cache = new Map([
+      ["/repo", cached([["src", true], ["a.txt", false]])],
+      ["/repo/src", cached([["lib.rs", false]])],
+    ]);
+    const rowsIn = (creatingIn) =>
+      collectFileTreeRows(
+        posixOps,
+        { roots: ["/repo"], pinned: [], collapsed: new Set(), creatingIn },
+        new Set(["/repo/src"]),
+        cache,
+        null,
+      );
+    const describeRows = (rows) =>
+      rows.map((r) => (r.kind === "new_entry" ? `+${r.depth}` : fileTreeRowPath(r)));
+
+    expect(describeRows(rowsIn("/repo/src"))).toEqual([
+      "/repo/src",
+      "+1",
+      "/repo/src/lib.rs",
+      "/repo/a.txt",
+    ]);
+    expect(describeRows(rowsIn("/repo"))).toEqual([
+      "+0",
+      "/repo/src",
+      "/repo/src/lib.rs",
+      "/repo/a.txt",
+    ]);
+    expect(fileTreeRowId(rowsIn("/repo")[0])).toBe("new:/repo");
+  });
+
+  test("新建的目录没展开、没列出来时不插输入行", () => {
+    const cache = new Map([["/repo", cached([["src", true]])]]);
+    const rows = collectFileTreeRows(
+      posixOps,
+      { roots: ["/repo"], pinned: [], collapsed: new Set(), creatingIn: "/repo/src" },
+      new Set(["/repo/src"]),
+      cache,
+      null,
+    );
+    expect(rows.map((r) => r.kind)).toEqual(["entry"]);
+  });
+});
+
+describe("copyCandidateName", () => {
+  test("同访达：原名、副本、副本 2……", () => {
+    const names = [0, 1, 2, 3].map((n) => copyCandidateName("plan.html", false, "副本", n));
+    expect(names).toEqual(["plan.html", "plan 副本.html", "plan 副本 2.html", "plan 副本 3.html"]);
+  });
+
+  test("目录、点文件、没扩展名的不拆", () => {
+    expect(copyCandidateName("v1.2", true, "copy", 1)).toBe("v1.2 copy");
+    expect(copyCandidateName(".env", false, "copy", 1)).toBe(".env copy");
+    expect(copyCandidateName("Makefile", false, "copy", 2)).toBe("Makefile copy 2");
+    expect(copyCandidateName("a.tar.gz", false, "copy", 1)).toBe("a.tar copy.gz");
   });
 });
 

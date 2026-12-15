@@ -1,5 +1,5 @@
 import type { Signal } from "../nsh/index";
-import type { AccessibilityRole, Bounds, InputRef, JSX, StyleProp, TextStyle, ViewStyle } from "../nsh/types";
+import type { AccessibilityRole, Bounds, InputRef, JSX, StyleProp, SubmitBehavior, TextStyle, ViewStyle } from "../nsh/types";
 import type { Collapsible, ContextMenu, Dialog, Menu, Popover, Select, Tooltip } from "../nsh/base";
 
 export type LocalizedText = string | Record<string, string>;
@@ -884,6 +884,8 @@ export declare function SmeltInput(props: {
   size?: SmeltControlSize;
   /** 等宽字（命令、路径、代码）。 */
   mono?: boolean;
+  /** 回车做什么，同 NSH 输入框：单行默认 `blurAndSubmit`（提交并失焦）；提交可能失败、要留着焦点改时用 `submit`。 */
+  submitBehavior?: SubmitBehavior;
   accessibilityLabel?: string;
   testID?: string;
   ref?: InputRef | ((ref: InputRef) => void);
