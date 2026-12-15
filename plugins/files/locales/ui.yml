@@ -53,6 +53,26 @@ readonly:
 copy_path:
   en: Copy file path
   zh-CN: 复制文件路径
+new_file:
+  menu:
+    en: New file…
+    zh-CN: 新建文件…
+  name:
+    en: File name
+    zh-CN: 文件名
+  exists:
+    en: “%{name}” already exists here
+    zh-CN: 这里已经有「%{name}」了
+  failed:
+    en: "Couldn't create the file: %{error}"
+    zh-CN: 新建文件失败：%{error}
+paste:
+  copy_suffix:
+    en: copy
+    zh-CN: 副本
+  failed:
+    en: "Couldn't paste: %{error}"
+    zh-CN: 粘贴失败：%{error}
 command:
   save:
     en: Save current file

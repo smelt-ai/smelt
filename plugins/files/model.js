@@ -133,9 +133,10 @@ export function machineKey(machine) {
   return machine ?? "";
 }
 
-function walkDirCached(styleOps, dir, dirCache, expanded, depth, out) {
+function walkDirCached(styleOps, dir, dirCache, expanded, creatingIn, depth, out) {
   const listing = dirCache?.get(dir);
   if (!listing) return;
+  if (dir === creatingIn) out.push({ kind: "new_entry", depth, dir });
   for (const item of listing.entries) {
     const name = item.name;
     const isDir = Boolean(item.is_dir);
@@ -143,16 +144,20 @@ function walkDirCached(styleOps, dir, dirCache, expanded, depth, out) {
     const isExpanded = expanded.has(path);
     out.push({ depth, name, isDir, path, expanded: isExpanded });
     if (isDir && isExpanded) {
-      walkDirCached(styleOps, path, dirCache, expanded, depth + 1, out);
+      walkDirCached(styleOps, path, dirCache, expanded, creatingIn, depth + 1, out);
     }
   }
 }
 
-/** 展平当前可见文件树。单根不插根标题行；多根有可折叠的根标题行。 */
+/**
+ * 展平当前可见文件树。单根不插根标题行；多根有可折叠的根标题行。`treeState.creatingIn` 是正在
+ * 新建文件的目录：它展开着时，子项最前面插一行起名的输入行（`new_entry`）。
+ */
 export function collectFileTreeRows(styleOps, treeState, expanded, dirCache, getGitStatus) {
   const roots = treeState.roots ?? [];
   const pinned = treeState.pinned ?? [];
   const collapsed = treeState.collapsed ?? new Set();
+  const creatingIn = treeState.creatingIn ?? null;
   const multi = roots.length > 1;
   const rows = [];
 
@@ -178,8 +183,12 @@ export function collectFileTreeRows(styleOps, treeState, expanded, dirCache, get
       continue;
     }
     const flat = [];
-    walkDirCached(styleOps, root, dirCache, expanded, multi ? 1 : 0, flat);
+    walkDirCached(styleOps, root, dirCache, expanded, creatingIn, multi ? 1 : 0, flat);
     for (const entry of flat) {
+      if (entry.kind === "new_entry") {
+        rows.push(entry);
+        continue;
+      }
       let gitMark = null;
       if (!entry.isDir && marks) {
         const rel = styleOps.stripPrefix(entry.path, root);
@@ -205,11 +214,26 @@ export function collectFileTreeRows(styleOps, treeState, expanded, dirCache, get
 export function fileTreeRowId(row) {
   if (row.kind === "loading") return `root-loading:${row.root}`;
   if (row.kind === "root_header") return `root:${row.path}`;
+  if (row.kind === "new_entry") return `new:${row.dir}`;
   return `file:${row.path}`;
 }
 
+/** 行对应的路径；加载中、新建输入行不是树里的东西，没有，键盘移动选中时跳过。 */
 export function fileTreeRowPath(row) {
-  return row.kind === "loading" ? null : row.path;
+  return row.kind === "loading" || row.kind === "new_entry" ? null : row.path;
+}
+
+/**
+ * 粘贴时第 `attempt` 次试的名字，同访达：0 是原名，1 是「plan 副本.html」，之后「plan 副本 2.html」……
+ * 目录不拆扩展名；点开头的名字（`.env`）整个当名字。
+ */
+export function copyCandidateName(name, isDir, suffix, attempt) {
+  if (attempt <= 0) return name;
+  const dot = isDir ? -1 : name.lastIndexOf(".");
+  const hasExt = dot > 0 && dot < name.length - 1;
+  const stem = hasExt ? name.slice(0, dot) : name;
+  const ext = hasExt ? name.slice(dot) : "";
+  return attempt === 1 ? `${stem} ${suffix}${ext}` : `${stem} ${suffix} ${attempt}${ext}`;
 }
 
 /** 估算文件名在给定列宽下是否会被截断，用于决定是否显示 Tooltip。 */

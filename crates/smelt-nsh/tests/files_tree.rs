@@ -5,7 +5,9 @@
 //! 2. `ContextMenu` 必须通过 `trigger={...}` 挂载文件行/目录行，而不是丢进 `children` 导致列表全空；
 //! 3. 点击目录行可展开子目录、点击文件行可打开文件；
 //! 4. Git 改动树（同样使用 `ContextMenu`）能渲染改动文件行；
-//! 5. 打开的正文以 Blob 交给编辑器，存盘时宿主收到的就是编辑器里的正文。
+//! 5. 打开的正文以 Blob 交给编辑器，存盘时宿主收到的就是编辑器里的正文；
+//! 6. 右键「新建文件…」在树里就地起名，回车后只新建、不覆盖，并打开它；
+//! 7. 右键「复制」再「粘贴」到原处：重名时按访达的规矩另起名，不覆盖。
 
 use std::{
     io::{BufRead as _, BufReader, Write as _},
@@ -30,7 +32,10 @@ use smelt_nsh::{
 use smelt_plugin_api::{
     self as api, ActiveContext, Host, HostEvent, Machine, NotificationPermission, PluginView,
     Project, RuntimeKey, ViewHandle, ViewSpec,
-    client::{Connector, RuntimeClient, RuntimeStream, protocol::control::ControlResponse},
+    client::{
+        Connector, RuntimeClient, RuntimeStream,
+        protocol::control::{ControlError, ControlErrorCode, ControlResponse},
+    },
     model::{
         daemon_state::{DaemonSessionState, RuntimePresence},
         runtime_path::PathStyle,
@@ -75,6 +80,8 @@ struct FilesTestHost {
     tree_calls: Arc<Mutex<Vec<String>>>,
     opened_files: Arc<Mutex<Vec<String>>>,
     saved_texts: Arc<Mutex<Vec<Value>>>,
+    /// 改文件系统的调用（`fs.write`、`fs.copy`）和参数。
+    fs_changes: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
 impl Host for FilesTestHost {
@@ -121,12 +128,14 @@ impl Host for FilesTestHost {
         let tree_calls = self.tree_calls.clone();
         let opened_files = self.opened_files.clone();
         let saved_texts = self.saved_texts.clone();
+        let fs_changes = self.fs_changes.clone();
         Some(RuntimeClient::new(move || {
             let (client, server) = RuntimeStream::pair()?;
             let methods = methods.clone();
             let tree_calls = tree_calls.clone();
             let opened_files = opened_files.clone();
             let saved_texts = saved_texts.clone();
+            let fs_changes = fs_changes.clone();
             std::thread::spawn(move || {
                 let mut line = String::new();
                 if BufReader::new(server.try_clone().unwrap())
@@ -142,6 +151,31 @@ impl Host for FilesTestHost {
                 let method = req["method"].as_str().unwrap_or("");
                 methods.lock().unwrap().push(method.to_owned());
                 let params = &req["params"];
+                if method == "fs.write" || method == "fs.copy" {
+                    fs_changes
+                        .lock()
+                        .unwrap()
+                        .push((method.to_owned(), params.clone()));
+                }
+                // 同运行时：目标已存在时 fs.copy、只新建的 fs.write 报 conflict，不覆盖。
+                let target = if method == "fs.copy" {
+                    &params["to"]
+                } else {
+                    &params["path"]
+                };
+                if (method == "fs.copy" || method == "fs.write")
+                    && target == "/work/smelt/Cargo.toml"
+                {
+                    let error = ControlError::new(
+                        ControlErrorCode::Conflict,
+                        "/work/smelt/Cargo.toml already exists",
+                    );
+                    let resp =
+                        serde_json::to_value(ControlResponse::<Value>::error(request_id, error))
+                            .unwrap();
+                    let _ = writeln!(&server, "{resp}");
+                    return;
+                }
                 let payload = match method {
                     "fs.read_dir" => {
                         let dir = params["path"].as_str().unwrap_or("").to_owned();
@@ -328,6 +362,19 @@ fn has_a11y_text(cx: &mut VisualTestContext, text: &str) -> bool {
     a11y_texts(cx).iter().any(|t| t == text)
 }
 
+fn focused_text_input_label(cx: &mut VisualTestContext) -> Option<String> {
+    let raw = cx.update(|window, _| window.debug_a11y_tree_json())?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let focus_id = parsed.get("gpui_focus")?.as_str()?;
+    let node = parsed.get("nodes")?.get(focus_id)?;
+    if node.pointer("/aria/role")?.as_str()? != "TextInput" {
+        return None;
+    }
+    node.pointer("/aria/label")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
 fn wait_for(
     cx: &mut VisualTestContext,
     what: &str,
@@ -363,6 +410,7 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
     let tree_calls = Arc::new(Mutex::new(Vec::<String>::new()));
     let opened_files = Arc::new(Mutex::new(Vec::<String>::new()));
     let saved_texts = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let fs_changes = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
 
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -376,6 +424,7 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
                 tree_calls: tree_calls.clone(),
                 opened_files: opened_files.clone(),
                 saved_texts: saved_texts.clone(),
+                fs_changes: fs_changes.clone(),
             },
             cx,
         );
@@ -620,6 +669,138 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
     wait_for(cx, "右键文件行弹出上下文菜单", |cx| {
         has_a11y_text(cx, "Copy file path") && has_a11y_text(cx, "Delete file")
     });
+
+    // 6. 菜单从右键处往下展开（贴着窗口右边缘时往左让），菜单项 28 高、上内边距 2：第一项
+    //    「New file…」在右键处下方约 16。点它后树里出现起名框并拿到焦点，Esc 收起、什么都不建；
+    //    重名时回车不收起、就地报原因；回车建成后打开它；点别处也算确定。都只新建（`create`）。
+    let menu_x = px(1060.);
+    let new_file_item = point(menu_x, row2_after_breadcrumb.y + px(16.));
+    let open_menu = |cx: &mut VisualTestContext, what: &str| {
+        cx.simulate_mouse_move(row2_after_breadcrumb, None, Modifiers::default());
+        cx.simulate_mouse_down(
+            row2_after_breadcrumb,
+            MouseButton::Right,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            row2_after_breadcrumb,
+            MouseButton::Right,
+            Modifiers::default(),
+        );
+        wait_for(cx, what, |cx| has_a11y_text(cx, "Copy file path"));
+    };
+    let start_new_file = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(new_file_item, None, Modifiers::default());
+        cx.simulate_click(new_file_item, Modifiers::default());
+        wait_for(cx, "树里出现起名框并拿到焦点", |cx| {
+            focused_text_input_label(cx).as_deref() == Some("File name")
+        });
+    };
+    let press_escape = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("escape");
+        // simulate_keystrokes 只发 KeyDown；补上松手，免得下一次 Esc 被当成长按连发。
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("escape").unwrap(),
+        });
+    };
+    let write_of = |name: &str| {
+        (
+            "fs.write".to_owned(),
+            json!({
+                "path": format!("/work/smelt/{name}"),
+                "content": "",
+                "encoding": "utf8",
+                "mode": "create",
+            }),
+        )
+    };
+
+    start_new_file(cx);
+    press_escape(cx);
+    wait_for(cx, "Esc 收起起名框", |cx| {
+        !has_a11y_text(cx, "File name")
+    });
+    assert!(fs_changes.lock().unwrap().is_empty(), "Esc 不该建文件");
+
+    open_menu(cx, "右键 Cargo.toml 弹出菜单");
+    start_new_file(cx);
+    cx.simulate_input("Cargo.toml");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, "重名时起名框留着、下面写着原因", |cx| {
+        has_a11y_text(cx, "“Cargo.toml” already exists here")
+            && focused_text_input_label(cx).as_deref() == Some("File name")
+    });
+    press_escape(cx);
+    wait_for(cx, "Esc 收起起名框", |cx| {
+        !has_a11y_text(cx, "File name")
+    });
+
+    open_menu(cx, "右键 Cargo.toml 弹出菜单");
+    start_new_file(cx);
+    cx.simulate_input("notes.md");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, "回车后起名框收起、打开新文件", |cx| {
+        !has_a11y_text(cx, "File name")
+            && opened_files
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p == "/work/smelt/notes.md")
+    });
+
+    open_menu(cx, "右键 Cargo.toml 弹出菜单");
+    start_new_file(cx);
+    cx.simulate_input("todo.txt");
+    let editor_area = point(px(400.), px(400.));
+    cx.simulate_mouse_move(editor_area, None, Modifiers::default());
+    cx.simulate_click(editor_area, Modifiers::default());
+    wait_for(cx, "点别处后起名框收起、建了文件", |cx| {
+        !has_a11y_text(cx, "File name") && fs_changes.lock().unwrap().len() == 3
+    });
+    assert_eq!(
+        fs_changes.lock().unwrap().as_slice(),
+        [
+            write_of("Cargo.toml"),
+            write_of("notes.md"),
+            write_of("todo.txt")
+        ],
+    );
+    fs_changes.lock().unwrap().clear();
+
+    // 7. 「Copy」是第三项（第一项后有分隔线，上下各 2、线 1），有东西可粘时紧跟着「Paste」。
+    let item_center = |index: f32| {
+        point(
+            menu_x,
+            row2_after_breadcrumb.y + px(2. + 28. + 5. + 28. * (index - 1.) + 14.),
+        )
+    };
+    open_menu(cx, "右键 Cargo.toml 弹出菜单，还没东西可粘");
+    assert!(!has_a11y_text(cx, "Paste"), "还没复制时不该有 Paste");
+    cx.simulate_mouse_move(item_center(2.), None, Modifiers::default());
+    cx.simulate_click(item_center(2.), Modifiers::default());
+    wait_for(cx, "点 Copy 后菜单关上", |cx| {
+        !has_a11y_text(cx, "Copy file path")
+    });
+    open_menu(cx, "复制后再右键 Cargo.toml");
+    assert!(has_a11y_text(cx, "Paste"), "复制后菜单里该有 Paste");
+    cx.simulate_mouse_move(item_center(3.), None, Modifiers::default());
+    cx.simulate_click(item_center(3.), Modifiers::default());
+    wait_for(cx, "粘贴撞上原名后另起名再复制", |_| {
+        fs_changes.lock().unwrap().len() == 2
+    });
+    assert_eq!(
+        fs_changes.lock().unwrap().as_slice(),
+        [
+            (
+                "fs.copy".to_owned(),
+                json!({ "from": "/work/smelt/Cargo.toml", "to": "/work/smelt/Cargo.toml" }),
+            ),
+            (
+                "fs.copy".to_owned(),
+                json!({ "from": "/work/smelt/Cargo.toml", "to": "/work/smelt/Cargo copy.toml" }),
+            ),
+        ],
+    );
 
     shell.update(cx, |shell, cx| shell.shutdown(cx));
 }

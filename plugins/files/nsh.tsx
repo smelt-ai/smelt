@@ -3,7 +3,7 @@
 //         主体用 1st-class Rust <SmeltEditor>、<SmeltMarkdown>、<Image>；正文和图片以 Blob 交给它们，不进插件的 JS 堆
 // - 右侧：<ResizablePanelGroup> 无 JS 往返拖动分栏，搜索框 + 钉目录按钮 + 键盘可控文件树 / 搜索结果树
 // - 全事件驱动：project.watch / project_changed / reconnected / window_activated / active_context，无轮询。
-import { cleanup, computed, effect, Image, List, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Image, List, Overlay, Scroll, signal, Text, untracked, View } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import {
@@ -63,6 +63,7 @@ import {
   breadcrumbSegments,
   buildSearchTree,
   collectFileTreeRows,
+  copyCandidateName,
   DEFAULT_TREE_WIDTH,
   editorLanguageForPath,
   fileTreeRowId,
@@ -193,6 +194,22 @@ interface DeleteDialog {
   isDir: boolean;
 }
 
+/** 文件树里「复制」的那一项。插件自己记着，不进系统剪贴板：粘贴是运行时那台机器上的 `fs.copy`。 */
+interface CopiedEntry {
+  machine: string | null;
+  path: string;
+  isDir: boolean;
+}
+
+/** 正在起名的新文件，建在 `dir` 里。 */
+interface NewFileDraft {
+  machine: string | null;
+  dir: string;
+  value: string;
+  error: string | null;
+  busy: boolean;
+}
+
 const filesStore = createFilesStore(store);
 
 // ---- 模块级响应式状态（与命令处理器、视图渲染共用） ----
@@ -209,6 +226,8 @@ const filterQuery = signal<string>("");
 const searchState = signal<SearchState | null>(null);
 const unsavedDialog = signal<UnsavedSwitchDialog | null>(null);
 const deleteDialog = signal<DeleteDialog | null>(null);
+const copiedEntry = signal<CopiedEntry | null>(null);
+const newFile = signal<NewFileDraft | null>(null);
 const cacheVersion = signal<number>(0);
 
 // 非渲染热数据（通过 cacheVersion 触发重算）
@@ -544,12 +563,14 @@ function currentTreeRows() {
   const roots = currentRoots();
   const ops = styleOpsFor(machine);
   const map = dirCache.get(machine ?? "") ?? new Map();
+  const draft = newFile();
   return collectFileTreeRows(
     ops,
     {
       roots,
       pinned: pinnedRoots(),
       collapsed: collapsedRoots(),
+      creatingIn: draft && draft.machine === machine ? draft.dir : null,
     },
     expandedDirs(),
     map,
@@ -1155,6 +1176,121 @@ async function confirmDelete() {
   }
 }
 
+// ---- 新建 / 复制粘贴 ----
+
+/** 右键一项时新东西放哪（同 VS Code）：目录放进去，文件放在它旁边。 */
+function targetDirOf(path: string, isDir: boolean): string | null {
+  return isDir ? path : pathParent(pathStyle(treeMachine()), path);
+}
+
+/** 目录里多了东西：重列它，选中并露出新的那项。不等 `project.watch` 的改动通知，免得慢一拍。 */
+function showCreated(machine: string | null, dir: string, path: string) {
+  const root = treeRootFor(machine, dir);
+  markDirsStaleWhere((m, d) => m === machine && d === dir);
+  if (root) markGitMarksStaleWhere((m, r) => m === machine && r === root);
+  revealInTree(path);
+}
+
+function startNewFile(dir: string) {
+  const machine = treeMachine();
+  const root = treeRootFor(machine, dir);
+  if (!root) return;
+  newFile.set({ machine, dir, value: "", error: null, busy: false });
+  if (dir === root) {
+    if (collapsedRoots().has(root)) toggleRootCollapsed(root);
+  } else if (!expandedDirs().has(dir)) {
+    toggleExpandDir(dir);
+  }
+}
+
+function editNewFileName(value: string) {
+  const cur = newFile();
+  if (cur && !cur.busy) newFile.set({ ...cur, value, error: null });
+}
+
+function cancelNewFile() {
+  if (!newFile()?.busy) newFile.set(null);
+}
+
+/**
+ * 按回车时建不成就留着输入框、把原因写在下面，改个名再回车；点别处时建不成就收起，原因发通知，
+ * 因为输入框已经不在了。空名字当作取消。
+ */
+async function commitNewFile(keepOnError: boolean) {
+  const cur = newFile();
+  if (!cur || cur.busy) return;
+  const name = cur.value.trim();
+  if (!name) {
+    newFile.set(null);
+    return;
+  }
+  const pending: NewFileDraft = { ...cur, busy: true };
+  newFile.set(pending);
+  const path = styleOpsFor(cur.machine).join(cur.dir, name);
+  const outcome = await callDetail(cur.machine, "fs.write", {
+    path,
+    content: "",
+    encoding: "utf8",
+    mode: "create",
+  });
+  // 等的时候切走了项目，输入框已经没了：建成了照样重列那个目录，只是不再打开它。
+  const live = newFile() === pending;
+  if (!outcome.ok) {
+    const error = outcome.code === "conflict" ? t("new_file.exists", { name }) : outcome.message;
+    if (live && keepOnError) {
+      newFile.set({ ...pending, busy: false, error });
+    } else {
+      if (live) newFile.set(null);
+      notifyError(t("new_file.failed", { error }));
+    }
+    return;
+  }
+  if (live) newFile.set(null);
+  showCreated(cur.machine, cur.dir, path);
+  if (!live) return;
+  // 新文件是拿来写的：Markdown 也开源码（给了行号就不进预览），焦点给编辑器。
+  if (!isDirty(openFile())) focusEditorOnMount = true;
+  viewFileOn(cur.machine, path, 1);
+}
+
+function copyEntry(path: string, isDir: boolean) {
+  copiedEntry.set({ machine: treeMachine(), path, isDir });
+}
+
+/** 复制的东西能不能粘进当前树：只在同一台机器上复制。 */
+function canPaste(): boolean {
+  const copied = copiedEntry();
+  return copied != null && copied.machine === treeMachine();
+}
+
+/** 在复制的那一项自己上粘贴，粘到它旁边（同 VS Code），别的同 {@link targetDirOf}。 */
+function pasteTargetDir(path: string, isDir: boolean): string | null {
+  return copiedEntry()?.path === path ? pathParent(pathStyle(treeMachine()), path) : targetDirOf(path, isDir);
+}
+
+/** 重名就按访达的规矩另起名（「plan 副本.html」「plan 副本 2.html」），不覆盖、不问。 */
+async function pasteInto(dir: string | null) {
+  const copied = copiedEntry();
+  const machine = treeMachine();
+  if (!dir || !copied || copied.machine !== machine) return;
+  const ops = styleOpsFor(machine);
+  const name = ops.fileName(copied.path);
+  if (!name) return;
+  const suffix = t("paste.copy_suffix");
+  for (let attempt = 0; ; attempt += 1) {
+    const to = ops.join(dir, copyCandidateName(name, copied.isDir, suffix, attempt));
+    const outcome = await callDetail(machine, "fs.copy", { from: copied.path, to });
+    if (outcome.ok) {
+      showCreated(machine, dir, to);
+      return;
+    }
+    if (outcome.code !== "conflict") {
+      notifyError(t("paste.failed", { error: outcome.message }));
+      return;
+    }
+  }
+}
+
 // ---- 搜索 ----
 
 function scheduleSearch(query: string) {
@@ -1240,6 +1376,7 @@ async function syncProjectFromContext() {
   filterQuery.set("");
   searchState.set(null);
   unsavedDialog.set(null);
+  newFile.set(null);
   pendingSwitchAfterSave = null;
   pendingReveal = null;
 
@@ -1500,6 +1637,60 @@ function gitMarkColor(mark: string, palette: any): string {
   if (mark === "A") return palette.ok;
   if (mark === "U") return palette.ok;
   return palette.need;
+}
+
+/** 树里给新文件起名的那一行：回车建，Esc 或空名字取消，点别处也算确定。 */
+function NewFileRow(props: { depth: number }) {
+  const look = currentTheme;
+  const anchorEl = signal<any>(null);
+  const error = () => newFile()?.error ?? null;
+  return (
+    <View
+      style={{
+        width: "100%",
+        paddingLeft: 8 + props.depth * 14,
+        paddingRight: 8,
+        paddingVertical: 2,
+        gap: 2,
+      }}
+    >
+      <View
+        ref={(el: any) => anchorEl.set(el ?? null)}
+        style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+      >
+        <View style={{ width: 14, flexShrink: 0 }} />
+        <SmeltIcon path="icons/file.svg" size={14} color={look().palette.muted} />
+        <SmeltInput
+          size="sm"
+          autoFocus={true}
+          submitBehavior="submit"
+          invalid={error() != null}
+          accessibilityLabel={t("new_file.name")}
+          placeholder={t("new_file.name")}
+          value={newFile()?.value ?? ""}
+          onChange={({ value }: { value: string }) => editNewFileName(value)}
+          onSubmit={() => void commitNewFile(true)}
+          class="flex-1 min-w-0"
+        />
+      </View>
+      <If when={error() != null}>
+        <Text
+          class="text-(length:--type-text-xsmall)"
+          style={{ paddingLeft: 36, color: look().palette.bad }}
+        >
+          {error() ?? ""}
+        </Text>
+      </If>
+      <If when={anchorEl() != null}>
+        <Overlay
+          anchor={anchorEl()}
+          onPressOutside={() => void commitNewFile(false)}
+          onCancel={() => cancelNewFile()}
+          style={{ width: 0, height: 0, pointerEvents: "none" }}
+        />
+      </If>
+    </View>
+  );
 }
 
 function Placeholder(props: { text: string }) {
@@ -2198,6 +2389,7 @@ export function Main() {
                         >
                               {(row: () => any) => {
                                 const isLoading = () => row().kind === "loading";
+                                const isNewEntry = () => row().kind === "new_entry";
                                 const isRoot = () => row().kind === "root_header";
                                 const rowPath = () => fileTreeRowPath(row()) ?? "";
                                 // 两种状态会分开：点目录、方向键移动只动选中，编辑器里还开着原来的文件。
@@ -2212,7 +2404,7 @@ export function Main() {
 
                                 return (
                                   <If
-                                    when={isLoading()}
+                                    when={isLoading() || isNewEntry()}
                                     else={
                                       <If
                                         when={isRoot()}
@@ -2314,9 +2506,29 @@ export function Main() {
                                             }
                                           >
                                             <SmeltMenuItem
+                                              label={t("new_file.menu")}
+                                              onSelect={() => {
+                                                const dir = targetDirOf(row().path, Boolean(row().isDir));
+                                                if (dir) startNewFile(dir);
+                                              }}
+                                            />
+                                            <SmeltMenuSeparator />
+                                            <SmeltMenuItem
                                               label={t("send.path_menu")}
                                               onSelect={() => sendPathToSession(row().path)}
                                             />
+                                            <SmeltMenuItem
+                                              label={t("edit.copy")}
+                                              onSelect={() => copyEntry(row().path, Boolean(row().isDir))}
+                                            />
+                                            <If when={canPaste()}>
+                                              <SmeltMenuItem
+                                                label={t("edit.paste")}
+                                                onSelect={() =>
+                                                  void pasteInto(pasteTargetDir(row().path, Boolean(row().isDir)))
+                                                }
+                                              />
+                                            </If>
                                             <SmeltMenuItem
                                               label={t("copy_path")}
                                               onSelect={() => void clipboardWrite(row().path)}
@@ -2357,9 +2569,9 @@ export function Main() {
                                         }
                                       >
                                         {/* 多根时的根标题行 */}
-                                        <If
-                                          when={Boolean(row().pinned)}
-                                          else={
+                                        <SmeltContextMenu
+                                          popupStyle={{ minWidth: 168 }}
+                                          trigger={
                                             <SmeltRow
                                               rounded={false}
                                               selected={isSelected()}
@@ -2399,73 +2611,50 @@ export function Main() {
                                             </SmeltRow>
                                           }
                                         >
-                                          <SmeltContextMenu
-                                            popupStyle={{ minWidth: 168 }}
-                                            trigger={
-                                              <SmeltRow
-                                                rounded={false}
-                                                selected={isSelected()}
-                                                onPress={() => {
-                                                  selectedPath.set(row().path);
-                                                  toggleRootCollapsed(row().path);
-                                                }}
-                                                style={{
-                                                  width: "100%",
-                                                  gap: 4,
-                                                  height: 24,
-                                                  paddingHorizontal: 8,
-                                                  overflow: "hidden",
-                                                }}
-                                              >
-                                                <SmeltDisclosureChevron
-                                                  open={row().open}
-                                                  size={12}
-                                                  color={look().palette.muted}
-                                                />
-                                                <SmeltIcon
-                                                  path="icons/folder-open.svg"
-                                                  size={14}
-                                                  color={look().palette.text}
-                                                />
-                                                <Text
-                                                  class="text-(length:--type-ui) font-[530] text-foreground"
-                                                  style={{
-                                                    flex: 1,
-                                                    minWidth: 0,
-                                                    numberOfLines: 1,
-                                                  }}
-                                                >
-                                                  {styleOpsFor(treeMachine()).fileName(row().path) ??
-                                                    row().path}
-                                                </Text>
-                                              </SmeltRow>
-                                            }
-                                          >
+                                          <SmeltMenuItem
+                                            label={t("new_file.menu")}
+                                            onSelect={() => startNewFile(row().path)}
+                                          />
+                                          <If when={canPaste()}>
+                                            <SmeltMenuItem
+                                              label={t("edit.paste")}
+                                              onSelect={() => void pasteInto(pasteTargetDir(row().path, true))}
+                                            />
+                                          </If>
+                                          <If when={Boolean(row().pinned)}>
+                                            <SmeltMenuSeparator />
                                             <SmeltMenuItem
                                               label={t("pin.remove")}
                                               onSelect={() => unpinRoot(row().path)}
                                             />
-                                          </SmeltContextMenu>
-                                        </If>
+                                          </If>
+                                        </SmeltContextMenu>
                                       </If>
                                     }
                                   >
-                                    <View
-                                      style={{
-                                        width: "100%",
-                                        height: 24,
-                                        paddingLeft: 8 + row().depth * 14,
-                                        paddingRight: 8,
-                                        flexDirection: "row",
-                                        alignItems: "center",
-                                      }}
+                                    <If
+                                      when={isNewEntry()}
+                                      else={
+                                        <View
+                                          style={{
+                                            width: "100%",
+                                            height: 24,
+                                            paddingLeft: 8 + row().depth * 14,
+                                            paddingRight: 8,
+                                            flexDirection: "row",
+                                            alignItems: "center",
+                                          }}
+                                        >
+                                          <Text
+                                            class="text-(length:--type-text-xsmall) text-muted-foreground"
+                                          >
+                                            {t("loading")}
+                                          </Text>
+                                        </View>
+                                      }
                                     >
-                                      <Text
-                                        class="text-(length:--type-text-xsmall) text-muted-foreground"
-                                      >
-                                        {t("loading")}
-                                      </Text>
-                                    </View>
+                                      <NewFileRow depth={row().depth} />
+                                    </If>
                                   </If>
                                 );
                               }}

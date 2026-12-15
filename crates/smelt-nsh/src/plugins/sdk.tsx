@@ -1,7 +1,7 @@
 // Smelt NSH Guest SDK（通过 `import { ... } from "smelt/sdk"` 导入）。
 // 封装通用的宿主状态、离散事件、命令双向派发、SQLite 存储、纯同步模型函数，以及原子原生能力组件。
 // 不含任何具体插件逻辑，也不提供插件嵌插件的跨 VM 插槽。
-import type { AccessibilityRole } from "nsh";
+import type { AccessibilityRole, SubmitBehavior } from "nsh";
 import {
   cleanup,
   computed,
@@ -2269,6 +2269,7 @@ export function SmeltInput(props: {
   size?: SmeltControlSize;
   /** 等宽字（命令、路径、代码）。 */
   mono?: boolean;
+  submitBehavior?: SubmitBehavior;
   accessibilityLabel?: string;
   testID?: string;
   ref?: any;
@@ -2295,6 +2296,7 @@ export function SmeltInput(props: {
       autoFocus={props.autoFocus}
       selectTextOnFocus={props.selectTextOnFocus}
       maxLength={props.maxLength}
+      submitBehavior={props.submitBehavior}
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
       onChange={props.onChange}
