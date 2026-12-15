@@ -893,6 +893,9 @@ class L10nZh extends L10n {
   String get conversationCopyAnswer => '复制回答';
 
   @override
+  String get conversationCopyCode => '复制代码';
+
+  @override
   String conversationTook(String duration) {
     return '用时 $duration';
   }

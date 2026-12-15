@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smelt_mobile/ui/status.dart';
 import 'package:image/image.dart' as img;
@@ -12,6 +11,7 @@ import 'package:smelt_mobile/data/preferences.dart';
 import 'package:smelt_mobile/data/stores.dart';
 import 'package:smelt_mobile/features/conversation/conversation_images.dart';
 import 'package:smelt_mobile/features/conversation/conversation_logic.dart';
+import 'package:smelt_mobile/features/conversation/conversation_markdown.dart';
 import 'package:smelt_mobile/features/conversation/entry_views.dart';
 import 'package:smelt_mobile/features/conversation/tool_views.dart';
 import 'package:smelt_mobile/l10n/gen/l10n.dart';
@@ -134,6 +134,87 @@ void main() {
         ),
       );
       expect(find.text('Took 1:42'), findsOneWidget);
+    });
+
+    testWidgets('代码块带一键复制：显示语言、复制原样代码、不带尾换行并切到已复制态', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      await tester.pumpWidget(
+        _host(
+          const ConversationMarkdown(
+            data: '```bash\ngit pull && echo "<ok>"\n```',
+          ),
+        ),
+      );
+
+      expect(find.text('bash'), findsOneWidget);
+      expect(find.byTooltip('Copy code'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Copy code'));
+      await tester.pump();
+
+      expect(copied, 'git pull && echo "<ok>"');
+      expect(find.byIcon(LucideIcons.check), findsOneWidget);
+      expect(find.text('Copied'), findsAtLeastNWidgets(1));
+
+      await tester.pump(const Duration(milliseconds: 1600));
+      expect(find.byIcon(LucideIcons.copy), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+    });
+
+    testWidgets('不写语言的代码块也能一键复制，行内代码不出现复制按钮', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      await tester.pumpWidget(
+        _host(
+          const ConversationMarkdown(
+            data: 'Run `git status` first:\n\n```\nline 1\n\nline 2\n```',
+          ),
+        ),
+      );
+
+      expect(find.byTooltip('Copy code'), findsOneWidget);
+      await tester.tap(find.byTooltip('Copy code'));
+      await tester.pump();
+      expect(copied, 'line 1\n\nline 2');
+
+      await tester.pump(const Duration(milliseconds: 1600));
+
+      await tester.pumpWidget(
+        _host(const ConversationMarkdown(data: 'Only inline `code` here.')),
+      );
+      expect(find.byTooltip('Copy code'), findsNothing);
     });
 
     testWidgets('问答：答了是题面加答案，跳过和没答各一行', (tester) async {

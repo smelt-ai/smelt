@@ -21,6 +21,7 @@
   "conversationShowThought": "Show thought",
   "conversationHideThought": "Hide thought",
   "conversationCopyAnswer": "Copy answer",
+  "conversationCopyCode": "Copy code",
   "conversationTook": "Took {duration}",
   "@conversationTook": {"placeholders": {"duration": {"type": "String"}}},
   "conversationCompleted": "Completed",
