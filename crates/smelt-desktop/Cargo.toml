@@ -12,7 +12,9 @@ workspace = true
 [dependencies]
 smelt-plugin-api = { path = "../smelt-plugin-api" }
 gpui = { package = "gpui-fast", version = "=0.1.22" }
-wry = "0.57.3"
+# 跟 NSH（插件的 `WebView`）用同一个 wry：Linux 上 webkit2gtk 链系统库，整个程序只能有一个版本，
+# 两边各钉一个精确版本就解不开依赖。
+wry = { package = "lb-wry", version = "0.53.3" }
 anyhow = "1"
 log = "0.4"
 serde_json = "1"
