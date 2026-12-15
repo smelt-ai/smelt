@@ -412,6 +412,12 @@ export function Composer(props: {
       : "relative w-full rounded-3xl border border-border bg-card shadow-md transition-colors duration-150",
   );
 
+  // 卡片不做 overflow-hidden（以免把内嵌滚动区一起圆角裁剪、阻断图块缓存）；
+  // 计划条贴在卡片最顶时，悬停/按下/焦点底色需要贴合 rounded-3xl（1.5rem）减 1pt 边框的内圆角。
+  const planHeaderTopRadius = computed(() =>
+    awaitingUser() ? 0 : Math.max(0, 1.5 * (look().rem ?? 16) - 1),
+  );
+
   // 输入框建好以后再交出接口，挂上时就来的文本也能拿到焦点。
   const view = (
     <View
@@ -556,7 +562,13 @@ export function Composer(props: {
               <SmeltRow
                 rounded={false}
                 onPress={() => planExpanded.set(!planExpanded())}
-                style={{ paddingHorizontal: 16, paddingVertical: 8, gap: 6 }}
+                style={{
+                  paddingHorizontal: 16,
+                  paddingVertical: 8,
+                  gap: 6,
+                  borderTopLeftRadius: planHeaderTopRadius(),
+                  borderTopRightRadius: planHeaderTopRadius(),
+                }}
               >
                 <SmeltDisclosureChevron
                   open={planExpanded()}
