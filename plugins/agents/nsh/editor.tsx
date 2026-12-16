@@ -1076,7 +1076,7 @@ function MemoryTabPanel(props: { agentRef: () => AgentRef | null; agent: () => a
   const filter = () => memoryFilter();
   const narrowed = () => query().trim().length > 0 || filter() !== "all";
 
-  const filterOptions = computed<Array<{ value: MemoryFilter; label: string; tooltip: string }>>(() => {
+  const filterOptions = computed((): Array<{ value: MemoryFilter; label: string; tooltip: string }> => {
     locale();
     return [
       { value: "all", label: t("memory.filter.all"), tooltip: t("memory.filter.all_tooltip") },

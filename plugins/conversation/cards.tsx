@@ -205,7 +205,7 @@ export function ElicitationCard(props: {
     <Each of={item() ? [String(item()?.id ?? "")] : []}>
       {() => {
         // 几道题一次只出一道：答完一道再出下一道，最后一道交卷。
-        const fields = computed<any[]>(() => item()?.fields ?? []);
+        const fields = computed((): any[] => item()?.fields ?? []);
         const total = computed(() => fields().length);
         const multi = computed(() => total() > 1);
         const step = signal(0);
