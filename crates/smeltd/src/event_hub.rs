@@ -23,9 +23,7 @@ use smelt_event_protocol::{
     SnapshotKind, SubscriptionId, Topic,
 };
 
-use super::{
-    AutomationFile, DaemonProjectionSeed, Phase, SessionState, WorkspaceDirectoryReader,
-};
+use super::{AutomationFile, DaemonProjectionSeed, Phase, SessionState, WorkspaceDirectoryReader};
 use crate::attention::{AttentionLedger, Outcome};
 
 const MAILBOX_CAPACITY: usize = 256;

@@ -20,10 +20,10 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use notify::{RecursiveMode, Watcher as _};
 
-use crate::event_hub::EventHubHandle;
-use crate::session_state::{SessionState, bump_state_revision};
 use crate::Sessions;
 use crate::acp_host::AcpSessions;
+use crate::event_hub::EventHubHandle;
+use crate::session_state::{SessionState, bump_state_revision};
 
 enum Message {
     /// 一份会话状态刚发布出去。
@@ -106,9 +106,10 @@ fn resolve(cwd: &str) -> Head {
 /// 这批事件可能改了分支：HEAD 本身（git 写 HEAD 是先写 `HEAD.lock` 再改名，改名事件里
 /// 带着 `HEAD`），或者目录里出现、删掉了 `.git`。同层的 index、FETCH_HEAD 跟分支名无关。
 fn may_change_branch(paths: &[PathBuf]) -> bool {
-    paths
-        .iter()
-        .any(|path| path.file_name().is_some_and(|name| name == "HEAD" || name == ".git"))
+    paths.iter().any(|path| {
+        path.file_name()
+            .is_some_and(|name| name == "HEAD" || name == ".git")
+    })
 }
 
 struct Dir {
@@ -336,7 +337,10 @@ mod tests {
         let git = Path::new("/repo/.git");
         assert!(may_change_branch(&[git.join("HEAD")]));
         // 改名事件两端都在：HEAD.lock → HEAD。
-        assert!(may_change_branch(&[git.join("HEAD.lock"), git.join("HEAD")]));
+        assert!(may_change_branch(&[
+            git.join("HEAD.lock"),
+            git.join("HEAD")
+        ]));
         assert!(may_change_branch(&[PathBuf::from("/repo/.git")]));
         assert!(!may_change_branch(&[git.join("HEAD.lock")]));
         assert!(!may_change_branch(&[git.join("index")]));

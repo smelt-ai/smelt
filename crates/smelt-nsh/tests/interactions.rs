@@ -18,9 +18,8 @@ use std::{
 };
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, IntoElement, Modifiers,
-    Pixels, Render, TestAppContext, VisualTestContext, Window, div,
-    point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, IntoElement, Modifiers, Pixels, Render,
+    TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use serde_json::{Value, json};
 use smelt_nsh::{

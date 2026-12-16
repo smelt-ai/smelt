@@ -468,7 +468,8 @@ pub fn codex_thread_title(override_dir: Option<&str>, thread_id: &str) -> Option
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .ok()?;
-    conn.busy_timeout(std::time::Duration::from_millis(250)).ok()?;
+    conn.busy_timeout(std::time::Duration::from_millis(250))
+        .ok()?;
     let (name, title): (Option<String>, Option<String>) = conn
         .query_row(
             "select name, title from threads where id = ?1 and archived = 0",

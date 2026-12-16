@@ -226,8 +226,12 @@ fn flag_of(syntax: CliResumeSyntax) -> Option<&'static str> {
 
 fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
-        name.chars().next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-            && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        name.chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
     })
 }
 
@@ -284,7 +288,12 @@ mod tests {
     #[test]
     fn a_profile_prefix_still_counts_as_the_same_cli() {
         assert_eq!(
-            run(Some("CLAUDE_CONFIG_DIR=~/.claude-work claude"), "claude", "abc").as_deref(),
+            run(
+                Some("CLAUDE_CONFIG_DIR=~/.claude-work claude"),
+                "claude",
+                "abc"
+            )
+            .as_deref(),
             Some("CLAUDE_CONFIG_DIR=~/.claude-work claude --resume abc")
         );
         assert_eq!(

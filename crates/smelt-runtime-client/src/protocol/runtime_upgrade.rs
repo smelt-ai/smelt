@@ -23,8 +23,12 @@ pub enum RuntimeUpgradeReply {
     /// 装着的已经是这个版本，什么都没做。
     Current,
     /// 新版本装好了，但运行时正忙（agent 回合没完等），空闲时自己换过去。
-    Staged { reason: String },
-    Failed { error: String },
+    Staged {
+        reason: String,
+    },
+    Failed {
+        error: String,
+    },
 }
 
 #[cfg(test)]

@@ -799,10 +799,13 @@ mod tests {
         assert_ne!(due[0].apns_id, due[1].apns_id);
         assert!(due.iter().all(|job| job.session_id == "a"));
         for job in due {
-            assert!(!outbox.finish(Job {
-                targets: Some(Vec::new()),
-                ..job
-            }, start));
+            assert!(!outbox.finish(
+                Job {
+                    targets: Some(Vec::new()),
+                    ..job
+                },
+                start
+            ));
         }
         assert!(outbox.live.is_empty());
     }

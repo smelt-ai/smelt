@@ -47,12 +47,7 @@ pub(crate) fn spawn(
     event_hub: EventHubHandle,
 ) {
     std::thread::spawn(move || {
-        let mut driver = Driver::new(
-            automations,
-            sessions,
-            acp_sessions,
-            event_hub,
-        );
+        let mut driver = Driver::new(automations, sessions, acp_sessions, event_hub);
         // 测试直接构造 Driver，不能在 new 里换掉正在跑的守护的唤醒端。
         if let Ok(mut slot) = AUTOMATION_NUDGE.lock() {
             *slot = Some(driver.shell_tx.clone());
@@ -483,7 +478,12 @@ impl Driver {
             initial_prompt: None,
             disallowed_tools: Vec::new(),
         };
-        ensure_acp_session(&request, &self.sessions, &self.acp_sessions, &self.event_hub)?;
+        ensure_acp_session(
+            &request,
+            &self.sessions,
+            &self.acp_sessions,
+            &self.event_hub,
+        )?;
         Ok(())
     }
 
@@ -1017,11 +1017,7 @@ impl Driver {
             .collect::<Vec<_>>();
         for run in runs {
             let session_id = run.session_id.as_deref().expect("filtered session id");
-            match kill_acp_session(
-                session_id,
-                &self.acp_sessions,
-                &self.event_hub,
-            ) {
+            match kill_acp_session(session_id, &self.acp_sessions, &self.event_hub) {
                 Ok(()) => {
                     let result = self
                         .automations

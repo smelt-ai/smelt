@@ -301,11 +301,7 @@ fn show_memory_write(
         return;
     };
     acp_sessions.with_current(session_id, &slot, |session| {
-        smelt_core::acp_session::note_memory_write(
-            &mut session.reduced.lock(),
-            &agent_id,
-            change,
-        );
+        smelt_core::acp_session::note_memory_write(&mut session.reduced.lock(), &agent_id, change);
         push_acp_snapshot_since(session, false, None);
     });
 }

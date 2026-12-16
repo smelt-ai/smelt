@@ -5,7 +5,11 @@ use super::super::*;
 use smelt_runtime_client::protocol::daemon::TerminalOpenErrorCode;
 use std::io::{BufReader, Write};
 
-pub(super) fn handle_list<C: ClientSocket>(conn: C, sessions: &Sessions, acp_sessions: &AcpSessions) {
+pub(super) fn handle_list<C: ClientSocket>(
+    conn: C,
+    sessions: &Sessions,
+    acp_sessions: &AcpSessions,
+) {
     // 附带每个会话是否「有客户端连接」（connected），供 GUI 每次启动时
     // 自动清理：死会话和长期无人认领的游离会话都没有连接，一个字段覆盖
     // 两种场景。正常使用中的会话（GUI/远程/移动端正 attach 或旁观）都有
@@ -108,8 +112,12 @@ fn stop_terminal_session(
     if keep_resume_identity {
         let resume_state = resume_state.or_else(|| {
             with_session_directory(|directory| {
-                directory.snapshot().into_iter().find(|state| state.id == id)
-            }).flatten()
+                directory
+                    .snapshot()
+                    .into_iter()
+                    .find(|state| state.id == id)
+            })
+            .flatten()
         });
         if let Some(state) = resume_state {
             suspend_terminal_identity(event_hub, &state)?;
@@ -408,8 +416,7 @@ pub(crate) fn open_terminal_runtime<R>(
         None => {
             let instance = next_session_instance();
             // 守护停过，这个终端还留在目录里：接回它停下前那段对话，不另起一段。
-            let resume =
-                with_session_directory(|directory| directory.resume_launch(&id)).flatten();
+            let resume = with_session_directory(|directory| directory.resume_launch(&id)).flatten();
             let terminal_launch = match &resume {
                 Some(resume) => TerminalLaunch {
                     run: Some(resume.run.as_str()),
@@ -421,14 +428,7 @@ pub(crate) fn open_terminal_runtime<R>(
                 },
             };
             let spawned_at = Instant::now();
-            let result = spawn_session(
-                &id,
-                instance,
-                rows,
-                cols,
-                cwd.as_deref(),
-                terminal_launch,
-            );
+            let result = spawn_session(&id, instance, rows, cols, cwd.as_deref(), terminal_launch);
             let (sess, pty_reader) = match result {
                 Ok(result) => result,
                 Err(error) => {
@@ -570,29 +570,23 @@ pub(crate) fn handle_open<C: ClientSocket>(
             })
         )
         .into_bytes();
-        let attachment =
-            OutputAttachment::interactive(c, header, snapshot, &id, graphics).ok()?;
+        let attachment = OutputAttachment::interactive(c, header, snapshot, &id, graphics).ok()?;
         let fd = attachment.fd;
         sess.out.lock().unwrap().clients.push(attachment);
         Some((Arc::clone(sess), fd))
     };
-    let (slot, sess, attached_fd) = match open_terminal_runtime(
-        request,
-        &sessions,
-        &acp_sessions,
-        &event_hub,
-        attach,
-    ) {
-        Ok((slot, Some((sess, fd)))) => (slot, sess, fd),
-        Ok((_, None)) => return,
-        Err(TerminalOpenError::DaemonStopping) => {
-            reply_daemon_stopping_until_exit(&mut conn, rows, cols)
-        }
-        Err(TerminalOpenError::Failed(error)) => {
-            write_terminal_error(&mut conn, &error, rows, cols);
-            return;
-        }
-    };
+    let (slot, sess, attached_fd) =
+        match open_terminal_runtime(request, &sessions, &acp_sessions, &event_hub, attach) {
+            Ok((slot, Some((sess, fd)))) => (slot, sess, fd),
+            Ok((_, None)) => return,
+            Err(TerminalOpenError::DaemonStopping) => {
+                reply_daemon_stopping_until_exit(&mut conn, rows, cols)
+            }
+            Err(TerminalOpenError::Failed(error)) => {
+                write_terminal_error(&mut conn, &error, rows, cols);
+                return;
+            }
+        };
     // reattach jolt：只挂旗，不定时补枪。
     // 客户端首帧 type-1 resize（含真实 cell 像素）进 `resize_session` 即消费 jolt；
     // 同尺寸无 resize 即无 SIGWINCH（tmux 同款：尺寸没变就不重画，快照本身准确）。

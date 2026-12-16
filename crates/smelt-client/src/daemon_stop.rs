@@ -52,5 +52,7 @@ fn daemon_pid(runtime: &RuntimeClient) -> Option<u32> {
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).ok()?;
     let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    value["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok())
+    value["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
 }

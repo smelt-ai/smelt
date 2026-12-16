@@ -78,7 +78,8 @@ fn is_would_block(error: &io::Error) -> bool {
     }
     #[cfg(unix)]
     {
-        error.raw_os_error() == Some(libc::EWOULDBLOCK) || error.raw_os_error() == Some(libc::EAGAIN)
+        error.raw_os_error() == Some(libc::EWOULDBLOCK)
+            || error.raw_os_error() == Some(libc::EAGAIN)
     }
     #[cfg(windows)]
     {

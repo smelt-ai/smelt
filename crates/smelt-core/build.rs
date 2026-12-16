@@ -12,9 +12,10 @@ fn main() {
     let package_json = manifest.join("../../agent/package.json");
     println!("cargo:rerun-if-changed={}", package_json.display());
 
-    let manifest_json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&package_json).expect("读取 pi-agent package.json"))
-            .expect("解析 pi-agent package.json");
+    let manifest_json: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(&package_json).expect("读取 pi-agent package.json"),
+    )
+    .expect("解析 pi-agent package.json");
     let version = manifest_json["version"]
         .as_str()
         .expect("pi-agent package.json 缺少 version");

@@ -27,6 +27,8 @@ mod connection;
 mod conversation;
 mod files;
 mod fleet;
+// 生成器输出的 import 顺序和本仓库 rustfmt 风格不同，格式化了下次生成又会改回去。
+#[rustfmt::skip]
 mod frb_generated; /* AUTO INJECTED BY flutter_rust_bridge. */
 mod highlight;
 mod iroh_dialer;

@@ -2,7 +2,6 @@
 //! 会话该归到哪一栏的纯函数。读写目录、向守护发请求的部分分别在运行时（smelt-core）
 //! 和桌面客户端。
 
-
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 

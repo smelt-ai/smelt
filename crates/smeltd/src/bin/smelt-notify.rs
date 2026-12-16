@@ -14,8 +14,8 @@
 //! 绝不能意外干扰 agent 的正常运行。任何失败（socket 连不上、JSON 解析不出来、字段
 //! 缺失、env 没设置）都静默退出。
 
-use std::io::{BufRead, BufReader, Read, Write};
 use smelt_runtime_client::RuntimeStream;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::time::Duration;
 
 use smelt_core::agent_event::{AgentEvent, AgentEventKind};
@@ -106,7 +106,10 @@ fn send_once_and_confirm(sock: &str, payload: &serde_json::Value) -> std::io::Re
     confirm_response(stream, payload)
 }
 
-fn confirm_response(mut stream: impl Read + Write, payload: &serde_json::Value) -> std::io::Result<bool> {
+fn confirm_response(
+    mut stream: impl Read + Write,
+    payload: &serde_json::Value,
+) -> std::io::Result<bool> {
     writeln!(stream, "{payload}")?;
     let mut response = String::new();
     BufReader::new(stream).read_line(&mut response)?;

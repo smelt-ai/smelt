@@ -4361,20 +4361,30 @@ fn memory_change(
 fn memory_writes_in_a_turn_share_one_card_row_per_file_and_keep_created() {
     use crate::control_api::AgentMemoryLayer::{Agent, User};
     let mut state = fresh_state();
-    note_memory_write(&mut state, "a1", memory_change(Agent, "x.md", true, Some("外部内容")));
+    note_memory_write(
+        &mut state,
+        "a1",
+        memory_change(Agent, "x.md", true, Some("外部内容")),
+    );
     let first_id = state.memory_changes.as_ref().unwrap().id;
     // 同一轮里又改了一次：仍是一行，「新建」保留，状态取最新。
     note_memory_write(&mut state, "a1", memory_change(Agent, "x.md", false, None));
     note_memory_write(&mut state, "a1", memory_change(User, "x.md", false, None));
     let changes = state.memory_changes.as_ref().unwrap();
-    assert!(changes.id > first_id, "新写入要换更大的 id，关掉的卡片才会重新出现");
+    assert!(
+        changes.id > first_id,
+        "新写入要换更大的 id，关掉的卡片才会重新出现"
+    );
     assert_eq!(changes.agent_id, "a1");
     assert_eq!(changes.entries.len(), 2, "两层同名是两条记忆");
     assert!(changes.entries[0].created);
     assert_eq!(changes.entries[0].pending_reason, None);
     assert!(!changes.entries[1].created);
 
-    assert_eq!(state.to_snapshot(false).memory_changes.as_ref(), Some(changes));
+    assert_eq!(
+        state.to_snapshot(false).memory_changes.as_ref(),
+        Some(changes)
+    );
     // 流式正文帧不带信封，卡片不跟着来回拷。
     let total = state.entries_total();
     let body_only = state.to_snapshot_range_selective(false, 0, total, false, false, false);
@@ -4716,7 +4726,9 @@ fn mcp_session_send_tool_call_attaches_peer_send_projection() {
     apply_event(&mut state, ConversationEvent::ToolCall(tc));
     match &state.entries()[0] {
         AcpEntry::ToolCall { peer, .. } => {
-            let send = peer.as_ref().expect("MCP session_send should populate peer");
+            let send = peer
+                .as_ref()
+                .expect("MCP session_send should populate peer");
             assert_eq!(send.to_id, "acp-codex");
             assert_eq!(send.kind, crate::acp_session::PeerMessageKind::Task);
             assert_eq!(send.text, "请帮我实现这个接口");

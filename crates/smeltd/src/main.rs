@@ -108,6 +108,7 @@ mod acp_registry;
 mod acp_supervise;
 mod agent_memory_control;
 mod agent_notify;
+mod app_requests;
 mod attention;
 mod automation_runtime;
 mod client_conn;
@@ -117,7 +118,6 @@ mod conversation_image;
 mod conversation_prompt_index;
 mod desktop;
 mod devices;
-mod app_requests;
 mod event_hub;
 mod file_read;
 mod files_control;
@@ -3195,7 +3195,11 @@ fn spawn_session(
         output_gate: Mutex::new(()),
         replies: Arc::clone(&replies),
         bell: Arc::clone(&bell),
-        term: Mutex::new(new_daemon_term(rows, cols, StateListener::new(replies, bell))),
+        term: Mutex::new(new_daemon_term(
+            rows,
+            cols,
+            StateListener::new(replies, bell),
+        )),
         graphics: Mutex::default(),
         state,
     };

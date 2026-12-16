@@ -365,13 +365,13 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 mod windows {
     use super::{Command, ProcessTree};
+    use std::collections::HashMap;
     use std::ffi::OsString;
     use std::io;
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
-    use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use windows_sys::Win32::Foundation::{
@@ -386,14 +386,14 @@ mod windows {
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        TerminateJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetProcessTimes, INFINITE, OpenProcess,
-        OpenProcessToken, OpenThread, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
-        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, ResumeThread,
-        THREAD_SUSPEND_RESUME, TerminateProcess, WaitForSingleObject,
+        GetCurrentProcess, GetProcessTimes, INFINITE, OpenProcess, OpenProcessToken, OpenThread,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE, QueryFullProcessImageNameW, ResumeThread, THREAD_SUSPEND_RESUME,
+        TerminateProcess, WaitForSingleObject,
     };
 
     const CREATE_SUSPENDED: u32 = 0x0000_0004;
@@ -424,7 +424,13 @@ mod windows {
 
     pub fn pid_is_alive(pid: u32) -> bool {
         // SAFETY: 只传整数参数；失败返回空句柄，下面判空。
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid) };
+        let process = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
         if process.is_null() {
             // SAFETY: 无参数，只读本线程的错误码。
             return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
@@ -765,7 +771,8 @@ mod windows {
         let mut kernel = FILETIME::default();
         let mut user = FILETIME::default();
         // SAFETY: process 有效（调用方持有）；四个 FILETIME 都是本地可写的值。
-        if unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) } == 0
+        if unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) }
+            == 0
         {
             return Err(io::Error::last_os_error());
         }
@@ -893,8 +900,7 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         let started = Instant::now();
-        let retired =
-            retire_if_born_before(child.id(), Duration::from_secs(30), u64::MAX).unwrap();
+        let retired = retire_if_born_before(child.id(), Duration::from_secs(30), u64::MAX).unwrap();
         assert!(!retired);
         assert!(started.elapsed() < Duration::from_secs(5));
     }

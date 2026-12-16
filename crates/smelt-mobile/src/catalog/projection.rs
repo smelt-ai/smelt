@@ -378,7 +378,11 @@ impl Listing {
 
     fn group_for_root(&mut self, root: &str) -> usize {
         let root = root.trim_end_matches('/');
-        if let Some(index) = self.projects.iter().position(|project| project.root == root) {
+        if let Some(index) = self
+            .projects
+            .iter()
+            .position(|project| project.root == root)
+        {
             return index;
         }
         self.projects.push(ListedProject {
@@ -497,7 +501,6 @@ impl Listing {
                 leaf: 0,
             });
         }
-
     }
 }
 
@@ -736,10 +739,8 @@ fn launch_action(action: NewSessionAction) -> view::LaunchAction {
             agent_option_id,
             agent_kind,
         } => {
-            let agent = if smelt_model::session_control::profile_id_from_option_id(
-                &agent_option_id,
-            )
-            .is_some()
+            let agent = if smelt_model::session_control::profile_id_from_option_id(&agent_option_id)
+                .is_some()
             {
                 ConversationAgentKind::Custom.id().to_string()
             } else {
@@ -800,7 +801,9 @@ fn run_source(source: model_automation::AutomationRunSource) -> view::Automation
     }
 }
 
-pub(super) fn schedule(schedule: &model_automation::AutomationSchedule) -> view::AutomationSchedule {
+pub(super) fn schedule(
+    schedule: &model_automation::AutomationSchedule,
+) -> view::AutomationSchedule {
     use model_automation::AutomationSchedule as S;
     let blank = view::AutomationSchedule {
         kind: view::ScheduleKind::Daily,

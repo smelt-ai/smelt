@@ -1660,7 +1660,8 @@ mod tests {
 
     #[test]
     fn peer_send_recognizes_mcp_prefixed_tool_names() {
-        let args = serde_json::json!({"to": "acp-codex", "text": "实现 token 刷新", "kind": "task"});
+        let args =
+            serde_json::json!({"to": "acp-codex", "text": "实现 token 刷新", "kind": "task"});
         for name in [
             "session_send",
             "mcp__smelt-peers__session_send",
@@ -1719,8 +1720,7 @@ mod tests {
             source_title: "主控 \"A\" >\n第二行".into(),
             ..delivery
         };
-        let formatted_special =
-            format_peer_message_text(&special, None, PeerReplyChannel::Tool);
+        let formatted_special = format_peer_message_text(&special, None, PeerReplyChannel::Tool);
         let parsed_special =
             parse_peer_message_envelope(&formatted_special).expect("should parse special title");
         assert_eq!(parsed_special.id, "pm-abcdef123456");

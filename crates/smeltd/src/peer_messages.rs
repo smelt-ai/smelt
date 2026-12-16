@@ -197,7 +197,10 @@ impl Outbox {
     }
 
     /// 投递线程要投的下一封。没有了就把线程登记去掉，和 [`Outbox::claim_drain`] 在同一把锁里。
-    fn next_for(&mut self, target: &str) -> Option<(PeerDelivery, ApprovalPosture, Option<String>)> {
+    fn next_for(
+        &mut self,
+        target: &str,
+    ) -> Option<(PeerDelivery, ApprovalPosture, Option<String>)> {
         let next = self
             .letters
             .iter()
@@ -399,13 +402,8 @@ impl Courier {
         // 也不要紧，记的代数旧了，新的第一份快照会让它重投，驱动按 id 去重。
         let generation = sess.connection_generation.load(Ordering::SeqCst);
         lock_outbox().mark_handed_off(&delivery.id, generation);
-        crate::acp_host::deliver_peer_message(
-            sess,
-            delivery,
-            source_agent_label,
-            &self.subscribers,
-        )
-        .map_err(ToOwned::to_owned)
+        crate::acp_host::deliver_peer_message(sess, delivery, source_agent_label, &self.subscribers)
+            .map_err(ToOwned::to_owned)
     }
 }
 
@@ -780,7 +778,9 @@ fn workspace_directory() -> WorkspaceDirectoryReader {
 }
 
 /// 工作区目录里一段对话的名字：用户起的，其次 ACP 会话自己的标题。
-fn directory_title(conversation: &smelt_core::workspace_directory::WorkspaceConversation) -> String {
+fn directory_title(
+    conversation: &smelt_core::workspace_directory::WorkspaceConversation,
+) -> String {
     conversation
         .custom_title
         .as_deref()
@@ -886,8 +886,7 @@ fn agent_info_from_directory(
 ) -> (ConversationAgentKind, String) {
     let kind = ConversationAgentKind::from_id(&acp.agent)
         .or_else(|| {
-            smelt_core::pi_rpc::is_smelt_pi_launch(&acp.launch)
-                .then_some(ConversationAgentKind::Pi)
+            smelt_core::pi_rpc::is_smelt_pi_launch(&acp.launch).then_some(ConversationAgentKind::Pi)
         })
         .or_else(|| ConversationAgentKind::from_command_loose(&acp.launch.command))
         .unwrap_or(ConversationAgentKind::Custom);
@@ -1569,12 +1568,7 @@ fn send(
 }
 
 /// 发起方在本轮里显式回了信：标掉当前 `active_peer_task`，回合结束时不再自动兜底重发。
-fn mark_task_replied(
-    source: &AcpSession,
-    to: &str,
-    kind: PeerMessageKind,
-    reply_to: Option<&str>,
-) {
+fn mark_task_replied(source: &AcpSession, to: &str, kind: PeerMessageKind, reply_to: Option<&str>) {
     let mut active = source.active_peer_task.lock();
     let Some(task) = active.as_mut() else {
         return;
@@ -1638,8 +1632,10 @@ pub(crate) fn auto_complete_task(
     if split_remote(&task.source_session_id).is_none()
         && let Some(target_slot) = acp_sessions.get(&task.source_session_id)
         && is_live_peer(&task.source_session_id, &target_slot.value)
-        && !source_posture
-            .allows_message_to(approval_posture(&task.source_session_id, &target_slot.value))
+        && !source_posture.allows_message_to(approval_posture(
+            &task.source_session_id,
+            &target_slot.value,
+        ))
     {
         eprintln!(
             "[peer] 跳过 {session_id} -> {} 的自动回报：当前权限姿态 {:?} 不允许向高权限发起方回信",
@@ -1687,9 +1683,12 @@ fn validate_spawn_cwd(cwd: &str) -> Result<String, serde_json::Value> {
             format!("cwd does not exist or is not a directory: {cwd}"),
         ));
     }
-    let directory = workspace_directory()
-        .read()
-        .map_err(|error| rejected("invalid", format!("Couldn't read workspace directory: {error}")))?;
+    let directory = workspace_directory().read().map_err(|error| {
+        rejected(
+            "invalid",
+            format!("Couldn't read workspace directory: {error}"),
+        )
+    })?;
     let style = smelt_core::runtime_path::PathStyle::of_os(Some(std::env::consts::OS));
     if smelt_core::workspace_directory::project_root_of(style, &directory.projects, cwd).is_none() {
         return Err(rejected(
@@ -1815,11 +1814,10 @@ fn spawn(
             false,
         )
     } else {
-        let launch = source
-            .launch_spec
-            .lock()
-            .clone()
-            .ok_or_else(|| rejected("invalid", "Couldn't find this conversation's launch spec"))?;
+        let launch =
+            source.launch_spec.lock().clone().ok_or_else(|| {
+                rejected("invalid", "Couldn't find this conversation's launch spec")
+            })?;
         let ephemeral_env = source.ephemeral_env.lock().clone();
         let source_entry = workspace_directory().read().ok().and_then(|directory| {
             directory
@@ -1852,7 +1850,10 @@ fn spawn(
                 smelt_core::agent_definition_store::ensure_agent_space(def_id)
                     .map(|dir| dir.to_string_lossy().into_owned())
                     .ok_or_else(|| {
-                        rejected("invalid", "Couldn't prepare the agent's workspace directory")
+                        rejected(
+                            "invalid",
+                            "Couldn't prepare the agent's workspace directory",
+                        )
                     })?
             }
         },
@@ -1986,13 +1987,8 @@ fn build_spawned(
     )
     .map_err(|error| format!("Couldn't start the new conversation: {error}"))?;
     let ready_step = if copy_source_config {
-        crate::acp_idle::copy_session_config(
-            source,
-            &request.id,
-            &slot.value,
-            &courier.subscribers,
-        )
-        .map_err(|error| format!("It didn't become ready: {error}"))
+        crate::acp_idle::copy_session_config(source, &request.id, &slot.value, &courier.subscribers)
+            .map_err(|error| format!("It didn't become ready: {error}"))
     } else {
         crate::acp_idle::wait_for_acp_ready(&slot.value, crate::acp_idle::ACP_WAKE_READY_TIMEOUT)
             .map_err(|error| format!("It didn't become ready: {error}"))
@@ -2026,11 +2022,9 @@ fn build_spawned(
                 })
         });
     if let Err(reason) = configured {
-        if let Err(error) = kill_acp_session(
-            &request.id,
-            &courier.acp_sessions,
-            &courier.subscribers,
-        ) {
+        if let Err(error) =
+            kill_acp_session(&request.id, &courier.acp_sessions, &courier.subscribers)
+        {
             eprintln!("[peer] 撤掉没建成的新对话 {} 失败：{error}", request.id);
         }
         return Err(reason);
@@ -2772,13 +2766,18 @@ mod tests {
             Arc::clone(&acp_sessions),
             hub.clone(),
         );
-        let listed = ask_handler(
-            "session_list",
-            &serde_json::json!({"includeAgents": false}),
-        );
+        let listed = ask_handler("session_list", &serde_json::json!({"includeAgents": false}));
         let sessions = listed["sessions"].as_array().unwrap();
-        assert!(sessions.iter().any(|s| s["id"] == "acp-codex-full" && s["agent"] == "codex"));
-        assert!(sessions.iter().any(|s| s["id"] == "acp-custom-unk" && s["agent"] == "custom"));
+        assert!(
+            sessions
+                .iter()
+                .any(|s| s["id"] == "acp-codex-full" && s["agent"] == "codex")
+        );
+        assert!(
+            sessions
+                .iter()
+                .any(|s| s["id"] == "acp-custom-unk" && s["agent"] == "custom")
+        );
 
         // 逐次审批不能发给全权限 Codex 或权限未知的 Custom ACP。
         let denied_codex = ask_handler(
@@ -3139,14 +3138,30 @@ mod tests {
             replied: false,
         });
         mark_task_replied(&codex.value, "acp-other", PeerMessageKind::Message, None);
-        assert!(!codex.value.active_peer_task.lock().as_ref().unwrap().replied);
+        assert!(
+            !codex
+                .value
+                .active_peer_task
+                .lock()
+                .as_ref()
+                .unwrap()
+                .replied
+        );
         mark_task_replied(
             &codex.value,
             "acp-boss",
             PeerMessageKind::Completion,
             Some("pm-task-1"),
         );
-        assert!(codex.value.active_peer_task.lock().as_ref().unwrap().replied);
+        assert!(
+            codex
+                .value
+                .active_peer_task
+                .lock()
+                .as_ref()
+                .unwrap()
+                .replied
+        );
     }
 
     #[test]

@@ -429,9 +429,7 @@ mod tests {
             ("/bin/sh", &["-c", "printf %s \"$PATH\""])
         };
         let out = sp.run(program, args, None, env).unwrap();
-        out.stdout_str()
-            .trim_end_matches(['\r', '\n'])
-            .to_string()
+        out.stdout_str().trim_end_matches(['\r', '\n']).to_string()
     }
 
     /// git hook（husky 调 npm、pre-commit 调 python）跑在子进程里，靠 PATH 找工具。

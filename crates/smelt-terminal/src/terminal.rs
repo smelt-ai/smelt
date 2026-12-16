@@ -57,7 +57,10 @@ impl DaemonAnswers {
     fn from_handshake(v: &serde_json::Value) -> Self {
         let queries = v["daemon_answers_queries"].as_bool().unwrap_or(false);
         Self {
-            colors: queries || v["daemon_handles_color_requests"].as_bool().unwrap_or(false),
+            colors: queries
+                || v["daemon_handles_color_requests"]
+                    .as_bool()
+                    .unwrap_or(false),
             queries,
         }
     }

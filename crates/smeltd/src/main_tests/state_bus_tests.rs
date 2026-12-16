@@ -1,8 +1,7 @@
 use super::*;
 use smelt_event_bus::Delivery;
 use smelt_event_protocol::{
-    CORE_TOPIC_SESSION_REMOVED,
-    CORE_TOPIC_SESSION_STATE_CHANGED, CORE_TOPIC_TERMINAL_NOTIFICATION,
+    CORE_TOPIC_SESSION_REMOVED, CORE_TOPIC_SESSION_STATE_CHANGED, CORE_TOPIC_TERMINAL_NOTIFICATION,
     PluginId, SessionStateRemoved, SubscriptionId, Topic,
 };
 use std::collections::BTreeSet;

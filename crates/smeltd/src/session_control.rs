@@ -559,10 +559,13 @@ pub(crate) fn delete_session(
     .map_err(|message| error(ControlErrorCode::OperationFailed, message))?;
     // 工作区目录里也摘掉：列表跟着目录走，桌面重启也按目录恢复。进程已经收掉了，摘不掉
     // 只记日志，不把这次删除报成失败。
-    if let Err(failure) = super::workspace_directory::default_store().and_then(|store| {
-        super::workspace_directory::forget_session(&store, id, event_hub)
-    }) {
-        super::dlog(&format!("删掉会话 {id} 后没能从工作区目录摘掉：{}", failure.message));
+    if let Err(failure) = super::workspace_directory::default_store()
+        .and_then(|store| super::workspace_directory::forget_session(&store, id, event_hub))
+    {
+        super::dlog(&format!(
+            "删掉会话 {id} 后没能从工作区目录摘掉：{}",
+            failure.message
+        ));
     }
     Ok(())
 }
@@ -573,9 +576,7 @@ mod tests {
     use smelt_core::agent_kind::{
         ConversationAgentKind, ConversationLaunchSpec, TerminalAgentKind,
     };
-    use smelt_core::workspace_directory::{
-        WorkspaceAcp, WorkspaceConversation, WorkspaceTerminal,
-    };
+    use smelt_core::workspace_directory::{WorkspaceAcp, WorkspaceConversation, WorkspaceTerminal};
 
     use super::*;
 
@@ -613,7 +614,12 @@ mod tests {
         params: SessionCreateParams,
         directory: &WorkspaceDirectory,
     ) -> Result<CreatePlan, ControlError> {
-        plan_create(params, CreateTarget::Acp(claude_option()), directory, |_| false)
+        plan_create(
+            params,
+            CreateTarget::Acp(claude_option()),
+            directory,
+            |_| false,
+        )
     }
 
     fn blank_terminal() -> CreateTarget {
@@ -1047,14 +1053,7 @@ mod tests {
             ],
             ..WorkspaceDirectory::default()
         });
-        let kind = |id| {
-            session_delete_kind(
-                id,
-                &sessions,
-                &acp_sessions,
-                &workspace_directory,
-            )
-        };
+        let kind = |id| session_delete_kind(id, &sessions, &acp_sessions, &workspace_directory);
 
         assert_eq!(
             kind("acp-live"),

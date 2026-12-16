@@ -353,9 +353,7 @@ impl QueuedAcpPrompt {
     /// 用户自己在输入框里发的、气泡还没写出来的那种才能撤回。外部投递和跨对话来信归守护进程；
     /// 已回显的那条撤回要连气泡一起撤，那是 Pi 拒收的路径，不走这里。
     fn withdrawable(&self) -> bool {
-        self.delivery_id.is_none()
-            && !self.echoed
-            && matches!(self.origin, AcpPromptOrigin::User)
+        self.delivery_id.is_none() && !self.echoed && matches!(self.origin, AcpPromptOrigin::User)
     }
 }
 
@@ -2812,10 +2810,7 @@ fn sync_non_pi_peer_inbox(sess: &AcpSession, views: &[smelt_core::acp_session::P
     sess.reduced.lock().peer_inbox = views.to_vec();
 }
 
-fn mark_non_pi_peer_delivered(
-    sess: &AcpSession,
-    delivery: &smelt_core::acp_session::PeerDelivery,
-) {
+fn mark_non_pi_peer_delivered(sess: &AcpSession, delivery: &smelt_core::acp_session::PeerDelivery) {
     use smelt_core::acp_session::{PeerMessageKind, PeerMessageStatus};
     let snapshot = {
         let mut inbox = sess.non_pi_peer_inbox.lock();

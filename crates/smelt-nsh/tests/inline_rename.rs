@@ -838,7 +838,9 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
             .iter()
             .copied()
             .find(|&(_, _, w, h)| (w - 352.).abs() <= 4. && (h - 28.).abs() <= 2.)
-            .unwrap_or_else(|| panic!("应画有新建会话面板第一行高亮底块（352×28），quads={quads:?}"));
+            .unwrap_or_else(|| {
+                panic!("应画有新建会话面板第一行高亮底块（352×28），quads={quads:?}")
+            });
         let keycap = quads
             .iter()
             .copied()
