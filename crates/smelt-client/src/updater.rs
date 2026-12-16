@@ -254,20 +254,6 @@ async fn fetch_candidates(channel: UpdateChannel) -> anyhow::Result<Vec<UpdateCa
     }
 }
 
-/// `fetch_candidates` 里最新的那个。
-async fn fetch_candidate(channel: UpdateChannel) -> anyhow::Result<UpdateCandidate> {
-    fetch_candidates(channel)
-        .await?
-        .into_iter()
-        .next()
-        .with_context(|| {
-            format!(
-                "the {} channel has no release with an uploaded package",
-                channel.slug()
-            )
-        })
-}
-
 /// 手动下载页。生产版直接落到最新正式版；内测版看列表（最新的可能是预发布）。打包时
 /// 指定了更新清单的不知道打包方的下载页，返回 `None`。
 pub fn manual_download_page(channel: UpdateChannel) -> Option<String> {

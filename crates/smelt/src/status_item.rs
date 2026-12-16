@@ -11,6 +11,7 @@
 //! 对象在交给菜单持有后就显式 release 掉，避免每次重建都攒一份泄漏。
 
 /// 菜单栏与系统通知桥发回 GPUI 主循环的事件。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub enum StatusItemEvent {
     /// 菜单栏菜单里点了一项，或点了带命令的系统通知：执行它带的命令。
     RunCommand {
@@ -27,6 +28,7 @@ pub enum StatusItemEvent {
 pub enum SystemNotificationAuthorization {
     #[default]
     Unknown,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NotDetermined,
     Denied,
     Authorized,

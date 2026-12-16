@@ -12023,7 +12023,6 @@ dependencies = [
  "smelt-paths",
  "smelt-plugin-api",
  "smelt-runtime-client",
- "smelt-store",
  "smelt-sys",
  "smelt-terminal",
  "smelt-ui",

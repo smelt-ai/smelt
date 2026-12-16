@@ -407,9 +407,6 @@ fn accept_loop(
 
 fn handle_client(inner: Arc<Inner>, stream: TaskStream, session_cwd: &str) {
     use std::io::{BufRead, BufReader};
-    // 命名管道设读超时要可变借用，Unix 套接字不用。
-    #[cfg(windows)]
-    let mut stream = stream;
     // macOS 上，非阻塞监听套接字 accept 出来的连接也是非阻塞的。
     // 请求行还没写到时，读会立刻返回 WouldBlock；那不是对端关掉了。
     #[cfg(unix)]
@@ -1988,6 +1985,7 @@ pub fn reap_orphaned_task_groups(host_pid: u32) {
     }
 }
 
+#[cfg(unix)]
 fn task_dir_host_pid(name: &str) -> Option<u32> {
     let rest = name.strip_prefix("smelt-bg-")?;
     let (rest, nonce) = rest.rsplit_once('-')?;
@@ -2884,6 +2882,7 @@ mod tests {
         let _ = mismatched.child.kill();
     }
 
+    #[cfg(unix)]
     #[test]
     fn task_dir_name_keeps_the_host_pid_when_the_session_has_dashes() {
         assert_eq!(task_dir_host_pid("smelt-bg-my-session-42-7"), Some(42));

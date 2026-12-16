@@ -13,10 +13,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct DiscoverAppQuery {
     pub(crate) id: String,
+    // 插件不分平台照传，只有 macOS 按应用包找、读图标。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     #[serde(default)]
     pub(crate) mac_apps: Vec<String>,
     #[serde(default)]
     pub(crate) commands: Vec<String>,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     #[serde(default)]
     pub(crate) with_icon: bool,
 }

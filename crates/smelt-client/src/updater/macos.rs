@@ -37,7 +37,16 @@ const INSTALLER_PARENT_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// 查指定通道最新的发布。macOS 的更新包下下来再校验签名，查的时候不用多确认什么。
 pub async fn fetch_latest(channel: UpdateChannel) -> anyhow::Result<UpdateCandidate> {
-    fetch_candidate(channel).await
+    fetch_candidates(channel)
+        .await?
+        .into_iter()
+        .next()
+        .with_context(|| {
+            format!(
+                "the {} channel has no release with an uploaded package",
+                channel.slug()
+            )
+        })
 }
 
 /// Release 里的自更新包。

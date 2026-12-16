@@ -1690,7 +1690,7 @@ pub(crate) fn request_full_snapshot_frames(sess: &AcpSession) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn push_acp_snapshot_with_runtime_debug_for_test(sess: &AcpSession) {
     push_acp_snapshot_since_with_runtime_debug(sess, false, None, true, true, None);
 }

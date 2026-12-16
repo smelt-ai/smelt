@@ -334,6 +334,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     fn scan_all(root: &Path) -> UsageTree {
         scan(root.to_str().unwrap(), &ScanControl::default(), &|_| {})
             .unwrap()
