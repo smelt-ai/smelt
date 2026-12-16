@@ -2912,6 +2912,10 @@ fn register_js_views(
             .get("instances")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let keep_alive = item
+            .get("keep_alive")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let settings = parse_settings_entry(item.get("settings"));
         let plugin_owned = plugin.to_owned();
         let full_owned = full_id.clone();
@@ -2923,6 +2927,7 @@ fn register_js_views(
             draws_top_bar,
             settings,
             instances,
+            keep_alive,
             fills: Vec::new(),
             build: Rc::new(move |_window, cx| -> Rc<dyn ViewHandle> {
                 let plugin = plugin_owned.clone();
@@ -3433,6 +3438,7 @@ fn snapshot_views(cx: &App) -> Value {
                     "draws_top_bar": view.draws_top_bar,
                     "settings": settings,
                     "instances": view.instances,
+                    "keep_alive": view.keep_alive,
                     "badge": api::view_badge(&view.id, cx).map(|badge| badge.to_string()),
                     "laid_out": host.view_laid_out(&view.id, cx),
                     "shown": host.view_shown(&view.id, cx),

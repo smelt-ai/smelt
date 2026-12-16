@@ -19,6 +19,7 @@ pub(crate) fn register(cx: &mut App) {
         icon: IconName::Info.path(),
         draws_top_bar: false,
         instances: false,
+        keep_alive: false,
         settings: Some(SettingsEntry {
             group: SettingsGroup::System,
             keywords: [

@@ -158,6 +158,7 @@ fn stub_spec(name: &str) -> ViewSpec {
         draws_top_bar: true,
         settings: None,
         instances: false,
+        keep_alive: false,
         fills: Vec::new(),
         build: Rc::new(|_, cx| -> Rc<dyn ViewHandle> { Rc::new(cx.new(|_| StubView)) }),
     }

@@ -18,6 +18,8 @@ export interface ViewSpec {
   icon?: SmeltIconPath | (string & {});
   draws_top_bar?: boolean;
   instances?: boolean;
+  /** 切走出口时隐藏保活而不卸载重建（仅对单例视图生效，默认 `false`）。 */
+  keep_alive?: boolean;
   settings?: ViewSettingsEntry;
 }
 

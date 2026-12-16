@@ -146,6 +146,8 @@ pub struct ViewSpec {
     /// 会话一份的终端和对话。宿主不把它摆进布局，不给它入口；[`OPEN_VIEW`] 带参数打开时
     /// 建一份放进出口。不能是设置页。
     pub instances: bool,
+    /// 切走出口时是否隐藏保活（默认 `false`：切走即卸载释放 JS 树与原生控件；`true` 仅对单实例出口视图生效，隐藏期间不销毁实例）。
+    pub keep_alive: bool,
     /// 往哪些插槽里填（插槽 id，`<来源>/<名字>`，见模块文档的「插槽」）。只有按实例建的
     /// 视图能填；填几个插槽，每个插槽给的参数形状都要认得。不填是空的。
     pub fills: Vec<SharedString>,
@@ -168,6 +170,7 @@ pub struct ViewInfo {
     pub draws_top_bar: bool,
     pub settings: Option<SettingsEntry>,
     pub instances: bool,
+    pub keep_alive: bool,
     pub fills: Vec<SharedString>,
     pub build: ViewBuilder,
 }
@@ -215,6 +218,9 @@ pub fn register_views(owner: &str, specs: Vec<ViewSpec>, cx: &mut App) -> Result
         if spec.instances && spec.settings.is_some() {
             return Err(format!("视图「{id}」按实例建，不能是设置页"));
         }
+        if spec.keep_alive && (spec.instances || spec.settings.is_some()) {
+            return Err(format!("视图「{id}」只有普通单例视图才能开启保活"));
+        }
         if !spec.fills.is_empty() && !spec.instances {
             return Err(format!("视图「{id}」不是按实例建的，不能填插槽"));
         }
@@ -236,6 +242,7 @@ pub fn register_views(owner: &str, specs: Vec<ViewSpec>, cx: &mut App) -> Result
             draws_top_bar: spec.draws_top_bar,
             settings: spec.settings,
             instances: spec.instances,
+            keep_alive: spec.keep_alive,
             fills: spec.fills,
             build: spec.build,
         });
@@ -465,6 +472,7 @@ mod tests {
             draws_top_bar: false,
             settings: None,
             instances: false,
+            keep_alive: false,
             fills: Vec::new(),
             build: Rc::new(|_, cx| -> Rc<dyn ViewHandle> { Rc::new(cx.new(|_| Blank)) }),
         }
@@ -529,6 +537,14 @@ mod tests {
             let mut settings = instance_spec("b");
             settings.settings = Some(SettingsEntry::default());
             assert!(register_views("trader", vec![settings], cx).is_err());
+            // 只有普通单例视图才能保活。
+            let mut inst_keep = instance_spec("b");
+            inst_keep.keep_alive = true;
+            assert!(register_views("trader", vec![inst_keep], cx).is_err());
+            let mut set_keep = spec("b");
+            set_keep.keep_alive = true;
+            set_keep.settings = Some(SettingsEntry::default());
+            assert!(register_views("trader", vec![set_keep], cx).is_err());
             // 只有按实例建的能填插槽，插槽 id 要是 <来源>/<名字>，不能填两次。
             let mut page = spec("b");
             page.fills = vec!["host/slot".into()];

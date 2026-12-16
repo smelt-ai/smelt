@@ -191,6 +191,7 @@ mod page_tests {
                 keywords: Vec::new(),
             }),
             instances: false,
+            keep_alive: false,
             fills: Vec::new(),
             build: Rc::new(|_, cx| -> Rc<dyn ViewHandle> { Rc::new(cx.new(|_| DummyView)) }),
         };
