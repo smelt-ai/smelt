@@ -25,9 +25,10 @@ pub(crate) struct Def {
     run: Run,
 }
 
+type OwnerGroup = (&'static str, fn() -> api::Text);
+
 /// 来源 → 快捷键设置里的分组名，顺序就是登记顺序。
-pub(crate) const OWNERS: &[(&str, fn() -> api::Text)] =
-    &[("smelt.app", || api::text!("command.group.app"))];
+pub(crate) const OWNERS: &[OwnerGroup] = &[("smelt.app", || api::text!("command.group.app"))];
 
 const fn def(
     owner: &'static str,

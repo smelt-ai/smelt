@@ -1443,7 +1443,7 @@ fn migrate(
     local
         .call::<PeerUpdate>(
             &smelt_model::peer_node::PeerUpdateParams {
-                runtime_id: peer.runtime_id.clone(),
+                runtime_id: peer.runtime_id,
                 name: Some(connection.name.clone()),
                 os: connection.os.clone(),
                 ..Default::default()

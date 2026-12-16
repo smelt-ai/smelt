@@ -180,12 +180,14 @@ struct MainWindow {
     workspace: WeakEntity<Workspace>,
 }
 
+type MainWindowTask = Box<dyn FnOnce(&MainWindow, &mut App)>;
+
 /// 主窗口槽：开着的那扇，或者正在开。GPUI 开窗口要等下一轮事件循环，这期间再要主窗口的
 /// 排在后面等同一扇，不另开。
 enum MainSlot {
     Closed,
     /// 开好后依次要在主窗口里做的事。
-    Opening(Vec<Box<dyn FnOnce(&MainWindow, &mut App)>>),
+    Opening(Vec<MainWindowTask>),
     Open(MainWindow),
 }
 
@@ -1091,7 +1093,7 @@ fn main() {
                     if is_local {
                         let result = cx.update(|cx| settings::apply_requested_appearance(settings, cx));
                         if let Err(error) = result {
-                            crate::status_item::notify_error(rust_i18n::t!("appearance.apply_failed", error = error).into_owned());
+                            crate::status_item::notify_error(&rust_i18n::t!("appearance.apply_failed", error = error));
                         }
                     }
                     continue;

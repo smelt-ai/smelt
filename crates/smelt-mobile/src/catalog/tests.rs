@@ -1488,7 +1488,7 @@ fn cached_list_shows_until_the_live_snapshot_then_the_live_list_is_saved() {
     source.connect(1, "ep-a", &runtime);
     let cached = wait_list(&events, "缓存列表", |list| list.saved_at_ms.is_some());
     assert!(cached.cached);
-    assert_eq!(cached.sessions, vec![old.clone()]);
+    assert_eq!(cached.sessions, vec![old]);
 
     runtime.wait_subscriptions(1);
     runtime.send(
@@ -1935,7 +1935,7 @@ fn editing_an_automation_keeps_what_the_phone_does_not_edit() {
     assert_eq!(editor.event_topics, ["build.done"]);
     assert_eq!(editor.agents[0].name, "研究员");
 
-    let mut draft = editor.draft.clone();
+    let mut draft = editor.draft;
     draft.name = "早报".into();
     draft.prompt = "汇总昨天的进展".into();
     draft.schedules.truncate(1);

@@ -972,6 +972,10 @@ struct Discovered {
     watch: bool,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "只在一次扫描里按插件各建一个，扫完就丢，装箱只会多一次分配"
+)]
 enum DiscoverySlot {
     Active {
         primary: Discovered,
@@ -1156,15 +1160,18 @@ struct DesiredBuiltin {
     initial_error: Option<String>,
 }
 
+/// 编好的内置插件包：字节码、用到的共享模块（spec → 指纹）、每个插件引用的模块 id。
+type BuiltinsBundle = (
+    Compiled,
+    BTreeMap<String, String>,
+    BTreeMap<String, Vec<String>>,
+);
+
 fn try_load_precompiled_builtins(
     desired: &BTreeMap<String, DesiredBuiltin>,
     sdk_fp: &str,
     active_modules: &BTreeMap<String, ModulePackage>,
-) -> Option<(
-    Compiled,
-    BTreeMap<String, String>,
-    BTreeMap<String, Vec<String>>,
-)> {
+) -> Option<BuiltinsBundle> {
     let first = desired.values().next()?;
     if desired
         .values()
@@ -1224,9 +1231,7 @@ fn try_load_precompiled_builtins(
         return None;
     }
     for (spec, expected_fp) in &meta.modules {
-        let Some(active) = active_modules.get(spec) else {
-            return None;
-        };
+        let active = active_modules.get(spec)?;
         if active.fingerprint != *expected_fp {
             return None;
         }
@@ -1879,7 +1884,7 @@ impl Worker {
                             {
                                 claimed_module_specs
                                     .insert(fb_pkg.specifier.clone(), fb.root.clone());
-                                active_modules.insert(fb_pkg.specifier.clone(), fb_pkg.clone());
+                                active_modules.insert(fb_pkg.specifier.clone(), fb_pkg);
                             }
                             stages[slot_ix] = Some(SlotStage::Done {
                                 info: LoadedPluginInfo {
@@ -1890,7 +1895,7 @@ impl Worker {
                                     source: PluginSource::User,
                                     overrides_builtin: true,
                                     fallback_to_builtin: true,
-                                    module: fb.manifest.module.clone(),
+                                    module: fb.manifest.module,
                                     used_modules: Vec::new(),
                                     views: Vec::new(),
                                     source_fingerprint: None,
@@ -1942,7 +1947,7 @@ impl Worker {
                     module_package_from_parts(&fb.root, &fb.manifest, fb.source)
                 {
                     claimed_module_specs.insert(fb_pkg.specifier.clone(), fb.root.clone());
-                    active_modules.insert(fb_pkg.specifier.clone(), fb_pkg.clone());
+                    active_modules.insert(fb_pkg.specifier.clone(), fb_pkg);
                 }
                 stages[slot_ix] = Some(SlotStage::Done {
                     info: LoadedPluginInfo {
@@ -1953,7 +1958,7 @@ impl Worker {
                         source: PluginSource::User,
                         overrides_builtin: true,
                         fallback_to_builtin: true,
-                        module: fb.manifest.module.clone(),
+                        module: fb.manifest.module,
                         used_modules: Vec::new(),
                         views: Vec::new(),
                         source_fingerprint: None,
@@ -3471,7 +3476,7 @@ export function Main() {
                     watch: true,
                 },
                 SourceDir {
-                    path: user.clone(),
+                    path: user,
                     source: PluginSource::User,
                     watch: true,
                 },
@@ -3667,7 +3672,7 @@ export function Main() { return <Text>user-alpha-v2</Text>; }
         let live = ShellLive::start(
             vec![
                 SourceDir {
-                    path: builtin.clone(),
+                    path: builtin,
                     source: PluginSource::Builtin,
                     watch: false,
                 },

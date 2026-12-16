@@ -537,11 +537,7 @@ mod tests {
             json!({"error": true, "reason": "inbox_full",
                    "to": {"id": "acp-b", "title": ""}, "kind": "message"})
         );
-        let spawn = present(
-            SPAWN,
-            &json!({"title": "跑 e2e", "task": "x"}),
-            refused.clone(),
-        );
+        let spawn = present(SPAWN, &json!({"title": "跑 e2e", "task": "x"}), refused);
         assert_eq!(spawn["details"]["to"], json!({"id": "", "title": "跑 e2e"}));
         assert_eq!(spawn["details"]["spawned"], true);
         let list = present(LIST, &json!({}), json!({"ok": false}));

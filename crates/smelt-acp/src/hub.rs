@@ -159,7 +159,7 @@ impl AcpHub {
         });
 
         let session = LiveSession {
-            owner: owner.clone(),
+            owner,
             action_tx,
             _handle_guard: guard,
             route: Arc::clone(&route),

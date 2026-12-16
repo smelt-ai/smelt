@@ -616,7 +616,7 @@ pub(crate) fn build_theme_config() -> serde_json::Value {
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.into()))
         .collect();
-    serde_json::json!({ "cssVars": { "light": colors.clone(), "dark": colors } })
+    serde_json::json!({ "cssVars": { "light": colors, "dark": colors } })
 }
 
 #[cfg(test)]
@@ -732,7 +732,7 @@ mod tests {
         };
         let ring = BoxShadow {
             inset: true,
-            ..layer.clone()
+            ..layer
         };
         assert_eq!(
             shadow_css(&[layer, ring]),

@@ -563,7 +563,7 @@ mod tests {
             assert_eq!(first.id().as_ref(), "term/pane");
             assert_ne!(first.view().entity_id(), second.view().entity_id());
             let probe = first.view().downcast::<Probe>().unwrap();
-            assert_eq!(probe.read(cx).args, [args.clone()]);
+            assert_eq!(probe.read(cx).args, std::slice::from_ref(&args));
             assert!(built_view("term/pane", cx).is_none());
 
             assert!(first.focus(window, cx));

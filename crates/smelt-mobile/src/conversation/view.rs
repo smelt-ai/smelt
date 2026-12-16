@@ -777,7 +777,7 @@ mod tests {
         let snapshot = snapshot_from(json!({
             "entries": [
                 ask("in_progress", json!([]), false),
-                ask("completed", answered.clone(), false),
+                ask("completed", answered, false),
                 ask("completed", json!([{"question": "清缓存吗？", "answer": []}]), true),
                 ask("failed", json!([]), false),
             ],
@@ -899,7 +899,7 @@ mod tests {
         assert_eq!(fields[3].url.as_deref(), Some("https://example.com"));
         assert!(!elicitation.is_ready, "必填文字还没填");
 
-        let mut filled = pending.clone();
+        let mut filled = pending;
         filled["text_values"] = json!({"2": "小明"});
         let snapshot = snapshot_from(json!({"pending_elicitation": filled}));
         let elicitation = conversation_view("acp-1", &snapshot, 0)

@@ -307,7 +307,7 @@ fn session_wash_fades_out_after_interrupting_sessions_changed(cx: &mut TestAppCo
     let backdrop_regions: Rc<RefCell<std::collections::BTreeMap<u8, Option<Bounds<Pixels>>>>> =
         Rc::default();
     let r_reset = backdrop_regions.clone();
-    let r_record = backdrop_regions.clone();
+    let r_record = backdrop_regions;
     let hooks = BackdropHooks {
         reset: Some(Rc::new(move || {
             r_reset.borrow_mut().clear();
@@ -477,7 +477,7 @@ fn session_wash_fades_out_after_interrupting_sessions_changed(cx: &mut TestAppCo
         cx,
         "reveal-in-list 后出现 WashLayer 铺底 quad",
         Duration::from_secs(5),
-        |cx| has_wash_quad(cx),
+        has_wash_quad,
     );
 
     cx.update(|_, cx| {

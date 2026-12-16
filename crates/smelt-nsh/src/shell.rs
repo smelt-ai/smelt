@@ -294,12 +294,11 @@ impl MainShell {
         app.read(cx).set_network(Some(crate::network::network()));
         let shared_shell_view = Rc::new(RefCell::new(ComputedShellView::default()));
         let safe_area_reader = shared_shell_view.clone();
-        let initial_backdrop_placements = config
-            .backdrop
-            .record
-            .is_some()
-            .then(|| BackdropPlacement::ALL.into_iter().collect())
-            .unwrap_or_default();
+        let initial_backdrop_placements = if config.backdrop.record.is_some() {
+            BackdropPlacement::ALL.into_iter().collect()
+        } else {
+            Default::default()
+        };
         let backdrop_hooks = Rc::new(RefCell::new(config.backdrop));
         register_components(
             app.read(cx),

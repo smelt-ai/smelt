@@ -641,6 +641,7 @@ impl AutomationOwner {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn finish_run(
         &mut self,
         run_id: &str,
@@ -1913,7 +1914,7 @@ mod tests {
     fn persisted_runs_keep_transcripts_in_sqlite_and_drop_them_with_the_automation() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().to_path_buf();
-        let mut owner = AutomationOwner::load_in(Some(home.clone()), Utc::now(), "UTC".to_string());
+        let mut owner = AutomationOwner::load_in(Some(home), Utc::now(), "UTC".to_string());
         owner
             .apply(
                 AutomationCommand::Upsert {

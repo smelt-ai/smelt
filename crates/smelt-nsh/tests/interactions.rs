@@ -422,7 +422,7 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
     };
 
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        let shell = MainShell::new(
+        MainShell::new(
             ShellConfig {
                 sources: vec![SourceDir {
                     path: repo_plugins,
@@ -440,8 +440,7 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
             },
             window,
             cx,
-        );
-        shell
+        )
     });
     cx.simulate_resize(size(px(1200.), px(800.)));
 

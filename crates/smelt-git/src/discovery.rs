@@ -134,7 +134,7 @@ impl DiscoverySource for SubdirectoryScanSource {
                 // 两种都算候选；到底是不是仓库根由 rev-parse 定夺。
                 if ctx.fs.exists(&entry.path.join(".git")) {
                     out.push(Candidate {
-                        path: entry.path.clone(),
+                        path: entry.path,
                         kind: RepoKind::Nested,
                     });
                     // 不再往仓库内部下钻：里面的东西归它自己管，继续扫只会把

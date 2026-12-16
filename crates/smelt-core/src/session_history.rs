@@ -560,9 +560,7 @@ fn summarize_codex_session_with(
         return None;
     }
     let payload = meta.get("payload")?;
-    let Some(session_cwd) = payload.get("cwd").and_then(|v| v.as_str()) else {
-        return None;
-    };
+    let session_cwd = payload.get("cwd").and_then(|v| v.as_str())?;
     if !same_cwd(session_cwd, want_cwd) {
         return None; // 先过滤 cwd，不匹配就不用往下解析整份文件
     }
@@ -787,13 +785,10 @@ fn summarize_grok_session_with(
     let summary_path = session_dir.join("summary.json");
     let text = fs.read_to_string(&summary_path).ok()?;
     let summary: Value = serde_json::from_str(&text).ok()?;
-    let Some(session_cwd) = summary
+    let session_cwd = summary
         .get("info")
         .and_then(|i| i.get("cwd"))
-        .and_then(|v| v.as_str())
-    else {
-        return None;
-    };
+        .and_then(|v| v.as_str())?;
     if !same_cwd(session_cwd, want_cwd) {
         return None;
     }

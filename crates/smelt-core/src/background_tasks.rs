@@ -1027,11 +1027,12 @@ fn deadline_loop(inner: Arc<Inner>) {
             }
         }
         for (id, pgid) in due {
-            if let Some(task) = state.tasks.iter_mut().find(|task| task.id == id) {
-                if is_running(task.status) && task.cancel.is_none() {
-                    task.cancel = Some(BackgroundTaskStatus::TimedOut);
-                    signal_group(pgid, TreeSignal::Interrupt);
-                }
+            if let Some(task) = state.tasks.iter_mut().find(|task| task.id == id)
+                && is_running(task.status)
+                && task.cancel.is_none()
+            {
+                task.cancel = Some(BackgroundTaskStatus::TimedOut);
+                signal_group(pgid, TreeSignal::Interrupt);
             }
         }
         state = if let Some(deadline) = next {

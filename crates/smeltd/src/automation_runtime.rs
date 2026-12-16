@@ -442,11 +442,7 @@ impl Driver {
                 }
             };
             if let Err(error) = self.create_run_session(&run, &session_id, &execution) {
-                self.fail_run(
-                    &run,
-                    AutomationRunFailure::StartFailed,
-                    Some(error.to_string()),
-                );
+                self.fail_run(&run, AutomationRunFailure::StartFailed, Some(error));
             }
         }
     }

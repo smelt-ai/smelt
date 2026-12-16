@@ -55,7 +55,7 @@ pub struct FinishReport {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorktreeError {
     message: String,
-    reason: Option<ControlReason>,
+    reason: Option<Box<ControlReason>>,
     rollback_errors: Vec<String>,
 }
 
@@ -73,13 +73,13 @@ impl WorktreeError {
     }
 
     fn with_reason(mut self, reason: ControlReason) -> Self {
-        self.reason = Some(reason);
+        self.reason = Some(Box::new(reason));
         self
     }
 
     /// 带种类时客户端按它说；回滚没做完的细节只在 `Display` 里。
     pub fn reason(&self) -> Option<&ControlReason> {
-        self.reason.as_ref()
+        self.reason.as_deref()
     }
 
     fn with_rollback(mut self, errors: Vec<String>) -> Self {
@@ -764,15 +764,15 @@ pub fn rename_workset(workset: &Workset, new_task: &str) -> Result<Workset, Work
         }
     }
 
-    if old_task_root.exists() {
-        if let Err(error) = fs::remove_dir(&old_task_root) {
-            let rollback = rollback_renames(&progress, &new_task_root);
-            return Err(WorktreeError::new(format!(
-                "the worktree was renamed, but the old directory {} couldn't be removed: {error}",
-                old_task_root.display()
-            ))
-            .with_rollback(rollback));
-        }
+    if old_task_root.exists()
+        && let Err(error) = fs::remove_dir(&old_task_root)
+    {
+        let rollback = rollback_renames(&progress, &new_task_root);
+        return Err(WorktreeError::new(format!(
+            "the worktree was renamed, but the old directory {} couldn't be removed: {error}",
+            old_task_root.display()
+        ))
+        .with_rollback(rollback));
     }
     let repositories = workset
         .repositories
@@ -1141,13 +1141,13 @@ fn rollback_worktrees(repositories: &[WorktreeRepository], branch: &str) -> Vec<
         if let Some(task_root) = task_root {
             match fs::read_dir(task_root) {
                 Ok(mut entries) => {
-                    if entries.next().is_none() {
-                        if let Err(error) = fs::remove_dir(task_root) {
-                            errors.push(format!(
-                                "couldn't remove the empty worktree directory {}: {error}",
-                                task_root.display()
-                            ));
-                        }
+                    if entries.next().is_none()
+                        && let Err(error) = fs::remove_dir(task_root)
+                    {
+                        errors.push(format!(
+                            "couldn't remove the empty worktree directory {}: {error}",
+                            task_root.display()
+                        ));
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

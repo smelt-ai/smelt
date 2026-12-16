@@ -204,13 +204,10 @@ pub fn search(root: &str, query: &str) -> ProjectSearchResult {
         .parents(true)
         .filter_entry(|entry| {
             let name = entry.file_name().to_string_lossy();
-            if matches!(
+            !matches!(
                 name.as_ref(),
                 ".git" | "node_modules" | "target" | ".DS_Store"
-            ) {
-                return false;
-            }
-            true
+            )
         })
         .build();
 

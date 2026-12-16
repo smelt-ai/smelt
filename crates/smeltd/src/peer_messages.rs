@@ -1615,6 +1615,7 @@ fn auto_complete_body(
 /// 非 Pi 对话执行跨对话 `Task` 回合结束但未显式调 `session_send` 回报时，
 /// 由回合结束事件自动把最终结果投回原发起方（只对 `Task` 触发，不防乒乓之外的消息）。
 /// `hops` 是那一轮剩的跳数，和它自己发信一样，信上带它减一。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn auto_complete_task(
     session_id: &str,
     sess: &AcpSession,

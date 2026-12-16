@@ -677,7 +677,7 @@ mod tests {
         seen(&mut ledger, "b", DaemonPhase::Thinking, now);
         ledger.observe(state("b", DaemonPhase::Failed), now);
         let outcome = ledger.remove("b");
-        let changed = outcome.changed.clone().unwrap();
+        let changed = outcome.changed.unwrap();
         assert!(changed.session.is_empty(), "{changed:?}");
         assert_eq!(ledger.remove("b").changed, None);
         assert_eq!(ledger.snapshot().sessions, vec![]);

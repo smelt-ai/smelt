@@ -293,7 +293,7 @@ fn creates_workset_when_project_itself_is_a_git_repository() {
     let source_project = temp.path();
     let repository = repo(source_project, "api");
     let project = repository.root.clone();
-    let workset = create_workset(request(&project, vec![repository.clone()])).unwrap();
+    let workset = create_workset(request(&project, vec![repository])).unwrap();
     assert!(workset.repositories[0].worktree.join("seed.txt").exists());
     assert!(
         String::from_utf8_lossy(&git(&project, &["status", "--porcelain"]).stdout)
@@ -310,7 +310,7 @@ fn preflights_all_destinations_before_creating_any_worktree() {
     let web = repo(project, "web");
     fs::create_dir_all(project.join("worktrees/workspace-session-binding/web")).unwrap();
 
-    assert!(create_workset(request(project, vec![api.clone(), web.clone()])).is_err());
+    assert!(create_workset(request(project, vec![api.clone(), web])).is_err());
     assert!(
         !project
             .join("worktrees/workspace-session-binding/api")

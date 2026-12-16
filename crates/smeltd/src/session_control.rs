@@ -61,6 +61,10 @@ enum CreateTarget {
 }
 
 /// 规划好的新建。重试命中工作区目录里已有的那一段时是 `Existing`，不再起。
+#[expect(
+    clippy::large_enum_variant,
+    reason = "一次新建只规划一个，用完就丢，装箱只会多一次分配"
+)]
 enum CreatePlan {
     Existing(String),
     Acp(DaemonConversation),

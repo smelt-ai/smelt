@@ -204,12 +204,11 @@ pub(crate) fn repository_action(
                     ));
                 }
             }
-            if let Some(repo) = removed_link {
-                if let Err(error) =
+            if let Some(repo) = removed_link
+                && let Err(error) =
                     git::bind(&project, std::path::Path::new(&repo.root), &repo.name)
-                {
-                    message.push_str(&format!("; couldn't restore the symlink: {error}"));
-                }
+            {
+                message.push_str(&format!("; couldn't restore the symlink: {error}"));
             }
             Err(repository_error(message))
         }
@@ -309,7 +308,7 @@ pub(crate) fn create(
         project_root: PathBuf::from(&params.project_root),
         task: params.task,
         branch,
-        base: params.base.clone(),
+        base: params.base,
         repositories,
     })
     .map_err(worktree_error)?;

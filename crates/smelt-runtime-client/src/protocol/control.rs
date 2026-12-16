@@ -480,7 +480,7 @@ pub struct ControlRequestEnvelope {
 pub struct ControlRequestFailure {
     pub response_version: u16,
     pub request_id: String,
-    pub error: ControlError,
+    pub error: Box<ControlError>,
 }
 
 impl ControlRequestFailure {
@@ -501,7 +501,7 @@ impl ControlRequestFailure {
         Self {
             response_version,
             request_id,
-            error,
+            error: Box::new(error),
         }
     }
 }

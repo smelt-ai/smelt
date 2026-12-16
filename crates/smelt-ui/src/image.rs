@@ -208,7 +208,7 @@ pub fn decode_preview(image: &gpui::Image) -> Option<Arc<RenderImage>> {
     };
     let mut rgba = img.into_rgba8();
     // RGBA → BGRA：gpui 纹理格式。
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     let frame = image::Frame::new(rgba);
