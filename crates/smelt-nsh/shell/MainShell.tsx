@@ -206,7 +206,7 @@ function OutletPanel(props: { pageKey: string }) {
   const outletArea = stableMemo(() => safeArea("smelt/outlet"));
   const isKeepAliveView = (viewList: any[] | undefined, id: string) => {
     const spec = viewList?.find((v: any) => v.id === id);
-    return Boolean(spec?.keep_alive) && !spec?.instances;
+    return Boolean(spec?.keep_alive);
   };
   // 用纯字符串区分出口挂载方式：
   // - 单例 JS 视图（如会话页）：同视图切参数时字符串不变，默认切走即卸载；声明 `keep_alive: true` 的切走后隐藏保活；
@@ -259,10 +259,7 @@ function OutletPanel(props: { pageKey: string }) {
   const rustSpec = stableMemo(() => ({ view: outlet()?.id ?? "" }));
   const nonCachedMode = computed(() => {
     const mode = outletMode();
-    if (mode.startsWith("js:")) {
-      const id = mode.slice(3);
-      if (cachedJsIds().includes(id)) return "";
-    }
+    if (mode.startsWith("js:") && isKeepAliveView(views(), mode.slice(3))) return "";
     return mode;
   });
 

@@ -1098,3 +1098,228 @@ bootTask(async () => {
 
     shell.update(cx, |shell, cx| shell.shutdown(cx));
 }
+
+#[gpui::test]
+fn outlet_keep_alive_mounts_once_and_preserves_state(cx: &mut TestAppContext) {
+    let rpc_methods = Arc::new(Mutex::new(Vec::<String>::new()));
+    let local_online = Arc::new(AtomicBool::new(true));
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        smelt_ui::init(cx);
+        api::set_locale("en", cx);
+        api::install(TestHost::new(local_online.clone(), rpc_methods.clone()), cx);
+        api::register_views(
+            "smelt",
+            vec![stub_spec("outlet"), stub_spec("settings")],
+            cx,
+        )
+        .unwrap();
+    });
+
+    let repo_plugins = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let user_plugins = TempDir(std::env::temp_dir().join(format!(
+        "smelt-nsh-keepalive-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    let plugin_dir = user_plugins.0.join("test-keepalive");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    std::fs::write(
+        plugin_dir.join("smelt-plugin.json"),
+        r#"{ "id": "test.keepalive", "name": "KeepAlive Test", "version": "0.1.0", "entry": "nsh.tsx" }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        plugin_dir.join("nsh.tsx"),
+        r#"import { Text, View } from "nsh";
+import { bootTask, initHost, registerCommands, registerViews } from "smelt/sdk";
+
+let keepMounts = 0;
+let plainMounts = 0;
+
+function publishCounts() {
+  void registerCommands([{ name: "counts", title: `${keepMounts}:${plainMounts}` }]);
+}
+
+export function KeepView() {
+  keepMounts += 1;
+  publishCounts();
+  return <View style={{ flex: 1 }}><Text>keep</Text></View>;
+}
+
+export function PlainView() {
+  plainMounts += 1;
+  publishCounts();
+  return <View style={{ flex: 1 }}><Text>plain</Text></View>;
+}
+
+bootTask(async () => {
+  await initHost();
+  await registerViews([
+    { name: "keep", export: "KeepView", title: "Keep", keep_alive: true },
+    { name: "plain", export: "PlainView", title: "Plain" },
+  ]);
+  await registerCommands([{ name: "counts", title: "0:0" }]);
+});
+"#,
+    )
+    .unwrap();
+
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        MainShell::new(
+            ShellConfig {
+                sources: vec![
+                    SourceDir {
+                        path: repo_plugins,
+                        source: PluginSource::Builtin,
+                        watch: false,
+                    },
+                    SourceDir {
+                        path: user_plugins.0.clone(),
+                        source: PluginSource::User,
+                        watch: false,
+                    },
+                ],
+                cache_dir: None,
+                backdrop: BackdropHooks::default(),
+                corners: WindowCorners {
+                    lights: px(78.),
+                    rounded: px(10.),
+                },
+                padding: 0.,
+                labels: ShellLabels::default(),
+            },
+            window,
+            cx,
+        )
+    });
+    cx.simulate_resize(size(px(1200.), px(800.)));
+
+    let start = Instant::now();
+    loop {
+        cx.run_until_parked();
+        let ready = shell.read_with(cx, |s, _| s.initial_plugins_settled())
+            && cx.update(|_, cx| {
+                let views = api::views(cx);
+                views.iter().any(|v| v.id == "test.keepalive/keep")
+                    && views.iter().any(|v| v.id == "test.keepalive/plain")
+                    && api::layout("smelt.layouts/standard", cx).is_some()
+            });
+        if ready {
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "test.keepalive 视图或 smelt.layouts/standard 20s 内未就绪（plugins={:?}）",
+            shell
+                .read_with(cx, |s, _| s.installed_plugins())
+                .into_iter()
+                .map(|p| (p.id, p.error))
+                .collect::<Vec<_>>()
+        );
+        // 轮询例外：测试平台等待插件 VM 登记视图与布局就绪；周期 20ms，上限 20s。
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let standard_state = cx
+        .update(|_, cx| api::layout("smelt.layouts/standard", cx))
+        .expect("plugins/layouts 应登记 smelt.layouts/standard");
+
+    let get_counts = |cx: &mut gpui::VisualTestContext| -> (u64, u64) {
+        cx.update(|_, cx| {
+            let cmd = api::command("test.keepalive/counts", cx).expect("counts 命令已登记");
+            let title = cmd.title.to_string();
+            let (k, p) = title.split_once(':').expect("counts title 格式为 k:p");
+            (k.parse().unwrap(), p.parse().unwrap())
+        })
+    };
+    let wait_counts = |cx: &mut gpui::VisualTestContext, want_keep: u64, want_plain: u64| {
+        let start = Instant::now();
+        loop {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let (k, p) = get_counts(cx);
+            if k >= want_keep && p >= want_plain {
+                return (k, p);
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "等待挂载次数 ({want_keep}, {want_plain}) 超时，实际=({k}, {p})"
+            );
+            // 轮询例外：测试平台等待 JS 视图挂载完成；周期 20ms，上限 10s。
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let set_outlet = |cx: &mut gpui::VisualTestContext, view_id: &str, seq: u64| {
+        shell.update(cx, |shell, cx| {
+            shell.set_outlet(
+                "smelt.layouts/workbench",
+                Some(OutletTarget {
+                    id: view_id.into(),
+                    args: json!({ "seq": seq }),
+                    seq,
+                    managed_rust_instance: false,
+                }),
+                cx,
+            );
+        });
+    };
+
+    // 1. 首次打开 keep_alive 视图：必须只挂载 1 次（不能因 effect 写 cachedJsIds 后重建为 2 次）。
+    shell.update(cx, |shell, cx| {
+        shell
+            .load_page("smelt.layouts/workbench".into(), &standard_state, cx)
+            .expect("装入 standard.json 布局");
+        shell.set_active_page(
+            "smelt.layouts/workbench".into(),
+            Some(OutletTarget {
+                id: "test.keepalive/keep".into(),
+                args: json!({ "seq": 1 }),
+                seq: 1,
+                managed_rust_instance: false,
+            }),
+            cx,
+        );
+    });
+    assert_eq!(wait_counts(cx, 1, 0), (1, 0));
+    for _ in 0..4 {
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        get_counts(cx),
+        (1, 0),
+        "keep_alive 视图首次打开不得挂载两次"
+    );
+
+    // 2. 切到普通视图：普通视图挂载第 1 次。
+    set_outlet(cx, "test.keepalive/plain", 2);
+    assert_eq!(wait_counts(cx, 1, 1), (1, 1));
+
+    // 3. 切回 keep_alive 视图：保活视图必须复用，不得重建。
+    set_outlet(cx, "test.keepalive/keep", 3);
+    for _ in 0..4 {
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(get_counts(cx), (1, 1), "keep_alive 视图切走再切回不得重建");
+
+    // 4. 再切回普通视图：未声明 keep_alive 的视图切回时应重建（第 2 次）。
+    set_outlet(cx, "test.keepalive/plain", 4);
+    assert_eq!(wait_counts(cx, 1, 2), (1, 2));
+
+    shell.update(cx, |shell, cx| shell.shutdown(cx));
+}
