@@ -206,6 +206,16 @@ jobs:
       - name: Run tests
         run: cargo nextest run --workspace --no-fail-fast -E 'not test(damage_gate_tests)'
 
+      # 有警告就失败（cargo 的 build.warnings）：编译器、clippy 和 cargo 自己的（没用到的依赖、
+      # 没继承 workspace lint）都算；它不改编译参数，不影响缓存。只放在这一步，警告不挡测试。
+      # 只在这里跑：GPUI 在 Linux 上编不过。clippy 出的是检查产物，和测试编的不是同一批，依赖要
+      # 另查一遍；Trim cache 两批都留，下次只查改了的 crate。测试挂了也照查。
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo clippy --workspace --all-targets
+
       # 内置插件的 TS 类型检查，规则见脚本文件头。类型声明的生成器是上一步顺带编好的 example，
       # 不另编；tsc 在 Bun 上跑，Bun 和其他任务用同一份。测试挂了也照查。
       - name: Install Bun
@@ -222,12 +232,12 @@ jobs:
         run: git diff --exit-code -- plugins
 
       # main 要存新一代缓存（没有精确命中）时，先瘦身（删这次没用到的产物），再删旧代缓存，见脚本
-      # 文件头。cargo 参数要和 Run tests 编的一致。
+      # 文件头。cargo 参数要和 Run tests、Clippy 编的一致。
       - name: Trim cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-cache-trim.sh v0-rust-mac-dev-Darwin- 'test --no-run --workspace'
+        run: scripts/ci-cache-trim.sh v0-rust-mac-dev-Darwin- 'test --no-run --workspace' 'clippy --workspace --all-targets'
 
   # Windows 本机运行时（docs/windows-support.md）：桌面、smeltd 和它们的依赖
   # 在 windows-latest 上原生编译、跑测试。Unix 专用测试用 cfg 跳过。
@@ -267,6 +277,14 @@ jobs:
       # 不再单独 cargo check：check 只出元数据，测试还得从头再编一遍，白花 8 分钟。
       - name: Run tests
         run: cargo nextest run --no-fail-fast ($env:PACKAGES -split ' ')
+
+      # 这里没有 clippy，Windows 专用代码的编译器警告在这一步拦。上一步已经编好，cargo 只是把
+      # 缓存的警告重放一遍，不重编；有警告就失败（build.warnings）。测试挂了也照查。
+      - name: No compiler warnings
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo test --no-run ($env:PACKAGES -split ' ')
 
       # 见 macos job。这个 job 没设 shared-key，键是 v0-rust-windows-Windows_NT-…。
       - name: Trim cache

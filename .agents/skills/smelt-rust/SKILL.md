@@ -33,3 +33,4 @@ description: >-
 
 - 改完自己编译并跑相关测试，读错误自己修，不丢给用户。命令见 AGENTS.md「编译与格式化」；cargo 共用 target 锁，多个 crate 只能一个个串行跑。
 - 改完跑 `cargo fmt --all`。CI 的 rustfmt 任务查整个 workspace，没格式化的提交过不了。
+- 改到的 crate 跑 `cargo clippy -j 2 -p <crate> --all-targets`，警告当场清掉。CI 的 clippy 带 `CARGO_BUILD_WARNINGS=deny`：编译器、clippy 和 cargo 自己的警告（没用到的依赖、没继承 `[workspace.lints]`）都算失败。

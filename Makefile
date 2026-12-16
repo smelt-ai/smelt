@@ -21,10 +21,10 @@ fmt: ## 格式化所有 Rust 代码
 fmt-check: ## 检查代码格式
 	cargo fmt --all -- --check
 
-lint: ## 运行 Clippy 静态检查（正确性 lint 由 workspace.lints deny）
+lint: ## 运行 Clippy 静态检查（有警告就失败，同 CI）
 	./scripts/lint-crate-deps.sh
 	./scripts/lint-doc-versions.sh
-	cargo clippy --workspace --all-targets
+	CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets
 
 lint-sh: ## 检查 shell 脚本里 $$var 紧跟非 ASCII 的写法
 	@# macOS 自带 bash 3.2 在中文 locale 下，会把紧跟在 `$arch` 后面的全角括号
