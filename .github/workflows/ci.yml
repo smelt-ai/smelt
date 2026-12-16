@@ -447,7 +447,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # 和打包进 App 的是同一份（版本、哈希在 scripts/fetch-bun.sh）；setup-bun 装不了 npm 上的 canary。
+      # 和打包进 App 的是同一份（版本、哈希在 scripts/fetch-bun.sh）。
       - name: Install Bun
         run: dirname "$(../scripts/fetch-bun.sh)" >> "$GITHUB_PATH"
 

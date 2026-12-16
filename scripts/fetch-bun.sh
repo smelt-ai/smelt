@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # 把钉死的 Bun 放进 target/bundled-bun/<id>/bun。已有且可执行文件哈希相符就复用。
-# 从 npm 取 Bun 官方发的 @oven/bun-<平台> 包：正式版和 canary 都有，版本号发出去就不会再变。
-# GitHub 的 canary 标签每天被新构建覆盖，钉不住。
+# 从 npm 取 Bun 官方发的 @oven/bun-<平台> 包，版本号发出去就不会再变。
 # 用法：scripts/fetch-bun.sh [darwin-arm64|darwin-x64|linux-x64|linux-arm64|windows-x64]
 # `--managed-only` 只是不走 PATH，和默认行为一样。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# canary：Bun 自报的 Node 版本要 26.12.1 以上，REA 6.8 起才跑得起来（正式版 1.4.4、1.4.5 都报 26.3.0）。
-# 等自报版本够的正式版发出来再换回正式版。
-BUN_VERSION=1.4.4-canary.20261117.1
+# 只用正式版：canary 比正式版大一半多（macOS arm64：同期 canary 132 MB、1.4.5 85 MB），每个安装包都背着它。
+# 换版本要先确认预设钉的包（`crates/smelt-model/src/pi_mcp.rs`，如 REA）的 engines 认这版自报的 Node。
+BUN_VERSION=1.4.5
 # 这个版本对应的提交，第三方许可证清单链到它的 LICENSE.md。
-BUN_REVISION=67d1f55fb37905fca35379daa7a2ca07595c552d
+BUN_REVISION=a7733435cf40429e3b35c36072769df2052b80f1
 
 host_id() {
   local os arch
@@ -47,29 +46,29 @@ ID="${ID:-$(host_id)}"
 case "$ID" in
   darwin-arm64)
     PKG=darwin-aarch64
-    ARCHIVE_SHA=96a926bd444eb97c191faecf1d722bffb0787ed6a92fd7c6c9a1266851e85f8e
-    EXE_SHA=f4dc3ab64a976bf0ef434d3cf0370902ff34dba11ad5b914c33c250c17428823
+    ARCHIVE_SHA=88c398ee13212e8b189119a2bddc7d240ae4f1252c1d0ae2ac1fd44c921fdcb1
+    EXE_SHA=e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f
     ;;
   darwin-x64)
     PKG=darwin-x64
-    ARCHIVE_SHA=97ea5d3338366d8184045b18414c29f9a90f77222fe855116b7f1f7c68612006
-    EXE_SHA=7b6d42af986ac61516351e08296ddd985561dec962f443f086c99017dbd7e8eb
+    ARCHIVE_SHA=406b8f14f1fd0d528167714df9fe821107ee684e0a2ce2aaac780f7f76e9a551
+    EXE_SHA=88f97645b270aef20f9f9442f1658461cab3e7128e658af4615144e3396f084a
     ;;
   linux-x64)
     PKG=linux-x64-baseline
-    ARCHIVE_SHA=82bd54499b6d03dbe02122cd19895b1c24b8043e734f789aed6f74cd2a44a512
-    EXE_SHA=7ffbea5287a829735bea3926a0ca9e09e6e94513ac9e9b668daf399797ccd54f
+    ARCHIVE_SHA=c18ff4130882eaa8209f0b3e66a202abd1e07a137f38a254d0b7431bc6a03827
+    EXE_SHA=f05d28a3862f4b84395c7fa32480b835dd47482e80b7e7a49a115227f0c06083
     ;;
   linux-arm64)
     PKG=linux-aarch64
-    ARCHIVE_SHA=eae6c5acb5c57a0ad4faa9daf8c7d0c947defe5fbc3e6fb20366977d57e9efec
-    EXE_SHA=657c4833a441ee3721b44bfb5f293fbafeb43b3089d5c7346127ab4372b59f18
+    ARCHIVE_SHA=c3cd56594c9d5d025df87f77c68ad4699a49b52551f0f3232be6f727533fe08c
+    EXE_SHA=04778f1f42399a69d086853e9c7af4acf574b2f21a43d0dc673853d8b84a2923
     ;;
   windows-x64)
     PKG=windows-x64
-    ARCHIVE_SHA=07fd69b8b1c78e951148aafd827a3611ff05f35c26262010627d59cd1dc8f118
+    ARCHIVE_SHA=24bd048cece1cebc183c422aaf81aef78cc904ed76f7810d7c1bed2ef85446f0
     # 包里是 package/bin/bun.exe。
-    EXE_SHA=e54341c155c12956bc7169a8e3de6ccd013319673cf4a95bb4364618375a19e4
+    EXE_SHA=e06ad0864463c68892ae71a2a64af7eae1585cac5dd9b80bc042f45605587cb1
     BIN_NAME=bun.exe
     ;;
 esac

@@ -11,7 +11,7 @@
  *
  * 只编本机平台，底座就是跑这个脚本的 Bun（scripts/fetch-bun.sh 钉死、核过哈希的那份）。
  * 只给 target 时，Bun 认不出本机就是那个 target（Linux x64 baseline 上就认不出）会去
- * GitHub 下 `bun-<target>-v<版本>`：canary 没有这个发布，下了也不是钉死的那份。
+ * GitHub 下 `bun-<target>-v<版本>`，下来的不是核过哈希的那份。
  *
  * 用法：bun agent/scripts/compile-smelt-agent.ts <outfile>
  */
