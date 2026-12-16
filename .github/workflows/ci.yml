@@ -227,7 +227,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-cache-trim.sh v0-rust-mac-dev-Darwin- test --no-run --workspace
+        run: scripts/ci-cache-trim.sh v0-rust-mac-dev-Darwin- 'test --no-run --workspace'
 
   # Windows 本机运行时（docs/windows-support.md）：桌面、smeltd 和它们的依赖
   # 在 windows-latest 上原生编译、跑测试。Unix 专用测试用 cfg 跳过。
@@ -274,7 +274,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-cache-trim.sh v0-rust-windows-Windows_NT- test --no-run $PACKAGES
+        run: scripts/ci-cache-trim.sh v0-rust-windows-Windows_NT- "test --no-run $PACKAGES"
 
   # 纯 Dart（analyze、单测，不编原生、不用 Xcode），在 Linux 上跑：macOS runner 紧张，常排不到机器。
   mobile:
