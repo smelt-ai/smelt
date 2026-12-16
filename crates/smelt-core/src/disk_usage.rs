@@ -131,7 +131,7 @@ impl UsageTree {
             // 现在读不了（被删了、权限变了）就只给扫描时的子目录。
             Err(_) => children.extend(node.dirs.iter().map(Node::entry)),
         }
-        children.sort_by(|a, b| b.size.cmp(&a.size));
+        children.sort_by_key(|child| std::cmp::Reverse(child.size));
         Some((node.entry(), children))
     }
 }
@@ -236,7 +236,7 @@ impl Walk<'_> {
             node.files += child.files;
             node.unreadable += child.unreadable;
         }
-        dirs.sort_by(|a, b| b.size.cmp(&a.size));
+        dirs.sort_by_key(|dir| std::cmp::Reverse(dir.size));
         node.dirs = dirs.into_boxed_slice();
         node
     }
@@ -334,6 +334,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     fn scan_all(root: &Path) -> UsageTree {
         scan(root.to_str().unwrap(), &ScanControl::default(), &|_| {})
             .unwrap()

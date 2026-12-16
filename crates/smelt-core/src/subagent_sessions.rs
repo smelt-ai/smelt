@@ -77,7 +77,8 @@ pub fn remove_unreferenced(
     }
     let mut removed = Vec::new();
     for id in unreferenced {
-        let Some(file) = smelt_model::agent_paths::subagent_session_file_in(sessions_dir, &id) else {
+        let Some(file) = smelt_model::agent_paths::subagent_session_file_in(sessions_dir, &id)
+        else {
             continue;
         };
         match std::fs::remove_file(&file) {
@@ -145,7 +146,8 @@ mod tests {
         )
         .unwrap();
 
-        let released = BTreeSet::from(["sa-aaaaaaaaaaaa".to_string(), "sa-bbbbbbbbbbbb".to_string()]);
+        let released =
+            BTreeSet::from(["sa-aaaaaaaaaaaa".to_string(), "sa-bbbbbbbbbbbb".to_string()]);
         let removed = remove_unreferenced(released, [&fork], &sessions);
         assert_eq!(removed, ["sa-aaaaaaaaaaaa"]);
         assert!(!sessions.join("sa-aaaaaaaaaaaa.jsonl").exists());

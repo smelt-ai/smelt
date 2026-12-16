@@ -417,10 +417,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let tmp = std::env::temp_dir().join(format!(
-            "smelt-paths-sweep-{}-{stamp}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("smelt-paths-sweep-{}-{stamp}", std::process::id()));
         let dead = tmp.join(format!("{SANDBOX_PREFIX}101")).join(".smelt");
         let live = tmp.join(format!("{SANDBOX_PREFIX}202")).join(".smelt");
         let mine = tmp

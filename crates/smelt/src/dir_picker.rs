@@ -243,9 +243,7 @@ pub(crate) fn pick_local_paths(
             // 用户取消。
             Ok(Ok(None)) | Err(_) => return None,
             Ok(Err(error)) => {
-                crate::status_item::notify_error(
-                    t!("picker.system_failed", error = error).into_owned(),
-                );
+                crate::status_item::notify_error(&t!("picker.system_failed", error = error));
                 return None;
             }
         };
@@ -254,7 +252,7 @@ pub(crate) fn pick_local_paths(
             .filter_map(|path| path.to_str().map(str::to_string))
             .collect();
         if chosen.len() < paths.len() {
-            crate::status_item::notify_error(t!("picker.non_utf8").into_owned());
+            crate::status_item::notify_error(&t!("picker.non_utf8"));
         }
         (!chosen.is_empty()).then_some(chosen)
     })

@@ -67,8 +67,6 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 raw-window-handle = "0.6"
 
 [dev-dependencies]
-# 测试要用运行时的归约器和存储层校验格式；正式代码不依赖它们（设计文档 P1）。
-smelt-store = { path = "../smelt-store" }
 gpui = { package = "gpui-fast", version = "=0.1.22", features = ["test-support"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 

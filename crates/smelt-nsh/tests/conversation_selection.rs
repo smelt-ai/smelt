@@ -380,7 +380,7 @@ fn conversation_multiline_and_cross_message_selection_copies_to_clipboard(cx: &m
         },
     );
 
-    let app_focus = app_view.read_with(cx, |v, cx| gpui::Focusable::focus_handle(v, cx));
+    let app_focus = app_view.read_with(cx, gpui::Focusable::focus_handle);
 
     let comp_top = composer_top(cx).unwrap();
     // 窗口宽 900、高 700，消息列 maxWidth=768 居中（x=66..834），List 采用 alignment="bottom" + paddingBottom=20：

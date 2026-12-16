@@ -81,8 +81,7 @@ fn windows_shell() -> TerminalShell {
         let root = std::env::var_os("ProgramFiles")?;
         Some(PathBuf::from(root).join(r"PowerShell\7\pwsh.exe")).filter(|path| exists(path))
     };
-    let system_root =
-        std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
     let windows_powershell = || {
         Some(Path::new(&system_root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
             .filter(|path| exists(path))
@@ -127,9 +126,15 @@ mod tests {
         let launch = Some("claude --dangerously-skip-permissions");
         assert_eq!(
             shell("/bin/zsh", ShellKind::Posix).launch_args(launch),
-            ["-ilc", "claude --dangerously-skip-permissions; exec /bin/zsh -l"]
+            [
+                "-ilc",
+                "claude --dangerously-skip-permissions; exec /bin/zsh -l"
+            ]
         );
-        assert_eq!(shell("/bin/zsh", ShellKind::Posix).launch_args(None), ["-l"]);
+        assert_eq!(
+            shell("/bin/zsh", ShellKind::Posix).launch_args(None),
+            ["-l"]
+        );
         assert_eq!(
             shell("pwsh.exe", ShellKind::PowerShell).launch_args(launch),
             [
@@ -147,7 +152,10 @@ mod tests {
             shell("cmd.exe", ShellKind::Cmd).launch_args(launch),
             ["/d", "/k", "claude --dangerously-skip-permissions"]
         );
-        assert_eq!(shell("cmd.exe", ShellKind::Cmd).launch_args(None), ["/d", "/k"]);
+        assert_eq!(
+            shell("cmd.exe", ShellKind::Cmd).launch_args(None),
+            ["/d", "/k"]
+        );
     }
 
     #[cfg(windows)]

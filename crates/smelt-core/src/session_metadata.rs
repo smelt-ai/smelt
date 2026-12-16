@@ -41,9 +41,10 @@ fn custom_titles_on(
         .collect())
 }
 
-fn all_custom_titles_on(
-    store: &smelt_store::Store,
-) -> Result<HashMap<(String, Option<String>, String), String>, String> {
+/// 键是（agent，profile，provider 对话 id）。
+pub type CustomTitles = HashMap<(String, Option<String>, String), String>;
+
+fn all_custom_titles_on(store: &smelt_store::Store) -> Result<CustomTitles, String> {
     Ok(store
         .all_history_titles()?
         .into_iter()
@@ -123,7 +124,7 @@ pub fn custom_titles(
 /// 侧栏要按「当前对话」显示名字，而一个窗口里同时可能挂着多家 provider 的终端；
 /// 按 (agent, profile) 逐个读会把一次渲染放大成多次存储访问，这里一次读完由
 /// 调用方缓存。
-pub fn all_custom_titles() -> HashMap<(String, Option<String>, String), String> {
+pub fn all_custom_titles() -> CustomTitles {
     store()
         .and_then(|store| all_custom_titles_on(&store))
         .unwrap_or_default()

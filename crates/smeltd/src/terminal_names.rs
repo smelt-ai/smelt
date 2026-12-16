@@ -3,15 +3,12 @@
 //! 名字只存在 `history_title`（改名写那里）。分屏换了对话、或名字被改了，守护查一次放进
 //! 会话状态（[`SessionState::custom_title`]），随状态推送给客户端；客户端不另存、不轮询。
 
-use std::collections::HashMap;
-
 use smelt_core::agent_kind::{HistorySourceKind, TerminalAgentKind};
 
 use super::session_state::{SessionState, bump_state_revision};
 use super::{EventHubHandle, Sessions, broadcast_state};
 
-/// (agent id, profile id, provider 对话 id) → 名字，同 `session_metadata::all_custom_titles`。
-type Titles = HashMap<(String, Option<String>, String), String>;
+type Titles = smelt_core::session_metadata::CustomTitles;
 
 /// 这一格现在对的是哪段 provider 对话：(历史身份, 对话 id)。终端没有 profile。
 fn identity(state: &SessionState) -> Option<(HistorySourceKind, String)> {

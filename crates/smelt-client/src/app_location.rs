@@ -212,9 +212,7 @@ fn translocation_original(bundle: &Path) -> Option<PathBuf> {
     let mut error: *const c_void = std::ptr::null();
     // SAFETY: url 在调用期间活着，NSURL 与 CFURL 免费桥接；error 是本地可写的指针。返回值按 Create
     // 规则 +1，交给 Retained；返回空时 from_raw 得 None。
-    let original = unsafe {
-        Retained::from_raw(create(Retained::as_ptr(&url).cast(), &mut error))
-    };
+    let original = unsafe { Retained::from_raw(create(Retained::as_ptr(&url).cast(), &mut error)) };
     if !error.is_null() {
         #[link(name = "CoreFoundation", kind = "framework")]
         unsafe extern "C" {
@@ -266,10 +264,7 @@ mod tests {
     #[test]
     fn falls_back_to_user_applications_without_admin_rights() {
         let home = Path::new("/Users/me");
-        assert_eq!(
-            destination_dir(true, home),
-            PathBuf::from("/Applications")
-        );
+        assert_eq!(destination_dir(true, home), PathBuf::from("/Applications"));
         assert_eq!(
             destination_dir(false, home),
             PathBuf::from("/Users/me/Applications")

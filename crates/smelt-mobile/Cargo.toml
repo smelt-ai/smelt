@@ -6,6 +6,9 @@ license.workspace = true
 publish.workspace = true
 description = "Smelt mobile FFI layer for Flutter"
 
+[lints]
+workspace = true
+
 [lib]
 # 用下划线：cargokit 直接拿 package.name 去拼 `lib<name>.a` 找产物，
 # 不做 cargo 那套 `-`→`_` 转换。用连字符会让它找不到静态库、

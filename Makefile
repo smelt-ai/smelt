@@ -16,15 +16,15 @@ help: ## 显示可用命令
 		awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 fmt: ## 格式化所有 Rust 代码
-	cargo fmt
+	cargo fmt --all
 
 fmt-check: ## 检查代码格式
-	cargo fmt --check
+	cargo fmt --all -- --check
 
-lint: ## 运行 Clippy 静态检查（正确性 lint 由 workspace.lints deny）
+lint: ## 运行 Clippy 静态检查（有警告就失败，同 CI）
 	./scripts/lint-crate-deps.sh
 	./scripts/lint-doc-versions.sh
-	cargo clippy --workspace --all-targets
+	CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets
 
 lint-sh: ## 检查 shell 脚本里 $$var 紧跟非 ASCII 的写法
 	@# macOS 自带 bash 3.2 在中文 locale 下，会把紧跟在 `$arch` 后面的全角括号
@@ -67,8 +67,7 @@ pi-agent-check: ## 检查内置 Pi Agent（类型 + 原生 RPC/权限单测）
 test-sh: ## 运行打包、安装、部署脚本的 shell 测试（scripts/test-*.sh）
 	@set -e; for t in scripts/test-*.sh; do echo "· $$t"; bash "$$t"; done
 
-# 不含 fmt-check：仓库还没整体 rustfmt 干净过，CI 也不查格式（见 ci.yml）。
-check-all: lint lint-sh lint-paths test test-sh pi-agent-check ## 完整检查 (Clippy + shell + 路径合规 + Rust/TS/脚本测试)
+check-all: fmt-check lint lint-sh lint-paths test test-sh pi-agent-check ## 完整检查 (rustfmt + Clippy + shell + 路径合规 + Rust/TS/脚本测试)
 
 bench: ## 运行 NSH/GPUI 核心性能基准套（可用 ARGS="--suite quick" 传参）
 	./scripts/bench-nsh.sh $(ARGS)

@@ -686,7 +686,10 @@ mod tests {
             parse_viewbox_size("<svg viewBox=\" 0  0   800.5  600.25 \"></svg>"),
             Some((800.5, 600.25))
         );
-        assert_eq!(parse_viewbox_size("<svg viewBox=\"0 0 -10 20\"></svg>"), None);
+        assert_eq!(
+            parse_viewbox_size("<svg viewBox=\"0 0 -10 20\"></svg>"),
+            None
+        );
     }
 
     #[test]

@@ -104,11 +104,7 @@ impl Drop for RenderTiming {
                 started: now,
                 views: BTreeMap::new(),
             });
-            current
-                .views
-                .entry(self.view)
-                .or_default()
-                .record(elapsed);
+            current.views.entry(self.view).or_default().record(elapsed);
             if now - current.started >= REPORT_INTERVAL {
                 let lines = current
                     .views

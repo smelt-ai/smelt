@@ -407,9 +407,6 @@ fn accept_loop(
 
 fn handle_client(inner: Arc<Inner>, stream: TaskStream, session_cwd: &str) {
     use std::io::{BufRead, BufReader};
-    // 命名管道设读超时要可变借用，Unix 套接字不用。
-    #[cfg(windows)]
-    let mut stream = stream;
     // macOS 上，非阻塞监听套接字 accept 出来的连接也是非阻塞的。
     // 请求行还没写到时，读会立刻返回 WouldBlock；那不是对端关掉了。
     #[cfg(unix)]
@@ -1027,11 +1024,12 @@ fn deadline_loop(inner: Arc<Inner>) {
             }
         }
         for (id, pgid) in due {
-            if let Some(task) = state.tasks.iter_mut().find(|task| task.id == id) {
-                if is_running(task.status) && task.cancel.is_none() {
-                    task.cancel = Some(BackgroundTaskStatus::TimedOut);
-                    signal_group(pgid, TreeSignal::Interrupt);
-                }
+            if let Some(task) = state.tasks.iter_mut().find(|task| task.id == id)
+                && is_running(task.status)
+                && task.cancel.is_none()
+            {
+                task.cancel = Some(BackgroundTaskStatus::TimedOut);
+                signal_group(pgid, TreeSignal::Interrupt);
             }
         }
         state = if let Some(deadline) = next {
@@ -1553,8 +1551,7 @@ fn claim_model(state: &mut State, owner: &str, listener_id: u64) -> Option<Model
         task.delivering_to = Some(listener_id);
         return Some(completion_of(task));
     }
-    subagents::claim(state, owner, listener_id)
-        .or_else(|| peers::claim(state, owner, listener_id))
+    subagents::claim(state, owner, listener_id).or_else(|| peers::claim(state, owner, listener_id))
 }
 
 /// 扩展确认 Pi 已经把这条结果交给了模型。
@@ -1720,7 +1717,10 @@ fn drain_wake(stream: &mut WakeReader) {
     }
 }
 
-fn poll_ready(sources: &[&dyn PollSource], timeout: Option<Duration>) -> std::io::Result<Vec<bool>> {
+fn poll_ready(
+    sources: &[&dyn PollSource],
+    timeout: Option<Duration>,
+) -> std::io::Result<Vec<bool>> {
     #[cfg(unix)]
     {
         let fds: Vec<(std::os::fd::RawFd, i16)> = sources
@@ -1767,7 +1767,10 @@ impl PollSource for smelt_sys::named_pipe::WakeEvent {
 }
 
 #[cfg(unix)]
-fn poll_wait(fds: &[(std::os::fd::RawFd, i16)], timeout: Option<Duration>) -> std::io::Result<Vec<bool>> {
+fn poll_wait(
+    fds: &[(std::os::fd::RawFd, i16)],
+    timeout: Option<Duration>,
+) -> std::io::Result<Vec<bool>> {
     if fds.is_empty() {
         return Ok(Vec::new());
     }
@@ -1806,7 +1809,10 @@ fn poll_wait(fds: &[(std::os::fd::RawFd, i16)], timeout: Option<Duration>) -> st
 }
 
 #[cfg(windows)]
-fn poll_handles(sources: &[&dyn PollSource], timeout: Option<Duration>) -> std::io::Result<Vec<bool>> {
+fn poll_handles(
+    sources: &[&dyn PollSource],
+    timeout: Option<Duration>,
+) -> std::io::Result<Vec<bool>> {
     let waitables: Vec<_> = sources.iter().map(|source| source.waitable()).collect();
     smelt_sys::named_pipe::wait_readable(&waitables, timeout)
 }
@@ -1961,24 +1967,25 @@ pub fn reap_orphaned_task_groups(host_pid: u32) {
     }
     #[cfg(unix)]
     {
-    if host_pid == 0 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
-        };
-        if task_dir_host_pid(&name) != Some(host_pid) {
-            continue;
+        if host_pid == 0 {
+            return;
         }
-        reap_group_records(&entry.path());
-    }
+        let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if task_dir_host_pid(&name) != Some(host_pid) {
+                continue;
+            }
+            reap_group_records(&entry.path());
+        }
     }
 }
 
+#[cfg(unix)]
 fn task_dir_host_pid(name: &str) -> Option<u32> {
     let rest = name.strip_prefix("smelt-bg-")?;
     let (rest, nonce) = rest.rsplit_once('-')?;
@@ -2875,6 +2882,7 @@ mod tests {
         let _ = mismatched.child.kill();
     }
 
+    #[cfg(unix)]
     #[test]
     fn task_dir_name_keeps_the_host_pid_when_the_session_has_dashes() {
         assert_eq!(task_dir_host_pid("smelt-bg-my-session-42-7"), Some(42));
@@ -3168,7 +3176,8 @@ mod tests {
     /// id 就会悄悄指到新宿主的同号任务上。随机 id 让旧 id 对不上任何任务、明确报错。
     #[test]
     fn task_ids_do_not_repeat_across_host_instances() {
-        let start = serde_json::json!({"op": "start", "command": print_text("ready"), "title": "打印"});
+        let start =
+            serde_json::json!({"op": "start", "command": print_text("ready"), "title": "打印"});
         let (before_restart, _first_events) = supervisor();
         let (after_restart, _second_events) = supervisor();
         let old = call(before_restart.socket_path(), start.clone());
@@ -3296,10 +3305,12 @@ mod tests {
         );
     }
 
-
-
     /// 开一条派发连接，返回读写端。
-    fn dispatch(path: &Path, tool_call_id: &str, background: bool) -> std::io::BufReader<TaskStream> {
+    fn dispatch(
+        path: &Path,
+        tool_call_id: &str,
+        background: bool,
+    ) -> std::io::BufReader<TaskStream> {
         let stream = connect_task_stream(path).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -3422,12 +3433,24 @@ mod tests {
         let progressed = views.iter().find(|view| view.id == first).unwrap();
         assert_eq!(progressed.tool_calls, 5);
         assert_eq!(progressed.last_activity.as_deref(), Some("运行了 rg"));
-        assert_eq!(progressed.model.as_deref(), Some("modelsight/GPT-6.1-Terra"));
+        assert_eq!(
+            progressed.model.as_deref(),
+            Some("modelsight/GPT-6.1-Terra")
+        );
         assert!(progressed.revision > 0);
 
-        send_line(&mut conn, serde_json::json!({"op": "end", "id": first, "status": "completed"}));
-        send_line(&mut conn, serde_json::json!({"op": "end", "id": second, "status": "failed"}));
-        send_line(&mut conn, serde_json::json!({"op": "finish", "text": "两项结果"}));
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "end", "id": first, "status": "completed"}),
+        );
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "end", "id": second, "status": "failed"}),
+        );
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "finish", "text": "两项结果"}),
+        );
 
         let completion = session.next();
         assert_eq!(completion["id"], "call-7", "派发的结果按工具调用 id 交回");
@@ -3437,8 +3460,14 @@ mod tests {
         assert_eq!(completion["wake"], true);
         let runs = completion["runs"].as_array().unwrap();
         assert_eq!(runs.len(), 2);
-        assert!(runs.iter().any(|run| run["id"] == first.as_str() && run["status"] == "completed"));
-        assert!(runs.iter().any(|run| run["id"] == second.as_str() && run["status"] == "failed"));
+        assert!(
+            runs.iter()
+                .any(|run| run["id"] == first.as_str() && run["status"] == "completed")
+        );
+        assert!(
+            runs.iter()
+                .any(|run| run["id"] == second.as_str() && run["status"] == "failed")
+        );
 
         let listed = call(&path, serde_json::json!({"op": "list"}));
         assert_eq!(
@@ -3455,8 +3484,14 @@ mod tests {
         let mut session = Listen::connect(&path);
         let mut conn = dispatch(&path, "call-8", false);
         let (id, _) = start_subagent(&mut conn, 1, "查登录");
-        send_line(&mut conn, serde_json::json!({"op": "end", "id": id, "status": "completed"}));
-        send_line(&mut conn, serde_json::json!({"op": "finish", "text": "结果"}));
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "end", "id": id, "status": "completed"}),
+        );
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "finish", "text": "结果"}),
+        );
         assert!(session.try_next(Duration::from_millis(300)).is_none());
     }
 
@@ -3470,7 +3505,9 @@ mod tests {
         let (id, _) = start_subagent(&mut conn, 1, "查登录");
         drop(conn);
         let views = until_subagents(&events, |views| {
-            views.iter().any(|view| view.id == id && !view.status.is_running())
+            views
+                .iter()
+                .any(|view| view.id == id && !view.status.is_running())
         });
         let view = views.iter().find(|view| view.id == id).unwrap();
         assert_eq!(view.status, crate::acp_session::SubagentStatus::Interrupted);
@@ -3493,10 +3530,18 @@ mod tests {
         assert_eq!(request["op"], "stop");
         assert_eq!(request["id"], id.as_str());
 
-        send_line(&mut conn, serde_json::json!({"op": "end", "id": id, "status": "failed"}));
-        send_line(&mut conn, serde_json::json!({"op": "finish", "text": "aborted"}));
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "end", "id": id, "status": "failed"}),
+        );
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "finish", "text": "aborted"}),
+        );
         let views = until_subagents(&events, |views| {
-            views.iter().any(|view| view.id == id && !view.status.is_running())
+            views
+                .iter()
+                .any(|view| view.id == id && !view.status.is_running())
         });
         assert_eq!(
             views.iter().find(|view| view.id == id).unwrap().status,
@@ -3516,8 +3561,14 @@ mod tests {
         let mut listen = Listen::connect(&path);
         let mut conn = dispatch(&path, "call-11", true);
         let (id, _) = start_subagent(&mut conn, 1, "查登录");
-        send_line(&mut conn, serde_json::json!({"op": "end", "id": id, "status": "completed"}));
-        send_line(&mut conn, serde_json::json!({"op": "finish", "text": "结果"}));
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "end", "id": id, "status": "completed"}),
+        );
+        send_line(
+            &mut conn,
+            serde_json::json!({"op": "finish", "text": "结果"}),
+        );
         assert_eq!(listen.next()["wake"], true);
 
         supervisor.control().queue_cleared();

@@ -46,7 +46,19 @@ const COMMAND: &str = "smelt.command";
 /// 定向推给订阅方插件的 ACP 对话增量事件（不全局广播）。
 const ACP_EVENT: &str = "smelt.acp.event";
 
+/// 一次状态推送里要发给某个插件的增量：订阅了哪些变了的切片，要不要带 `sessions_data`。
+struct StateDelivery {
+    plugin: String,
+    revision: u64,
+    entries: Vec<(String, Option<Arc<Value>>)>,
+    wants_sessions: bool,
+}
+
 /// 插件发往主线程执行的通用宿主动作。
+#[expect(
+    clippy::large_enum_variant,
+    reason = "动作逐个经通道送去主线程执行，不长期存放；装箱只会让每个动作多一次分配"
+)]
 pub(crate) enum Action {
     Run {
         command: String,
@@ -1925,34 +1937,34 @@ impl Bridge {
                 false
             };
 
-            let delivery_recipes: Vec<(String, u64, Vec<(String, Option<Arc<Value>>)>, bool)> =
-                if changed_plugin_keys.is_empty() && !sessions_changed {
-                    Vec::new()
-                } else {
-                    shared.plugin_revision += 1;
-                    let rev = shared.plugin_revision;
-                    shared
-                        .state_subs
-                        .iter()
-                        .filter_map(|(plugin, sub)| {
-                            let mut entries = Vec::new();
-                            for key in &changed_plugin_keys {
-                                if sub.all || sub.slices.contains(key) {
-                                    entries
-                                        .push((key.clone(), shared.plugin_state.get(key).cloned()));
-                                }
+            let delivery_recipes: Vec<StateDelivery> = if changed_plugin_keys.is_empty()
+                && !sessions_changed
+            {
+                Vec::new()
+            } else {
+                shared.plugin_revision += 1;
+                let rev = shared.plugin_revision;
+                shared
+                    .state_subs
+                    .iter()
+                    .filter_map(|(plugin, sub)| {
+                        let mut entries = Vec::new();
+                        for key in &changed_plugin_keys {
+                            if sub.all || sub.slices.contains(key) {
+                                entries.push((key.clone(), shared.plugin_state.get(key).cloned()));
                             }
-                            let wants_sessions = sessions_changed
-                                && (sub.all || sub.slices.contains("sessions_data"));
-                            (!entries.is_empty() || wants_sessions).then_some((
-                                plugin.clone(),
-                                rev,
-                                entries,
-                                wants_sessions,
-                            ))
+                        }
+                        let wants_sessions =
+                            sessions_changed && (sub.all || sub.slices.contains("sessions_data"));
+                        (!entries.is_empty() || wants_sessions).then_some(StateDelivery {
+                            plugin: plugin.clone(),
+                            revision: rev,
+                            entries,
+                            wants_sessions,
                         })
-                        .collect()
-                };
+                    })
+                    .collect()
+            };
 
             if let Some(arc_shell) = shell_arc {
                 shared.shell_state.insert("shell".to_owned(), arc_shell);
@@ -1986,20 +1998,21 @@ impl Bridge {
         // `sessions_delivery` 所有权，零额外深拷贝。
         let sessions_subscribers = delivery_recipes
             .iter()
-            .filter(|(_, _, _, wants_sessions)| *wants_sessions)
+            .filter(|delivery| delivery.wants_sessions)
             .count();
         let mut sessions_delivery_owned = sessions_delivery;
         let mut remaining_sessions = sessions_subscribers;
         let deliveries = delivery_recipes
             .into_iter()
-            .map(|(plugin, rev, entries, wants_sessions)| {
-                let mut patch =
-                    serde_json::Map::with_capacity(entries.len() + 1 + usize::from(wants_sessions));
-                patch.insert("revision".into(), Value::from(rev));
-                for (key, val) in entries {
+            .map(|delivery| {
+                let mut patch = serde_json::Map::with_capacity(
+                    delivery.entries.len() + 1 + usize::from(delivery.wants_sessions),
+                );
+                patch.insert("revision".into(), Value::from(delivery.revision));
+                for (key, val) in delivery.entries {
                     patch.insert(key, val.map(|v| v.as_ref().clone()).unwrap_or(Value::Null));
                 }
-                if wants_sessions {
+                if delivery.wants_sessions {
                     remaining_sessions -= 1;
                     let entry = if remaining_sessions == 0 {
                         sessions_delivery_owned.take()
@@ -2010,7 +2023,7 @@ impl Bridge {
                         patch.insert(key.to_owned(), val);
                     }
                 }
-                (plugin, Value::Object(patch))
+                (delivery.plugin, Value::Object(patch))
             })
             .collect();
 
@@ -3684,11 +3697,11 @@ mod tests {
             assert_eq!(shared.plugin_revision, 1);
             assert_eq!(shared.shell_revision, 1);
             assert!(
-                shared.plugin_state.get("shell").is_none(),
+                !shared.plugin_state.contains_key("shell"),
                 "Guest 插件状态不应包含仅主壳使用的 shell 布局树"
             );
             assert!(
-                shared.shell_state.get("sessions_data").is_none(),
+                !shared.shell_state.contains_key("sessions_data"),
                 "主壳快照不应携带重量级 sessions_data"
             );
             assert_eq!(shared.shell_state["shell"]["pages"][0]["layout_rev"], 1);

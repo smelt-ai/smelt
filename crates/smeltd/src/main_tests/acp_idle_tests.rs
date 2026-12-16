@@ -1226,7 +1226,7 @@ fn read_history_page_waits_for_replay_while_waking_trimmed_session() {
     );
 
     let sessions_for_thread = Arc::clone(&acp_sessions);
-    let subs_for_thread = subscribers.clone();
+    let subs_for_thread = subscribers;
     let reader = std::thread::spawn(move || {
         crate::acp_host::read_history_page(
             "acp-waking-page",

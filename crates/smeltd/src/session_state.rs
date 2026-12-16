@@ -969,12 +969,14 @@ mod agent_event_reducer_tests {
     /// 没有时 `pending_question` 是 null。
     #[test]
     fn pending_line_is_stored_once_and_split_on_the_wire() {
-        let mut state = SessionState::default();
-        state.pending = Some(PendingLine::Note(
-            smelt_event_protocol::SessionNote::TurnFailed {
-                outcome: smelt_event_protocol::TurnFailure::MaxTokens,
-            },
-        ));
+        let mut state = SessionState {
+            pending: Some(PendingLine::Note(
+                smelt_event_protocol::SessionNote::TurnFailed {
+                    outcome: smelt_event_protocol::TurnFailure::MaxTokens,
+                },
+            )),
+            ..Default::default()
+        };
         let wire = serde_json::to_value(&state).unwrap();
         assert_eq!(wire["pending_question"], "Hit this turn's token limit");
         assert_eq!(wire["pending_note"]["kind"], "turn_failed", "{wire}");

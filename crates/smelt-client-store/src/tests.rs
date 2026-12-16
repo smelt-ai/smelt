@@ -1087,7 +1087,7 @@ fn key_bindings_override_and_reset_per_command() {
         .unwrap();
     assert_eq!(
         store.key_bindings().unwrap(),
-        vec![palette.clone(), sidebar.clone()]
+        vec![palette.clone(), sidebar]
     );
 
     let moved = KeyBindingRecord {

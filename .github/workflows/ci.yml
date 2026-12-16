@@ -127,7 +127,7 @@ jobs:
         uses: actions/checkout@v7
 
       # 跟 rust-toolchain.toml 对齐；cargo-deny-action 默认镜像的 rustc 偏旧，
-      # edition 2024 / rust-version 1.100 的 workspace 元数据解析会踩坑。
+      # edition 2024 的 workspace 元数据解析会踩坑。
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -138,6 +138,21 @@ jobs:
 
       - name: Check licenses
         run: cargo deny check licenses
+
+  # 只读源码、不编译也不下依赖（cargo fmt 只要 workspace 成员清单），几十秒。
+  rustfmt:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
   # macOS 上跑整个 workspace 的测试（GPUI 在 Linux 上编不过），runner 要 Apple Silicon（同 release.yml）。
   # 内置插件的校验也在测试里：smelt-nsh 的 all_builtin_plugins_have_no_undeclared_identifiers 逐个
@@ -175,14 +190,6 @@ jobs:
           shared-key: mac-dev
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # 这里不跑 cargo fmt --check：仓库从来没有 rustfmt 干净过（main 上百余处
-      # 漂移），加上去只会一上来就红，把真正的信号淹掉。要么先整体格式化一次，
-      # 那是独立的一次改动。
-      #
-      # 用 nextest 而不是 cargo test：每个测试一个独立进程。不少测试碰进程级状态
-      # （环境变量、子进程、进程组、信号），同一个进程里跑会互相串味。
-      # --no-fail-fast：一条挂了也把其余的跑完，一轮就看到全部失败，不用一条条修了再跑。
-
       # 运行时和手机不带界面库、桌面和手机不链运行时内部、Rust 正式代码不写死插件 id（规则见
       # 脚本文件头）。只读 cargo metadata 和源码，几秒钟，放在编译之前。
       - name: crate 依赖分层
@@ -191,10 +198,23 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
 
+      # 用 nextest 而不是 cargo test：每个测试一个独立进程。不少测试碰进程级状态
+      # （环境变量、子进程、进程组、信号），同一个进程里跑会互相串味。
+      # --no-fail-fast：一条挂了也把其余的跑完，一轮就看到全部失败，不用一条条修了再跑。
       # 跳掉的 damage_gate_tests 走 Terminal::spawn 的完整生产路径，要一个真的 PTY、
       # 真的 shell，以及本机活着的 smeltd。runner 上没有，给不出有效信号。
       - name: Run tests
         run: cargo nextest run --workspace --no-fail-fast -E 'not test(damage_gate_tests)'
+
+      # 有警告就失败（cargo 的 build.warnings）：编译器、clippy 和 cargo 自己的（没用到的依赖、
+      # 没继承 workspace lint）都算；它不改编译参数，不影响缓存。只放在这一步，警告不挡测试。
+      # 只在这里跑：GPUI 在 Linux 上编不过。clippy 出的是检查产物，和测试编的不是同一批，依赖要
+      # 另查一遍；Trim cache 两批都留，下次只查改了的 crate。测试挂了也照查。
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo clippy --workspace --all-targets
 
       # 内置插件的 TS 类型检查，规则见脚本文件头。类型声明的生成器是上一步顺带编好的 example，
       # 不另编；tsc 在 Bun 上跑，Bun 和其他任务用同一份。测试挂了也照查。
@@ -212,12 +232,12 @@ jobs:
         run: git diff --exit-code -- plugins
 
       # main 要存新一代缓存（没有精确命中）时，先瘦身（删这次没用到的产物），再删旧代缓存，见脚本
-      # 文件头。cargo 参数要和 Run tests 编的一致。
+      # 文件头。cargo 参数要和 Run tests、Clippy 编的一致。
       - name: Trim cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-cache-trim.sh v0-rust-mac-dev-Darwin- test --no-run --workspace
+        run: scripts/ci-cache-trim.sh v0-rust-mac-dev-Darwin- 'test --no-run --workspace' 'clippy --workspace --all-targets'
 
   # Windows 本机运行时（docs/windows-support.md）：桌面、smeltd 和它们的依赖
   # 在 windows-latest 上原生编译、跑测试。Unix 专用测试用 cfg 跳过。
@@ -258,13 +278,21 @@ jobs:
       - name: Run tests
         run: cargo nextest run --no-fail-fast ($env:PACKAGES -split ' ')
 
+      # 这里没有 clippy，Windows 专用代码的编译器警告在这一步拦。上一步已经编好，cargo 只是把
+      # 缓存的警告重放一遍，不重编；有警告就失败（build.warnings）。测试挂了也照查。
+      - name: No compiler warnings
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo test --no-run ($env:PACKAGES -split ' ')
+
       # 见 macos job。这个 job 没设 shared-key，键是 v0-rust-windows-Windows_NT-…。
       - name: Trim cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-cache-trim.sh v0-rust-windows-Windows_NT- test --no-run $PACKAGES
+        run: scripts/ci-cache-trim.sh v0-rust-windows-Windows_NT- "test --no-run $PACKAGES"
 
   # 纯 Dart（analyze、单测，不编原生、不用 Xcode），在 Linux 上跑：macOS runner 紧张，常排不到机器。
   mobile:
@@ -496,7 +524,7 @@ jobs:
   # 取消，以及排不到机器被放弃的 abandoned）。这样按路径跳过的 job 不会把 PR 卡在「等待检查」。
   ci-ok:
     if: always()
-    needs: [changes, docs, cargo-deny, macos, mobile, android-build, ios-check, windows, pi-agent, plugins, smelt-agent]
+    needs: [changes, docs, cargo-deny, rustfmt, macos, mobile, android-build, ios-check, windows, pi-agent, plugins, smelt-agent]
     runs-on: ubuntu-latest
     steps:
       - name: Summarize

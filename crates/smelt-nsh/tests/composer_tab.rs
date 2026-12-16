@@ -58,7 +58,9 @@ export default function Probe() {
 "#;
 
 /// 焦点在不在对话输入框上（对话里只有这一个多行输入框），以及框里的字。
-fn composer(cx: &mut VisualTestContext) -> (bool, Option<String>) {
+type Composer = (bool, Option<String>);
+
+fn composer(cx: &mut VisualTestContext) -> Composer {
     let tree: Value = cx
         .update(|window, _| window.debug_a11y_tree_json())
         .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -187,25 +189,24 @@ fn the_composer_keeps_tab_and_shift_tab(cx: &mut TestAppContext) {
     let start = plugins.start();
     view.update(cx, |view, _| host.apply(view, start));
 
-    let wait_until =
-        |cx: &mut VisualTestContext, what: &str, done: &dyn Fn(&(bool, Option<String>)) -> bool| {
-            let begin = Instant::now();
-            loop {
-                cx.run_until_parked();
-                cx.update(|window, _| window.refresh());
-                let state = composer(cx);
-                if done(&state) {
-                    return;
-                }
-                assert!(
-                    begin.elapsed() < Duration::from_secs(10),
-                    "没等到{what}；输入框 {state:?}；errors={:?}",
-                    errors.lock().unwrap(),
-                );
-                // 轮询例外：测试平台无引擎帧完成事件；周期 10ms，上限 10s。
-                std::thread::sleep(Duration::from_millis(10));
+    let wait_until = |cx: &mut VisualTestContext, what: &str, done: &dyn Fn(&Composer) -> bool| {
+        let begin = Instant::now();
+        loop {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+            let state = composer(cx);
+            if done(&state) {
+                return;
             }
-        };
+            assert!(
+                begin.elapsed() < Duration::from_secs(10),
+                "没等到{what}；输入框 {state:?}；errors={:?}",
+                errors.lock().unwrap(),
+            );
+            // 轮询例外：测试平台无引擎帧完成事件；周期 10ms，上限 10s。
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
     // 证明焦点没挪走：没有事件可等，跑几帧再看。
     let settle = |cx: &mut VisualTestContext| {
         for _ in 0..8 {
@@ -220,7 +221,8 @@ fn the_composer_keeps_tab_and_shift_tab(cx: &mut TestAppContext) {
     let begin = Instant::now();
     let sub = loop {
         settle(cx);
-        if let Some(sub) = sub_id.lock().unwrap().clone() {
+        let sub = sub_id.lock().unwrap().clone();
+        if let Some(sub) = sub {
             break sub;
         }
         assert!(

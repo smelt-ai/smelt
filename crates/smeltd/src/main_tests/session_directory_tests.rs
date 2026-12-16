@@ -95,32 +95,69 @@ fn archiving_a_copilot_terminal_keeps_the_exact_resume_identity() {
         let automations = new_test_automation_store();
         for archived in [true, true, false] {
             workspace_directory::archive_conversation(
-                &store, &conversation.id, archived, &sessions, &acp_sessions, &automations, &hub,
-            ).unwrap();
+                &store,
+                &conversation.id,
+                archived,
+                &sessions,
+                &acp_sessions,
+                &automations,
+                &hub,
+            )
+            .unwrap();
             assert_eq!(
-                with_session_directory(|d| d.resume_launch(&original.id)).flatten()
+                with_session_directory(|d| d.resume_launch(&original.id))
+                    .flatten()
                     .map(|launch| launch.run),
                 Some("copilot --allow-all --resume=original-copilot-session".into()),
                 "归档/恢复不能把 provider 对话 ID 当成已删除的终端身份清掉",
             );
         }
         assert_eq!(
-            SessionDirectory::restore_from_disk().resume_launch(&original.id).map(|launch| launch.run),
+            SessionDirectory::restore_from_disk()
+                .resume_launch(&original.id)
+                .map(|launch| launch.run),
             Some("copilot --allow-all --resume=original-copilot-session".into()),
         );
         workspace_directory::archive_conversation(
-            &store, &conversation.id, true, &sessions, &acp_sessions, &automations, &hub,
-        ).unwrap();
+            &store,
+            &conversation.id,
+            true,
+            &sessions,
+            &acp_sessions,
+            &automations,
+            &hub,
+        )
+        .unwrap();
         workspace_directory::delete_conversation(
-            &store, &conversation.id, &sessions, &acp_sessions, &automations, &hub,
-        ).unwrap();
+            &store,
+            &conversation.id,
+            &sessions,
+            &acp_sessions,
+            &automations,
+            &hub,
+        )
+        .unwrap();
         assert!(!with_session_directory(|d| d.contains(&original.id)).unwrap());
         assert!(store.workspace_directory().unwrap().1.sessions.is_empty());
-        assert!(SessionDirectory::restore_from_disk().resume_launch(&original.id).is_none());
+        assert!(
+            SessionDirectory::restore_from_disk()
+                .resume_launch(&original.id)
+                .is_none()
+        );
         let restore = workspace_directory::archive_conversation(
-            &store, &conversation.id, false, &sessions, &acp_sessions, &automations, &hub,
-        ).unwrap_err();
-        assert_eq!(restore.code, smelt_runtime_client::protocol::control::ControlErrorCode::NotFound);
+            &store,
+            &conversation.id,
+            false,
+            &sessions,
+            &acp_sessions,
+            &automations,
+            &hub,
+        )
+        .unwrap_err();
+        assert_eq!(
+            restore.code,
+            smelt_runtime_client::protocol::control::ControlErrorCode::NotFound
+        );
     });
 }
 
@@ -166,7 +203,9 @@ fn archiving_a_live_terminal_saves_identity_before_stopping_the_process() {
                 id: id.into(),
                 cols: 80,
                 rows: 24,
-                cwd: path.parent().map(|path| path.to_string_lossy().into_owned()),
+                cwd: path
+                    .parent()
+                    .map(|path| path.to_string_lossy().into_owned()),
                 launch: None,
                 create_if_missing: true,
             },
@@ -174,7 +213,8 @@ fn archiving_a_live_terminal_saves_identity_before_stopping_the_process() {
             &acp_sessions,
             &hub,
             |_, _| (),
-        ).unwrap();
+        )
+        .unwrap();
         let live = sessions.live(id).unwrap();
         let before = {
             let mut state = live.state.lock().unwrap();
@@ -196,8 +236,13 @@ fn archiving_a_live_terminal_saves_identity_before_stopping_the_process() {
         };
         workspace_directory::create_conversation(&store, &conversation, &hub).unwrap();
         let result = workspace_directory::archive_conversation(
-            &store, &conversation.id, true, &sessions, &acp_sessions,
-            &new_test_automation_store(), &hub,
+            &store,
+            &conversation.id,
+            true,
+            &sessions,
+            &acp_sessions,
+            &new_test_automation_store(),
+            &hub,
         );
         if result.is_err() {
             let _ = kill_terminal_session(id, &sessions, &hub);
@@ -205,12 +250,17 @@ fn archiving_a_live_terminal_saves_identity_before_stopping_the_process() {
         result.unwrap();
         assert!(sessions.live(id).is_none());
         assert_eq!(
-            with_session_directory(|d| d.resume_launch(id)).flatten().map(|launch| launch.run),
+            with_session_directory(|d| d.resume_launch(id))
+                .flatten()
+                .map(|launch| launch.run),
             Some("copilot --allow-all --resume=original-live-copilot-session".into()),
         );
         forget_session(&hub, id, before.instance);
         assert_eq!(
-            SessionDirectory::restore_from_disk().resume_launch(id).unwrap().run,
+            SessionDirectory::restore_from_disk()
+                .resume_launch(id)
+                .unwrap()
+                .run,
             "copilot --allow-all --resume=original-live-copilot-session",
         );
     });
@@ -258,11 +308,8 @@ fn subscribe_snapshot_includes_recovered_sessions() {
 
         let sessions = new_sessions();
         let acp_sessions = new_test_acp_sessions();
-        let snapshot = collect_subscription_snapshot(
-            &sessions,
-            &acp_sessions,
-            AutomationFile::default(),
-        );
+        let snapshot =
+            collect_subscription_snapshot(&sessions, &acp_sessions, AutomationFile::default());
         assert_eq!(snapshot.sessions.len(), 1);
         assert_eq!(snapshot.sessions[0].id, "ghost-1");
         assert!(!snapshot.sessions[0].runtime);
@@ -308,11 +355,8 @@ fn kill_recovered_session_removes_identity() {
         assert!(!with_session_directory(|d| d.contains("ghost-1")).unwrap_or(false));
         let reloaded = SessionDirectory::restore_from_disk();
         assert!(reloaded.snapshot().is_empty());
-        let snapshot = collect_subscription_snapshot(
-            &sessions,
-            &acp_sessions,
-            AutomationFile::default(),
-        );
+        let snapshot =
+            collect_subscription_snapshot(&sessions, &acp_sessions, AutomationFile::default());
         assert!(snapshot.sessions.is_empty());
     });
 }
@@ -380,11 +424,8 @@ fn live_acp_wins_over_recovered_identity_in_snapshot() {
             state.title = Some("已恢复运行".to_string());
         }
 
-        let snapshot = collect_subscription_snapshot(
-            &sessions,
-            &acp_sessions,
-            AutomationFile::default(),
-        );
+        let snapshot =
+            collect_subscription_snapshot(&sessions, &acp_sessions, AutomationFile::default());
         let same_id = snapshot
             .sessions
             .iter()
@@ -560,7 +601,9 @@ fn reopened_terminal_without_hooks_keeps_resume_identity_across_another_restart(
             sessions.snapshot().into_iter().map(|(id, _)| id).collect();
         assert!(open_terminals.contains("resume-term"));
         with_session_directory(|d| d.keep_resumable_terminals(&open_terminals));
-        let _ = session.child.terminate_and_wait(TERMINAL_CHILD_REAP_TIMEOUT);
+        let _ = session
+            .child
+            .terminate_and_wait(TERMINAL_CHILD_REAP_TIMEOUT);
 
         // 第二次重启：续接身份和续接命令都还在。
         let next = SessionDirectory::restore_from_disk();

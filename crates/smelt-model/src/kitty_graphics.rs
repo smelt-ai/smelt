@@ -132,8 +132,8 @@ impl GraphicsSplitter {
                     let matched = usize::from(matched);
                     if matched < SIZE_QUERY_PREFIX.len() && b == SIZE_QUERY_PREFIX[matched] {
                         self.state = SplitState::Query(matched as u8 + 1);
-                    } else if let Some(query) = SizeQuery::from_digit(b)
-                        .filter(|_| matched == SIZE_QUERY_PREFIX.len())
+                    } else if let Some(query) =
+                        SizeQuery::from_digit(b).filter(|_| matched == SIZE_QUERY_PREFIX.len())
                     {
                         self.state = SplitState::SizeQuery(query);
                     } else {
@@ -1078,7 +1078,10 @@ mod tests {
     /// 对不上的 CSI 不多拆：和以前一样，ESC 开头交出一段，后面接着普通字节。
     #[test]
     fn other_csi_passes_through_in_as_few_pieces_as_before() {
-        assert_eq!(split(&[b"a\x1b[38;2;1;2;3mb"]), ["B:a", "B:\x1b[", "B:38;2;1;2;3mb"]);
+        assert_eq!(
+            split(&[b"a\x1b[38;2;1;2;3mb"]),
+            ["B:a", "B:\x1b[", "B:38;2;1;2;3mb"]
+        );
         assert_eq!(split(&[b"\x1b[1Hx"]), ["B:\x1b[1", "B:Hx"]);
     }
 

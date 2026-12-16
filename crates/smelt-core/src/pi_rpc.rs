@@ -1594,11 +1594,7 @@ fn publish_model_event(state: &PiState, event_tx: &smol::channel::Sender<Convers
                 let val = format!("{}/{}", cp.id, m.id);
                 let list = providers.entry(cp.id.clone()).or_default();
                 if !list.iter().any(|(v, _)| v == &val) {
-                    let display = if m.name.is_empty() {
-                        m.id.clone()
-                    } else {
-                        m.name
-                    };
+                    let display = if m.name.is_empty() { m.id } else { m.name };
                     list.push((val, display));
                 }
             }
@@ -2877,9 +2873,7 @@ async fn handle_rewind_list_response<W: AsyncWrite + Unpin>(
             abort_rewind(
                 event_tx,
                 in_flight_rpc,
-                RuntimeNote::RewindFailed {
-                    detail: error.to_string(),
-                },
+                RuntimeNote::RewindFailed { detail: error },
             );
             return Ok(());
         }
@@ -2905,9 +2899,7 @@ async fn handle_rewind_list_response<W: AsyncWrite + Unpin>(
         Err(error) => abort_rewind(
             event_tx,
             in_flight_rpc,
-            RuntimeNote::RewindFailed {
-                detail: error.to_string(),
-            },
+            RuntimeNote::RewindFailed { detail: error },
         ),
     }
     Ok(())
@@ -2964,9 +2956,7 @@ async fn handle_rewind_fork_response<W: AsyncWrite + Unpin>(
             abort_rewind(
                 event_tx,
                 in_flight_rpc,
-                RuntimeNote::RewindFailed {
-                    detail: error.to_string(),
-                },
+                RuntimeNote::RewindFailed { detail: error },
             );
             return Ok(());
         }
@@ -6064,7 +6054,7 @@ mod tests {
             },
         });
         handle_event(
-            serde_json::json!({"type": "message_end", "message": message.clone()}),
+            serde_json::json!({"type": "message_end", "message": message}),
             &event_tx,
             &outbound_tx,
             &mut state,

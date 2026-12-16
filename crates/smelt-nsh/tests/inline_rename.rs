@@ -484,7 +484,7 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
     let shell_holder_init = shell_holder.clone();
     let (_, cx) = cx.add_window_view(|window, cx| {
         let shell = cx.new(|cx| {
-            let shell = MainShell::new(
+            MainShell::new(
                 ShellConfig {
                     sources: vec![SourceDir {
                         path: repo_plugins,
@@ -502,8 +502,7 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
                 },
                 window,
                 cx,
-            );
-            shell
+            )
         });
         *shell_holder_init.borrow_mut() = Some(shell.clone());
         WorkspaceHarness {
@@ -838,7 +837,9 @@ fn inline_rename_can_be_cancelled_and_dismissed(cx: &mut TestAppContext) {
             .iter()
             .copied()
             .find(|&(_, _, w, h)| (w - 352.).abs() <= 4. && (h - 28.).abs() <= 2.)
-            .unwrap_or_else(|| panic!("应画有新建会话面板第一行高亮底块（352×28），quads={quads:?}"));
+            .unwrap_or_else(|| {
+                panic!("应画有新建会话面板第一行高亮底块（352×28），quads={quads:?}")
+            });
         let keycap = quads
             .iter()
             .copied()

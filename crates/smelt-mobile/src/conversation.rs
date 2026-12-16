@@ -45,8 +45,8 @@ use smelt_runtime_client::protocol::write_json_line;
 use smelt_runtime_client::{RequestError, RuntimeClient, RuntimeStream};
 
 use crate::api::conversation::{
-    ConversationEntry, ConversationEvent, ConversationEventKind, ElicitationTextInput, ImageData,
-    ImageInput, SendFailureKind, SendMessageError, SessionSkill, SessionSkills,
+    ConversationEvent, ConversationEventKind, ElicitationTextInput, ImageData, ImageInput,
+    SendFailureKind, SendMessageError, SessionSkill, SessionSkills,
 };
 use crate::api::error::{SmeltError, SmeltErrorKind, error, outdated_kind};
 use crate::api::fleet::ConnectionState;

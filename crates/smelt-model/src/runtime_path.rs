@@ -435,7 +435,10 @@ mod tests {
         assert_eq!(Posix.parent(""), None);
         assert_eq!(Posix.parent("src/main.rs"), Some("src".into()));
         assert_eq!(Posix.parent("src"), Some("".into()));
-        assert_eq!(Posix.parent("/home/u/proj/./src"), Some("/home/u/proj".into()));
+        assert_eq!(
+            Posix.parent("/home/u/proj/./src"),
+            Some("/home/u/proj".into())
+        );
     }
 
     #[test]
@@ -460,11 +463,15 @@ mod tests {
             Some("src/main.rs")
         );
         assert_eq!(
-            Posix.strip_prefix("/home/u/proj/src", "/home/u/proj/").as_deref(),
+            Posix
+                .strip_prefix("/home/u/proj/src", "/home/u/proj/")
+                .as_deref(),
             Some("src")
         );
         assert_eq!(
-            Posix.strip_prefix("/home/u/proj", "/home/u/proj").as_deref(),
+            Posix
+                .strip_prefix("/home/u/proj", "/home/u/proj")
+                .as_deref(),
             Some("")
         );
         assert_eq!(
@@ -512,9 +519,15 @@ mod tests {
     /// 不换分隔符，不按 Windows 拆，也不大小写不敏感地比较。
     #[test]
     fn posix_names_that_look_like_windows_stay_posix() {
-        assert_eq!(Posix.join("/home/u/proj", r"a\b.txt"), r"/home/u/proj/a\b.txt");
+        assert_eq!(
+            Posix.join("/home/u/proj", r"a\b.txt"),
+            r"/home/u/proj/a\b.txt"
+        );
         assert_eq!(Posix.join("/home/u/proj", r"C:\x"), r"/home/u/proj/C:\x");
-        assert_eq!(Posix.parent(r"/home/u/proj/a\b.txt"), Some("/home/u/proj".into()));
+        assert_eq!(
+            Posix.parent(r"/home/u/proj/a\b.txt"),
+            Some("/home/u/proj".into())
+        );
         assert_eq!(Posix.file_name(r"/home/u/proj/a\b.txt"), Some(r"a\b.txt"));
         assert_eq!(Posix.file_name(r"a\b.txt"), Some(r"a\b.txt"));
         assert_eq!(Posix.parent("C:/proj"), Some("C:".into()));
@@ -531,9 +544,15 @@ mod tests {
     #[test]
     fn windows_join_keeps_drive_and_absolute_child() {
         assert_eq!(Windows.join(r"C:\proj", "src"), r"C:\proj\src");
-        assert_eq!(Windows.join(r"C:\proj", "src/main.rs"), r"C:\proj\src\main.rs");
+        assert_eq!(
+            Windows.join(r"C:\proj", "src/main.rs"),
+            r"C:\proj\src\main.rs"
+        );
         assert_eq!(Windows.join(r"C:\proj", "D:/other"), "D:/other");
-        assert_eq!(Windows.join(r"C:\proj", r"\\server\share"), r"\\server\share");
+        assert_eq!(
+            Windows.join(r"C:\proj", r"\\server\share"),
+            r"\\server\share"
+        );
     }
 
     #[test]

@@ -13,7 +13,7 @@ use smelt_runtime_client::protocol::control::ControlResponse;
 
 use super::merge::tests::{assistant, snapshot, snapshot_json};
 use super::*;
-use crate::api::conversation::ConversationPhase;
+use crate::api::conversation::{ConversationEntry, ConversationPhase};
 
 const SESSION: &str = "acp-1";
 const ENDPOINT: &str = "runtime-endpoint";

@@ -1459,11 +1459,13 @@ pub fn note_memory_write(state: &mut AcpSessionState, agent_id: &str, change: Me
         .as_ref()
         .map_or(0, |changes| changes.id + 1);
     let id = unix_time_ms().max(floor);
-    let changes = state.memory_changes.get_or_insert_with(|| MemoryChangesView {
-        id,
-        agent_id: agent_id.to_string(),
-        entries: Vec::new(),
-    });
+    let changes = state
+        .memory_changes
+        .get_or_insert_with(|| MemoryChangesView {
+            id,
+            agent_id: agent_id.to_string(),
+            entries: Vec::new(),
+        });
     changes.id = id;
     changes.agent_id = agent_id.to_string();
     match changes
@@ -1503,9 +1505,11 @@ pub fn resolve_memory_change(
     if layer == AgentMemoryLayer::Agent && changes.agent_id != agent_id {
         return false;
     }
-    let Some(index) = changes.entries.iter().position(|entry| {
-        entry.layer == layer && entry.file_name.eq_ignore_ascii_case(file_name)
-    }) else {
+    let Some(index) = changes
+        .entries
+        .iter()
+        .position(|entry| entry.layer == layer && entry.file_name.eq_ignore_ascii_case(file_name))
+    else {
         return false;
     };
     // 已经生效的再采纳一次没有要办的事。

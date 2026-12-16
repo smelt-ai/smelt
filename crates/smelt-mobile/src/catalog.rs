@@ -32,10 +32,10 @@ use serde_json::{Value, json};
 use smelt_model::automation::AutomationRun;
 use smelt_model::control_api::{
     AgentDefinitionIdParams, AgentDefinitionList, AutomationDelete, AutomationGet, AutomationList,
-    AutomationRunOnce, AutomationUpsertCall,
-    AutomationSetEnabled, AutomationSetEnabledParams, NewSessionCatalog, NewSessionCatalogParams,
-    NewSessionCatalogResult, SessionAgentBindings, SessionCreate, SessionCreateKind,
-    SessionCreateParams, SessionDelete, SessionIdParams, WorkspaceProjectOpen,
+    AutomationRunOnce, AutomationSetEnabled, AutomationSetEnabledParams, AutomationUpsertCall,
+    NewSessionCatalog, NewSessionCatalogParams, NewSessionCatalogResult, SessionAgentBindings,
+    SessionCreate, SessionCreateKind, SessionCreateParams, SessionDelete, SessionIdParams,
+    WorkspaceProjectOpen,
 };
 use smelt_model::daemon_state::{
     DaemonStateEvent, DaemonStateEventClient, SubscriptionShape, daemon_reconnect_backoff,

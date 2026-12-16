@@ -451,12 +451,9 @@ fn runtime_ids_cannot_be_shared_across_terminal_and_acp() {
     let sessions = new_sessions();
     let acp = new_test_acp_sessions();
     sessions.insert_for_test("shared", make_dummy_session(24, 80));
+    assert!(runtime_id_taken_by_other_kind("shared", &sessions, &acp, RuntimeKind::Acp).is_some());
     assert!(
-        runtime_id_taken_by_other_kind("shared", &sessions, &acp, RuntimeKind::Acp).is_some()
-    );
-    assert!(
-        runtime_id_taken_by_other_kind("shared", &sessions, &acp, RuntimeKind::Terminal)
-            .is_none()
+        runtime_id_taken_by_other_kind("shared", &sessions, &acp, RuntimeKind::Terminal).is_none()
     );
 }
 

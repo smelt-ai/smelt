@@ -77,6 +77,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use futures::{AsyncBufReadExt, AsyncWriteExt, StreamExt};
 
+use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
+use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::v1::schema::{
     AgentRequest, BooleanConfigOptionCapabilities, CancelNotification, ClientCapabilities,
     ClientSessionCapabilities, ContentBlock, CreateElicitationRequest, CreateElicitationResponse,
@@ -85,21 +87,18 @@ use agent_client_protocol::v1::schema::{
     ElicitationPropertySchema, ElicitationSchema, ElicitationUrlCapabilities, EnvVariable,
     FileSystemCapabilities, ImageContent, Implementation, InitializeRequest, KillTerminalRequest,
     KillTerminalResponse, LoadSessionRequest, McpServer, McpServerStdio, MultiSelectItems,
-    NewSessionRequest, Plan,
-    PlanCapabilities, PlanEntry, PlanEntryPriority, PlanEntryStatus, PlanUpdate, PlanUpdateContent,
-    PromptRequest, PromptResponse, ReadTextFileRequest, ReadTextFileResponse,
-    ReleaseTerminalRequest, ReleaseTerminalResponse, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
-    SessionConfigId, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigOptionValue, SessionConfigOptionsCapabilities, SessionConfigSelectOption,
-    SessionConfigSelectOptions, SessionConfigValueId, SessionId, SessionModeState,
-    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, StopReason,
-    TerminalOutputRequest, TerminalOutputResponse, ToolCall, ToolCallId, ToolCallUpdate,
-    WaitForTerminalExitRequest, WaitForTerminalExitResponse, WriteTextFileRequest,
+    NewSessionRequest, Plan, PlanCapabilities, PlanEntry, PlanEntryPriority, PlanEntryStatus,
+    PlanUpdate, PlanUpdateContent, PromptRequest, PromptResponse, ReadTextFileRequest,
+    ReadTextFileResponse, ReleaseTerminalRequest, ReleaseTerminalResponse,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionConfigId, SessionConfigKind, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigOptionValue, SessionConfigOptionsCapabilities,
+    SessionConfigSelectOption, SessionConfigSelectOptions, SessionConfigValueId, SessionId,
+    SessionModeState, SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
+    StopReason, TerminalOutputRequest, TerminalOutputResponse, ToolCall, ToolCallId,
+    ToolCallUpdate, WaitForTerminalExitRequest, WaitForTerminalExitResponse, WriteTextFileRequest,
     WriteTextFileResponse,
 };
-use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
-use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::v1::{
     ActiveSession, ConnectionTo, Responder, SessionMessage, SessionSetup,
 };
@@ -970,7 +969,7 @@ fn prove_process_group_dead_inner(pid: i32, timeout: Duration, reap_child: bool)
     }
     #[cfg(unix)]
     {
-    prove_unix_process_group_dead(pid, timeout, reap_child)
+        prove_unix_process_group_dead(pid, timeout, reap_child)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -3382,8 +3381,8 @@ fn smelt_agent_invocation(
     if let Some(adapter) = args.first().and_then(|sub| embedded_adapter(sub)) {
         use_local_adapter_cli(adapter, user_env, search_path)?;
     }
-    let executable =
-        smelt_agent().map_err(|error| agent_client_protocol::Error::internal_error().data(error))?;
+    let executable = smelt_agent()
+        .map_err(|error| agent_client_protocol::Error::internal_error().data(error))?;
     Ok(std::iter::once(executable.to_string_lossy().into_owned())
         .chain(args.iter().map(|arg| arg.to_string()))
         .collect())
@@ -5697,13 +5696,14 @@ mod path_resolve_tests {
 
     #[test]
     fn build_agent_args_overlays_structured_env_on_legacy_prefixes() {
-        let launch =
-            ConversationLaunchSpec::from_command("CLAUDE_CONFIG_DIR=/legacy/path /bin/sh --version")
-                .with_env(
-                    "CLAUDE_CONFIG_DIR",
-                    "~/Library/Application Support/Claude Quant",
-                )
-                .with_env("XDG_CONFIG_HOME", "~/.config");
+        let launch = ConversationLaunchSpec::from_command(
+            "CLAUDE_CONFIG_DIR=/legacy/path /bin/sh --version",
+        )
+        .with_env(
+            "CLAUDE_CONFIG_DIR",
+            "~/Library/Application Support/Claude Quant",
+        )
+        .with_env("XDG_CONFIG_HOME", "~/.config");
 
         let args = build_agent_args(&launch, "/bin:/usr/bin").expect("launch args");
         let home = dirs::home_dir().unwrap();

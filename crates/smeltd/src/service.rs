@@ -121,7 +121,9 @@ fn call_with_timeout<C: smelt_runtime_client::protocol::control::ControlCall>(
 
 /// 远程访问没开就打开（保留已配的自建 relay），等它真正跑起来。
 fn ensure_remote_running() -> Result<(), String> {
-    use smelt_core::control_api::{RemoteConfigGet, RemoteConfigSet, RemoteStatus, RemoteStatusWait};
+    use smelt_core::control_api::{
+        RemoteConfigGet, RemoteConfigSet, RemoteStatus, RemoteStatusWait,
+    };
     use smelt_core::remote_config::{
         REMOTE_STATUS_WAIT_MAX, RemoteAccessState, RemoteStatusWaitParams,
     };

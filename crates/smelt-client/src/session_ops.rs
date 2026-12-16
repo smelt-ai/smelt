@@ -10,7 +10,6 @@ use smelt_model::session_control::*;
 use smelt_runtime_client::RuntimeClient;
 use smelt_runtime_client::protocol::daemon::DaemonOperation;
 
-
 pub fn submit_automation_command(
     runtime: &RuntimeClient,
     command: &smelt_model::automation::AutomationCommand,

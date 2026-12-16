@@ -126,7 +126,8 @@ pub fn list_conversations(override_dir: Option<&str>, want_cwd: &str) -> Vec<Con
 /// hook 的超时还长），下一次 hook 再问。
 pub fn conversation_title(override_dir: Option<&str>, conversation_id: &str) -> Option<String> {
     let conn = open_readonly(&summaries_db(override_dir))?;
-    conn.busy_timeout(std::time::Duration::from_millis(250)).ok()?;
+    conn.busy_timeout(std::time::Duration::from_millis(250))
+        .ok()?;
     let title: String = conn
         .query_row(
             "select title from conversation_summaries where conversation_id = ?1",
@@ -146,11 +147,7 @@ pub fn workspace_matches(workspace_uris: &str, want_cwd: &str) -> bool {
     workspace_matches_in(PathStyle::LOCAL, workspace_uris, want_cwd)
 }
 
-pub(crate) fn workspace_matches_in(
-    style: PathStyle,
-    workspace_uris: &str,
-    want_cwd: &str,
-) -> bool {
+pub(crate) fn workspace_matches_in(style: PathStyle, workspace_uris: &str, want_cwd: &str) -> bool {
     if want_cwd.trim().is_empty() {
         return false;
     }
@@ -280,7 +277,10 @@ fn read_varint(buf: &[u8], mut i: usize) -> Option<(u64, usize)> {
 }
 
 fn is_leaf_string_path(path: &str) -> bool {
-    matches!(path, "19.2" | "19.3.1" | "20.1" | "20.8" | "20.7.2" | "20.7.3")
+    matches!(
+        path,
+        "19.2" | "19.3.1" | "20.1" | "20.8" | "20.7.2" | "20.7.3"
+    )
 }
 
 /// 递归遍历。返回 `None` = 这段字节不是合法 protobuf。

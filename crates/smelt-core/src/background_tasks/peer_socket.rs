@@ -13,8 +13,10 @@ use std::thread::{self, JoinHandle};
 
 use super::{
     PeerRequestHandler, TaskListener, TaskStream, WakeReader, WakeWriter, bind_control_listener,
-    drain_wake, poke_stream, poll_ready, wake_pair,
+    poke_stream, wake_pair,
 };
+#[cfg(unix)]
+use super::{drain_wake, poll_ready};
 
 /// `smeltd --peer-mcp` 读取的会话专属 peer 套接字路径。
 pub const SMELT_PEER_SOCK_ENV: &str = "SMELT_PEER_SOCK";
@@ -280,6 +282,7 @@ mod tests {
         assert_eq!(listed["echoOp"], "session_list");
         assert_eq!(listed["query"], "codex");
 
+        #[cfg(unix)]
         let path = sock.socket_path().to_path_buf();
         drop(sock);
         #[cfg(unix)]

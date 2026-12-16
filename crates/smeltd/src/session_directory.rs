@@ -406,7 +406,10 @@ impl SessionDirectory {
             );
         }
         if incoming.instance != 0 {
-            let watermark = state.retired_instances.entry(incoming.id.clone()).or_default();
+            let watermark = state
+                .retired_instances
+                .entry(incoming.id.clone())
+                .or_default();
             *watermark = (*watermark).max(incoming.instance);
         }
         let dormant = SessionRecord::from_state(incoming).into_state(now_unix());
@@ -795,11 +798,17 @@ mod tests {
             let old = sample_state("s1");
             directory.upsert(&old);
             directory.suspend_instance(&old).unwrap();
-            assert_eq!(directory.resume_launch("s1").unwrap().run, "claude --resume conv-1");
+            assert_eq!(
+                directory.resume_launch("s1").unwrap().run,
+                "claude --resume conv-1"
+            );
             assert!(!directory.remove_instance("s1", old.instance));
             assert!(!directory.upsert(&old));
             assert_eq!(
-                SessionDirectory::restore_from_disk().resume_launch("s1").unwrap().run,
+                SessionDirectory::restore_from_disk()
+                    .resume_launch("s1")
+                    .unwrap()
+                    .run,
                 "claude --resume conv-1",
             );
             let mut next = old.clone();

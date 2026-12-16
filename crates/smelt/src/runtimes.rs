@@ -1114,11 +1114,7 @@ pub(crate) fn set_status(key: &RuntimeKey, status: RuntimeStatus, cx: &mut gpui:
 }
 
 /// 记下一台机器在这边的名字、系统：对端节点记在本机运行时，旧直连机器记在客户端库。后台写。
-fn save_machine(
-    connection: smelt_client_store::RuntimeConnection,
-    peer: bool,
-    what: &'static str,
-) {
+fn save_machine(connection: smelt_client_store::RuntimeConnection, peer: bool, what: &'static str) {
     smelt_sys::blocking::spawn_detached(move || {
         let saved = if peer {
             local()
@@ -1447,7 +1443,7 @@ fn migrate(
     local
         .call::<PeerUpdate>(
             &smelt_model::peer_node::PeerUpdateParams {
-                runtime_id: peer.runtime_id.clone(),
+                runtime_id: peer.runtime_id,
                 name: Some(connection.name.clone()),
                 os: connection.os.clone(),
                 ..Default::default()

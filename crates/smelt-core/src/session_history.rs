@@ -468,7 +468,8 @@ pub fn codex_thread_title(override_dir: Option<&str>, thread_id: &str) -> Option
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .ok()?;
-    conn.busy_timeout(std::time::Duration::from_millis(250)).ok()?;
+    conn.busy_timeout(std::time::Duration::from_millis(250))
+        .ok()?;
     let (name, title): (Option<String>, Option<String>) = conn
         .query_row(
             "select name, title from threads where id = ?1 and archived = 0",
@@ -559,9 +560,7 @@ fn summarize_codex_session_with(
         return None;
     }
     let payload = meta.get("payload")?;
-    let Some(session_cwd) = payload.get("cwd").and_then(|v| v.as_str()) else {
-        return None;
-    };
+    let session_cwd = payload.get("cwd").and_then(|v| v.as_str())?;
     if !same_cwd(session_cwd, want_cwd) {
         return None; // 先过滤 cwd，不匹配就不用往下解析整份文件
     }
@@ -786,13 +785,10 @@ fn summarize_grok_session_with(
     let summary_path = session_dir.join("summary.json");
     let text = fs.read_to_string(&summary_path).ok()?;
     let summary: Value = serde_json::from_str(&text).ok()?;
-    let Some(session_cwd) = summary
+    let session_cwd = summary
         .get("info")
         .and_then(|i| i.get("cwd"))
-        .and_then(|v| v.as_str())
-    else {
-        return None;
-    };
+        .and_then(|v| v.as_str())?;
     if !same_cwd(session_cwd, want_cwd) {
         return None;
     }

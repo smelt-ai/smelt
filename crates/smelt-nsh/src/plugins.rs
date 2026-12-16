@@ -418,6 +418,7 @@ impl Plugins {
     }
 
     /// 无共享可变状态地把单个插件（或共享模块插件）打包为 JS 文本，可由上层多线程并行调用。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn compile_source_to_js(
         stage: &Path,
         ui_sets: &[SetDescription],

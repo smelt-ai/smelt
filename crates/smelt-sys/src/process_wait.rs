@@ -436,9 +436,8 @@ fn wait_until_any_exit_os(pids: &[i32], timeout: Duration) -> Option<i32> {
     let raw: Vec<HANDLE> = handles.iter().map(|(_, handle)| *handle).collect();
     let millis = u32::try_from(timeout.as_millis()).unwrap_or(INFINITE.saturating_sub(1));
     // SAFETY: raw 里都是本函数打开的有效句柄，长度如实传入，不超过 64（上面满 64 就停）。
-    let waited = unsafe {
-        WaitForMultipleObjects(raw.len() as u32, raw.as_ptr(), 0, millis.max(1))
-    };
+    let waited =
+        unsafe { WaitForMultipleObjects(raw.len() as u32, raw.as_ptr(), 0, millis.max(1)) };
     let result = usize::try_from(waited.wrapping_sub(WAIT_OBJECT_0))
         .ok()
         .filter(|index| *index < handles.len())
@@ -513,6 +512,7 @@ fn wait_for_pid_windows(
 
 /// 没有进程退出事件时，把剩余截止时间一次睡完再查。中途被叫醒就再睡剩下的，
 /// 不会改成几毫秒一轮。
+#[cfg(unix)]
 fn wait_by_parking(pids: &[i32], timeout: Duration) -> Option<i32> {
     let deadline = std::time::Instant::now() + timeout;
     loop {

@@ -108,10 +108,12 @@ impl FakeRuntime {
             }
             Some("input") => {
                 self.inputs.lock().unwrap().push(request);
-                if let Some(started) = self.first_input_started.lock().unwrap().take() {
+                let started = self.first_input_started.lock().unwrap().take();
+                if let Some(started) = started {
                     let _ = started.send(());
                 }
-                if let Some(release) = self.first_input_release.lock().unwrap().take() {
+                let release = self.first_input_release.lock().unwrap().take();
+                if let Some(release) = release {
                     let _ = release.recv();
                 }
                 let reply = self.input_reply.lock().unwrap().clone();

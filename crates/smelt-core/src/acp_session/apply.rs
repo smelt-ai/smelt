@@ -308,16 +308,18 @@ pub fn apply_event(state: &mut AcpSessionState, ev: ConversationEvent) -> ApplyO
             // 审批请求里的 tool_call 是稀疏的，常常只有标题。认不出对象时，拿之前那条
             // tool_call 记下的参数再认一次，卡片才看得出要批的是哪个网址、哪条命令。
             let (question, details) = match details {
-                crate::acp_session::ApprovalDetailsView::Generic => crate::acp_conn::permission_view(
-                    Some(&question),
-                    &tool_call_id,
-                    None,
-                    state
-                        .tool_debug
-                        .get(&tool_call_id)
-                        .and_then(|debug| debug.raw_input.as_ref()),
-                    &[],
-                ),
+                crate::acp_session::ApprovalDetailsView::Generic => {
+                    crate::acp_conn::permission_view(
+                        Some(&question),
+                        &tool_call_id,
+                        None,
+                        state
+                            .tool_debug
+                            .get(&tool_call_id)
+                            .and_then(|debug| debug.raw_input.as_ref()),
+                        &[],
+                    )
+                }
                 details => (question, details),
             };
             apply_permission(
@@ -847,7 +849,8 @@ fn apply_tool_call(state: &mut AcpSessionState, outcome: &mut ApplyOutcome, tc: 
     } else {
         tc.title
     };
-    let mut entry = AcpEntry::tool_call(tool_call_id.clone(), title, tool_kind, tool_status, output);
+    let mut entry =
+        AcpEntry::tool_call(tool_call_id.clone(), title, tool_kind, tool_status, output);
     maybe_attach_acp_peer_send(&mut entry, tc.raw_input.as_ref(), tc.raw_output.as_ref());
     outcome.entries_offset = push_tool_entry(state, entry, parent_id.as_deref(), &tool_call_id);
     if let Some(elicitation) = replayed_elicitation {

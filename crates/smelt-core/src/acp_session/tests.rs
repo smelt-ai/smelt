@@ -1236,8 +1236,10 @@ fn missing_turn_outcome_is_not_success() {
 
 #[test]
 fn idle_session_keeps_history_out_of_the_open_turn() {
-    let mut state = AcpSessionState::default();
-    state.phase = DaemonPhase::Idle;
+    let mut state = AcpSessionState {
+        phase: DaemonPhase::Idle,
+        ..Default::default()
+    };
     state.entries = vec![
         AcpEntry::User("以前".into()),
         AcpEntry::Assistant {
@@ -1272,8 +1274,10 @@ fn snapshot_phase_round_trips_daemon_phase() {
         DaemonPhase::Idle,
         DaemonPhase::Dead,
     ] {
-        let mut state = AcpSessionState::default();
-        state.phase = phase;
+        let mut state = AcpSessionState {
+            phase,
+            ..Default::default()
+        };
         if phase == DaemonPhase::Dead {
             state.end_reason = "超时".into();
         }
@@ -1285,8 +1289,10 @@ fn snapshot_phase_round_trips_daemon_phase() {
         }
     }
 
-    let mut executing = AcpSessionState::default();
-    executing.phase = DaemonPhase::ExecutingTool;
+    let executing = AcpSessionState {
+        phase: DaemonPhase::ExecutingTool,
+        ..Default::default()
+    };
     let wire = serde_json::to_value(executing.to_snapshot(true)).unwrap();
     assert_eq!(wire["phase"], "executing_tool");
 
@@ -3300,7 +3306,7 @@ fn claimed_queue_text_is_removed_once_and_only_if_returned() {
     state.queued_follow_up = vec![QueuedPrompt::new("下一回合", vec![shot.clone()])];
     let (images, follow_up) = queued_item_images(&state, "带图").unwrap();
     assert!(!follow_up);
-    assert_eq!(images, [shot.clone()]);
+    assert_eq!(images, std::slice::from_ref(&shot));
     let (images, follow_up) = queued_item_images(&state, "下一回合").unwrap();
     assert!(follow_up);
     assert_eq!(images, [shot]);
@@ -3482,7 +3488,7 @@ fn a_queued_follow_up_keeps_its_images_once_pi_takes_it() {
                 AcpEntry::UserWithImages { text: first, images: first_images },
                 AcpEntry::UserWithImages { text: second, images: second_images },
             ] if first == "看这张" && second.is_empty()
-                && *first_images == [shot.clone()] && *second_images == [shot.clone()]
+                && *first_images == [shot.clone()] && *second_images == [shot]
         ),
         "{last_two:?}"
     );
@@ -4249,8 +4255,10 @@ fn garbage_has_no_action_name() {
 /// 只收掉条目会让 `turn_timings` 指向不存在的下标，按下标取正文的地方全部错位。
 #[test]
 fn undo_prompt_sent_rolls_back_the_turn_it_opened() {
-    let mut state = AcpSessionState::default();
-    state.phase = DaemonPhase::Idle;
+    let mut state = AcpSessionState {
+        phase: DaemonPhase::Idle,
+        ..Default::default()
+    };
     let image = crate::acp_chat::AcpImage::new("image/png", "aGk=");
     crate::acp_session::begin_turn(
         &mut state,
@@ -4313,8 +4321,10 @@ fn undo_prompt_sent_refuses_a_finished_turn() {
 /// 挂起裁掉已提交前缀后（`entries_base > 0`），新回合计时必须记绝对下标，撤回也按绝对下标对齐。
 #[test]
 fn turn_timing_uses_global_index_when_entries_base_is_nonzero() {
-    let mut state = AcpSessionState::default();
-    state.phase = DaemonPhase::Idle;
+    let mut state = AcpSessionState {
+        phase: DaemonPhase::Idle,
+        ..Default::default()
+    };
     state.entries_mut().extend([
         AcpEntry::User("第一问".into()),
         AcpEntry::Assistant {
@@ -4361,20 +4371,30 @@ fn memory_change(
 fn memory_writes_in_a_turn_share_one_card_row_per_file_and_keep_created() {
     use crate::control_api::AgentMemoryLayer::{Agent, User};
     let mut state = fresh_state();
-    note_memory_write(&mut state, "a1", memory_change(Agent, "x.md", true, Some("外部内容")));
+    note_memory_write(
+        &mut state,
+        "a1",
+        memory_change(Agent, "x.md", true, Some("外部内容")),
+    );
     let first_id = state.memory_changes.as_ref().unwrap().id;
     // 同一轮里又改了一次：仍是一行，「新建」保留，状态取最新。
     note_memory_write(&mut state, "a1", memory_change(Agent, "x.md", false, None));
     note_memory_write(&mut state, "a1", memory_change(User, "x.md", false, None));
     let changes = state.memory_changes.as_ref().unwrap();
-    assert!(changes.id > first_id, "新写入要换更大的 id，关掉的卡片才会重新出现");
+    assert!(
+        changes.id > first_id,
+        "新写入要换更大的 id，关掉的卡片才会重新出现"
+    );
     assert_eq!(changes.agent_id, "a1");
     assert_eq!(changes.entries.len(), 2, "两层同名是两条记忆");
     assert!(changes.entries[0].created);
     assert_eq!(changes.entries[0].pending_reason, None);
     assert!(!changes.entries[1].created);
 
-    assert_eq!(state.to_snapshot(false).memory_changes.as_ref(), Some(changes));
+    assert_eq!(
+        state.to_snapshot(false).memory_changes.as_ref(),
+        Some(changes)
+    );
     // 流式正文帧不带信封，卡片不跟着来回拷。
     let total = state.entries_total();
     let body_only = state.to_snapshot_range_selective(false, 0, total, false, false, false);
@@ -4505,7 +4525,7 @@ fn a_letter_starting_a_turn_records_task_note_instead_of_user_bubble() {
     begin_turn(
         &mut state,
         TurnInput::Peer(delivery.clone()),
-        Some(delivery.id.clone()),
+        Some(delivery.id),
     );
     assert_eq!(state.entries().len(), 1);
     match &state.entries()[0] {
@@ -4716,7 +4736,9 @@ fn mcp_session_send_tool_call_attaches_peer_send_projection() {
     apply_event(&mut state, ConversationEvent::ToolCall(tc));
     match &state.entries()[0] {
         AcpEntry::ToolCall { peer, .. } => {
-            let send = peer.as_ref().expect("MCP session_send should populate peer");
+            let send = peer
+                .as_ref()
+                .expect("MCP session_send should populate peer");
             assert_eq!(send.to_id, "acp-codex");
             assert_eq!(send.kind, crate::acp_session::PeerMessageKind::Task);
             assert_eq!(send.text, "请帮我实现这个接口");

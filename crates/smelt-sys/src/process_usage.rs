@@ -65,8 +65,11 @@ impl ProcessSampler {
     /// 只看一个进程，不扫整张进程表。进程不在了是 `None`。
     pub fn sample_process(&mut self, pid: u32) -> Option<Usage> {
         let pid = Pid::from_u32(pid);
-        self.system
-            .refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh_kind());
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            refresh_kind(),
+        );
         self.system.process(pid).map(single_usage)
     }
 

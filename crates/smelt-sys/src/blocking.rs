@@ -36,7 +36,7 @@ pub fn spawn_detached<F>(f: F)
 where
     F: FnOnce() + Send + 'static,
 {
-    let _ = runtime().spawn_blocking(f);
+    drop(runtime().spawn_blocking(f));
 }
 
 /// 在 GPUI / 任意 async 任务里挂起等待同步阻塞闭包完成，期间不占用调用方执行器线程。

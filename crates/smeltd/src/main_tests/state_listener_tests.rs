@@ -126,10 +126,7 @@ fn pixel_queries_are_answered_once_the_desktop_reports_a_cell_size() {
 
     resize_session(&session, 80, 24, 10, 20);
     resize_session(&session, 80, 24, 10, 20);
-    assert_eq!(
-        written(session, probe),
-        "\x1b[4;480;800t\x1b[6;20;10t"
-    );
+    assert_eq!(written(session, probe), "\x1b[4;480;800t\x1b[6;20;10t");
 }
 
 /// Grok 会在启动时查询 `OSC 11`。这个用例刻意不创建任何 desktop client：守护

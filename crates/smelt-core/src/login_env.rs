@@ -388,9 +388,7 @@ mod windows_env {
         let mut merged: HashMap<String, Pending> = HashMap::new();
         for entry in machine {
             let name = entry.name.trim();
-            if name.is_empty()
-                || name.eq_ignore_ascii_case("PATH")
-                || is_machine_session_var(name)
+            if name.is_empty() || name.eq_ignore_ascii_case("PATH") || is_machine_session_var(name)
             {
                 continue;
             }
@@ -1012,7 +1010,10 @@ mod tests {
                 env.path,
                 r"C:\WINDOWS\system32;E:\Tools\;C:\Users\alice\bin;E:\AI\tools\gh\bin;C:\;D:\extra"
             );
-            assert_eq!(env.vars.get("PATH").map(String::as_str), Some(env.path.as_str()));
+            assert_eq!(
+                env.vars.get("PATH").map(String::as_str),
+                Some(env.path.as_str())
+            );
             assert_eq!(
                 env.vars
                     .keys()

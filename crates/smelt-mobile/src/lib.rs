@@ -27,6 +27,10 @@ mod connection;
 mod conversation;
 mod files;
 mod fleet;
+// 生成的代码不按本仓库规则格式化、查 lint：import 顺序和本仓库 rustfmt 风格不同，格式化了
+// 下次生成又会变回去；unsafe 块没有 `// SAFETY:` 注释，也不归我们补。
+#[rustfmt::skip]
+#[allow(clippy::all, clippy::undocumented_unsafe_blocks)]
 mod frb_generated; /* AUTO INJECTED BY flutter_rust_bridge. */
 mod highlight;
 mod iroh_dialer;

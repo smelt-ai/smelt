@@ -24,8 +24,8 @@ use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use smelt_core::kitty_graphics::{
     Command, Controls, GraphicsSplitter, Layout, MAX_COMMAND_BYTES, Piece, PixelFormat,
-    PlacementCursor, PlacementKey, Relay, SizeQuery, anchors_in, direct_layout,
-    encode_image_relay, placement_bytes, png_dimensions, virtual_layout,
+    PlacementCursor, PlacementKey, Relay, SizeQuery, anchors_in, direct_layout, encode_image_relay,
+    placement_bytes, png_dimensions, virtual_layout,
 };
 use smelt_core::osc::{OscEvent, OscScan, program_status_reply};
 
@@ -130,7 +130,6 @@ pub(crate) fn feed_output<T: EventListener>(
         }
     });
 }
-
 
 /// 一条命令的结果。
 #[derive(Default)]

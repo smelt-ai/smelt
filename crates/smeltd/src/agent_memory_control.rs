@@ -97,12 +97,13 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// 本会话读过某个记忆文件的时间。键是 `(session_id, scope, file)`，避免别的会话的 read 给这次覆盖放行。
 const READ_WINDOW_MS: i64 = 5 * 60 * 1000;
 
-fn recent_reads() -> &'static Mutex<HashMap<(String, String, String), i64>> {
-    static READS: LazyLock<Mutex<HashMap<(String, String, String), i64>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 本会话读过某个记忆文件的时间。键是 `(session_id, scope, file)`，避免别的会话的 read 给这次覆盖放行。
+type RecentReads = HashMap<(String, String, String), i64>;
+
+fn recent_reads() -> &'static Mutex<RecentReads> {
+    static READS: LazyLock<Mutex<RecentReads>> = LazyLock::new(|| Mutex::new(HashMap::new()));
     &READS
 }
 
@@ -301,11 +302,7 @@ fn show_memory_write(
         return;
     };
     acp_sessions.with_current(session_id, &slot, |session| {
-        smelt_core::acp_session::note_memory_write(
-            &mut session.reduced.lock(),
-            &agent_id,
-            change,
-        );
+        smelt_core::acp_session::note_memory_write(&mut session.reduced.lock(), &agent_id, change);
         push_acp_snapshot_since(session, false, None);
     });
 }

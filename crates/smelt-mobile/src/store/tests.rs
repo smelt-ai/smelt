@@ -197,7 +197,7 @@ fn accents_take_the_least_used_smallest_index() {
     assert_eq!(next_accent(&[0, 1, 3]), 2);
     let full: Vec<i64> = (0..ACCENT_COUNT as i64).collect();
     assert_eq!(next_accent(&full), 0, "用满了从头再来");
-    let mut more = full.clone();
+    let mut more = full;
     more.extend([0, 1]);
     assert_eq!(next_accent(&more), 2);
 

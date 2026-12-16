@@ -576,7 +576,10 @@ fn wait_for_dir_delete_windows(path: &Path, timeout: std::time::Duration) {
     };
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
-    let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) else {
+    let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    else {
         park_without_dir_notification(timeout);
         return;
     };
@@ -1919,13 +1922,13 @@ mod tests {
 
 #[cfg(test)]
 mod pi_model_settings_integration_tests {
+    #[cfg(unix)]
+    use crate::pi_model_settings::write_json_file;
     use crate::pi_model_settings::{
         PiCustomModel, PiCustomProvider, PiDefaultModelConfig, PiModelRef,
         load_pi_model_settings_at, remove_pi_custom_provider_at, save_pi_custom_provider_at,
         save_pi_default_model_at,
     };
-    #[cfg(unix)]
-    use crate::pi_model_settings::write_json_file;
     #[cfg(unix)]
     use std::path::Path;
 

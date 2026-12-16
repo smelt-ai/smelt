@@ -1,8 +1,8 @@
 use std::{fs, path::Path, process::Command};
 
-use smelt_git::project_repository::{
-    bind, clone_repository, remove_link, repository_root, validate_name,
-};
+#[cfg(unix)]
+use smelt_git::project_repository::remove_link;
+use smelt_git::project_repository::{bind, clone_repository, repository_root, validate_name};
 
 #[test]
 fn repository_names_cannot_escape_the_project_catalog() {

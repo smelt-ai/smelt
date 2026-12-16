@@ -620,11 +620,9 @@ fn bind_with_backoff(
             drop(
                 state
                     .changed
-                    .wait_timeout_while(
-                        state.lock().unwrap(),
-                        Duration::from_secs(delay),
-                        |data| !data.stopping && data.generation == generation,
-                    )
+                    .wait_timeout_while(state.lock().unwrap(), Duration::from_secs(delay), |data| {
+                        !data.stopping && data.generation == generation
+                    })
                     .unwrap(),
             );
         }

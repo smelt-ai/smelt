@@ -47,9 +47,6 @@ resolver = "3"
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-# 与 rust-toolchain.toml 一致。成员 crate 未一律 inherit，钉编译器靠 toolchain 文件。
-# gpui-fast 0.1.22 用了 1.100 才稳定的 `std::mem::DropGuard`。
-rust-version = "1.100.0"
 # 本仓库全部 crate 以 Apache-2.0 开源，只随 app 分发，不发 crates.io。
 # 商业版私有仓里的闭源 crate 自己声明许可，不继承这里。
 license = "Apache-2.0"
@@ -116,7 +113,7 @@ redundant_clone = "warn"
 # `while let` / `match` / `if let` 条件里拿的锁守卫活到整个代码块结束：在里面等别的线程，
 # 那边要拿同一把锁就互相卡住（补做写回曾因此每次等满 10 秒）。先取值放锁，再判断。
 significant_drop_in_scrutinee = "warn"
-# 正确性闸门：空 dbg/todo 不应进主线。存量 style 警告不在这里 deny，避免一次清不完。
+# dbg/todo 本地也直接报错，不等 CI（CI 里所有警告都算失败）。
 dbg_macro = "deny"
 todo = "deny"
 # 每个 unsafe 块、unsafe impl 上方都要有 `// SAFETY:` 注释，写清它安全所依赖的事实。

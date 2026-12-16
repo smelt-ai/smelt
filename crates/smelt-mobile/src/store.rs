@@ -226,7 +226,8 @@ impl Store {
         params: impl rusqlite::Params,
         runtime_id: &str,
     ) -> Result<(), SmeltError> {
-        match self.conn().execute(sql, params).map_err(db_error)? {
+        let changed = self.conn().execute(sql, params).map_err(db_error)?;
+        match changed {
             0 => Err(unknown_runtime(runtime_id)),
             _ => Ok(()),
         }

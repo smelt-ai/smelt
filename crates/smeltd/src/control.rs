@@ -561,7 +561,7 @@ fn dispatch_control(
                     ControlError::because(
                         ControlErrorCode::InvalidParams,
                         ControlReason::UnknownAgent {
-                            agent: params.agent.clone(),
+                            agent: params.agent,
                         },
                     ),
                 );
@@ -1856,7 +1856,7 @@ pub(crate) fn handle_control<C: ClientSocket + crate::protocol::PeerSource>(
             peer_pid,
             desktop_authenticated,
         ),
-        Err(failure) => error_value(failure.response_version, failure.request_id, failure.error),
+        Err(failure) => error_value(failure.response_version, failure.request_id, *failure.error),
     };
     let _ = smelt_runtime_client::protocol::write_json_line(&mut conn, &response);
 }

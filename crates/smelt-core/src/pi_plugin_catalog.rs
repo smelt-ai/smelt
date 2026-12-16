@@ -92,7 +92,11 @@ fn with_builtin(builtin: Vec<PiPlugin>, global: Vec<PiPlugin>) -> Vec<PiPlugin> 
     let ids: std::collections::BTreeSet<String> =
         builtin.iter().map(|plugin| plugin.id.clone()).collect();
     let mut plugins = builtin;
-    plugins.extend(global.into_iter().filter(|plugin| !ids.contains(&plugin.id)));
+    plugins.extend(
+        global
+            .into_iter()
+            .filter(|plugin| !ids.contains(&plugin.id)),
+    );
     dedupe(plugins)
 }
 
@@ -785,7 +789,11 @@ mod tests {
         assert_eq!(smelt.len(), 1);
         assert!(smelt[0].builtin);
         assert_eq!(smelt[0].description, "内置");
-        assert!(plugins.iter().any(|plugin| plugin.id == "skill:other" && !plugin.builtin));
+        assert!(
+            plugins
+                .iter()
+                .any(|plugin| plugin.id == "skill:other" && !plugin.builtin)
+        );
 
         let args = launch_args_for_selection(&["skill:smelt".to_string()], &plugins);
         assert_eq!(args.len(), 4, "{args:?}");

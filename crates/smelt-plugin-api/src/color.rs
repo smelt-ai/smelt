@@ -17,7 +17,7 @@ pub fn parse_hex_color(text: &str) -> Result<u32, String> {
         3 => {
             let value = u32::from_str_radix(hex, 16).map_err(|_| invalid())?;
             let (r, g, b) = ((value >> 8) & 0xf, (value >> 4) & 0xf, value & 0xf);
-            Ok((r * 0x11) << 16 | (g * 0x11) << 8 | b * 0x11)
+            Ok((r * 0x11) << 16 | (g * 0x11) << 8 | (b * 0x11))
         }
         _ => Err(invalid()),
     }

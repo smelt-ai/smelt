@@ -6974,7 +6974,7 @@ CREATE TABLE published_session (
             store
                 .set_workspace_project_repositories(
                     project.to_str().unwrap(),
-                    &[repository.clone()],
+                    std::slice::from_ref(&repository),
                 )
                 .unwrap()
                 .changed
@@ -6997,7 +6997,7 @@ CREATE TABLE published_session (
         assert!(store.create_workspace_workset(&workset).unwrap().changed);
         assert_eq!(
             store.workspace_directory().unwrap().1.worksets,
-            [workset.clone()],
+            std::slice::from_ref(&workset),
             "task metadata remains visible without an open project or conversation"
         );
         let mut conversation =
@@ -7006,7 +7006,7 @@ CREATE TABLE published_session (
         store.create_workspace_conversation(&conversation).unwrap();
         let (_, directory) = store.workspace_directory().unwrap();
         assert_eq!(directory.repositories, [repository]);
-        assert_eq!(directory.worksets, [workset.clone()]);
+        assert_eq!(directory.worksets, [workset]);
         assert_eq!(
             directory.sessions[0].workset_id.as_deref(),
             Some("workset-1")
@@ -8204,7 +8204,7 @@ CREATE TABLE worktree_inherit_skip_pattern (
             restored.sessions[0],
             WorkspaceSessionRecord {
                 last_updated_at: restored.sessions[0].last_updated_at,
-                ..terminals.clone()
+                ..terminals
             }
         );
         assert_eq!(

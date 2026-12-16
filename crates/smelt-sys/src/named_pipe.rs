@@ -37,18 +37,19 @@ use windows_sys::Win32::Foundation::{
     INVALID_HANDLE_VALUE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::{
-    ACL_REVISION, AddAccessAllowedAce, GetTokenInformation, InitializeAcl, InitializeSecurityDescriptor,
-    SECURITY_ATTRIBUTES, SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    ACL_REVISION, AddAccessAllowedAce, GetTokenInformation, InitializeAcl,
+    InitializeSecurityDescriptor, SECURITY_ATTRIBUTES, SetSecurityDescriptorDacl, TOKEN_QUERY,
+    TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
-    PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
-    WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
+    PIPE_WAIT, WaitNamedPipeW,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, ResetEvent, SetEvent,
@@ -424,7 +425,9 @@ impl PipeStream {
                     "the named pipe is busy",
                 ));
             }
-            let millis = u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX - 1).max(1);
+            let millis = u32::try_from(remaining.as_millis())
+                .unwrap_or(u32::MAX - 1)
+                .max(1);
             // SAFETY: wide 以 0 结尾、调用期间有效。
             let waited = unsafe { WaitNamedPipeW(wide.as_ptr(), millis) };
             if waited == 0 && std::time::Instant::now() >= deadline {
@@ -798,9 +801,8 @@ pub fn wait_readable(sources: &[Waitable<'_>], timeout: Option<Duration>) -> io:
         None
     } else {
         // SAFETY: handles 里都是本函数持有的有效事件句柄，长度如实传入；空数组上面已排除。
-        let status = unsafe {
-            WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, millis)
-        };
+        let status =
+            unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, millis) };
         (status == WAIT_FAILED).then(io::Error::last_os_error)
     };
     for read in &mut reads {
@@ -811,9 +813,8 @@ pub fn wait_readable(sources: &[Waitable<'_>], timeout: Option<Duration>) -> io:
         unsafe { CancelIoEx(read.handle.raw, &read.overlapped) };
         let mut transferred = 0u32;
         // SAFETY: 同上；transferred 是本地可写的 u32。bWait=1 会等这次读真正结束。
-        let ok = unsafe {
-            GetOverlappedResult(read.handle.raw, &read.overlapped, &mut transferred, 1)
-        };
+        let ok =
+            unsafe { GetOverlappedResult(read.handle.raw, &read.overlapped, &mut transferred, 1) };
         // SAFETY: 无参数，只读本线程的错误码。
         let completed = ok != 0 || unsafe { GetLastError() } != ERROR_OPERATION_ABORTED;
         ready[read.index] = completed || read.handle.shared.read_shut.is_set();
@@ -1044,9 +1045,8 @@ fn wait_for_client(handle: OwnedHandle, stop: &Signal) -> io::Result<Option<Owne
     }
     let mut transferred = 0u32;
     // SAFETY: handle 有效，连接操作已结束（事件已置位）；transferred 是本地可写的 u32。
-    let ok = unsafe {
-        GetOverlappedResult(handle.as_raw_handle(), &overlapped, &mut transferred, 0)
-    };
+    let ok =
+        unsafe { GetOverlappedResult(handle.as_raw_handle(), &overlapped, &mut transferred, 0) };
     if ok == 0 {
         // SAFETY: 无参数，只读本线程的错误码。
         let error = unsafe { GetLastError() };
@@ -1143,7 +1143,8 @@ impl UserOnlySecurity {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: acl 刚初始化过、空间够放一条 ACE；sid 判过非空，指向还活着的 token_buf。
-        if unsafe { AddAccessAllowedAce(acl.as_mut_ptr().cast(), ACL_REVISION, 0x1000_0000, sid) } == 0
+        if unsafe { AddAccessAllowedAce(acl.as_mut_ptr().cast(), ACL_REVISION, 0x1000_0000, sid) }
+            == 0
         {
             return Err(io::Error::last_os_error());
         }
@@ -1156,12 +1157,7 @@ impl UserOnlySecurity {
         // SAFETY: descriptor 和 acl 都已初始化；DACL 指针指向 acl 的堆缓冲，Vec
         // 移进结构体时缓冲不搬家。
         if unsafe {
-            SetSecurityDescriptorDacl(
-                descriptor.as_mut_ptr().cast(),
-                1,
-                acl.as_ptr().cast(),
-                0,
-            )
+            SetSecurityDescriptorDacl(descriptor.as_mut_ptr().cast(), 1, acl.as_ptr().cast(), 0)
         } == 0
         {
             return Err(io::Error::last_os_error());
@@ -1200,7 +1196,11 @@ pub fn is_pipe_path(name: &str) -> bool {
 
 fn wide(value: &str) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    Path::new(value).as_os_str().encode_wide().chain(Some(0)).collect()
+    Path::new(value)
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect()
 }
 
 #[cfg(test)]
@@ -1486,11 +1486,20 @@ mod tests {
     fn wake_event_is_ready_only_while_set() {
         let event = WakeEvent::new().unwrap();
         let short = Some(Duration::from_millis(20));
-        assert_eq!(wait_readable(&[Waitable::Event(&event)], short).unwrap(), [false]);
+        assert_eq!(
+            wait_readable(&[Waitable::Event(&event)], short).unwrap(),
+            [false]
+        );
         event.clone().set();
-        assert_eq!(wait_readable(&[Waitable::Event(&event)], None).unwrap(), [true]);
+        assert_eq!(
+            wait_readable(&[Waitable::Event(&event)], None).unwrap(),
+            [true]
+        );
         event.reset();
-        assert_eq!(wait_readable(&[Waitable::Event(&event)], short).unwrap(), [false]);
+        assert_eq!(
+            wait_readable(&[Waitable::Event(&event)], short).unwrap(),
+            [false]
+        );
     }
 
     /// 等可读不能取走数据，超时要按时返回，对端关掉也算可读。

@@ -275,6 +275,8 @@ pub fn workspace_catalog(runtime_id: String) -> Result<WorkspaceCatalog, SmeltEr
 /// - `project_root` 为空：只有产品智能体的对话可以，开在智能体自己的 space。
 /// - `request_id`：一次新建意图的 UUID，重试时复用，落到同一个会话。
 /// - `workset_id`：开在项目里的哪棵任务工作树（[`WorkspaceProject::worksets`]），空就是项目根。
+// 参数就是 Dart 那边的函数签名（flutter_rust_bridge 照搬），收成结构体会改掉 Dart 接口。
+#[allow(clippy::too_many_arguments)]
 pub fn create_session(
     runtime_id: String,
     project_root: String,
