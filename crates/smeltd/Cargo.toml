@@ -32,7 +32,7 @@ smelt-push = { path = "../smelt-push" }
 # 推送线程是普通线程，用阻塞客户端；版本与 smelt-core 的一致，不多一份依赖树。
 reqwest = { version = "0.13", features = ["blocking", "json"] }
 # `smeltd pair` 在终端里打印配对二维码。
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
