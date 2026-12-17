@@ -58,6 +58,7 @@ fn outlet_spec(workspace: WeakEntity<Workspace>) -> ViewSpec {
         // `workspace_shell::show_in_outlet`）。空着什么都不画。
         draws_top_bar: true,
         instances: false,
+        keep_alive: false,
         settings: None,
         fills: Vec::new(),
         build: Rc::new(move |_window, cx| -> Rc<dyn ViewHandle> {

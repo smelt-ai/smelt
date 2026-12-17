@@ -204,8 +204,12 @@ function OutletPanel(props: { pageKey: string }) {
     return pages.find((p) => p.key === props.pageKey)?.outlet ?? null;
   });
   const outletArea = stableMemo(() => safeArea("smelt/outlet"));
+  const isKeepAliveView = (viewList: any[] | undefined, id: string) => {
+    const spec = viewList?.find((v: any) => v.id === id);
+    return Boolean(spec?.keep_alive);
+  };
   // 用纯字符串区分出口挂载方式：
-  // - 单例 JS 视图（如会话页）：同视图切参数时字符串不变，绝不卸载重建；
+  // - 单例 JS 视图（如会话页）：同视图切参数时字符串不变，默认切走即卸载；声明 `keep_alive: true` 的切走后隐藏保活；
   // - 按实例建的 JS 视图（如远程桌面）：每次打开（seq 递增）按语义建新实例。
   const outletMode = computed(() => {
     const o = outlet();
@@ -217,13 +221,70 @@ function OutletPanel(props: { pageKey: string }) {
     }
     return `rust:${o.id}`;
   });
+  const cachedJsIds = signal<string[]>([]);
+  const cachedArgs = new Map<string, ReturnType<typeof signal<any>>>();
+  cleanup(() => cachedArgs.clear());
+
+  effect(() => {
+    const validJs = jsViews();
+    const viewList = views();
+    const current = cachedJsIds();
+    const pruned = current.filter((id) => {
+      const keep = Boolean(validJs?.[id]) && isKeepAliveView(viewList, id);
+      if (!keep) cachedArgs.delete(id);
+      return keep;
+    });
+    let next = pruned.length === current.length ? current : pruned;
+
+    const o = outlet();
+    if (o && !o.managed_rust_instance && validJs?.[o.id] && isKeepAliveView(viewList, o.id)) {
+      let argSig = cachedArgs.get(o.id);
+      if (!argSig) {
+        argSig = signal(o.args);
+        cachedArgs.set(o.id, argSig);
+      } else {
+        argSig.set(o.args);
+      }
+      if (!next.includes(o.id)) {
+        next = [...next, o.id];
+      }
+    }
+
+    if (next !== current) {
+      cachedJsIds.set(next);
+    }
+  });
+
   const managedSpec = { view: "smelt/outlet" };
   const rustSpec = stableMemo(() => ({ view: outlet()?.id ?? "" }));
+  const nonCachedMode = computed(() => {
+    const mode = outletMode();
+    if (mode.startsWith("js:") && isKeepAliveView(views(), mode.slice(3))) return "";
+    return mode;
+  });
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+      <Each of={cachedJsIds()} key={(id: string) => id}>
+        {(id: () => string) => {
+          const active = () => outletMode() === `js:${id()}`;
+          return (
+            <View
+              style={{
+                flex: 1,
+                minWidth: 0,
+                minHeight: 0,
+                display: active() ? "flex" : "none",
+              }}
+            >
+              <HostView view={id()} args={cachedArgs.get(id())?.()} style={{ flex: 1 }} />
+            </View>
+          );
+        }}
+      </Each>
       {(() => {
-        const mode = outletMode();
+        const mode = nonCachedMode();
+        if (!mode) return null;
         if (mode === "managed") {
           return <SmeltNativeView spec={managedSpec} style={{ flex: 1 }} />;
         }

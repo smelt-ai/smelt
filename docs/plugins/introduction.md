@@ -65,7 +65,7 @@ npm 包和 Node 内置模块都不行。打包后还剩不认识的 import，或
 
 ## 和 NSH 文档的关系
 
-NSH 的元素、样式、Tailwind、响应式、动画、列表、手势，以 [nsh.dev](https://nsh.dev/docs/) 为准，这里不重复。Smelt 插件只用桌面那部分：没有手机、网页、`WebView`、`Video`。
+NSH 的元素、样式、Tailwind、响应式、动画、列表、手势，以 [nsh.dev](https://nsh.dev/docs/) 为准，这里不重复。Smelt 插件只用桌面那部分：没有手机、网页端、`Video`。
 
 ## 下一步
 

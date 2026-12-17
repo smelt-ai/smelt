@@ -224,6 +224,7 @@ mod tests {
             icon: "icons/bell.svg".into(),
             draws_top_bar: false,
             instances: false,
+            keep_alive: false,
             fills: Vec::new(),
             settings,
             build: std::rc::Rc::new(|_, _| unreachable!("侧栏不建页")),

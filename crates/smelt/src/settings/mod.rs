@@ -450,6 +450,7 @@ pub(crate) fn view_specs() -> Vec<ViewSpec> {
             icon: page.icon.path(),
             draws_top_bar: false,
             instances: false,
+            keep_alive: false,
             settings: Some(page.entry()),
             fills: Vec::new(),
             build: crate::host_views::nsh_managed_view_builder(),

@@ -24,6 +24,7 @@ pub(crate) fn spec() -> ViewSpec {
         icon: IconName::Trash.path(),
         draws_top_bar: false,
         instances: false,
+        keep_alive: false,
         settings: Some(SettingsEntry {
             group: SettingsGroup::System,
             keywords: keywords.into_iter().map(SharedString::from).collect(),

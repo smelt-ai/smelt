@@ -51,7 +51,7 @@ NSH 不是 React：组件函数只跑一次，读了 signal 的地方才更新�
 **启动与登记**（都是整组登记，再调整组替换，空数组撤下）：
 
 - `bootTask(async () => …)`：启动要做完的事，宿主最多等 3 秒再挂视图；抛错只记日志。
-- `registerViews([{ name, export?, title, icon?, draws_top_bar?, instances?, settings? }])`。`export` 缺省同 `name`；`instances: true` 每次打开新建一份放进出口；`settings: { group: "general"|"agents"|"system"|"plugins", keywords? }` 做成设置页。
+- `registerViews([{ name, export?, title, icon?, draws_top_bar?, instances?, keep_alive?, settings? }])`。`export` 缺省同 `name`；`instances: true` 每次打开新建一份放进出口；出口里的单例视图切走就放掉，`keep_alive: true` 改成藏着留住（只给内嵌网页这类存不下来的状态用，不能和 `instances`、`settings` 同用）；`settings: { group: "general"|"agents"|"system"|"plugins", keywords? }` 做成设置页。
 - 导出 `root()`：无头根，一直挂着（全局对话框、后台逻辑）。
 - `registerCommands([{ name, title, key?, palette?, args?, cli?, when_view_shown?, when_active_session? }], groupTitle?)` + `onCommand(({ name, args }) => 结果)`：返回值是回复，抛错是失败。`args` 是认的字段名表（`[]` 不带参数），给了表外的字段宿主直接拒；`cli: true` 才能 `smelt app run`。
 - `registerPages`、`registerLayouts`、`registerTopics(["automations.changed"])`、`registerMenuItems([{ slot: "app"|"help", title, command }])`、`registerContextMenuItems(menu, [{ label, icon?, command, args? }])`、`setStatusMenu(menu|null)`、`registerFileOpener(name)`、`setActiveContext(ctx)`。
