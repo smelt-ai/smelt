@@ -13,6 +13,7 @@ use smelt_plugin_api::RuntimeKey;
 use smelt_plugin_api::model::daemon_state::RuntimePresence;
 use smol::Timer;
 
+use crate::links::{find_links, find_urls};
 use crate::terminal::{self, Terminal};
 use crate::{TerminalCanvasEvent, TerminalEventHandler};
 use smelt_plugin_api::model::kitty_graphics::{MILLI_CELLS, source_size};
@@ -2170,132 +2171,6 @@ fn text_batches(
     out
 }
 
-/// 在一行里找出所有 URL，返回 (起列, 止列含, url)。
-fn find_urls(row: &[terminal::Cell]) -> Vec<(usize, usize, String)> {
-    let n = row.len();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < n {
-        if starts_scheme(row, i) {
-            let mut j = i;
-            while j < n && is_url_char(row[j].ch) {
-                j += 1;
-            }
-            // 去掉结尾的标点（跳过宽字符占位格再判）
-            let mut end = j;
-            while end > i {
-                let ch = row[end - 1].ch;
-                if ch == '\0' {
-                    end -= 1;
-                    continue;
-                }
-                if matches!(
-                    ch,
-                    '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\''
-                ) {
-                    end -= 1;
-                    continue;
-                }
-                break;
-            }
-            if end > i {
-                let url = cells_to_token(row, i, end);
-                // 最短合法 URL 大约 "http://a.b"（10 字符级）；滤掉误扫到的短前缀
-                if url.len() >= 10 {
-                    out.push((i, end - 1, url));
-                }
-            }
-            i = end.max(i + 1);
-        } else {
-            i += 1;
-        }
-    }
-    out
-}
-
-/// 合并 URL + 本地文件路径的可点链接，供 [`TerminalView::url_at`]/[`TerminalView::link_range_at`] 共用。
-fn find_links(row: &[terminal::Cell]) -> Vec<(usize, usize, String)> {
-    let mut out = find_urls(row);
-    out.extend(find_paths(row));
-    out
-}
-
-/// 在一行里找出所有本地文件路径（绝对路径 / `~/` 开头），返回 (起列, 止列含, 展开后的
-/// 绝对路径)。跟 URL 一样按「连续非空白 token」扫描，但额外要求磁盘上真实存在——否则
-/// 随便一段带斜杠的文本（命令参数、注释里的 a/b/c）都会被当成可点链接，误判太多。
-fn find_paths(row: &[terminal::Cell]) -> Vec<(usize, usize, String)> {
-    let n = row.len();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < n {
-        let starts = row[i].ch == '/' || (row[i].ch == '~' && i + 1 < n && row[i + 1].ch == '/');
-        if starts {
-            let mut j = i;
-            while j < n && is_url_char(row[j].ch) {
-                j += 1;
-            }
-            let mut end = j;
-            while end > i {
-                let ch = row[end - 1].ch;
-                if ch == '\0' {
-                    end -= 1;
-                    continue;
-                }
-                if matches!(
-                    ch,
-                    '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\''
-                ) {
-                    end -= 1;
-                    continue;
-                }
-                break;
-            }
-            if end > i {
-                // 宽字符第二格是 `'\0'` 占位——拼 token 时必须跳过，否则带中文的路径会夹
-                // NUL，`Path::exists` 永远失败。扫描时仍把 `'\0'` 当 token 内字符（见
-                // is_url_char），这样 `/Users/中文/x` 不会在「中」后面被截断。
-                let token = cells_to_token(row, i, end);
-                if let Some(path) = expand_existing_path(&token) {
-                    out.push((i, end - 1, path));
-                }
-            }
-            i = end.max(i + 1);
-        } else {
-            i += 1;
-        }
-    }
-    out
-}
-
-/// 把 `[start, end)` 列上的可见字符拼成字符串：跳过宽字符占位 `'\0'`，并带上基字符
-/// 上的零宽字符（变体选择器等）。列范围本身仍含占位格，悬停高亮才能盖满两格。
-fn cells_to_token(row: &[terminal::Cell], start: usize, end: usize) -> String {
-    let mut s = String::new();
-    for c in row.iter().take(end.min(row.len())).skip(start) {
-        if c.ch == '\0' {
-            continue;
-        }
-        s.push(c.ch);
-        if let Some(zw) = c.zw.as_deref() {
-            s.extend(zw.iter().copied());
-        }
-    }
-    s
-}
-
-/// `~` 展开成 home 目录，并确认路径在磁盘上真实存在（文件或目录）；不存在则不认为
-/// 是可点路径，避免误判。
-fn expand_existing_path(token: &str) -> Option<String> {
-    let expanded = match token.strip_prefix('~') {
-        Some(rest) => dirs::home_dir()?
-            .join(rest.trim_start_matches('/'))
-            .to_string_lossy()
-            .into_owned(),
-        None => token.to_string(),
-    };
-    std::path::Path::new(&expanded).exists().then_some(expanded)
-}
-
 /// 把 [`TerminalView::url_at`] 返回的目标转成 `cx.open_url` 能吃的字符串：http(s)
 /// 链接原样返回；本地路径转成 `file://` URL 并 percent-encode 每个非常规字节——
 /// `NSURL::initWithString:` 对未编码的 UTF-8（中文路径）很挑剔，不编码直接建不出 NSURL。
@@ -2313,21 +2188,6 @@ fn open_target(target: &str) -> String {
         }
     }
     out
-}
-
-/// 判断第 i 列起是否是 http:// 或 https://。
-fn starts_scheme(row: &[terminal::Cell], i: usize) -> bool {
-    let at = |pat: &str| {
-        let pc: Vec<char> = pat.chars().collect();
-        i + pc.len() <= row.len() && (0..pc.len()).all(|k| row[i + k].ch == pc[k])
-    };
-    at("http://") || at("https://")
-}
-
-fn is_url_char(c: char) -> bool {
-    // `'\0'` = 宽字符占位格：扫描 token 时要当成「继续」而不是断点，否则
-    // `/Users/中文/x` 会在「中」后被截断。真正拼字符串时再跳过（见 cells_to_token）。
-    c == '\0' || (!c.is_whitespace() && !matches!(c, '<' | '>' | '"' | '`' | '|' | '{' | '}' | '^'))
 }
 
 /// 把一次「非文本按键」转成写给 PTY 的字节：特殊键和 Ctrl 组合。
@@ -2574,10 +2434,10 @@ fn super_natural_edit(key: &str) -> Option<Vec<u8>> {
 mod tests {
     // 不能 `use super::*`：那会把 gpui 的 `test` 属性宏一起带进来，盖掉标准 #[test]。
     use super::{
-        CellStyle, SCROLLBAR_THUMB_MIN, bg_spans, cells_to_token, expand_existing_path,
-        keystroke_to_bytes, link_at, scrollbar_thumb, terminal_event_needs_redraw, text_batches,
-        visible_end,
+        CellStyle, SCROLLBAR_THUMB_MIN, bg_spans, keystroke_to_bytes, link_at, scrollbar_thumb,
+        terminal_event_needs_redraw, text_batches, visible_end,
     };
+    use crate::links::{cells_to_token, expand_existing_path, trim_autolinks};
     use crate::terminal;
     use crate::terminal::Cell;
     use gpui::{Keystroke, Modifiers};
@@ -2838,6 +2698,113 @@ mod tests {
 
         // 点在第 1 行开头（断行后）结果应完全一致
         assert_eq!(link_at(&frame, 1, 0, true), Some((segs, full)));
+    }
+
+    /// 一行里逐格点过去，依次认出的链接目标。
+    fn targets(line: &str) -> Vec<String> {
+        let frame = single_row_frame(row(line));
+        let mut out: Vec<String> = Vec::new();
+        for c in 0..frame.rows[0].len() {
+            if let Some((segs, url)) = link_at(&frame, 0, c, true)
+                && segs[0].1 == c
+            {
+                out.push(url);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn url_ends_where_the_sentence_resumes() {
+        for (line, expected) in [
+            ("发布到 https://a.b/c。", &["https://a.b/c"][..]),
+            (
+                "请看 https://a.b/c，然后（见 https://a.b/d）。",
+                &["https://a.b/c", "https://a.b/d"],
+            ),
+            ("「https://a.b/c」！", &["https://a.b/c"]),
+            ("去 https://a.b/c！", &["https://a.b/c"]),
+            ("(https://a.b/c)后面", &["https://a.b/c"]),
+            ("see https://a.b/c.", &["https://a.b/c"]),
+            ("[x](https://a.b/c), ok", &["https://a.b/c"]),
+            ("https://a.b/Foo_(bar)", &["https://a.b/Foo_(bar)"]),
+            ("(https://a.b/Foo_(bar)).", &["https://a.b/Foo_(bar)"]),
+            ("http://[::1]:8080/x", &["http://[::1]:8080/x"]),
+            ("https://a.b/wiki/中文 x", &["https://a.b/wiki/中文"]),
+            ("打开https://a.b看看", &["https://a.b"]),
+            ("在建 / 规划，和/或（都行）", &[]),
+        ] {
+            assert_eq!(targets(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn existing_path_before_fullwidth_punctuation_is_linked() {
+        let dir = std::env::temp_dir().join(format!("smelt-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("a.md");
+        let punctuated = dir.join("报告（终稿）.md");
+        std::fs::write(&plain, "").unwrap();
+        std::fs::write(&punctuated, "").unwrap();
+        let (plain, punctuated) = (plain.display(), punctuated.display());
+
+        let after = targets(&format!("写到 {plain}，然后（再看）"));
+        let inside = targets(&format!("写到 {punctuated}。"));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(after, [plain.to_string()]);
+        assert_eq!(inside, [punctuated.to_string()], "文件名里的全角标点要保留");
+    }
+
+    /// 把 `text` 的每一格都挂上 OSC 8 链接 `uri`。
+    fn linked(text: &str, uri: &str) -> Vec<Cell> {
+        let mut cells = row(text);
+        for cell in &mut cells {
+            cell.link = Some(uri.into());
+        }
+        cells
+    }
+
+    /// 一行里挂着链接的文字和目标，相邻同目标的并成一段。
+    fn linked_text(cells: &[Cell]) -> Vec<(String, String)> {
+        cells
+            .chunk_by(|a, b| a.link == b.link)
+            .filter_map(|run| {
+                let uri = run[0].link.as_ref()?.to_string();
+                Some((cells_to_token(run, 0, run.len()), uri))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn autolinked_osc8_stops_at_fullwidth_punctuation() {
+        let uri = "https://a.b/c，然后继续（见";
+        let mut line = row("请看 ");
+        line.extend(linked(uri, uri));
+        line.extend(row(" x"));
+        // 同一个地址在屏幕上出现两次，第二次被程序折成了两行。
+        let mut rows = vec![
+            line,
+            linked("https://a.b/", uri),
+            linked("c，然后继续（见", uri),
+        ];
+        trim_autolinks(&mut rows);
+
+        let link = |text: &str| vec![(text.to_string(), "https://a.b/c".to_string())];
+        assert_eq!(linked_text(&rows[0]), link("https://a.b/c"));
+        assert_eq!(linked_text(&rows[1]), link("https://a.b/"));
+        assert_eq!(linked_text(&rows[2]), link("c"));
+    }
+
+    #[test]
+    fn osc8_with_its_own_title_is_left_alone() {
+        let uri = "https://a.b/wiki/你好，李焕英";
+        let mut rows = vec![linked("电影条目", uri)];
+        trim_autolinks(&mut rows);
+        assert_eq!(
+            linked_text(&rows[0]),
+            [("电影条目".to_string(), uri.to_string())]
+        );
     }
 
     /// 零宽字符（变体选择器 U+FE0F、组合变音符等）挂在基字符那一格上（alacritty 的

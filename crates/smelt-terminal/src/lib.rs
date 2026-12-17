@@ -4,6 +4,7 @@
 //! 不认识任何插件 id，不含设置页、SQLite 存储、右键菜单 id 或本地化文案——这些全部由 JS 插件
 //! （`plugins/terminal/`）实现。
 
+mod links;
 mod redraw;
 mod terminal;
 mod terminal_images;

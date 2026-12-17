@@ -217,6 +217,26 @@ void main() {
       expect(find.byTooltip('Copy code'), findsNothing);
     });
 
+    testWidgets('正文里的裸网址在句子接着写的地方结束', (tester) async {
+      for (final (data, expected) in [
+        ('已经发布到 https://a.dev。', ['https://a.dev']),
+        (
+          '请看 https://a.dev/x，然后（见 https://b.dev/y）。',
+          ['https://a.dev/x', 'https://b.dev/y'],
+        ),
+        ('打开https://a.dev看看', ['https://a.dev']),
+        ('（https://a.dev/x）', ['https://a.dev/x']),
+        ('**来源：https://a.dev**。后面', ['https://a.dev']),
+        ('https://a.dev/wiki/中文 x', ['https://a.dev/wiki/中文']),
+        ('see https://a.dev/Foo_(bar).', ['https://a.dev/Foo_(bar)']),
+        ('[看：https://a.dev](https://b.dev/z)', ['看：https://a.dev']),
+        ('`https://a.dev。`', <String>[]),
+      ]) {
+        await tester.pumpWidget(_host(ConversationMarkdown(data: data)));
+        expect(_linkTexts(tester), expected, reason: data);
+      }
+    });
+
     testWidgets('问答：答了是题面加答案，跳过和没答各一行', (tester) async {
       await tester.pumpWidget(
         _host(
@@ -734,4 +754,20 @@ void main() {
       expect(formatTurnDuration(3800000), '1:03:20');
     });
   });
+}
+
+/// 正文里可点的文字，按出现顺序。
+List<String> _linkTexts(WidgetTester tester) {
+  final out = <String>[];
+  for (final text in tester.widgetList<SelectableText>(
+    find.byType(SelectableText),
+  )) {
+    text.textSpan?.visitChildren((span) {
+      if (span is TextSpan && span.recognizer != null && span.text != null) {
+        out.add(span.text!);
+      }
+      return true;
+    });
+  }
+  return out;
 }
