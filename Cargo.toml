@@ -71,34 +71,35 @@ rust-i18n = "4.2"
 netdev = { git = "https://github.com/shellrow/netdev", rev = "b3bfb0fb5595cd143bfa0b9f07d1ad6e0ef0c313" }
 
 # gpui-fast 用我们的 fork：源码长期单分支 `smelt/release`（上游发版 tag + 我们改动合成的
-# 一个提交），发布态 Crate 工作区由 `bun script/prepare-release.ts --tag v0.1.22` 生成并推到
+# 一个提交），发布态 Crate 工作区由 `bun script/prepare-release.ts --tag v0.1.23` 生成并推到
 # `smelt/crates` 分支。
-gpui-fast = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-apple = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-d3d11 = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-linux = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-macos = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-macros = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-platform = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-scheduler = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-web = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-wgpu = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
-gpui-fast-windows = { git = "https://github.com/smelt-ai/gpui-fast", rev = "1af07b8b578a47508b91cea4c770ba9f50ce655d" }
+gpui-fast = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-apple = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-d3d11 = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-ios = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-linux = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-macos = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-macros = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-platform = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-scheduler = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-web = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-wgpu = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
+gpui-fast-windows = { git = "https://github.com/smelt-ai/gpui-fast", rev = "d6d3667162fbf47a4e95ac3244625425a1983899" }
 
 # NSH 用我们的 fork：统一单分支 `smelt/release`（与 smelt-gpui-fast 同名），上游发版 tag
 # 加我们改动合成的一个提交，按精确 rev 钉死。这里十个包一起换到同一个 rev。上游版本号变了要同时改
 # crates/smelt-nsh/Cargo.toml 里的 `=` 版本要求：对不上时 cargo 只警告「patch was not used」，
 # 悄悄退回 crates.io 的上游原版（没有我们的改动）。
-nsh-base = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-bundler = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-core = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-engine = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-i18n = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-js = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-macros = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-package = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-platform-gpui = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
-nsh-updater = { git = "https://github.com/smelt-ai/nsh", rev = "821a8039c030878fa42d5e9377749cfc8723e6ed" }
+nsh-base = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-bundler = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-core = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-engine = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-i18n = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-js = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-macros = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-package = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-platform-gpui = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-updater = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "allow" }

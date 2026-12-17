@@ -204,7 +204,7 @@ function ConversationView(view: { props: SmeltConversationProps; model: Conversa
 
   // 都是会话自己报的：技能取命令列表里的 `skill:` 条目，MCP 是真正起了连接的服务器。
   const loadedSkills = computed(() => sessionSkills(snapshot()?.available_commands));
-  const loadedMcpServers = computed<string[]>(() => snapshot()?.mcp_servers ?? []);
+  const loadedMcpServers = computed((): string[] => snapshot()?.mcp_servers ?? []);
   const diffDialog = signal<EditDiffDialogState | null>(null);
   const inspectedSubagent = signal<{ id: string; title: string } | null>(null);
   const imagePreview = signal<{ uri: string; img: any } | null>(null);

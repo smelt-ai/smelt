@@ -14,7 +14,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 
-use gpui::{FontFeatures, Pixels, Rgba, px, rgb, rgba};
+use gpui::{FontFeatureTag, FontFeatures, Pixels, Rgba, px, rgb, rgba};
 
 use crate::theme_catalog;
 use crate::theme_config::{Elevation, ThemeColors, ThemeMode};
@@ -778,7 +778,7 @@ pub mod height {
 /// `1` 比 `0` 窄，读数一变整行宽度就跟着变，右边的内容会抖。只管数字字形，别的字不受影响。
 pub fn tabular_figures() -> FontFeatures {
     static TNUM: LazyLock<FontFeatures> =
-        LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+        LazyLock::new(|| FontFeatures::new([(FontFeatureTag::expect_valid(*b"tnum"), 1)]));
     TNUM.clone()
 }
 

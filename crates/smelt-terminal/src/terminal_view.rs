@@ -1226,6 +1226,10 @@ impl Render for TerminalView {
                 let delta_px = match ev.delta {
                     ScrollDelta::Lines(p) => p.y * line_px(),
                     ScrollDelta::Pixels(p) => f32::from(p.y),
+                    // 系统设成「一次滚一屏」时：一页是当前可见的行数。
+                    ScrollDelta::Pages(p) => {
+                        p.y * this.terminal.scroll_info().viewport_rows as f32 * line_px()
+                    }
                 };
                 this.scroll_accum += delta_px;
                 let lines = (this.scroll_accum / line_px()).trunc();
