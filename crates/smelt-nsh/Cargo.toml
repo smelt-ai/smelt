@@ -48,7 +48,7 @@ rust-i18n-support = { version = "4.2", features = ["codegen"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time", "net"] }
 uuid = { version = "1", features = ["v4"] }
 # 给插件按文本生成二维码矩阵（纯算法、不带图像编码依赖）。
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 # 跨平台在 PATH（含 Windows PATHEXT）中定位可执行文件（`os_apps.rs`）。
 which = "8"
 
