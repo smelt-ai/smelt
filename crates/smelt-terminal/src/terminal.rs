@@ -31,6 +31,7 @@ use smelt_plugin_api::model::kitty_graphics::{
     placeholder_marks, resolve_placeholder, without_anchors, without_graphics,
 };
 
+use crate::links::trim_autolinks;
 use crate::redraw::{self, RedrawReceiver};
 
 type SearchMatch = (Point, Point);
@@ -230,7 +231,7 @@ pub struct Frame {
     /// `wrapped[i] == true` 表示第 i 行是**软换行**——内容本来更长，只是屏幕宽度不够
     /// 被截到下一行，并不是应用真的输出了换行符（alacritty 的 `Flags::WRAPLINE`，打在
     /// 该行最后一格上）。终端里打印的长链接常常正好卡在这种断点上：链接识别
-    /// （见 terminal_view.rs 的 `find_links`）按整行扫描的话会在断点处把 URL 切成两截，
+    /// （见 links.rs 的 `find_links`）按整行扫描的话会在断点处把 URL 切成两截，
     /// 点击只拿到前/后半截、打开错误地址（#21）。用这个数组把同一条软换行链串起来的
     /// 物理行拼成一行再扫描，就不会切错。长度与 `rows` 一致。
     pub wrapped: Vec<bool>,
@@ -1886,6 +1887,7 @@ impl Terminal {
             rows.push(row);
             wrapped.push(false);
         }
+        trim_autolinks(&mut rows);
 
         // 光标位置：alacritty 的 cursor.point 是**活动区**坐标（不含滚动偏移），加上
         // display_offset 才是屏幕上的行——上滚 N 行看历史时，内容整体下移 N 行，光标也
@@ -2681,6 +2683,36 @@ mod damage_gate_tests {
         let (.., kind) = term.snapshot().cursor.expect("下划线光标仍是可见光标");
         assert_eq!(kind, CursorKind::Underline, "CSI 3 SP q 应切成下划线");
         // 清理交给 _guard 的 Drop（含 panic 路径），不再手写。
+    }
+
+    /// Claude Code 把正文里的裸网址标成 OSC 8 时会带上后面的中文标点，序列照它的真实输出。
+    #[test]
+    fn snapshot_trims_autolinked_osc8() {
+        let dir = std::env::temp_dir().join(format!("smelt-osc8-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let id = format!("osc8-test-{}", uuid_like());
+        let _guard = TestSessionGuard(id.clone());
+
+        let term = spawn_test_terminal(&dir, &id);
+        {
+            let mut parser: Processor = Processor::new();
+            let mut t = term.term.lock().unwrap();
+            parser.advance(
+                &mut *t,
+                "\x1b[?1049h\x1b[H\x1b]8;id=c6fhat;https://example.com。\x07\x1b[94mhttps://example.com。\x1b]8;;\x07"
+                    .as_bytes(),
+            );
+        }
+
+        let frame = term.snapshot();
+        let linked: String = frame
+            .rows
+            .iter()
+            .flatten()
+            .filter(|c| c.link.as_deref() == Some("https://example.com"))
+            .map(|c| c.ch)
+            .collect();
+        assert_eq!(linked, "https://example.com");
     }
 
     /// 用户报告：框选后滚动，选区高亮消失。选区跟随滚动是本次重构的核心目标——

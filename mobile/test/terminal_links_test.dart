@@ -83,6 +83,42 @@ void main() {
     expect(index.targetAt(terminal, const CellOffset(5, 0)), isNull);
   });
 
+  test('a url ends where the sentence resumes', () {
+    for (final (line, expected) in [
+      (
+        '请看 https://a.b/c，然后（见 https://a.b/d）。',
+        ['https://a.b/c', 'https://a.b/d'],
+      ),
+      ('「https://a.b/c」！', ['https://a.b/c']),
+      ('(https://a.b/c)后面', ['https://a.b/c']),
+      ('(https://a.b/Foo_(bar)).', ['https://a.b/Foo_(bar)']),
+      ('https://a.b/wiki/中文 x', ['https://a.b/wiki/中文']),
+      ('打开https://a.b看看', ['https://a.b']),
+    ]) {
+      final terminal = _terminal();
+      terminal.write(line);
+      expect(_targets(_index(terminal), terminal), expected, reason: line);
+    }
+  });
+
+  test('an autolinked osc 8 stops at fullwidth punctuation', () {
+    final index = TerminalLinkIndex();
+    final terminal = _terminal(index: index);
+    const uri = 'https://a.b/c，或https://a.b/d。';
+    terminal.write('\x1b]8;;$uri\x07$uri\x1b]8;;\x07');
+
+    expect(_targets(index, terminal), ['https://a.b/c', 'https://a.b/d']);
+  });
+
+  test('a titled osc 8 keeps fullwidth punctuation in its uri', () {
+    final index = TerminalLinkIndex();
+    final terminal = _terminal(index: index);
+    const uri = 'https://a.b/wiki/你好，李焕英';
+    terminal.write('\x1b]8;;$uri\x07电影条目\x1b]8;;\x07');
+
+    expect(_targets(index, terminal), [uri]);
+  });
+
   test('osc 8 that is not http(s) is not opened', () {
     final index = TerminalLinkIndex();
     final terminal = _terminal(index: index);
@@ -154,4 +190,14 @@ TerminalLinkIndex _index(Terminal terminal) {
   final index = TerminalLinkIndex();
   // 已经写进缓冲的文本没有 OSC 事件可回放；可见链接不依赖它。
   return index;
+}
+
+/// 逐格点过第一行，依次命中的链接目标。
+List<String> _targets(TerminalLinkIndex index, Terminal terminal) {
+  final hits = <int, String>{};
+  for (var x = 0; x < terminal.viewWidth; x++) {
+    final hit = index.hitAt(terminal, CellOffset(x, 0));
+    if (hit != null) hits[hit.start.x] = hit.url;
+  }
+  return hits.values.toList();
 }

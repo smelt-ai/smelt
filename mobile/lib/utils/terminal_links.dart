@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:xterm/xterm.dart';
 
+import 'bare_url.dart';
+
 /// 长按选词用。xterm 默认把 `.:/-` 都当成分隔符，`https://example.com/a`
 /// 只能选中中间一段，复制出来不是链接。CLI 里这些字符属于同一个 token。
 final Set<int> cliWordSeparators = {0, ...' \t"\'`()[]{}<>|*+\\,;'.codeUnits};
@@ -90,9 +92,8 @@ class TerminalLinkIndex {
       final start = link.start.offset;
       final end = link.end.offset;
       if (!_contains(cell, start, end)) continue;
-      final url = openableHttpUrl(link.uri);
-      if (url == null) continue;
-      return TerminalLinkHit(url: url, start: start, end: end);
+      final hit = _oscHit(terminal, link.uri, start, end, cell);
+      if (hit != null) return hit;
     }
 
     final pending = _pending;
@@ -102,14 +103,14 @@ class TerminalLinkIndex {
         terminal.buffer.absoluteCursorY,
       );
       if (_contains(cell, pending.start.offset, end)) {
-        final url = openableHttpUrl(pending.uri);
-        if (url != null) {
-          return TerminalLinkHit(
-            url: url,
-            start: pending.start.offset,
-            end: end,
-          );
-        }
+        final hit = _oscHit(
+          terminal,
+          pending.uri,
+          pending.start.offset,
+          end,
+          cell,
+        );
+        if (hit != null) return hit;
       }
     }
 
@@ -174,26 +175,57 @@ class _OscLink {
   }
 }
 
-const _urlTrailingPunctuation = {
-  0x2e,
-  0x2c,
-  0x3b,
-  0x3a,
-  0x21,
-  0x3f,
-  0x29,
-  0x5d,
-  0x7d,
-  0x22,
-  0x27,
-};
+/// 程序把正文里的裸网址标成 OSC 8 时，结尾是它猜的：Claude Code 会把紧跟着的「。」
+/// 乃至后半句一起标进去。可见文字就是地址本身、又夹着非 ASCII 字符的，按 [bareUrlEnd]
+/// 重定结尾；带标题的链接由程序明确给出范围，不动。
+TerminalLinkHit? _oscHit(
+  Terminal terminal,
+  String uri,
+  CellOffset start,
+  CellOffset end,
+  CellOffset cell,
+) {
+  final url = openableHttpUrl(uri);
+  if (url == null) return null;
+  if (url.runes.any((c) => c > 0x7f)) {
+    final glyphs = _glyphsIn(terminal.buffer, start.y, end.y)
+        .where(
+          (glyph) =>
+              glyph.cp != 0x20 &&
+              _contains(CellOffset(glyph.startCol, glyph.row), start, end),
+        )
+        .toList();
+    if (String.fromCharCodes(glyphs.map((glyph) => glyph.cp)) == url) {
+      return _hit(glyphs, 0, _urlEnd(glyphs, 0)!, cell);
+    }
+  }
+  return TerminalLinkHit(url: url, start: start, end: end);
+}
 
 TerminalLinkHit? _urlAtCell(Terminal terminal, CellOffset cell) {
   final buffer = terminal.buffer;
   if (cell.y < 0 || cell.y >= buffer.lines.length) return null;
 
-  final first = _wrappedStart(buffer, cell.y);
-  final last = _wrappedEnd(buffer, cell.y);
+  final glyphs = _glyphsIn(
+    buffer,
+    _wrappedStart(buffer, cell.y),
+    _wrappedEnd(buffer, cell.y),
+  );
+  var i = 0;
+  while (i < glyphs.length) {
+    final end = _urlEnd(glyphs, i);
+    if (end == null) {
+      i++;
+      continue;
+    }
+    final hit = end - i >= 10 ? _hit(glyphs, i, end, cell) : null;
+    if (hit != null) return hit;
+    i = end;
+  }
+  return null;
+}
+
+List<_Glyph> _glyphsIn(Buffer buffer, int first, int last) {
   final glyphs = <_Glyph>[];
   for (var row = first; row <= last; row++) {
     final line = buffer.lines[row];
@@ -212,23 +244,19 @@ TerminalLinkHit? _urlAtCell(Terminal terminal, CellOffset cell) {
       col += span;
     }
   }
+  return glyphs;
+}
 
-  var i = 0;
-  while (i < glyphs.length) {
-    if (!_startsHttp(glyphs, i)) {
-      i++;
-      continue;
+/// 从 [start] 起的网址到哪一格为止（不含）；那里不是网址返回 null。
+int? _urlEnd(List<_Glyph> glyphs, int start) {
+  for (final scheme in const ['https://', 'http://']) {
+    if (_startsScheme(glyphs, start, scheme)) {
+      return bareUrlEnd(
+        [for (final glyph in glyphs) glyph.cp],
+        start,
+        start + scheme.length,
+      );
     }
-    var end = i;
-    while (end < glyphs.length && _isUrlChar(glyphs[end].cp)) {
-      end++;
-    }
-    while (end > i && _urlTrailingPunctuation.contains(glyphs[end - 1].cp)) {
-      end--;
-    }
-    final hit = end - i >= 10 ? _hit(glyphs, i, end, cell) : null;
-    if (hit != null) return hit;
-    i = end > i ? end : i + 1;
   }
   return null;
 }
@@ -264,11 +292,6 @@ TerminalLinkHit? _hit(
   );
 }
 
-bool _startsHttp(List<_Glyph> glyphs, int index) {
-  return _startsScheme(glyphs, index, 'https://') ||
-      _startsScheme(glyphs, index, 'http://');
-}
-
 bool _startsScheme(List<_Glyph> glyphs, int index, String scheme) {
   if (index + scheme.length > glyphs.length) return false;
   for (var i = 0; i < scheme.length; i++) {
@@ -280,13 +303,6 @@ bool _startsScheme(List<_Glyph> glyphs, int index, String scheme) {
   }
   return true;
 }
-
-bool _isUrlChar(int codePoint) {
-  if (codePoint <= 32 || codePoint == 0x7f) return false;
-  return !_blockedUrlChars.contains(codePoint);
-}
-
-const _blockedUrlChars = {0x3c, 0x3e, 0x22, 0x60, 0x7c, 0x5e, 0x7b, 0x7d};
 
 int _wrappedStart(Buffer buffer, int row) {
   var first = row;

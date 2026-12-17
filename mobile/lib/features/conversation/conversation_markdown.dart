@@ -10,6 +10,7 @@ import '../../l10n/gen/l10n.dart';
 import '../files/file_links.dart';
 
 import '../../theme/galley.dart';
+import '../../utils/bare_url.dart';
 
 /// 助手正文：markdown，不套气泡。代码块等宽、搁板底、细边框、顶栏带语言标与一键复制。
 class ConversationMarkdown extends StatelessWidget {
@@ -41,6 +42,7 @@ class ConversationMarkdown extends StatelessWidget {
       data: data,
       selectable: true,
       builders: {'pre': _CodeBlockBuilder(codeStyle: blockCode)},
+      inlineSyntaxes: [_BareUrlSyntax()],
       // 外面有 [FileLinkScope] 时，指向那台机器上文件的链接在 App 里预览。
       onTapLink: (_, href, _) => openMarkdownLink(context, href),
       styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
@@ -97,6 +99,39 @@ class ConversationMarkdown extends StatelessWidget {
         checkbox: body,
       ),
     );
+  }
+}
+
+/// 裸网址按 [bareUrlEnd] 断开再交给 GFM 的规则：GFM 只认空白为界，中文标点和后半句都会
+/// 算进网址，紧跟在中文后面的网址又完全不认。
+class _BareUrlSyntax extends md.AutolinkExtensionSyntax {
+  static final _prefix = RegExp(r'https?://|www\.', caseSensitive: false);
+
+  /// GFM 允许网址紧跟在这些字符后面；中文不在其中，另外放行。
+  static const _before = '\n *_~(>';
+
+  @override
+  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) {
+    final source = parser.source;
+    final start = startMatchPos ?? parser.pos;
+    final prefix = _prefix.matchAsPrefix(source, start);
+    if (prefix == null) return super.tryMatch(parser, startMatchPos);
+    final before = start > 0 ? source[start - 1] : ' ';
+    if (before.codeUnitAt(0) < 0x80 && !_before.contains(before)) {
+      return false;
+    }
+    final end = bareUrlEnd(source.codeUnits, start, prefix.end);
+    final match = pattern.matchAsPrefix(source.substring(start, end));
+    if (match == null) return false;
+    parser.writeText();
+    // 已经在 `[…](…)` 的文字里，不能再套一层链接。
+    if (source.startsWith('](', end)) {
+      parser
+        ..addNode(md.Text(match[0]!))
+        ..consume(match.end);
+      return true;
+    }
+    return onMatch(parser, match);
   }
 }
 
