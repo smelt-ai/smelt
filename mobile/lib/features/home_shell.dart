@@ -260,7 +260,12 @@ class _HomeShellState extends State<HomeShell> implements DemoShell {
     _selectTab(HomeTab.sessions);
   }
 
-  void _open(String key, WidgetBuilder builder, {required bool split}) {
+  void _open(
+    String key,
+    WidgetBuilder builder, {
+    required bool split,
+    bool replace = false,
+  }) {
     if (split) {
       if (key == _detailKey) {
         // 已经在详情栏里：不重建，详情里往下钻过就退回它。
@@ -288,21 +293,31 @@ class _HomeShellState extends State<HomeShell> implements DemoShell {
       );
       return;
     }
+    if (key == _detailKey) {
+      // 手机上已经打开着同一条详情（例如切后台后点同一会话的推送回来）：不重复压栈，
+      // 避免两个同会话页面抢终端附着或从头新建对话页；往下钻过子页就退回它。
+      Navigator.of(
+        context,
+      ).popUntil((route) => route.settings.name == key || route.isFirst);
+      return;
+    }
     setState(() => _detailKey = key);
+    final navigator = Navigator.of(context);
+    final route = MaterialPageRoute<void>(
+      settings: RouteSettings(name: key),
+      builder: (routeContext) => DetailHost(
+        open: (key, builder) => _open(key, builder, split: false),
+        selectedKey: null,
+        child: Builder(builder: builder),
+      ),
+    );
     // 压进根导航的页面不在外壳的 DetailHost 下面，给它也包一层，里面再打开详情照样能用。
-    Navigator.of(context)
-        .push(
-          MaterialPageRoute<void>(
-            builder: (routeContext) => DetailHost(
-              open: (key, builder) => _open(key, builder, split: false),
-              selectedKey: null,
-              child: Builder(builder: builder),
-            ),
-          ),
-        )
-        .whenComplete(() {
-          if (mounted && _detailKey == key) setState(() => _detailKey = null);
-        });
+    final future = replace
+        ? navigator.pushAndRemoveUntil(route, (r) => r.isFirst)
+        : navigator.push(route);
+    future.whenComplete(() {
+      if (mounted && _detailKey == key) setState(() => _detailKey = null);
+    });
   }
 
   /// 平板详情栏的默认内容。
@@ -317,7 +332,8 @@ class _HomeShellState extends State<HomeShell> implements DemoShell {
     required bool split,
   }) => openSessionWith(
     DetailHost(
-      open: (key, builder) => _open(key, builder, split: split),
+      open: (key, builder) =>
+          _open(key, builder, split: split, replace: true),
       selectedKey: null,
       child: const SizedBox.shrink(),
     ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smelt_mobile/data/models.dart';
+import 'package:smelt_mobile/data/push.dart';
 import 'package:smelt_mobile/data/stores.dart';
 import 'package:smelt_mobile/features/conversation/composer.dart';
 import 'package:smelt_mobile/features/conversation/conversation_page.dart';
@@ -263,6 +264,68 @@ void main() {
       greaterThanOrEqualTo(screen.height - bar.top),
       reason: '最后一行能滚出胶囊',
     );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _settle(tester);
+  });
+
+  testWidgets('手机：已在会话里时点同一会话的推送，不重复压栈也不重订', (tester) async {
+    usePhone(tester);
+    final backend = RecordingBackend();
+    final model = startModel(backend);
+    await tester.pumpWidget(host(model, const HomeShell()));
+    await _settle(tester);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(GlassNavBar),
+        matching: find.text('Sessions'),
+      ),
+    );
+    await _settle(tester);
+    await _tapRow(tester, _latestTitle);
+    expect(find.byType(ConversationPage), findsOneWidget);
+    final watched = _count(backend, 'watch s-md');
+    final unwatched = _count(backend, 'unwatch s-md');
+
+    model.push.pendingOpen.value = const PushTarget('rt-mbp', 's-md');
+    await _settle(tester);
+
+    expect(find.byType(ConversationPage), findsOneWidget);
+    expect(_count(backend, 'watch s-md'), watched, reason: '不重建同一会话页');
+    expect(_count(backend, 'unwatch s-md'), unwatched);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _settle(tester);
+  });
+
+  testWidgets('手机：已在会话 A 时点会话 B 的推送，替换而不是叠在上面', (tester) async {
+    usePhone(tester);
+    final backend = RecordingBackend();
+    final model = startModel(backend);
+    await tester.pumpWidget(host(model, const HomeShell()));
+    await _settle(tester);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(GlassNavBar),
+        matching: find.text('Sessions'),
+      ),
+    );
+    await _settle(tester);
+    await _tapRow(tester, _latestTitle);
+    expect(_count(backend, 'watch s-md'), 1);
+
+    model.push.pendingOpen.value = const PushTarget('rt-mbp', 's-copy');
+    await _settle(tester);
+
+    expect(find.byType(ConversationPage), findsOneWidget);
+    expect(_count(backend, 'watch s-copy'), 1);
+    expect(_count(backend, 'unwatch s-md'), 1, reason: '旧会话页被替换掉');
+
+    Navigator.of(tester.element(find.byType(ConversationPage))).pop();
+    await _settle(tester);
+    expect(find.byType(ConversationPage), findsNothing, reason: '返回直接回主界面');
 
     await tester.pumpWidget(const SizedBox.shrink());
     await _settle(tester);
