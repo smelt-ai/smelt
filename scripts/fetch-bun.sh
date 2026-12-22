@@ -6,11 +6,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# 只用正式版：canary 比正式版大一半多（macOS arm64：同期 canary 132 MB、1.4.5 85 MB），每个安装包都背着它。
+# 只用正式版，不用 canary。1.5 起可执行文件比 1.4 大约 50 MB（macOS arm64：1.4.5 89 MB、1.5.0 139 MB），
+# 每个安装包都背着它；换来自报 Node 26.12.1，REA 6.8 起要这个版本才起得来。
 # 换版本要先确认预设钉的包（`crates/smelt-model/src/pi_mcp.rs`，如 REA）的 engines 认这版自报的 Node。
-BUN_VERSION=1.4.5
+BUN_VERSION=1.5.0
 # 这个版本对应的提交，第三方许可证清单链到它的 LICENSE.md。
-BUN_REVISION=a7733435cf40429e3b35c36072769df2052b80f1
+BUN_REVISION=9749a871ac9f4fec0bc51eea60116890314e5e37
 
 host_id() {
   local os arch
@@ -46,29 +47,29 @@ ID="${ID:-$(host_id)}"
 case "$ID" in
   darwin-arm64)
     PKG=darwin-aarch64
-    ARCHIVE_SHA=88c398ee13212e8b189119a2bddc7d240ae4f1252c1d0ae2ac1fd44c921fdcb1
-    EXE_SHA=e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f
+    ARCHIVE_SHA=e3d35bfaf0357970b42e86afecd4d7fce02a9be7e3b3434de5de71fec75f2f9e
+    EXE_SHA=1a41a4c12c8d5ea97ae760da50fdd914a8c912214ac12581026530f75f3a3a00
     ;;
   darwin-x64)
     PKG=darwin-x64
-    ARCHIVE_SHA=406b8f14f1fd0d528167714df9fe821107ee684e0a2ce2aaac780f7f76e9a551
-    EXE_SHA=88f97645b270aef20f9f9442f1658461cab3e7128e658af4615144e3396f084a
+    ARCHIVE_SHA=0e6cc1a5b78e5b49bf6a05ff357fe5e68558db6c69880271d33959039bc7c30d
+    EXE_SHA=c446966a6e02f8c630c70668432c847c5a2e1638d0495bcd29ba48db4debba5d
     ;;
   linux-x64)
     PKG=linux-x64-baseline
-    ARCHIVE_SHA=c18ff4130882eaa8209f0b3e66a202abd1e07a137f38a254d0b7431bc6a03827
-    EXE_SHA=f05d28a3862f4b84395c7fa32480b835dd47482e80b7e7a49a115227f0c06083
+    ARCHIVE_SHA=a0b31e75f53d4793fbdf76a8a3f9a7aba03a00e1857b0829e0f1f566df34973e
+    EXE_SHA=323303f7f3d43ff465f76d452a6a3a4a95c1493f76a4441b3f819f9a4e197f63
     ;;
   linux-arm64)
     PKG=linux-aarch64
-    ARCHIVE_SHA=c3cd56594c9d5d025df87f77c68ad4699a49b52551f0f3232be6f727533fe08c
-    EXE_SHA=04778f1f42399a69d086853e9c7af4acf574b2f21a43d0dc673853d8b84a2923
+    ARCHIVE_SHA=ede5afe3192cab3d7cfcb808735136e214ee831e062695aeabec5c056aed9a28
+    EXE_SHA=7f88e16aa5cf5a683d25b6896d10f1c9bd3d3c060055f668c309904da4d04a29
     ;;
   windows-x64)
     PKG=windows-x64
-    ARCHIVE_SHA=24bd048cece1cebc183c422aaf81aef78cc904ed76f7810d7c1bed2ef85446f0
+    ARCHIVE_SHA=1c929d1a7adc30a92e5480a35b1f5efc73e2a123fa0d6c163e0c530a80032e21
     # 包里是 package/bin/bun.exe。
-    EXE_SHA=e06ad0864463c68892ae71a2a64af7eae1585cac5dd9b80bc042f45605587cb1
+    EXE_SHA=19c7f6a954e07af88d7bd7dbdbef6fc8f77a361a2dbd0d11d96f45cb45d0734e
     BIN_NAME=bun.exe
     ;;
 esac
