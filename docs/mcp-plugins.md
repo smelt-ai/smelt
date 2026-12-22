@@ -99,7 +99,7 @@ server/            服务器代码，run 指向这里面
 ```
 
 - **原样打包。** 脚本插件发布时会过滤掉 `node_modules`、`tests` 和点开头的文件，MCP 插件不能过滤：服务器的依赖就在 `node_modules` 里。软链照旧不收（实测 REA 去掉 19 个软链照样能跑）。
-- **一个包，所有平台通用。** 有原生模块的用 `bun install --production --os='*' --cpu='*'` 把各平台的预编译包都装上。REA 全平台包 33 MB，只带 macOS arm64 是 28 MB。多这几 MB，就不用按平台出包、市场也不用分平台。
+- **一个包，所有平台通用。** 有原生模块的用 `bun install --production --os='*' --cpu='*'` 把各平台的预编译包都装上。REA 6.7.0 实测全平台包 33 MB、只带 macOS arm64 是 28 MB：多这几 MB，就不用按平台出包、市场也不用分平台。
 - **怎么构建是作者的事。** 纯 JS 能打成单文件的用 `bun build --target=bun`；有可选的动态导入、打不成单文件的，带装好的 `node_modules`。
 - **服务器版本跟着插件走。** 升级服务器就是发一个新版本的插件，运行时启动时不再自动改 `mcp.json` 里钉住的版本。
 
@@ -117,17 +117,20 @@ MCP 插件装在智能体所在的那台机器上：运行时把包解开到 `~/
 
 ## 内置预设迁过去
 
-2026-12-22 在 macOS arm64 上实测，用 App 自带的 smelt-agent（Bun 1.4.5）。包放在附近没有 `node_modules` 的目录里，HOME 换成干净的临时目录，加 `--no-install` 跑。四个都完成 MCP 握手并列出工具，跑完 Bun 的安装缓存是空的。
+5 个内置预设的插件源码在 `mcp-plugins/<服务器名>/`：清单照搬预设的配置，带代码的另有 `package.json`（钉住上游版本，`build` 脚本把服务器放进 `$OUT`）和 `bun.lock`。`"$(scripts/fetch-bun.sh)" mcp-plugins/build.ts [插件目录名…]` 用仓库钉的 Bun 构建，输出 `mcp-plugins/dist/<插件 id>/`（市场发布这个目录）和同名 `.tar.gz`（`smelt mcp install` 装这个）。
 
-| 插件 | `server` | 包里是什么 | 压缩后 | 工具数（插件 / 现在） |
-| --- | --- | --- | --- | --- |
-| Figma | `figma` | 没有代码，只有地址 | — | — |
-| Agent360 Browser MCP | `browser-mcp` | `bun build` 单文件，旁边放它自己的 `package.json`（它启动时读版本号） | 144 KB | 41 / 41 |
-| Playwright | `playwright` | `bun build` 单文件 | 1.2 MB | 25 / 25 |
-| Chrome DevTools | `chrome-devtools` | 原包，它本来就没有依赖 | 3.4 MB | 46 / 46 |
-| REA | `rea` | 装好的全平台 `node_modules` | 33 MB | 207 / 207 |
+2026-12-22 在 macOS arm64 上实测：用 Bun 1.5.0 的 smelt-agent，HOME 换成干净的临时目录，起一个运行时、用 `smelt mcp install` 装上 5 个包，再跑 Pi 的 `mcp list`。全部按 `mcp.json` 连上，没有下载任何包（`~/.bun` 都没建）。
 
-只测了启动、握手和列工具，和 `agent/scripts/compiled-smoke.ts` 的范围一样。没有真连 Chrome 或扩展去调用工具，REA 用到原生模块的工具也没跑；Windows、Linux 没测。
+| 插件 | `server` | 包里是什么 | 压缩后 | 装好后 | 工具数 |
+| --- | --- | --- | --- | --- | --- |
+| Figma | `figma` | 没有代码，只有地址 | 1 KB | 4 KB | 要登录 |
+| Agent360 Browser MCP | `browser-mcp` | `bun build` 单文件，旁边放它自己的 `package.json`（它启动时读版本号） | 152 KB | 704 KB | 41 |
+| Playwright | `playwright` | `bun build` 单文件 | 1.2 MB | 6.7 MB | 25 |
+| Chrome DevTools | `chrome-devtools` | 原包，它本来就没有依赖 | 3.4 MB | 17 MB | 46 |
+| REA 7.2.0 | `rea` | 装好的全平台 `node_modules`，大头是 `rea-agents` 自己（229 MB） | 52 MB | 238 MB | 288 |
+
+- REA 的可选依赖 `frida` 的安装脚本（安装时下载原生模块）被 Bun 默认拦下，现在的预设用 `bun x` 装也一样，行为不变。
+- 只测了启动、握手和列工具，没有真连 Chrome 或扩展去调用工具，REA 用到原生模块的工具也没跑；Windows、Linux 没测。
 
 ## 还没定
 

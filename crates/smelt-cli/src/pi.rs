@@ -4,7 +4,7 @@
 //! Pi 的技能和扩展放在 `smelt pi` 下，不叫插件：`smelt plugin` 是 Smelt 自己的界面插件
 //! （桌面程序里的命令，见 `smelt` 的 `plugins::cli`）。
 
-use crate::{control, respond, usage};
+use crate::{control, control_within, respond, usage};
 use clap::Subcommand;
 use clap::builder::PossibleValuesParser;
 use rust_i18n::t;
@@ -168,13 +168,19 @@ fn add_preset(id: &str) -> Result<serde_json::Value, String> {
     Ok(result)
 }
 
+/// 运行时要解开整个包再写配置：REA 的包解开有两百多 MB，默认的 10 秒不够。
+const INSTALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
 /// 运行时在本机，相对路径按当前目录补全，同 [`import_params`]。
 fn install(path: &str) -> Result<serde_json::Value, String> {
     let archive = std::path::absolute(path)
         .map_err(|error| t!("pi.invalid_path", path = path, error = error).into_owned())?;
-    control::<PiMcpInstall>(McpInstallParams {
-        archive: archive.to_string_lossy().into_owned(),
-    })
+    control_within::<PiMcpInstall>(
+        McpInstallParams {
+            archive: archive.to_string_lossy().into_owned(),
+        },
+        INSTALL_TIMEOUT,
+    )
     .and_then(mcp_json)
 }
 
