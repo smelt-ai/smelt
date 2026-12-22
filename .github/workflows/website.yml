@@ -30,10 +30,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.4.4"
+      # 和打包进 App 的是同一份（版本、哈希在 scripts/fetch-bun.sh）。
+      - name: Install Bun
+        run: dirname "$(../scripts/fetch-bun.sh)" >> "$GITHUB_PATH"
 
       - name: Install
         run: bun install --frozen-lockfile
