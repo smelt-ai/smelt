@@ -1,11 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { DefaultResourceLoader, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { builtInExtensions } from "../node_modules/@earendil-works/pi-coding-agent/dist/extensions/index.js";
 import { StdioTransport } from "@earendil-works/pi-mcp";
-import { createPiDefaultTransport, createSmeltMcpTransport } from "../src/pi-mcp-runtime.ts";
+import {
+	bunCacheFor,
+	createPiDefaultTransport,
+	createSmeltMcpTransport,
+	pruneOtherVersions,
+} from "../src/pi-mcp-runtime.ts";
 import { SMELT_BUILTIN_MCP_EXTENSION, smeltExtensionFactories } from "../src/runtime-extensions.ts";
 
 /** daemon 写进 Pi 进程环境的会话控制变量（见 `pi_rpc.rs` 的 `spawn_process`）。 */
@@ -73,7 +78,9 @@ describe("MCP server environment", () => {
 
 	// MCP 插件写的是 smelt-agent 的启动名；Windows 上它只是指针文件，得换成正在跑的这一份。
 	test("plugin servers on the smelt-agent launcher run on this smelt-agent", () => {
-		const args = ["--no-install", "/home/me/.smelt/mcp/ai.smelt.mcp.playwright/server/cli.js", "--extension"];
+		const home = temporaryDir();
+		withEnvironment({ SMELT_HOME: home });
+		const args = ["x", "--bun", "@playwright/mcp@0.0.87", "--extension"];
 		for (const create of [createPiDefaultTransport, createSmeltMcpTransport]) {
 			const transport = create(
 				{
@@ -89,6 +96,7 @@ describe("MCP server environment", () => {
 			expect(options.command).toBe(process.execPath);
 			expect(options.args).toEqual(args);
 			expect(options.env?.BUN_BE_BUN).toBe("1");
+			expect(options.env?.BUN_INSTALL_CACHE_DIR).toBe(join(home, "cache", "bun-x", "@playwright+mcp@0.0.87"));
 		}
 		const other = createPiDefaultTransport(
 			{ name: "other", config: { command: "npx", args: ["-y", "x"] }, source: "test" },
@@ -96,6 +104,33 @@ describe("MCP server environment", () => {
 			undefined,
 		);
 		expect((other as StdioTransport).options.command).toBe("npx");
+	});
+
+	test("bun x uses a per-version cache under SMELT_HOME and prunes old versions", async () => {
+		const home = temporaryDir();
+		const env = { SMELT_HOME: home };
+		const root = join(home, "cache", "bun-x");
+		const now = Date.now();
+		const day = 24 * 60 * 60 * 1000;
+		const make = (name: string, ageMs: number) => {
+			mkdirSync(join(root, name), { recursive: true });
+			const at = (now - ageMs) / 1000;
+			utimesSync(join(root, name), at, at);
+		};
+		make("rea-agents@6.5.0", 2 * day);
+		make("rea-agents@6.8.0", 60 * 1000);
+		make("rea-agents-extra@1.0.0", 2 * day);
+
+		expect(bunCacheFor(["x", "--bun", "rea-agents@7.2.0", "mcp"], env, now)).toBe(
+			join(root, "rea-agents@7.2.0"),
+		);
+		expect(bunCacheFor(["run", "x.ts"], env)).toBeUndefined();
+		expect(bunCacheFor(["x", "../../etc"], env)).toBeUndefined();
+
+		await pruneOtherVersions(root, "rea-agents@7.2.0", now);
+		expect(existsSync(join(root, "rea-agents@6.5.0"))).toBe(false);
+		expect(existsSync(join(root, "rea-agents@6.8.0"))).toBe(true);
+		expect(existsSync(join(root, "rea-agents-extra@1.0.0"))).toBe(true);
 	});
 
 	test("HTTP servers are left to Pi's own transport", () => {

@@ -99,8 +99,8 @@ pub struct EnsureConfigFileResult {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpInstallParams {
-    /// 运行时那台机器上的 tar.gz 插件包。
-    pub archive: String,
+    /// MCP 插件的 `smelt-plugin.json` 原文。
+    pub manifest: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

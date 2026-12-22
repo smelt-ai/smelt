@@ -4,7 +4,7 @@
 //! Pi 的技能和扩展放在 `smelt pi` 下，不叫插件：`smelt plugin` 是 Smelt 自己的界面插件
 //! （桌面程序里的命令，见 `smelt` 的 `plugins::cli`）。
 
-use crate::{control, control_within, respond, usage};
+use crate::{control, respond, usage};
 use clap::Subcommand;
 use clap::builder::PossibleValuesParser;
 use rust_i18n::t;
@@ -24,9 +24,9 @@ use smelt_runtime_client::protocol::control::EmptyParams;
 pub(crate) enum McpCommand {
     /// List configured MCP servers
     List,
-    /// Install an MCP plugin package (.tar.gz); reinstalling replaces it
+    /// Install an MCP plugin manifest (smelt-plugin.json or plugin dir); reinstalling replaces it
     Install {
-        /// Path to the package
+        /// Path to smelt-plugin.json or a plugin directory
         path: String,
     },
     /// Enable an MCP server
@@ -128,20 +128,16 @@ fn mcp_json(config: PiConfig) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "servers": servers }))
 }
 
-/// 运行时要解开整个包再写配置：REA 的包解开有两百多 MB，默认的 10 秒不够。
-const INSTALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
-
-/// 运行时在本机，相对路径按当前目录补全，同 [`import_params`]。
 fn install(path: &str) -> Result<serde_json::Value, String> {
-    let archive = std::path::absolute(path)
-        .map_err(|error| t!("pi.invalid_path", path = path, error = error).into_owned())?;
-    control_within::<PiMcpInstall>(
-        McpInstallParams {
-            archive: archive.to_string_lossy().into_owned(),
-        },
-        INSTALL_TIMEOUT,
-    )
-    .and_then(mcp_json)
+    let target = std::path::Path::new(path);
+    let file = if target.is_dir() {
+        target.join(smelt_model::mcp_plugin::MANIFEST_FILE)
+    } else {
+        target.to_path_buf()
+    };
+    let manifest = std::fs::read_to_string(&file)
+        .map_err(|error| format!("Couldn't read {}: {error}", file.display()))?;
+    control::<PiMcpInstall>(McpInstallParams { manifest }).and_then(mcp_json)
 }
 
 /// `smelt pi skill|extension …`：Pi 的技能（带 SKILL.md 的目录）和扩展（注册工具、命令的

@@ -206,7 +206,7 @@ pub fn remove_mcp_server(params: McpServerParams) -> Result<(), String> {
 }
 
 pub fn install_mcp_plugin(params: McpInstallParams) -> Result<(), String> {
-    crate::mcp_plugins::install(std::path::Path::new(&params.archive)).map(|_| ())
+    crate::mcp_plugins::install(&params.manifest).map(|_| ())
 }
 
 /// 先清掉这台机器上各智能体对这个插件的勾选，再删 `~/.pi` 下的插件实体。顺序的道理同

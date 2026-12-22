@@ -60,9 +60,7 @@ sha2.workspace = true
 hex = "0.4"
 # 规范化路径不带 Windows 的 `\\?\` 前缀（std::fs::canonicalize 会带）。
 dunce = "1"
-# 装 MCP 插件（`mcp_plugins`）：解开 tar.gz 包，暂存目录用完即删。
-tar = { version = "0.4", default-features = false }
-flate2 = "1"
+# 装 MCP 插件（`mcp_plugins`）：暂存目录用完即删。
 tempfile = "3"
 # 只读打开别家的本地 SQLite：Antigravity 历史、Codex 线程标题、Cursor 登录令牌。
 rusqlite = { version = "0.41", features = ["bundled"] }
