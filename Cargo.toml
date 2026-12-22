@@ -90,16 +90,16 @@ gpui-fast-windows = { git = "https://github.com/smelt-ai/gpui-fast", rev = "b3bd
 # 加我们改动合成的一个提交，按精确 rev 钉死。这里十个包一起换到同一个 rev。上游版本号变了要同时改
 # crates/smelt-nsh/Cargo.toml 里的 `=` 版本要求：对不上时 cargo 只警告「patch was not used」，
 # 悄悄退回 crates.io 的上游原版（没有我们的改动）。
-nsh-base = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-bundler = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-core = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-engine = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-i18n = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-js = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-macros = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-package = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-platform-gpui = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
-nsh-updater = { git = "https://github.com/smelt-ai/nsh", rev = "550feaa215778f4aeb72fd353a0223c4a0b20ae3" }
+nsh-base = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-bundler = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-core = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-engine = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-i18n = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-js = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-macros = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-package = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-platform-gpui = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
+nsh-updater = { git = "https://github.com/smelt-ai/nsh", rev = "530b25a9aad73c6fe6f1224953bb4160040b2f4a" }
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "allow" }
