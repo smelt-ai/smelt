@@ -1,18 +1,17 @@
-// 能力库「MCP」页签：内置预设一键添加、已配置服务器启停/登录/移除/智能体勾选、mcp.json 入口。
+// 能力库「MCP」页签：已配置服务器启停/登录/移除/智能体勾选、配套浏览器扩展、mcp.json 入口。
+// 服务器从 MCP 插件装（插件市场或 `smelt mcp install`），或手写 mcp.json。
 
 import { computed, Text, View } from "nsh";
 import {
   openUrl,
-  piMcpPresets,
   SmeltButton,
   SmeltPageScroll,
   SmeltSection,
   SmeltSectionCell,
-  SmeltSettingRow,
   t,
 } from "smelt/sdk";
 import {
-  formatMcpTransportDetail,
+  formatMcpServerDetail,
   formatUsedByLine,
   isMcpServerHttp,
 } from "../model.js";
@@ -27,13 +26,6 @@ export function McpTab(props: { page: PageController }) {
     cfg() ? cfg()!.mcpServers : { ok: false, error: props.page.pendingText() },
   );
   const servers = computed(() => (mcpResult().ok ? (mcpResult() as any).value : []));
-  const presets = computed(() => {
-    const names = new Set(servers().map((server: any) => server.name));
-    return piMcpPresets(props.page.remoteDesktop()).map((preset) => ({
-      ...preset,
-      added: names.has(preset.id),
-    }));
-  });
   const isRemote = computed(() => props.page.machine() !== null);
   const mcpPath = computed(() => cfg()?.paths.mcp ?? "");
 
@@ -45,47 +37,6 @@ export function McpTab(props: { page: PageController }) {
 
   return (
     <SmeltPageScroll maxWidth={760}>
-      {/* 内置预设 */}
-      <SmeltSection title={t("mcp.builtin")}>
-        <Each of={presets()} key={(p: any) => p.id}>
-          {(preset: () => any, ix: () => number) => (
-            <SmeltSectionCell divider={ix() > 0}>
-              <SmeltSettingRow title={preset().name} description={preset().summary}>
-                <If when={Boolean(preset().extension_url)}>
-                  <SmeltButton
-                    variant="quiet"
-                    size="sm"
-                    label={t("mcp.install_extension")}
-                    tooltip={t("mcp.install_extension_tooltip")}
-                    onPress={() => {
-                      const url = preset().extension_url;
-                      if (url) void openUrl(url).catch(() => {});
-                    }}
-                  />
-                </If>
-                <If
-                  when={preset().added}
-                  else={
-                    <SmeltButton
-                      size="sm"
-                      label={t("mcp.add")}
-                      tooltip={
-                        preset().needs_sign_in
-                          ? t("mcp.add_tooltip_sign_in")
-                          : t("mcp.add_tooltip")
-                      }
-                      onPress={() => props.page.addMcpPreset(preset().id)}
-                    />
-                  }
-                >
-                  <BadgePill label={t("mcp.added")} tone="neutral" />
-                </If>
-              </SmeltSettingRow>
-            </SmeltSectionCell>
-          )}
-        </Each>
-      </SmeltSection>
-
       {/* 已配置服务器 */}
       <SmeltSection title={t("mcp.configured")}>
         <If when={props.page.mcpError() != null}>
@@ -136,7 +87,8 @@ export function McpTab(props: { page: PageController }) {
                 const usable = () => ({ kind: "mcp" as const, id: server().name });
                 const usedBy = () =>
                   formatUsedByLine(agentSettingsOn(props.page.machine()), usable(), t);
-                const detail = () => formatMcpTransportDetail(server().transport, t);
+                const detail = () => formatMcpServerDetail(server(), t);
+                const extensionUrl = () => server().plugin?.extension_url ?? null;
                 const loggingIn = () => runningMcpLogin() === server().name;
                 const anyLogin = () => runningMcpLogin() != null;
                 const loginTargetMatches = () => {
@@ -213,6 +165,18 @@ export function McpTab(props: { page: PageController }) {
                             gap: 6,
                           }}
                         >
+                          <If when={extensionUrl() != null}>
+                            <SmeltButton
+                              variant="quiet"
+                              size="sm"
+                              label={t("mcp.install_extension")}
+                              tooltip={t("mcp.install_extension_tooltip")}
+                              onPress={() => {
+                                const url = extensionUrl();
+                                if (url) void openUrl(url).catch(() => {});
+                              }}
+                            />
+                          </If>
                           <UsesPopover page={props.page} usable={usable()} />
                           <If when={isMcpServerHttp(server()) && server().enabled}>
                             <SmeltButton
@@ -245,7 +209,7 @@ export function McpTab(props: { page: PageController }) {
                             accessibilityLabel={t("mcp.remove_tooltip")}
                             tooltip={t("mcp.remove_tooltip")}
                             disabled={loggingIn() || props.page.confirmDialog() != null}
-                            onPress={() => props.page.requestRemoveMcpServer(server().name)}
+                            onPress={() => props.page.requestRemoveMcpServer(server().name, server().plugin ?? null)}
                           />
                         </View>
                       </View>

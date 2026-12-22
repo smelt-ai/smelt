@@ -62,7 +62,7 @@ Smelt 只把自己曾发布过的逐字默认命令迁到当前默认；带环�
 ### 适配器：编在 smelt-agent 里
 
 Claude、Codex 的官方 ACP 适配器和 Pi 一起编进 `smelt-agent`，**用户不必自己装 node/npx/适配器**，
-也不另外下载 Bun。MCP 预设需要的 `bun x` 同样用 smelt-agent（`BUN_BE_BUN=1`）。
+也不另外下载 Bun。MCP 插件的服务器同样跑在 smelt-agent 上（`BUN_BE_BUN=1`）。
 
 **仍须用户自备的（smelt 不代装）：**  
 - Claude 适配器背后的 **Claude Code / 登录**  

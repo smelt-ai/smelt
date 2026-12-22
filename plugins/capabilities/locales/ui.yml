@@ -208,21 +208,6 @@ machine_picker:
   en: "Machine: %{name}"
   zh-CN: "机器：%{name}"
 mcp:
-  add:
-    en: "Add"
-    zh-CN: "添加"
-  add_tooltip:
-    en: "Writes to ~/.pi/agent/mcp.json; new conversations can use it right away"
-    zh-CN: "写入 ~/.pi/agent/mcp.json，新开的对话里就能用"
-  add_tooltip_sign_in:
-    en: "Writes to ~/.pi/agent/mcp.json; then click “Sign in” to authorize"
-    zh-CN: "写入 ~/.pi/agent/mcp.json，之后点「登录」授权"
-  added:
-    en: "Added"
-    zh-CN: "已添加"
-  builtin:
-    en: "Built-in"
-    zh-CN: "内置"
   configured:
     en: "Configured"
     zh-CN: "已配置"
@@ -233,8 +218,8 @@ mcp:
     en: "Disabled"
     zh-CN: "已停用"
   empty:
-    en: "No MCP servers yet. Add a built-in server above, or edit mcp.json directly."
-    zh-CN: "还没有 MCP 服务器。添加上面的内置服务器，或直接编辑 mcp.json。"
+    en: "No MCP servers yet. Install an MCP plugin, or edit mcp.json directly."
+    zh-CN: "还没有 MCP 服务器。装一个 MCP 插件，或直接编辑 mcp.json。"
   enable:
     en: "Enable"
     zh-CN: "启用"
@@ -256,6 +241,9 @@ mcp:
   missing_transport:
     en: "Missing url or command"
     zh-CN: "缺少 url 或 command"
+  plugin:
+    en: "Plugin · %{id} %{version}"
+    zh-CN: "插件 · %{id} %{version}"
   read_failed:
     en: "Couldn't read mcp.json: %{error}"
     zh-CN: "无法读取 mcp.json：%{error}"
@@ -268,6 +256,9 @@ mcp:
   remove_body:
     en: "Removes this entry from mcp.json. Sign-in credentials are kept, so re-adding a server with the same name and address won't need another sign-in."
     zh-CN: "从 mcp.json 删掉这一项。登录凭据保留，重新添加同名同地址的服务器不用再登录。"
+  remove_body_plugin:
+    en: "Removes this entry from mcp.json and deletes the plugin that installed it (%{id}). Sign-in credentials are kept, so reinstalling won't need another sign-in."
+    zh-CN: "从 mcp.json 删掉这一项，并删掉装它的插件（%{id}）。登录凭据保留，重新安装不用再登录。"
   remove_tooltip:
     en: "Remove from mcp.json"
     zh-CN: "从 mcp.json 移除"

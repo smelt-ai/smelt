@@ -675,9 +675,6 @@ user_phase() {
   has_systemd || start_smelt_up "$desktop_added"
 
   wait_for_runtime
-  if ((WITH_DESKTOP)); then
-    "$BIN/smeltd" mcp add playwright
-  fi
   # 配对串要带上中继，所以先设中继再配对。
   if [[ -n "$RELAY" ]]; then
     "$BIN/smeltd" relay "$RELAY"

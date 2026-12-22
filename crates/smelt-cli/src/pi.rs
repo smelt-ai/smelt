@@ -9,15 +9,14 @@ use clap::Subcommand;
 use clap::builder::PossibleValuesParser;
 use rust_i18n::t;
 use smelt_model::control_api::{
-    PiConfigGet, PiMcpAddPreset, PiMcpInstall, PiMcpRemove, PiMcpSetEnabled, PiModelsSaveDefault,
+    PiConfigGet, PiMcpInstall, PiMcpRemove, PiMcpSetEnabled, PiModelsSaveDefault,
     PiModelsSetThinkingLevel, PiPluginsImport, PiPluginsRemove,
 };
-use smelt_model::pi_mcp::{PI_MCP_PRESETS, find_preset};
 use smelt_model::pi_model_settings::{PI_THINKING_LEVELS, PiDefaultModelConfig};
 use smelt_model::pi_plugin_catalog::PiPluginKind;
 use smelt_model::pi_service::{
-    ImportPluginParams, McpEnabledParams, McpInstallParams, McpPresetParams, McpServerParams,
-    PiConfig, PluginIdParams, SaveDefaultModelParams, ThinkingLevelParams,
+    ImportPluginParams, McpEnabledParams, McpInstallParams, McpServerParams, PiConfig,
+    PluginIdParams, SaveDefaultModelParams, ThinkingLevelParams,
 };
 use smelt_runtime_client::protocol::control::EmptyParams;
 
@@ -25,13 +24,6 @@ use smelt_runtime_client::protocol::control::EmptyParams;
 pub(crate) enum McpCommand {
     /// List configured MCP servers
     List,
-    /// List built-in MCP server presets
-    Presets,
-    /// Add an MCP server from a preset id
-    Add {
-        /// Preset id (see `smelt mcp presets`)
-        id: String,
-    },
     /// Install an MCP plugin package (.tar.gz); reinstalling replaces it
     Install {
         /// Path to the package
@@ -108,8 +100,6 @@ fn config() -> Result<PiConfig, String> {
 pub(crate) fn run_mcp(command: McpCommand) -> i32 {
     match command {
         McpCommand::List => respond(config().and_then(mcp_json)),
-        McpCommand::Presets => respond(Ok(presets_json())),
-        McpCommand::Add { id } => respond(add_preset(&id)),
         McpCommand::Install { path } => respond(install(&path)),
         McpCommand::Enable { name } => respond(
             control::<PiMcpSetEnabled>(McpEnabledParams {
@@ -136,36 +126,6 @@ fn mcp_json(config: PiConfig) -> Result<serde_json::Value, String> {
         .mcp_servers
         .map_err(|error| t!("mcp_config_unreadable", error = error).into_owned())?;
     Ok(serde_json::json!({ "servers": servers }))
-}
-
-fn presets_json() -> serde_json::Value {
-    let presets: Vec<_> = PI_MCP_PRESETS
-        .iter()
-        .map(|preset| {
-            serde_json::json!({
-                "id": preset.id,
-                "name": preset.name(),
-                "summary": preset.summary(),
-                "needs_sign_in": preset.transport.needs_sign_in(),
-                "extension_url": preset.extension_url,
-            })
-        })
-        .collect();
-    serde_json::json!({ "presets": presets })
-}
-
-/// 要登录的服务器加上以后还连不上，得让用户去设置里点「登录」（要开浏览器授权），
-/// 命令行不代办。
-fn add_preset(id: &str) -> Result<serde_json::Value, String> {
-    let preset = find_preset(id).ok_or_else(|| t!("mcp.no_such_preset", id = id).into_owned())?;
-    let mut result =
-        control::<PiMcpAddPreset>(McpPresetParams { id: id.to_string() }).and_then(mcp_json)?;
-    if preset.transport.needs_sign_in() {
-        result["next"] = t!("mcp.next_sign_in").into_owned().into();
-    } else if let Some(url) = preset.extension_url {
-        result["next"] = t!("mcp.next_extension", url = url).into_owned().into();
-    }
-    Ok(result)
 }
 
 /// 运行时要解开整个包再写配置：REA 的包解开有两百多 MB，默认的 10 秒不够。
@@ -334,14 +294,6 @@ mod tests {
             catalog_id(PiPluginKind::Extension, "skill:x"),
             "extension:skill:x"
         );
-    }
-
-    #[test]
-    fn every_preset_can_be_found_by_id() {
-        let presets = presets_json();
-        for preset in presets["presets"].as_array().unwrap() {
-            assert!(find_preset(preset["id"].as_str().unwrap()).is_some());
-        }
     }
 
     #[test]

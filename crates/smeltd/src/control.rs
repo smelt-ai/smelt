@@ -243,7 +243,6 @@ fn dispatch_control(
         | ControlMethod::PiProvidersSaveCustom
         | ControlMethod::PiProvidersRemoveCustom
         | ControlMethod::PiProvidersRefreshAuto
-        | ControlMethod::PiMcpAddPreset
         | ControlMethod::PiMcpSetEnabled
         | ControlMethod::PiMcpRemove
         | ControlMethod::PiMcpInstall

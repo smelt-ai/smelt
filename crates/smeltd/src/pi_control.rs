@@ -46,7 +46,6 @@ fn changes_config(method: ControlMethod) -> bool {
             | ControlMethod::PiModelsClearDefault
             | ControlMethod::PiProvidersSaveCustom
             | ControlMethod::PiProvidersRemoveCustom
-            | ControlMethod::PiMcpAddPreset
             | ControlMethod::PiMcpSetEnabled
             | ControlMethod::PiMcpRemove
             | ControlMethod::PiMcpInstall
@@ -102,9 +101,6 @@ fn run(
             }
             Ok(EmptyParams::default())
         }),
-        ControlMethod::PiMcpAddPreset => {
-            mutate::<PiMcpAddPreset>(params, pi_service::add_mcp_preset)
-        }
         ControlMethod::PiMcpSetEnabled => {
             mutate::<PiMcpSetEnabled>(params, pi_service::set_mcp_enabled)
         }

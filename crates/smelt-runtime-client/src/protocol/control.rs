@@ -176,7 +176,6 @@ define_control_methods! {
     PiProvidersSaveCustom => (PI_PROVIDERS_SAVE_CUSTOM_METHOD, "pi.providers.save_custom"),
     PiProvidersRemoveCustom => (PI_PROVIDERS_REMOVE_CUSTOM_METHOD, "pi.providers.remove_custom"),
     PiProvidersRefreshAuto => (PI_PROVIDERS_REFRESH_AUTO_METHOD, "pi.providers.refresh_auto"),
-    PiMcpAddPreset => (PI_MCP_ADD_PRESET_METHOD, "pi.mcp.add_preset"),
     PiMcpInstall => (PI_MCP_INSTALL_METHOD, "pi.mcp.install"),
     PiMcpSetEnabled => (PI_MCP_SET_ENABLED_METHOD, "pi.mcp.set_enabled"),
     PiMcpRemove => (PI_MCP_REMOVE_METHOD, "pi.mcp.remove"),

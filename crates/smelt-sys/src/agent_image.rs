@@ -1,6 +1,6 @@
 //! 编译好的 smelt-agent 一整套（可执行文件、photon wasm、`native/`、内置技能 `skills/`）装在
 //! `~/.smelt/bin/agent/`，名字固定。Unix 上 `~/.smelt/bin/smelt-agent` 是指向
-//! `agent/smelt-agent` 的链接，MCP 预设写的就是这条路径；Windows 上执行不了它，smelt-agent 起
+//! `agent/smelt-agent` 的链接，MCP 插件写的就是这条路径；Windows 上执行不了它，smelt-agent 起
 //! MCP 时换成自己。
 //!
 //! 换版本时守护已经停了，它起的 Pi 也一起收掉了（桌面和更新流程都是先停再装）。Linux 运行时

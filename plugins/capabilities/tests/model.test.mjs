@@ -17,7 +17,7 @@ import {
   DEFAULT_PROVIDER_API,
   derivePluginRoots,
   discoveredModelLabel,
-  formatMcpTransportDetail,
+  formatMcpServerDetail,
   formatModelLabel,
   formatUsedByLine,
   isDefaultProviderSignedOut,
@@ -62,6 +62,7 @@ const EN_DICT = {
   "config.thinking_level.xhigh": "Very high",
   "config.thinking_level.max": "Max",
   "mcp.local_command": "Local command · %{command} %{args}",
+  "mcp.plugin": "Plugin · %{id} %{version}",
   "mcp.local_command_bare": "Local command · %{command}",
   "mcp.missing_transport": "Missing url or command",
   "memory.key_set": "Set",
@@ -537,19 +538,22 @@ describe("OAuth / API key login event reducer", () => {
 });
 
 describe("MCP transport formatting", () => {
-  test("formatMcpTransportDetail and isMcpServerHttp", () => {
+  test("formatMcpServerDetail and isMcpServerHttp", () => {
     expect(isMcpServerHttp({ transport: { type: "http", url: "https://a" } })).toBe(true);
     expect(isMcpServerHttp({ transport: { type: "stdio", command: "bun", args: [] } })).toBe(false);
-    expect(formatMcpTransportDetail({ type: "http", url: "https://mcp.figma.com/mcp" }, t)).toBe(
-      "https://mcp.figma.com/mcp",
+    const detail = (transport, plugin = null) => formatMcpServerDetail({ transport, plugin }, t);
+    expect(detail({ type: "http", url: "https://mcp.figma.com/mcp" })).toBe("https://mcp.figma.com/mcp");
+    expect(detail({ type: "stdio", command: "npx", args: ["-y", "server-filesystem"] })).toBe(
+      "Local command · npx -y server-filesystem",
     );
-    expect(formatMcpTransportDetail({ type: "stdio", command: "smelt-agent", args: ["mcp-server", "playwright"] }, t)).toBe(
-      "Local command · smelt-agent mcp-server playwright",
-    );
-    expect(formatMcpTransportDetail({ type: "stdio", command: "smelt-agent", args: [] }, t)).toBe(
-      "Local command · smelt-agent",
-    );
-    expect(formatMcpTransportDetail({ type: "unknown" }, t)).toBe("Missing url or command");
+    expect(detail({ type: "stdio", command: "npx", args: [] })).toBe("Local command · npx");
+    expect(detail({ type: "unknown" })).toBe("Missing url or command");
+    expect(
+      detail(
+        { type: "stdio", command: "~/.smelt/bin/smelt-agent", args: ["--no-install", "/x/server/cli.js"] },
+        { id: "ai.smelt.mcp.playwright", version: "1.0.0", extension_url: null },
+      ),
+    ).toBe("Plugin · ai.smelt.mcp.playwright 1.0.0");
   });
 });
 

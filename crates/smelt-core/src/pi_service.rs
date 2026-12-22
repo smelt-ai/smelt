@@ -188,10 +188,6 @@ pub fn ensure_config_file(
     })
 }
 
-pub fn add_mcp_preset(params: McpPresetParams) -> Result<(), String> {
-    crate::pi_mcp::add_pi_mcp_preset(&params.id)
-}
-
 pub fn set_mcp_enabled(params: McpEnabledParams) -> Result<(), String> {
     crate::pi_mcp::set_pi_mcp_server_enabled(&params.name, params.enabled)
 }

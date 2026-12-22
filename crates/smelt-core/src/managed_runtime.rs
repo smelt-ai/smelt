@@ -1,5 +1,5 @@
 //! Pi 跑的是装在 `~/.smelt/bin/agent/` 里的那份编译好的 smelt-agent（见 `agent_image`）。
-//! 需要 Bun 的地方（MCP 预设的 `bun x`）也用它：smelt-agent 带上 `BUN_BE_BUN=1` 就是 Bun 命令行，
+//! 需要 Bun 的地方（MCP 插件的服务器）也用它：smelt-agent 带上 `BUN_BE_BUN=1` 就是 Bun 命令行，
 //! 不再另外下载 Bun。
 
 use std::{

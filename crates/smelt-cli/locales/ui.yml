@@ -55,7 +55,7 @@ help.text:
       smelt automation cancel <run_id>
 
     Capabilities (apply to every agent):
-      smelt mcp list | presets | add <preset id> | enable|disable|remove <server name>
+      smelt mcp list | install <plugin package> | enable|disable|remove <server name>
       smelt pi skill list | import <directory> | remove <name>
       smelt pi extension list | import <path> | remove <name>
       smelt model list | default <provider>/<model id> | thinking off|minimal|low|medium|high|xhigh|max
@@ -132,7 +132,7 @@ help.text:
       smelt automation cancel <run_id>
 
     能力（对所有智能体生效）：
-      smelt mcp list | presets | add <预设id> | enable|disable|remove <服务器名>
+      smelt mcp list | install <插件包> | enable|disable|remove <服务器名>
       smelt pi skill list | import <目录> | remove <名字>
       smelt pi extension list | import <路径> | remove <名字>
       smelt model list | default <provider>/<模型id> | thinking off|minimal|low|medium|high|xhigh|max
@@ -262,15 +262,6 @@ history.not_found:
 history.unknown_agent:
   en: "Unknown history source: %{agent} (known: %{known})"
   zh-CN: "不认识的历史来源：%{agent}（可用：%{known}）"
-mcp.next_extension:
-  en: "The user needs to install the Chrome extension: %{url}"
-  zh-CN: "需要用户在 Chrome 里装扩展：%{url}"
-mcp.next_sign_in:
-  en: "The user needs to sign in to this server in the capabilities page of Smelt settings"
-  zh-CN: "需要用户在 Smelt 设置的能力库里登录这个服务器"
-mcp.no_such_preset:
-  en: "No such preset: %{id} (see smelt mcp presets)"
-  zh-CN: "没有这个预设：%{id}（smelt mcp presets 查看）"
 mcp_config_unreadable:
   en: "Couldn't read the MCP configuration: %{error}"
   zh-CN: "读不到 MCP 配置：%{error}"

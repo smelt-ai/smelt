@@ -272,18 +272,6 @@ export function apiBaseUrlProblem(baseUrl: string): ProviderInputProblem | null 
   return Smelt.apiBaseUrlProblem(baseUrl) ?? null;
 }
 
-export interface PiMcpPreset {
-  id: string;
-  name: string;
-  summary: string;
-  needs_sign_in: boolean;
-  extension_url: string | null;
-}
-
-export function piMcpPresets(remoteDesktop: boolean): PiMcpPreset[] {
-  return JSON.parse(Smelt.piMcpPresets(remoteDesktop));
-}
-
 export function rememberedAcpConfig(settings: unknown, agentId: string): Array<[string, string]> {
   if (!settings) return [];
   return JSON.parse(Smelt.rememberedAcpConfig(JSON.stringify(settings), agentId));

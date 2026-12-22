@@ -40,6 +40,3 @@ agent/node_modules/
 
 # npm pack 产物（本地验证发布内容时会生成）
 *.tgz
-
-# MCP 插件构建时装的依赖（mcp-plugins/build.ts），产物在 mcp-plugins/dist/。
-/mcp-plugins/*/node_modules/

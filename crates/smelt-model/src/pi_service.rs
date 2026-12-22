@@ -98,11 +98,6 @@ pub struct EnsureConfigFileResult {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpPresetParams {
-    pub id: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpInstallParams {
     /// 运行时那台机器上的 tar.gz 插件包。
     pub archive: String,

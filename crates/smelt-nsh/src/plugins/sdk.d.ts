@@ -279,15 +279,6 @@ export type ProviderInputProblem = "id_required" | "id_invalid" | "base_url_inva
 export declare function customProviderIdProblem(id: string): ProviderInputProblem | null;
 /** Provider 的 API 地址（完整 HTTP(S) URL）哪里不对，对的给 `null`。同上。 */
 export declare function apiBaseUrlProblem(baseUrl: string): ProviderInputProblem | null;
-export interface PiMcpPreset {
-  id: string;
-  name: string;
-  summary: string;
-  needs_sign_in: boolean;
-  extension_url: string | null;
-}
-/** 内置 MCP 一键添加预设，按这台机器装没装远程桌面挑那一套。 */
-export declare function piMcpPresets(remoteDesktop: boolean): PiMcpPreset[];
 /** 某个 agent 记住的最近选择（去重后）。 */
 export declare function rememberedAcpConfig(settings: unknown, agentId: string): Array<[string, string]>;
 /** 记一次用户显式选择，返回改后的设置；不该记或没变化时为 `null`。 */

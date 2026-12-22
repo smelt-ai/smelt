@@ -96,9 +96,9 @@ smelt 没有独立的"项目列表"——项目就是某个会话的工作目录
 **Git diff 视图**
 - 改动一眼看清
 
-**内置 MCP**
-- `smeltd mcp add <id>` 把预设写进 Pi 的 `mcp.json`。内置 id：`playwright`、`figma`、`rea`、`browser-mcp`。已经有同名服务器就不动
-- `playwright` 看目标机器有没有远程桌面（`~/.smelt/desktop/bin/display`）。有，就连常驻 Chrome：`--cdp-endpoint http://127.0.0.1:9222`。没有，就用浏览器扩展：`--extension`
+**MCP 插件**
+- 一个 MCP 插件带一个服务器和它的代码，装上就能用，不在运行时下载。`smelt mcp install <插件包>` 装到本机，再装一次就是更新
+- Playwright 插件装的时候看目标机器有没有远程桌面（`~/.smelt/desktop/bin/display`）。有，就连常驻 Chrome：`--cdp-endpoint http://127.0.0.1:9222`。没有，就用浏览器扩展：`--extension`
 - 自定义 stdio / HTTP MCP 仍在能力库里加
 
 **Skill**
@@ -164,7 +164,7 @@ curl -fsSL https://github.com/smelt-ai/smelt/releases/latest/download/install.sh
 
 也可以自己下载 `smeltd-<版本>-linux-<架构>.tar.gz`，解压后在包目录里执行 `./install.sh`。参数：
 
-- **`--with-desktop`**：一并安装 TigerVNC / Xvnc、XFCE、Chrome 或 Chromium。配置三个用户级 systemd 服务：`smelt-display`、`smelt-desktop`、`smelt-chrome`。装完执行 `smeltd mcp add playwright`。Xvnc 起始几何是 1440×900，桌面打开远程桌面页后按页面大小改。Chrome 调试端口只绑 `127.0.0.1:9222`。
+- **`--with-desktop`**：一并安装 TigerVNC / Xvnc、XFCE、Chrome 或 Chromium。配置三个用户级 systemd 服务：`smelt-display`、`smelt-desktop`、`smelt-chrome`。Xvnc 起始几何是 1440×900，桌面打开远程桌面页后按页面大小改。Chrome 调试端口只绑 `127.0.0.1:9222`。
 - **`--relay=<地址>`**：写入初始自定义 iroh 中继。域名、IP 或 URL 都可以，例如 `./install.sh --relay=https://relay.example.com`。不给就用 n0 的公共中继。
 - **`--apt-mirror=<镜像>`**：这次安装把 Debian / Ubuntu 官方源换成指定镜像（主机名或 URL）。不给时先试官方源，连不上就按顺序自动换 `mirrors.aliyun.com`、`mirrors.tuna.tsinghua.edu.cn`、`mirrors.ustc.edu.cn` 里第一个连得上的。只用于这次安装，不改 `/etc/apt`。Bun 从 npmmirror 下，npm 包走 `registry.npmmirror.com`（用户自己配了源或代理就不动）。
 - **`--no-pair`**：只安装并启动，不打印配对串。
