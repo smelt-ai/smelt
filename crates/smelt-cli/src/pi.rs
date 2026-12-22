@@ -9,14 +9,13 @@ use clap::Subcommand;
 use clap::builder::PossibleValuesParser;
 use rust_i18n::t;
 use smelt_model::control_api::{
-    PiConfigGet, PiMcpAddPreset, PiMcpRemove, PiMcpSetEnabled, PiModelsSaveDefault,
+    PiConfigGet, PiMcpInstall, PiMcpRemove, PiMcpSetEnabled, PiModelsSaveDefault,
     PiModelsSetThinkingLevel, PiPluginsImport, PiPluginsRemove,
 };
-use smelt_model::pi_mcp::{PI_MCP_PRESETS, find_preset};
 use smelt_model::pi_model_settings::{PI_THINKING_LEVELS, PiDefaultModelConfig};
 use smelt_model::pi_plugin_catalog::PiPluginKind;
 use smelt_model::pi_service::{
-    ImportPluginParams, McpEnabledParams, McpPresetParams, McpServerParams, PiConfig,
+    ImportPluginParams, McpEnabledParams, McpInstallParams, McpServerParams, PiConfig,
     PluginIdParams, SaveDefaultModelParams, ThinkingLevelParams,
 };
 use smelt_runtime_client::protocol::control::EmptyParams;
@@ -25,12 +24,10 @@ use smelt_runtime_client::protocol::control::EmptyParams;
 pub(crate) enum McpCommand {
     /// List configured MCP servers
     List,
-    /// List built-in MCP server presets
-    Presets,
-    /// Add an MCP server from a preset id
-    Add {
-        /// Preset id (see `smelt mcp presets`)
-        id: String,
+    /// Install an MCP plugin manifest (smelt-plugin.json or plugin dir); reinstalling replaces it
+    Install {
+        /// Path to smelt-plugin.json or a plugin directory
+        path: String,
     },
     /// Enable an MCP server
     Enable {
@@ -103,8 +100,7 @@ fn config() -> Result<PiConfig, String> {
 pub(crate) fn run_mcp(command: McpCommand) -> i32 {
     match command {
         McpCommand::List => respond(config().and_then(mcp_json)),
-        McpCommand::Presets => respond(Ok(presets_json())),
-        McpCommand::Add { id } => respond(add_preset(&id)),
+        McpCommand::Install { path } => respond(install(&path)),
         McpCommand::Enable { name } => respond(
             control::<PiMcpSetEnabled>(McpEnabledParams {
                 name,
@@ -132,34 +128,22 @@ fn mcp_json(config: PiConfig) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "servers": servers }))
 }
 
-fn presets_json() -> serde_json::Value {
-    let presets: Vec<_> = PI_MCP_PRESETS
-        .iter()
-        .map(|preset| {
-            serde_json::json!({
-                "id": preset.id,
-                "name": preset.name(),
-                "summary": preset.summary(),
-                "needs_sign_in": preset.transport.needs_sign_in(),
-                "extension_url": preset.extension_url,
-            })
-        })
-        .collect();
-    serde_json::json!({ "presets": presets })
-}
-
-/// 要登录的服务器加上以后还连不上，得让用户去设置里点「登录」（要开浏览器授权），
-/// 命令行不代办。
-fn add_preset(id: &str) -> Result<serde_json::Value, String> {
-    let preset = find_preset(id).ok_or_else(|| t!("mcp.no_such_preset", id = id).into_owned())?;
-    let mut result =
-        control::<PiMcpAddPreset>(McpPresetParams { id: id.to_string() }).and_then(mcp_json)?;
-    if preset.transport.needs_sign_in() {
-        result["next"] = t!("mcp.next_sign_in").into_owned().into();
-    } else if let Some(url) = preset.extension_url {
-        result["next"] = t!("mcp.next_extension", url = url).into_owned().into();
-    }
-    Ok(result)
+fn install(path: &str) -> Result<serde_json::Value, String> {
+    let target = std::path::Path::new(path);
+    let file = if target.is_dir() {
+        target.join(smelt_model::mcp_plugin::MANIFEST_FILE)
+    } else {
+        target.to_path_buf()
+    };
+    let manifest = std::fs::read_to_string(&file).map_err(|error| {
+        t!(
+            "mcp.manifest_unreadable",
+            path = file.display(),
+            error = error
+        )
+        .into_owned()
+    })?;
+    control::<PiMcpInstall>(McpInstallParams { manifest }).and_then(mcp_json)
 }
 
 /// `smelt pi skill|extension …`：Pi 的技能（带 SKILL.md 的目录）和扩展（注册工具、命令的
@@ -312,14 +296,6 @@ mod tests {
             catalog_id(PiPluginKind::Extension, "skill:x"),
             "extension:skill:x"
         );
-    }
-
-    #[test]
-    fn every_preset_can_be_found_by_id() {
-        let presets = presets_json();
-        for preset in presets["presets"].as_array().unwrap() {
-            assert!(find_preset(preset["id"].as_str().unwrap()).is_some());
-        }
     }
 
     #[test]

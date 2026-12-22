@@ -941,9 +941,11 @@ pi_calls! {
         -> crate::pi_service::PiConfig;
     /// 照端点刷新所有自动维护的模型目录。
     PiProvidersRefreshAuto => PiProvidersRefreshAuto(EmptyParams) -> EmptyParams;
-    PiMcpAddPreset => PiMcpAddPreset(crate::pi_service::McpPresetParams) -> crate::pi_service::PiConfig;
     PiMcpSetEnabled => PiMcpSetEnabled(crate::pi_service::McpEnabledParams) -> crate::pi_service::PiConfig;
+    /// 删服务器；是 MCP 插件装的，连插件一起删。
     PiMcpRemove => PiMcpRemove(crate::pi_service::McpServerParams) -> crate::pi_service::PiConfig;
+    /// 按 `smelt-plugin.json` 原文装一个 MCP 插件（见 `docs/mcp-plugins.md`），装过的整个换掉。
+    PiMcpInstall => PiMcpInstall(crate::pi_service::McpInstallParams) -> crate::pi_service::PiConfig;
     /// 开始登录一台要 OAuth 的 MCP 服务器，返回登录 id。事件、回答、取消和 provider 登录
     /// 共用 `pi.auth.login_events` / `login_answer` / `login_cancel`。
     PiMcpLoginStart => PiMcpLoginStart(crate::pi_service::McpServerParams)

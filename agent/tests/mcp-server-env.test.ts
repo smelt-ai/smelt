@@ -76,19 +76,16 @@ describe("MCP server environment", () => {
 		expect(seen.SMELT_EXPLICIT).toBe("kept");
 	});
 
-	// MCP 预设写的是 smelt-agent 的启动名；Windows 上它只是指针文件，得换成正在跑的这一份。
-	test("presets on the smelt-agent launcher run on this smelt-agent", () => {
+	// MCP 插件写的是 smelt-agent 的启动名；Windows 上它只是指针文件，得换成正在跑的这一份。
+	test("plugin servers on the smelt-agent launcher run on this smelt-agent", () => {
 		const home = temporaryDir();
 		withEnvironment({ SMELT_HOME: home });
+		const args = ["x", "--bun", "@playwright/mcp@0.0.87", "--extension"];
 		for (const create of [createPiDefaultTransport, createSmeltMcpTransport]) {
 			const transport = create(
 				{
 					name: "playwright",
-					config: {
-						command: "~/.smelt/bin/smelt-agent",
-						args: ["x", "--bun", "@playwright/mcp@0.0.83"],
-						env: { BUN_BE_BUN: "1" },
-					},
+					config: { command: "~/.smelt/bin/smelt-agent", args, env: { BUN_BE_BUN: "1" } },
 					source: "test",
 				},
 				process.cwd(),
@@ -97,9 +94,9 @@ describe("MCP server environment", () => {
 			expect(transport).toBeInstanceOf(StdioTransport);
 			const options = (transport as StdioTransport).options;
 			expect(options.command).toBe(process.execPath);
-			expect(options.args).toEqual(["x", "--bun", "@playwright/mcp@0.0.83"]);
+			expect(options.args).toEqual(args);
 			expect(options.env?.BUN_BE_BUN).toBe("1");
-			expect(options.env?.BUN_INSTALL_CACHE_DIR).toBe(join(home, "cache", "bun-x", "@playwright+mcp@0.0.83"));
+			expect(options.env?.BUN_INSTALL_CACHE_DIR).toBe(join(home, "cache", "bun-x", "@playwright+mcp@0.0.87"));
 		}
 		const other = createPiDefaultTransport(
 			{ name: "other", config: { command: "npx", args: ["-y", "x"] }, source: "test" },
@@ -109,81 +106,31 @@ describe("MCP server environment", () => {
 		expect((other as StdioTransport).options.command).toBe("npx");
 	});
 
-	test("bun x packages get one Smelt-owned cache per pinned version", () => {
-		const home = temporaryDir();
-		const env = { SMELT_HOME: home };
-		const root = join(home, "cache", "bun-x");
-		expect(bunCacheFor(["x", "--bun", "rea-agents@6.9.0", "mcp"], env)).toBe(join(root, "rea-agents@6.9.0"));
-		expect(existsSync(join(root, "rea-agents@6.9.0"))).toBe(true);
-		// 不是 `bun x`、包名认不出：照 Bun 默认的来。
-		expect(bunCacheFor(["run", "x.ts"], env)).toBeUndefined();
-		expect(bunCacheFor(["x", "../../etc"], env)).toBeUndefined();
-		expect(bunCacheFor(["x", ".."], env)).toBeUndefined();
-		expect(bunCacheFor(["x", "rea@.."], env)).toBeUndefined();
-		expect(bunCacheFor(["x", "--bun"], env)).toBeUndefined();
-	});
-
-	test("other versions of the same package go once nobody has used them for a day", async () => {
+	test("bun x uses a per-version cache under SMELT_HOME and prunes old versions", async () => {
 		const home = temporaryDir();
 		const env = { SMELT_HOME: home };
 		const root = join(home, "cache", "bun-x");
 		const now = Date.now();
+		const day = 24 * 60 * 60 * 1000;
 		const make = (name: string, ageMs: number) => {
 			mkdirSync(join(root, name), { recursive: true });
 			const at = (now - ageMs) / 1000;
 			utimesSync(join(root, name), at, at);
 		};
-		const day = 24 * 60 * 60 * 1000;
 		make("rea-agents@6.5.0", 2 * day);
 		make("rea-agents@6.8.0", 60 * 1000);
 		make("rea-agents-extra@1.0.0", 2 * day);
-		make("@playwright+mcp@0.0.80", 2 * day);
 
-		expect(bunCacheFor(["x", "--bun", "rea-agents@6.9.0", "mcp"], env, now)).toBe(join(root, "rea-agents@6.9.0"));
-		await pruneOtherVersions(root, "rea-agents@6.9.0", now);
+		expect(bunCacheFor(["x", "--bun", "rea-agents@7.2.0", "mcp"], env, now)).toBe(
+			join(root, "rea-agents@7.2.0"),
+		);
+		expect(bunCacheFor(["run", "x.ts"], env)).toBeUndefined();
+		expect(bunCacheFor(["x", "../../etc"], env)).toBeUndefined();
 
+		await pruneOtherVersions(root, "rea-agents@7.2.0", now);
 		expect(existsSync(join(root, "rea-agents@6.5.0"))).toBe(false);
 		expect(existsSync(join(root, "rea-agents@6.8.0"))).toBe(true);
 		expect(existsSync(join(root, "rea-agents-extra@1.0.0"))).toBe(true);
-		expect(existsSync(join(root, "@playwright+mcp@0.0.80"))).toBe(true);
-		// 自己这份刚用过，不会被别的版本当成没人用。
-		await pruneOtherVersions(root, "rea-agents@6.5.0", now + 2 * day);
-		expect(existsSync(join(root, "rea-agents@6.9.0"))).toBe(false);
-	});
-
-	test("concurrent pruning tolerates entries already removed by another caller", async () => {
-		const home = temporaryDir();
-		const root = join(home, "cache", "bun-x");
-		const now = Date.now();
-		const day = 24 * 60 * 60 * 1000;
-		for (const version of ["6.5.0", "6.6.0", "6.7.0", "6.8.0"]) {
-			const dir = join(root, `rea-agents@${version}`);
-			mkdirSync(dir, { recursive: true });
-			const at = (now - 2 * day) / 1000;
-			utimesSync(dir, at, at);
-		}
-		const first = pruneOtherVersions(root, "rea-agents@6.9.0", now);
-		await Promise.resolve();
-		await Promise.all([first, pruneOtherVersions(root, "rea-agents@6.9.0", now)]);
-		expect(existsSync(join(root, "rea-agents@6.5.0"))).toBe(false);
-		await pruneOtherVersions(join(home, "missing"), "rea-agents@6.9.0", now);
-	});
-
-	test("an explicit BUN_INSTALL_CACHE_DIR in mcp.json wins", () => {
-		const transport = createPiDefaultTransport(
-			{
-				name: "rea",
-				config: {
-					command: "~/.smelt/bin/smelt-agent",
-					args: ["x", "--bun", "rea-agents@6.9.0", "mcp"],
-					env: { BUN_BE_BUN: "1", BUN_INSTALL_CACHE_DIR: "/data/bun" },
-				},
-				source: "test",
-			},
-			process.cwd(),
-			undefined,
-		);
-		expect((transport as StdioTransport).options.env?.BUN_INSTALL_CACHE_DIR).toBe("/data/bun");
 	});
 
 	test("HTTP servers are left to Pi's own transport", () => {

@@ -34,7 +34,7 @@ pub(crate) fn reachable(host: &str, port: u16) -> bool {
     false
 }
 
-/// 给拉 npm 包的子进程（MCP 预设的 `bun x`、agent 跑的 npm）补的源：
+/// 给拉 npm 包的子进程（用户自己配的 `npx` / `bun x` MCP 服务器、agent 跑的 npm）补的源：
 /// 官方源连不上、用户又没自己配源或代理时是镜像地址，否则 `None`。
 /// 系统设置里开着 HTTPS 代理也算配过：子进程会被补上 `HTTPS_PROXY`（见 `system_proxy`），
 /// 走代理连官方源，不该再被改到镜像。代理随时会开关，由调用方每次起进程现读、和补代理

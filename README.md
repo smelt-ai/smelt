@@ -56,7 +56,7 @@ curl -fsSL https://github.com/smelt-ai/smelt/releases/latest/download/install.sh
 curl -fsSL https://github.com/smelt-ai/smelt/releases/latest/download/install.sh | bash -s -- --with-desktop
 ```
 
-Or download `smeltd-<version>-linux-<arch>.tar.gz` and run `./install.sh`. `--with-desktop` also installs TigerVNC, XFCE, and a resident Chrome, then runs `smeltd mcp add playwright`. `--relay=<url>` sets the initial iroh relay. `--apt-mirror=<mirror>` selects an apt mirror for this install.
+Or download `smeltd-<version>-linux-<arch>.tar.gz` and run `./install.sh`. `--with-desktop` also installs TigerVNC, XFCE, and a resident Chrome. `--relay=<url>` sets the initial iroh relay. `--apt-mirror=<mirror>` selects an apt mirror for this install.
 
 Run as root, the runtime runs as root and `smeltd` / `smelt` are linked into `/usr/local/bin`; Claude Code is told it is in a sandbox (`IS_SANDBOX=1`) so it still skips permission prompts. Agents then can modify the whole machine: to keep them under a normal user, set `SMELT_USER=<name>` and the installer creates that user and adds `/usr/local/bin/smeltd` and `/usr/local/bin/smelt`, which switch to it. An existing install under `smelt` keeps using it. Run as a normal user, it links `~/.local/bin/smeltd` and `~/.local/bin/smelt` and tells you if that directory isn't on `PATH`. Running the installer again upgrades.
 
@@ -65,14 +65,13 @@ smeltd status
 smeltd pair
 smeltd devices
 smeltd relay [<url>|off]     # show, set, or clear the custom iroh relay
-smeltd mcp add <id>          # playwright, figma, rea, browser-mcp, chrome-devtools
 ```
 
 ## Features
 
 - **Workspace**: Multiple projects and tabs with real embedded terminals for interactive programs and full-screen TUIs such as `claude`, `codex`, `copilot`, `pi`, `vim`, and `htop`; split panes, a command palette (`Cmd+K`), and customizable quick launchers
 - **Keep an eye on agents**: Session state comes from agent hooks (`smelt-notify`) and structured protocols (ACP or provider-native). The session name comes from ACP `session_title` or hook `SessionTitleChanged`, and falls back to the first user prompt; OSC 0/2 is not a session name. OSC 9/777 notifications and bells are informational only. Badges and system notifications highlight sessions that need attention, without depending on any vendor-specific private format
-- **Native agent conversations**: Connect Claude Code, GitHub Copilot, Codex, Grok, Cursor, OpenCode, Kiro, Crush, and Pi through ACP or provider-native protocols for structured message streams, tool cards, inline diffs, permission prompts, PLAN progress, and resumable sessions. Pi is the single binary `smelt-agent` (`~/.smelt/bin/smelt-agent`) and speaks Pi's official JSONL RPC; it is not wrapped in ACP. The official Claude Code and Codex ACP adapters are built into `smelt-agent`, and MCP presets run on the Bun inside it
+- **Native agent conversations**: Connect Claude Code, GitHub Copilot, Codex, Grok, Cursor, OpenCode, Kiro, Crush, and Pi through ACP or provider-native protocols for structured message streams, tool cards, inline diffs, permission prompts, PLAN progress, and resumable sessions. Pi is the single binary `smelt-agent` (`~/.smelt/bin/smelt-agent`) and speaks Pi's official JSONL RPC; it is not wrapped in ACP. The official Claude Code and Codex ACP adapters are built into `smelt-agent`, and MCP plugin servers run on the Bun inside it
 - **Persistent agents and automations**: The top-level Agents workspace manages reusable definitions, while Automations independently manages triggers, per-run input, and run history. Agent automations get a stable directory under that agent's space (`~/.smelt/agents/<id>/automations/`); shell automations stay in `~/.smelt/workspaces/automations`. Triggers are schedule or an external trigger: schedules cover weekday/daily/interval, while an external trigger is a loopback HTTP URL (`127.0.0.1`) that other programs on the same machine can POST to. The catalog shows “external trigger” without exposing the token. Pi is the first registered engine, and `smeltd` owns scheduled, external-trigger, and manual run lifecycles. Automations run with full access; there is no separate permission policy
 - **Read and edit code**: File tree and search, built-in editor, Git diff view, and Markdown/Mermaid rendering
 - **Usage and history**: Account usage is queried per provider (Claude, Copilot, Codex, Cursor, Grok) and is not read from transcripts. Historical sessions read each agent's local transcripts; Claude Code is not the only source

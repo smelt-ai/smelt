@@ -85,6 +85,8 @@ pub const DECLARED_ENTRIES: &[&str] = &[
     // 用户插件和每个插件自己的数据。
     "plugins",
     "plugin-data",
+    // 装好的 MCP 插件，一个插件一个目录（smelt-core `mcp_plugins`）。
+    "mcp",
     // Linux 远程桌面（`install.sh --with-desktop`）。
     "desktop",
     // 本机自签名身份的备份（`scripts/setup-codesign-identity.sh`），删了就找不回密码。
@@ -92,6 +94,17 @@ pub const DECLARED_ENTRIES: &[&str] = &[
     // Finder 自己放的，不归我们管。
     ".DS_Store",
 ];
+
+/// 插件 id 合不合规矩：ASCII 字母、数字和 `.`、`-`、`_`，不以 `.` 开头。id 直接当 `~/.smelt`
+/// 下的目录名用（`plugins/<id>`、`plugin-data/<id>`、`mcp/<id>`），所以不能带路径分隔符，也不能是
+/// `.`、`..`。
+pub fn is_valid_plugin_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('.')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
 
 /// SQLite 在主库旁边放的伴生文件。
 const SQLITE_COMPANIONS: &[&str] = &["-wal", "-shm", "-journal"];

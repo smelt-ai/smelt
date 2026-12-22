@@ -30,7 +30,6 @@ pub(crate) fn maybe_run(args: &[String]) -> Option<i32> {
         "pair" => report(pair()),
         "devices" => report(devices(&args[2..])),
         "relay" => report(relay(&args[2..])),
-        "mcp" => report(mcp(&args[2..])),
         "help" | "--help" | "-h" => {
             print_help();
             0
@@ -57,8 +56,6 @@ fn print_help() {
   smeltd relay [<address>|off]
                      Which iroh relay remote access uses: no argument shows the current one; a
                      self-hosted relay's domain, IP or URL uses only that; off goes back to n0's public relay
-  smeltd mcp add <id>
-                     Add a built-in MCP server to Pi's mcp.json; does nothing if it's already there
   smeltd --version   Print the version"
     );
 }
@@ -275,30 +272,6 @@ fn relay(args: &[String]) -> Result<(), String> {
         "New pairing strings will include it; for devices already paired, set this machine's relay to the same one on the desktop."
     );
     Ok(())
-}
-
-/// 把内置的 MCP 服务器加进 Pi 的 `mcp.json`。安装脚本会重复跑，所以已经有同名服务器就
-/// 算成功、不去动它（可能是用户改过的）。
-fn mcp(args: &[String]) -> Result<(), String> {
-    use smelt_core::control_api::{PiConfigGet, PiMcpAddPreset};
-    use smelt_core::pi_service::McpPresetParams;
-    use smelt_runtime_client::protocol::control::EmptyParams;
-
-    match args {
-        [command, id] if command == "add" => {
-            let servers = call::<PiConfigGet>(&EmptyParams::default())?
-                .mcp_servers
-                .map_err(|error| format!("Couldn't read Pi's mcp.json: {error}"))?;
-            if servers.iter().any(|server| server.name == *id) {
-                println!("Pi's mcp.json already has {id}");
-                return Ok(());
-            }
-            call::<PiMcpAddPreset>(&McpPresetParams { id: id.clone() })?;
-            println!("Added {id} to Pi's mcp.json");
-            Ok(())
-        }
-        _ => Err("Usage: smeltd mcp add <built-in server id>".to_string()),
-    }
 }
 
 /// 这台机器是不是由 systemd 启动的，判断方法同 sd_booted(3)。容器里一般不是：装了

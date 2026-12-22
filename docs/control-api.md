@@ -149,7 +149,7 @@ smeltd 现有连接有三种不同生命周期，不能为了表面统一塞进�
 | 跑程序 | `process.run`：`{ program, args?, cwd?, env?, timeout_ms? }` → `{ code, stdout, stderr, timed_out, truncated }`。在那台机器上按登录 shell 环境跑一个程序直到退出，`env` 叠在上面；默认等 30 秒、最多 30 分钟，超时整棵进程树被杀掉，`code` 为空、`timed_out` 为真。stdout、stderr 各最多交回 8 MB。程序或 `cwd` 不存在报 `not_found`。不开 stdin、不推流式输出，要交互用终端 |
 | Git | `git.discover`、`git.repo_info`、`git.status`、`git.diff.*`、`git.commit` 等。没有 `git.worktree.*`、`git.is_dirty`。会话目录的当前分支不用查：运行时监听 HEAD，写在会话状态的 `branch` 里推送 |
 | 智能体记忆 | 见下面的 `agent.memory.*` 表。另有 `memory.test_embedding` |
-| Pi / 额度 | `pi.config.*`、`pi.models.*`、`pi.providers.*`、`pi.mcp.*`、`pi.plugins.*`、`pi.auth.*`（`pi.plugins.remove`、`pi.mcp.remove` 同时清掉这台机器上各智能体对它的勾选；改了配置的调用成功后运行时推 `pi_config.changed`，这个话题只在单独的一条订阅里，见 `smelt-event-protocol` 模块文档）；`quota.get` / `quota.refresh` / `quota.settings.get` / `quota.set_enabled` |
+| Pi / 额度 | `pi.config.*`、`pi.models.*`、`pi.providers.*`、`pi.mcp.*`、`pi.plugins.*`、`pi.auth.*`（`pi.plugins.remove`、`pi.mcp.remove` 同时清掉这台机器上各智能体对它的勾选，`pi.mcp.remove` 删的是 MCP 插件装的服务器时连插件一起删；`pi.mcp.install` 按清单原文装 MCP 插件，见 `docs/mcp-plugins.md`；改了配置的调用成功后运行时推 `pi_config.changed`，这个话题只在单独的一条订阅里，见 `smelt-event-protocol` 模块文档）；`quota.get` / `quota.refresh` / `quota.settings.get` / `quota.set_enabled` |
 | 其它 | `app.command.list` / `app.command.run`、`agent.space.ensure`、`resource.usage`（守护进程和各会话进程树的 CPU、内存）、`agent.hooks.*`、`agent.cli.inspect` / `agent.cli.install`、`agent.host.get` / `agent.host.apply_edit`、`launch.get` / `launch.replace`、`new_session.pins.*`、`terminal_theme.publish`、`terminal.stage_image`（将客户端图片暂存到运行时的 `~/.smelt/cache/terminal-images/` 供终端会话引用，返回绝对路径）、`history.*`（`history.delete` 和守护命令 `history_rename` 成功后运行时推 `history.changed`，同 `pi_config.changed` 单独一条订阅；agent 自己写进存档的新会话不推）、`desktop.type_text`、`automation.run_detail` |
 
 ### 插件驱动对话
@@ -182,7 +182,7 @@ smeltd 现有连接有三种不同生命周期，不能为了表面统一塞进�
 | `agent.memory.watch` | 关注某个智能体的两层记忆：之后目录里有文件变化，运行时推 `agent_memory.changed`（`agent_id` 为空是用户全局层），客户端据此重取列表。幂等，监听保持到运行时退出 |
 | `memory.test_embedding` | 试一次向量检索服务。`api_key` 省略时用已存密钥，响应不回密钥本身 |
 
-CLI：`smelt-cli` 提供 `agent` / `app` / `conversation` / `project` / `worktree` / `history` / `automation` / `mcp` / `pi` / `model` / `quota` / `engine` / `hooks` / `settings` / `notify`（无子命令时桌面 `smelt` 启动 GUI），全部经 Control API 或 smeltd 的 op，不碰库；`smelt plugin`（`check` / `status`）只在桌面 `smelt` 二进制里本地执行，用于检查 NSH 插件。教模型用这组 CLI 的技能（`agent/skills/smelt`）随 smelt-agent 发布，产品智能体勾选了才传给 Pi，不写进 `~/.agents/skills`。无头机器上的安装、配对、中继和 MCP 预设是 `smeltd install` / `smeltd pair` / `smeltd devices` / `smeltd relay` / `smeltd mcp`，不是这组 CLI。
+CLI：`smelt-cli` 提供 `agent` / `app` / `conversation` / `project` / `worktree` / `history` / `automation` / `mcp` / `pi` / `model` / `quota` / `engine` / `hooks` / `settings` / `notify`（无子命令时桌面 `smelt` 启动 GUI），全部经 Control API 或 smeltd 的 op，不碰库；`smelt plugin`（`check` / `status`）只在桌面 `smelt` 二进制里本地执行，用于检查 NSH 插件。教模型用这组 CLI 的技能（`agent/skills/smelt`）随 smelt-agent 发布，产品智能体勾选了才传给 Pi，不写进 `~/.agents/skills`。无头机器上的安装、配对和中继是 `smeltd install` / `smeltd pair` / `smeltd devices` / `smeltd relay`，不是这组 CLI。
 
 ## 版本与重试
 

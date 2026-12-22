@@ -318,7 +318,7 @@ UI 线程对网格做快照并重绘。PTY 本身在 `smeltd`。
 
 不签名，下载后 SmartScreen 可能提示未知发布者；通过安装程序装的发版构建支持应用内更新（`crates/smelt-client/src/updater/windows.rs`，详见 [`windows-support.md`](windows-support.md)）。桌面运行时持有命名互斥量 `SmeltDesktop`，安装程序覆盖装和卸载前靠它请用户先关掉 Smelt。桌面在自己旁边找 `smeltd.exe`、`smelt-notify.exe`、`smelt-agent.exe`，按需拉起本机守护（`spawn_detached`，尽量脱离调用方的 Job）。没有 systemd。
 
-数据目录是 `%USERPROFILE%\.smelt`。守护监听的是 `%USERPROFILE%\.smelt\smeltd.sock` 这个路径对应的命名管道 `\\.\pipe\smelt-<sid>-daemon-<路径哈希>`，不建这个文件。Rust 客户端（桌面、`smelt-notify`、runtime client）拿 sock 路径连，`RuntimeStream::connect` 换成管道名；交给 Bun / Pi 的 `SMELT_SOCK` 直接是管道名。不建符号链接：守护复制成 `~/.smelt/bin/smeltd.exe`，smelt-agent 一整套复制进 `~/.smelt/bin/agent\`。不另外下载 Bun：MCP 预设写的 `~/.smelt/bin/smelt-agent` 在 Windows 上执行不了，smelt-agent 起 MCP 时换成它自己。
+数据目录是 `%USERPROFILE%\.smelt`。守护监听的是 `%USERPROFILE%\.smelt\smeltd.sock` 这个路径对应的命名管道 `\\.\pipe\smelt-<sid>-daemon-<路径哈希>`，不建这个文件。Rust 客户端（桌面、`smelt-notify`、runtime client）拿 sock 路径连，`RuntimeStream::connect` 换成管道名；交给 Bun / Pi 的 `SMELT_SOCK` 直接是管道名。不建符号链接：守护复制成 `~/.smelt/bin/smeltd.exe`，smelt-agent 一整套复制进 `~/.smelt/bin/agent\`。不另外下载 Bun：MCP 插件写的 `~/.smelt/bin/smelt-agent` 在 Windows 上执行不了，smelt-agent 起 MCP 时换成它自己。
 
 交互终端是 `COMSPEC` 或 `cmd.exe`，参数 `/d /k`，走 ConPTY。子进程放进 Job Object，`KILL_ON_JOB_CLOSE`。关掉桌面窗口本身不停守护，shell 还在。升级和其它平台一样先优雅停机再换新版本，进行中的终端会话和回合会中断；不同在于 Windows 不能 `exec`，旧进程拉起新版本当接班进程，接班进程等它退出再绑定监听。系统通知、状态栏图标、Dock 角标在 Windows 上没有。细节见 [`windows-support.md`](windows-support.md)。
 
@@ -331,9 +331,9 @@ curl -fsSL https://github.com/smelt-ai/smelt/releases/latest/download/install.sh
 curl -fsSL https://github.com/smelt-ai/smelt/releases/latest/download/install.sh | bash -s -- --with-desktop
 ```
 
-`install.sh` 会下载对应架构的 tar.gz、对照 `SHA256SUMS` 校验，再调用包里的脚本。也可以自己解包后在包目录执行 `./install.sh`。参数：`--with-desktop`（TigerVNC / Xvnc、XFCE、Chrome 或 Chromium，用户级 systemd 服务 `smelt-display`、`smelt-desktop`、`smelt-chrome`，并执行 `smeltd mcp add playwright`）、`--relay=<地址>`（初始 iroh 中继，域名、IP 或 URL）、`--apt-mirror=<镜像>`（这次安装用的 apt 源；不给时官方源连不上就自动换阿里云 / 清华 / 中科大）、`--no-pair`。
+`install.sh` 会下载对应架构的 tar.gz、对照 `SHA256SUMS` 校验，再调用包里的脚本。也可以自己解包后在包目录执行 `./install.sh`。参数：`--with-desktop`（TigerVNC / Xvnc、XFCE、Chrome 或 Chromium，用户级 systemd 服务 `smelt-display`、`smelt-desktop`、`smelt-chrome`）、`--relay=<地址>`（初始 iroh 中继，域名、IP 或 URL）、`--apt-mirror=<镜像>`（这次安装用的 apt 源；不给时官方源连不上就自动换阿里云 / 清华 / 中科大）、`--no-pair`。
 
-脚本要求 Linux。有 systemd 时装成用户服务。它把 `smelt-notify`、`smelt-up` 和命令行 `smelt`（`smelt-cli`，Linux 上不带子命令只打印用法）放进 `~/.smelt/bin`，`smeltd`、`smelt` 两个命令链到 `~/.local/bin`（以 root 执行时运行时就以 root 跑，命令链到 `/usr/local/bin`，并给运行时设 `IS_SANDBOX=1` 让 Claude Code 照常跳过权限确认；设了 `SMELT_USER` 时建这个用户，在 `/usr/local/bin` 生成切到它再跑的同名脚本；以前装在 `smelt` 名下的接着用），再执行 `smeltd install`：smeltd 装成 `~/.smelt/bin/smeltd`；包里的 `smelt-agent`、photon wasm 和 `native/` 装进 `~/.smelt/bin/agent/`，`~/.smelt/bin/smelt-agent` 链接指向那里。运行时每次启动都检查它和 `~/.smelt/bin` 里的小工具在不在，缺了就按自己的版本从 Release 取包补上（比如旧版运行时代为升级时还不认识 smelt-agent、`smelt`）。已经在跑就停掉旧进程、换上新版本：进行中的终端会话和回合会中断，对话历史保留。Bun 编在 smelt-agent 里，不另外下载：Claude/Codex 适配器和 MCP 预设都跑在 smelt-agent 上。国内网络连不上官方地址时自动换镜像：系统包换阿里云 / 清华 / 中科大（`--apt-mirror` 可指定），npm 包走 `registry.npmmirror.com`（用户自己配了源或代理就不动，见 `crates/smelt-core/src/mirrors.rs`）。之后：
+脚本要求 Linux。有 systemd 时装成用户服务。它把 `smelt-notify`、`smelt-up` 和命令行 `smelt`（`smelt-cli`，Linux 上不带子命令只打印用法）放进 `~/.smelt/bin`，`smeltd`、`smelt` 两个命令链到 `~/.local/bin`（以 root 执行时运行时就以 root 跑，命令链到 `/usr/local/bin`，并给运行时设 `IS_SANDBOX=1` 让 Claude Code 照常跳过权限确认；设了 `SMELT_USER` 时建这个用户，在 `/usr/local/bin` 生成切到它再跑的同名脚本；以前装在 `smelt` 名下的接着用），再执行 `smeltd install`：smeltd 装成 `~/.smelt/bin/smeltd`；包里的 `smelt-agent`、photon wasm 和 `native/` 装进 `~/.smelt/bin/agent/`，`~/.smelt/bin/smelt-agent` 链接指向那里。运行时每次启动都检查它和 `~/.smelt/bin` 里的小工具在不在，缺了就按自己的版本从 Release 取包补上（比如旧版运行时代为升级时还不认识 smelt-agent、`smelt`）。已经在跑就停掉旧进程、换上新版本：进行中的终端会话和回合会中断，对话历史保留。Bun 编在 smelt-agent 里，不另外下载：Claude/Codex 适配器和 MCP 插件的服务器都跑在 smelt-agent 上。国内网络连不上官方地址时自动换镜像：系统包换阿里云 / 清华 / 中科大（`--apt-mirror` 可指定），npm 包走 `registry.npmmirror.com`（用户自己配了源或代理就不动，见 `crates/smelt-core/src/mirrors.rs`）。之后：
 
 ```bash
 smeltd pair                      # 打开远程访问，打印一次性配对串和终端二维码
@@ -343,7 +343,6 @@ smeltd status
 smeltd relay                     # 查看当前 iroh 中继
 smeltd relay <url>               # 只用这个自建中继
 smeltd relay off                 # 改回 n0 的公共中继
-smeltd mcp add <id>              # 内置 MCP 预设：playwright、figma、rea、browser-mcp、chrome-devtools
 ```
 
 `pair` 会把远程访问打开（保留已填写的自建 relay）。配对串 10 分钟、用一次。配对等于把这台机器上当前用户的 shell 交给对方。macOS 和 Windows 上守护由桌面拉起，`smeltd install` 只在 Linux 注册 systemd 单元。细节在 `crates/smeltd/src/service.rs` 和 `scripts/install-smeltd.sh`。
@@ -358,7 +357,7 @@ smeltd mcp add <id>              # 内置 MCP 预设：playwright、figma、rea�
 
 ### 远程桌面
 
-配对之后，桌面可以打开那台 Linux 的整块屏幕：运行时转发 VNC，`smelt-runtime-client` 在本机随机端口提供 noVNC 页面，桌面用网页视图打开。打开即接管；切到「只看」后不再发送键鼠。断线后按 1、2、4、8、16、30 秒退避自动重连，运行时重新上线时立刻重连，接管或只看的状态不变；次数用完后等运行时上线或手动重连。中文直接打在画面上。`install.sh --with-desktop` 装上 Xvnc（起始 1440×900）、XFCE 和常驻 Chrome（调试端口 `127.0.0.1:9222`）。内置 `playwright` 预设看到 `~/.smelt/desktop/bin/display` 就用 `--cdp-endpoint http://127.0.0.1:9222`，否则用 `--extension`。
+配对之后，桌面可以打开那台 Linux 的整块屏幕：运行时转发 VNC，`smelt-runtime-client` 在本机随机端口提供 noVNC 页面，桌面用网页视图打开。打开即接管；切到「只看」后不再发送键鼠。断线后按 1、2、4、8、16、30 秒退避自动重连，运行时重新上线时立刻重连，接管或只看的状态不变；次数用完后等运行时上线或手动重连。中文直接打在画面上。`install.sh --with-desktop` 装上 Xvnc（起始 1440×900）、XFCE 和常驻 Chrome（调试端口 `127.0.0.1:9222`）。Playwright MCP 插件装的时候看到 `~/.smelt/desktop/bin/display` 就用 `--cdp-endpoint http://127.0.0.1:9222`，否则用 `--extension`。
 
 ### 终端 Dock
 

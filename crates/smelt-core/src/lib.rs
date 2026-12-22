@@ -47,6 +47,7 @@ pub use smelt_model::kitty_graphics;
 pub mod launch_settings;
 pub mod login_env;
 pub mod managed_runtime;
+pub mod mcp_plugins;
 pub mod memory_settings;
 mod mirrors;
 pub mod new_session;

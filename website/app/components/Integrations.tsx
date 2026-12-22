@@ -114,10 +114,10 @@ export function Integrations() {
 
         <div className="mt-14 grid gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
           <div>
-            <h3 className="text-lg font-semibold tracking-tight text-foreground">开箱即用的 MCP 扩展</h3>
+            <h3 className="text-lg font-semibold tracking-tight text-foreground">装上就能用的 MCP 插件</h3>
             <p className="mt-2 max-w-xl text-sm leading-7 text-muted">
-              浏览器自动化、设计稿读取、逆向分析，以及代码仓库、网页检索等你自己添加的扩展。可以在界面里一键启用，也可以执行{" "}
-              <code className="font-mono text-[13px] text-accent">smeltd mcp add</code>。
+              浏览器自动化、设计稿读取、逆向分析，以及代码仓库、网页检索等你自己添加的扩展。从插件市场装，也可以执行{" "}
+              <code className="font-mono text-[13px] text-accent">smelt mcp install</code>。
             </p>
             <ul className="mt-5 space-y-2">
               {MCP.map((item) => (
@@ -144,7 +144,7 @@ export function Integrations() {
               ))}
             </ul>
             <p className="mt-4 font-mono text-xs text-dim">
-              <span className="text-muted">$ </span>smeltd mcp add playwright
+              <span className="text-muted">$ </span>smelt mcp install ./playwright
             </p>
           </div>
           <div className="surface-card h-fit p-5">

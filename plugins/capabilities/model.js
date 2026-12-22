@@ -776,7 +776,11 @@ export function isMcpServerHttp(server) {
   return server?.transport?.type === "http";
 }
 
-export function formatMcpTransportDetail(transport, t) {
+/** 服务器行的第二行：MCP 插件装的说是哪个插件，命令只是插件目录里的一长串路径；其余的说怎么连。 */
+export function formatMcpServerDetail(server, t) {
+  const plugin = server?.plugin;
+  if (plugin) return t("mcp.plugin", { id: plugin.id, version: plugin.version });
+  const transport = server?.transport;
   if (!transport || typeof transport !== "object") {
     return t("mcp.missing_transport");
   }

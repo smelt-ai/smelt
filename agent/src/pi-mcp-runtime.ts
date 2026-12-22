@@ -8,8 +8,8 @@ import { StdioTransport } from "@earendil-works/pi-mcp";
 import { withoutSessionControlEnv } from "./session-control-env.ts";
 
 /**
- * Pi's own transport factory, the one its MCP extension uses when none is given, except that Smelt's
- * MCP presets run on this smelt-agent (`onThisSmeltAgent`).
+ * Pi's own transport factory, the one its MCP extension uses when none is given, except that servers
+ * on Smelt's bundled Bun run on this smelt-agent (`onThisSmeltAgent`).
  *
  * It is not exported from the package entry, but it is what decides how a `mcp.json` entry becomes
  * a connection: `~` expansion, `${VAR}` and `!cmd` values in `env` and `headers`, OAuth for HTTP
@@ -23,9 +23,8 @@ export const createPiDefaultTransport: McpTransportFactory = (entry, cwd, authPr
 	onThisSmeltAgent(piCreateDefaultTransport(entry, cwd, authProvider));
 
 /**
- * Smelt 的 MCP 预设写的命令（`smelt_model::agent_paths::SMELT_AGENT_LAUNCHER_HOME_PATH`）：编进来的
- * 服务器是 `smelt-agent mcp-server <id>`；其余的配上 `BUN_BE_BUN=1` 把 smelt-agent 当 Bun 用：
- * `smelt-agent x --bun 包@版本`。Bun 编在 smelt-agent 里，不用另装一份。
+ * MCP 插件的服务器写的命令（`smelt_model::agent_paths::SMELT_AGENT_LAUNCHER_HOME_PATH`），配上
+ * `BUN_BE_BUN=1` 把 smelt-agent 当 Bun 用（如 `smelt-agent x --bun 包@版本`，见 `docs/mcp-plugins.md`）。
  */
 export const SMELT_AGENT_LAUNCHER = join(homedir(), ".smelt", "bin", "smelt-agent");
 
@@ -55,7 +54,7 @@ const BUN_CACHE_GRACE_MS = 24 * 60 * 60 * 1000;
 /**
  * `smelt-agent x [--flags] 包@版本 …` 用的 Bun 缓存：`<SMELT_HOME>/cache/bun-x/<包@版本>`，一个钉死的
  * 版本一个目录（包和它的依赖、`bun x` 装好的那份都在里面）。Bun 的缓存从不淘汰旧版本，混在用户的
- * `~/.bun` 里又分不清哪些是 Smelt 下的；目录归 Smelt、按版本分开，预设换了版本就能整份删掉旧的。
+ * `~/.bun` 里又分不清哪些是 Smelt 下的；目录归 Smelt、按版本分开，插件换了版本就能整份删掉旧的。
  * 不是 `bun x` 或包名认不出时返回 `undefined`，照 Bun 默认的来；包名按 npm 的规矩（小写、不以点开头），
  * 拼进路径不会跑出缓存目录。
  */

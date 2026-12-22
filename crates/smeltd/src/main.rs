@@ -2743,7 +2743,6 @@ fn run_serve_loop(
     let _ = runtime_identity::runtime_id();
     thread::spawn(|| {
         smelt_core::managed_runtime::retire_managed_bun();
-        smelt_core::pi_mcp::upgrade_preset_pins();
         terminal_stage_image::cleanup_expired_images();
     });
     thread::spawn(smelt_core::control_skill::remove_legacy_copy);

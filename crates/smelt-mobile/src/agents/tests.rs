@@ -210,6 +210,7 @@ fn notion() -> PiMcpServer {
         enabled: false,
         description: Some("笔记".into()),
         signed_in: true,
+        plugin: None,
     }
 }
 

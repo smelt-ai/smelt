@@ -28,7 +28,6 @@ use smelt_plugin_api::{
         entry_window::{self, EntryWindow},
         file_link::{self, parse_file_link},
         new_session::{LaunchEntry, NewSessionAction, default_launch_entries},
-        pi_mcp::PI_MCP_PRESETS,
         pi_model_settings::{api_base_url_problem, custom_provider_id_problem},
         provider_quota::ProviderQuotaData,
         quota_service::QuotaTarget,
@@ -365,24 +364,6 @@ impl Smelt {
     /// Provider 的 API 地址哪里不对（`base_url_invalid`），对的给 `None`。同上。
     pub fn api_base_url_problem(base_url: String) -> Option<String> {
         api_base_url_problem(&base_url).map(|problem| problem.as_str().to_string())
-    }
-
-    /// 内置 MCP 一键添加预设，按这台机器装没装远程桌面挑那一套，名字和说明按界面语言。
-    pub fn pi_mcp_presets(remote_desktop: bool) -> String {
-        let presets: Vec<_> = PI_MCP_PRESETS
-            .iter()
-            .map(|preset| {
-                let preset = preset.for_machine(remote_desktop);
-                serde_json::json!({
-                    "id": preset.id,
-                    "name": preset.name(),
-                    "summary": preset.summary(),
-                    "needs_sign_in": preset.transport.needs_sign_in(),
-                    "extension_url": preset.extension_url,
-                })
-            })
-            .collect();
-        serde_json::Value::Array(presets).to_string()
     }
 
     /// 某个 agent 记住的最近选择（去重后），新会话先铺这一份。

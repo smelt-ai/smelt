@@ -98,8 +98,9 @@ pub struct EnsureConfigFileResult {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct McpPresetParams {
-    pub id: String,
+pub struct McpInstallParams {
+    /// MCP 插件的 `smelt-plugin.json` 原文。
+    pub manifest: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

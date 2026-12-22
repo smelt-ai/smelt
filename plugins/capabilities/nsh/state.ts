@@ -235,7 +235,6 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
 
   const piConfig = signal<ReturnType<typeof normalizePiConfig> | null>(null);
   const piConfigError = signal<string | null>(null);
-  const remoteDesktop = signal(false);
 
   const authProviders = signal<AuthProvidersState>(null);
   const authShowAll = signal(false);
@@ -311,20 +310,6 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
     );
   }
 
-  function refreshRemoteDesktop() {
-    const callEpoch = epoch;
-    const target = machine();
-    void call(target, "system.describe", {}, CALL_TIMEOUT_MS).then(
-      (res) => {
-        if (epoch !== callEpoch) return;
-        remoteDesktop.set(res?.daemon?.desktop === true);
-      },
-      () => {
-        // 离线或旧运行时保留原值
-      },
-    );
-  }
-
   function refreshAuthProviders() {
     if (authProviders()?.status === "loading") return;
     const callEpoch = epoch;
@@ -357,7 +342,6 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
 
   function reload() {
     refreshPiLibrary();
-    refreshRemoteDesktop();
     loadTab();
   }
 
@@ -412,7 +396,6 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
     defaultError.set(null);
     mcpError.set(null);
     pluginError.set(null);
-    remoteDesktop.set(false);
     agentEditPending.set(false);
     agentEditError.set(null);
     confirmDialog.set(null);
@@ -489,7 +472,6 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
     if (!initialized) return;
     if (normalizeMachine(eventMachine) !== machine()) return;
     refreshPiLibrary();
-    refreshRemoteDesktop();
     if (tab() === "memory") {
       refreshMemorySettings(false);
     }
@@ -1011,21 +993,6 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
 
   // ---- MCP 操作 ----
 
-  function addMcpPreset(id: string) {
-    mcpError.set(null);
-    const callEpoch = epoch;
-    void call(machine(), "pi.mcp.add_preset", { id }, CALL_TIMEOUT_MS).then(
-      (res) => {
-        if (epoch !== callEpoch) return;
-        adoptConfig(res);
-      },
-      (error) => {
-        if (epoch !== callEpoch) return;
-        mcpError.set(errText(error));
-      },
-    );
-  }
-
   function setMcpServerEnabled(name: string, enabled: boolean) {
     mcpError.set(null);
     const callEpoch = epoch;
@@ -1056,10 +1023,10 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
     );
   }
 
-  function requestRemoveMcpServer(name: string) {
+  function requestRemoveMcpServer(name: string, plugin: { id: string } | null) {
     confirmDialog.set({
       title: t("mcp.remove_title", { name }),
-      description: t("mcp.remove_body"),
+      description: plugin ? t("mcp.remove_body_plugin", { id: plugin.id }) : t("mcp.remove_body"),
       action: t("mcp.remove"),
       danger: true,
       onConfirm: () => removeMcpServer(name),
@@ -1317,7 +1284,6 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
     tab,
     piConfig,
     piConfigError,
-    remoteDesktop,
     authProviders,
     authShowAll,
     authError,
@@ -1383,7 +1349,6 @@ export function createPageController(viewId: string, tabs: readonly Capabilities
     chooseLoginOption,
     cancelLogin,
     requestSignOutProvider,
-    addMcpPreset,
     setMcpServerEnabled,
     requestRemoveMcpServer,
     refreshPlugins,

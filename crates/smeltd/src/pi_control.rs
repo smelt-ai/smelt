@@ -46,9 +46,9 @@ fn changes_config(method: ControlMethod) -> bool {
             | ControlMethod::PiModelsClearDefault
             | ControlMethod::PiProvidersSaveCustom
             | ControlMethod::PiProvidersRemoveCustom
-            | ControlMethod::PiMcpAddPreset
             | ControlMethod::PiMcpSetEnabled
             | ControlMethod::PiMcpRemove
+            | ControlMethod::PiMcpInstall
             | ControlMethod::PiPluginsRemove
             | ControlMethod::PiPluginsImport
             | ControlMethod::PiPluginsAdopt
@@ -101,13 +101,13 @@ fn run(
             }
             Ok(EmptyParams::default())
         }),
-        ControlMethod::PiMcpAddPreset => {
-            mutate::<PiMcpAddPreset>(params, pi_service::add_mcp_preset)
-        }
         ControlMethod::PiMcpSetEnabled => {
             mutate::<PiMcpSetEnabled>(params, pi_service::set_mcp_enabled)
         }
         ControlMethod::PiMcpRemove => mutate::<PiMcpRemove>(params, pi_service::remove_mcp_server),
+        ControlMethod::PiMcpInstall => {
+            mutate::<PiMcpInstall>(params, pi_service::install_mcp_plugin)
+        }
         ControlMethod::PiMcpLoginStart => call::<PiMcpLoginStart>(params, |p| {
             Ok(pi_auth_service::LoginIdParams {
                 login_id: pi_auth_service::start_mcp(&p.name)?,

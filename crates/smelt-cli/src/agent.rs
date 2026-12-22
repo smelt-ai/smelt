@@ -598,6 +598,7 @@ mod tests {
                 enabled: true,
                 description: None,
                 signed_in: false,
+                plugin: None,
             }]),
             plugins: Vec::new(),
             model_choice_groups: vec![smelt_model::pi_model_settings::PiModelChoiceGroup {

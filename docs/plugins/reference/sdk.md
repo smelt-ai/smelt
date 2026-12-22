@@ -162,6 +162,6 @@
 | `agentCatalog`、`agentForSpace`、`launchableProfiles`、`resolveStartAcp`、`resolveResumeAcp`、`resolveHandoffAcp`、`resolveCliResume`、`rememberedAcpConfig`、`rememberAcpConfigValue`、`conversationAcp`、`newSessionIcon`、`daemonStateStatus`、`agentIdFromLaunch`、`isInterruptMarker` | 新建会话、对话、会话列表 |
 | `quotaTarget`、`quotaFacts` | 额度 |
 | `isManagedAutomationWorkspace` | 自动化 |
-| `customProviderIdProblem`、`apiBaseUrlProblem`、`piMcpPresets` | 智能体设置 |
+| `customProviderIdProblem`、`apiBaseUrlProblem` | 智能体设置 |
 
 这些函数是几个功能共用、或必须和运行时同一份的规则，放在宿主里只是为了不写两份。规则跟着内置功能改。
