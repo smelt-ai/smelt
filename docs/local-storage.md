@@ -75,7 +75,8 @@ Smelt 自有的结构化状态分两份 SQLite，都在 `~/.smelt/`（Windows �
 ## 继续留在文件系统上的
 
 - 日志、socket（`~/.smelt/smeltd.sock`）、lock、skills
-- `~/.smelt/mcp/<插件 id>/`：装好的 MCP 插件，服务器代码和清单（`crates/smelt-core/src/mcp_plugins.rs`，见 `docs/mcp-plugins.md`）。装了哪些看 Pi 的 `mcp.json`，这里不另记
+- `~/.smelt/mcp/<插件 id>/smelt-plugin.json`：装好的 MCP 插件的清单（`crates/smelt-core/src/mcp_plugins.rs`，见 `docs/mcp-plugins.md`）。装了哪些看 Pi 的 `mcp.json`，这里不另记
+- `~/.smelt/cache/bun-x/<包@版本>`：MCP 服务器经 `smelt-agent x` 跑的包，一个钉死的版本一个目录，不进用户的 `~/.bun`。同一个包别的版本一天没用过，下次启动它时在后台整份删掉（`agent/src/pi-mcp-runtime.ts`）
 - `~/.smelt/cache/plugins/`：用户插件、拆出内置插件与覆写态共享内置组合的 QuickJS 字节码磁盘缓存（`.nshc` + `.meta.json`，`crates/smelt-nsh/src/bytecode_cache.rs`）。只存当前宿主自己编译产出的字节码，按源码/共享模块指纹、SDK 指纹、UI 集指纹、`BYTECODE_VERSION` 与字节码 SHA-256 严格校验，卸载或恢复自带预编译包后自动清理，可随时整目录删除重建
 - `~/.smelt/cache/terminal-images/`：手机终端发图时运行时落盘的图片，路径贴进终端给 CLI 读（`crates/smeltd/src/terminal_stage_image.rs`）。超过 24 小时、超过 100 张或 200 MB 的在守护启动和下次暂存时删掉，可随时整目录删除
 - `~/.smelt/iroh-secret`：这台运行时的 iroh 身份，重启不变。没有 `remote-token`

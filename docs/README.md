@@ -37,7 +37,7 @@ Current behavior. Keep these in sync with the code.
 Each design states its status at the top.
 
 - [`agent-memory.md`](agent-memory.md) — Agent memory. Phase 1 is implemented; Phase 2 and hardening backlog are listed in §12.
-- [`mcp-plugins.md`](mcp-plugins.md) — MCP servers as UI-less marketplace plugins that bundle their own code. Manifest format, runtime install, and removal of built-in presets done; marketplace pending.
+- [`mcp-plugins.md`](mcp-plugins.md) — MCP servers as UI-less marketplace plugins: a manifest whose config the runtime writes into Pi's `mcp.json`. Manifest format, runtime install, and removal of built-in presets done; marketplace pending.
 - [`subagents.md`](subagents.md) — Pi subagents as independent entities with persisted child sessions. Implemented; mobile UI pending.
 - [`pi-session-messaging-design.html`](pi-session-messaging-design.html) — Pi↔Pi session messaging (transcript as inbox). P0 is implemented (#55); P1 and P2 are open.
 - [`cross-agent-messaging.md`](cross-agent-messaging.md) — Bidirectional peer messaging across all ACP agents (Pi, Codex, Claude Code, Antigravity, custom profiles) via smeltd bus + ACP `mcpServers` + CLI fallback. Implemented.

@@ -262,6 +262,9 @@ history.not_found:
 history.unknown_agent:
   en: "Unknown history source: %{agent} (known: %{known})"
   zh-CN: "不认识的历史来源：%{agent}（可用：%{known}）"
+mcp.manifest_unreadable:
+  en: "Couldn't read %{path}: %{error}"
+  zh-CN: "读不到 %{path}：%{error}"
 mcp_config_unreadable:
   en: "Couldn't read the MCP configuration: %{error}"
   zh-CN: "读不到 MCP 配置：%{error}"

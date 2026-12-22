@@ -133,7 +133,7 @@ smelt notify [--title <标题>] <内容>
 
 ```sh
 smelt mcp list
-smelt mcp install <MCP 插件包.tar.gz>
+smelt mcp install <smelt-plugin.json 或插件目录>
 smelt mcp enable|disable|remove <服务器名>
 smelt model list
 smelt model default <provider>/<模型id>
@@ -144,7 +144,7 @@ smelt quota settings
 smelt quota enable|disable <账户id>
 ```
 
-- `mcp install` 装 MCP 插件包，再装一次就是更新；`remove` 插件装的服务器会连插件一起删。装完看 `mcp list` 里这台服务器：`transport.type` 是 `http` 的要用户在能力库里登录（要开浏览器，CLI 代办不了），`plugin.extension_url` 有值的要用户装那个浏览器扩展，照原样转告。
+- `mcp install` 装 MCP 插件（插件只是一份 `smelt-plugin.json` 配置），再装一次就是更新；本地命令型的服务器第一次连接时才下载它的包，慢是正常的；`remove` 插件装的服务器会连插件一起删。装完看 `mcp list` 里这台服务器：`transport.type` 是 `http` 的要用户在能力库里登录（要开浏览器，CLI 代办不了），`plugin.extension_url` 有值的要用户装那个浏览器扩展，照原样转告。
 - 自定义 MCP 服务器、登录模型账号、填 API key 都在桌面设置的能力库里做，CLI 不提供。
 - `model default` 只能挑 `model list` 里有的模型，推理强度保持原样。
 - `quota` 看缓存里各账户的用量，`quota refresh` 现查一轮（每家一次网络请求）。账户 id 在 `quota settings` 里：`claude`、`codex` 这样，Pi 底下的是 `pi:<provider>`。点名刷新一家时 macOS 可能弹钥匙串授权框，提前告诉用户。`disable` 后不再读它的凭据、不再查。

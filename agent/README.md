@@ -32,8 +32,8 @@ Extension / Tool / Skill 交付。
 不再把源码嵌进 `smelt-core`，也不再在用户机器上 `bun install`。
 Claude、Codex 的官方 ACP 适配器也编在里面（`smelt-agent acp-claude` / `acp-codex`，
 版本钉在 `package.json`），设置里存的默认命令就是这两个子命令。适配器跑的是本机装的
-CLI，没装时直接请用户安装。MCP 插件的服务器也跑在 smelt-agent 上：带上 `BUN_BE_BUN=1` 就是 Bun 命令行，
-不另外下载 Bun（见 docs/mcp-plugins.md）。Pi 登录仍写 `~/.pi/agent/auth.json`。
+CLI，没装时直接请用户安装。MCP 插件的服务器也跑在 smelt-agent 上：带上 `BUN_BE_BUN=1` 就是 Bun 命令行
+（`smelt-agent x --bun 包@版本`），不另外下载 Bun（见 docs/mcp-plugins.md）。Pi 登录仍写 `~/.pi/agent/auth.json`。
 
 读取与搜索工具只有在 Pi registry 证明其确为 built-in 时才默认直接执行；写文件、
 执行命令和 Extension 注册的 Tool 由权限 Extension 通过 Pi RPC 的 Extension UI

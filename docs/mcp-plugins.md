@@ -85,3 +85,22 @@ MCP 插件装在智能体所在的那台机器上：运行时把 `smelt-plugin.j
 - **同名服务器**：一个服务器名只能由一个插件提供，另一个插件已经提供了就拒装。`mcp.json` 里同名、不是插件装的条目（如旧版 App 的内置预设加的）直接换掉；智能体的勾选按名字记，换完照旧有效。
 - **卸载**：就是在能力库或市场删这台服务器（`pi.mcp.remove`）。顺序是先清智能体勾选，再删插件目录，最后删条目；中途失败时服务器还在列表里，再删一次即可。
 - **命令行**：`smelt mcp install <smelt-plugin.json 或目录>`，公开版没有市场，用它手动装。
+
+## 第一次用
+
+本地命令型的服务器，包在第一次连接时才下载：`smelt-agent x --bun 包@版本` 由 Bun 从 npm 拉（REA 有两百多 MB），之后用 `~/.smelt/cache/bun-x/` 里的缓存。
+
+- 没网、npm 连不上时服务器起不来；远程机器要自己能访问 npm 或镜像。
+- 清单只钉最外层包的版本，它的依赖按下载那一刻 npm 的解析来，不同机器、不同时间装到的依赖版本可能不一样。
+- 写 `npx`、`uvx` 的插件还要求那台机器装了 Node 或 uv。
+
+## 原内置预设
+
+App 不再带 MCP 预设：预设表、`pi.mcp.add_preset`、`smelt mcp presets` / `add`、`smeltd mcp add`、启动时升钉住的版本、SDK 的 `piMcpPresets`、smelt-agent 里编进去的 Agent360 和 Playwright（`smelt-agent mcp-server`）都删了。
+
+- 旧版加过的条目还留在 `mcp.json` 里：用 `bun x` 的（REA、Chrome DevTools）照旧能起；指向 `smelt-agent mcp-server` 的（Playwright、Agent360）起不来，装对应插件会把它换掉。
+- `install.sh --with-desktop` 不再自动加 Playwright。
+
+## 还没定
+
+- **市场：** 安装时选装到哪台机器，把清单原文交给那台机器的 `pi.mcp.install`，装完提示配套扩展和勾给智能体。

@@ -97,7 +97,7 @@ smelt 没有独立的"项目列表"——项目就是某个会话的工作目录
 - 改动一眼看清
 
 **MCP 插件**
-- 一个 MCP 插件带一个服务器和它的代码，装上就能用，不在运行时下载。`smelt mcp install <插件包>` 装到本机，再装一次就是更新
+- 一个 MCP 插件就是一份配置（`smelt-plugin.json`），运行时把它写进 Pi 的 `mcp.json`。本地命令型的第一次连接时用 smelt-agent 自带的 Bun 下载钉住版本的包。`smelt mcp install <清单或插件目录>` 装到本机，再装一次就是更新
 - Playwright 插件装的时候看目标机器有没有远程桌面（`~/.smelt/desktop/bin/display`）。有，就连常驻 Chrome：`--cdp-endpoint http://127.0.0.1:9222`。没有，就用浏览器扩展：`--extension`
 - 自定义 stdio / HTTP MCP 仍在能力库里加
 

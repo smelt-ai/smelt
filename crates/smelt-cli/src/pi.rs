@@ -135,8 +135,14 @@ fn install(path: &str) -> Result<serde_json::Value, String> {
     } else {
         target.to_path_buf()
     };
-    let manifest = std::fs::read_to_string(&file)
-        .map_err(|error| format!("Couldn't read {}: {error}", file.display()))?;
+    let manifest = std::fs::read_to_string(&file).map_err(|error| {
+        t!(
+            "mcp.manifest_unreadable",
+            path = file.display(),
+            error = error
+        )
+        .into_owned()
+    })?;
     control::<PiMcpInstall>(McpInstallParams { manifest }).and_then(mcp_json)
 }
 
