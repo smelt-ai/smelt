@@ -196,16 +196,21 @@ pub fn set_mcp_enabled(params: McpEnabledParams) -> Result<(), String> {
     crate::pi_mcp::set_pi_mcp_server_enabled(&params.name, params.enabled)
 }
 
-/// 先清掉这台机器上各智能体对这台服务器的勾选，再从 `mcp.json` 删掉它。
+/// 先清掉这台机器上各智能体对这台服务器的勾选，再删装它的 MCP 插件，最后从 `mcp.json` 删掉它。
 ///
-/// 顺序不能反：先删服务器的话，清勾选失败后服务器已经不在列表里，用户没处再删一次，
-/// 残留的勾选会在以后添加同名服务器时自动生效。先清勾选，中途失败时服务器还在列表里，
-/// 再删一次会把剩下的勾选清完（清勾选可重入）；清完了删失败，同样再删一次即可。
+/// 顺序不能反：先删服务器的话，后面哪步失败，服务器都已经不在列表里，用户没处再删一次，
+/// 残留的勾选会在以后添加同名服务器时自动生效，插件目录也没人认领。服务器留到最后删，
+/// 中途失败时它还在列表里，再删一次就把剩下的做完（前两步都可重入）。
 pub fn remove_mcp_server(params: McpServerParams) -> Result<(), String> {
     crate::agent_definition_store::forget_mcp_server(&params.name).map_err(|error| {
         format!("Couldn't clear the agents' selections, so the server wasn't deleted: {error}")
     })?;
+    crate::mcp_plugins::remove_server_plugin(&params.name)?;
     crate::pi_mcp::remove_pi_mcp_server(&params.name)
+}
+
+pub fn install_mcp_plugin(params: McpInstallParams) -> Result<(), String> {
+    crate::mcp_plugins::install(std::path::Path::new(&params.archive)).map(|_| ())
 }
 
 /// 先清掉这台机器上各智能体对这个插件的勾选，再删 `~/.pi` 下的插件实体。顺序的道理同
@@ -281,6 +286,7 @@ mod tests {
                 enabled: true,
                 description: None,
                 signed_in: false,
+                plugin: None,
             }]),
             plugins: vec![PiPlugin {
                 id: "skill:review".into(),

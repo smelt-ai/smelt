@@ -246,6 +246,7 @@ fn dispatch_control(
         | ControlMethod::PiMcpAddPreset
         | ControlMethod::PiMcpSetEnabled
         | ControlMethod::PiMcpRemove
+        | ControlMethod::PiMcpInstall
         | ControlMethod::PiMcpLoginStart
         | ControlMethod::PiPluginsRemove
         | ControlMethod::PiPluginsImport

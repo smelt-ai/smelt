@@ -1,6 +1,6 @@
 # MCP 插件
 
-> 状态：设计中（2026-12-22）。本文先定插件清单格式；安装、市场、删内置预设见文末「还没定」。
+> 状态：施工中（2026-12-22）。清单格式和运行时安装已做；市场、删内置预设见文末「还没定」。
 
 能力库里写死的 MCP 预设（Figma、REA、Agent360 Browser MCP、Playwright、Chrome DevTools）移出 App，改成插件市场里的 MCP 插件。一个 MCP 插件只提供一个 MCP 服务器，没有界面：要么自带服务器代码，要么是一个远程 HTTP 地址。装上就能用，第一次用时不下载任何东西。
 
@@ -75,15 +75,15 @@ Smelt 按 `config` 生成，作者不写 `command`：
 | --- | --- |
 | `command` | `~/.smelt/bin/smelt-agent` |
 | `args` | `["--no-install", "<插件目录>/<run>", ...config.args]` |
-| `env` | `{ "BUN_BE_BUN": "1", ...config.env }` |
+| `env` | `{ ...config.env, "BUN_BE_BUN": "1" }` |
 
 `config` 里其余字段原样保留。
 
-- `BUN_BE_BUN=1` 让 smelt-agent 当 Bun 用，和现在的预设一样，用户不用装 Node。
+- `BUN_BE_BUN=1` 让 smelt-agent 当 Bun 用，和现在的预设一样，用户不用装 Node。插件改不掉它，改了 smelt-agent 就不当 Bun 用了。
 - `--no-install` 不能少：Bun 找不到依赖时会自己去 npm 下载。实测 Agent360 没有这个参数时，运行时下载了 `ws` 的可选包 `bufferutil`。
 - 不让插件写 `command`：写了就能调用户机器上的 `npx`、`uvx`，又回到运行时下载、依赖用户环境的老路。
 
-`<插件目录>` 是插件包在智能体所在那台机器上解开的位置，见「还没定」。
+`<插件目录>` 是插件包在智能体所在那台机器上解开的位置，见「安装」。
 
 ### 不能和 `mcp` 一起写的
 
@@ -103,6 +103,18 @@ server/            服务器代码，run 指向这里面
 - **怎么构建是作者的事。** 纯 JS 能打成单文件的用 `bun build --target=bun`；有可选的动态导入、打不成单文件的，带装好的 `node_modules`。
 - **服务器版本跟着插件走。** 升级服务器就是发一个新版本的插件，运行时启动时不再自动改 `mcp.json` 里钉住的版本。
 
+## 安装
+
+MCP 插件装在智能体所在的那台机器上：运行时把包解开到 `~/.smelt/mcp/<插件 id>/`，再把生成的条目写进那台机器的 Pi `mcp.json`。之后它就是一台普通的服务器，在能力库里启停、登录、勾给智能体。
+
+- **运行时方法 `pi.mcp.install { archive }`**：`archive` 是那台机器上的 tar.gz 插件包，包里是相对路径、没有外层目录（`tar -czf 包 -C 插件目录 .`）。只解普通文件和目录，软链、硬链不收，跑出插件目录的路径整个包拒收。成功后返回新的 Pi 配置快照，并推 `pi_config.changed`。装到远程机器时，调用方先用 `fs.write`（`encoding: "base64"`、`mode: "append"`）分段把包写过去，远程机器不用能访问市场。
+- **认得出是哪个插件装的**：`pi.config.get` 里每台服务器带 `plugin: { id, version }`，按插件目录里清单的 `server` 对上；`null` 是用户自己写的。插件装没装、装的哪个版本，都看这一项，不另记。
+- **远程桌面**：装的那一刻看这台机器有没有远程桌面，决定用不用 `on_remote_desktop`。之后才装远程桌面的，重装一次插件。
+- **更新**：装新版本就是再装一次。插件目录整个换掉、条目重新生成，只留用户的停用（`enabled: false`）。新版本不能改 `server`：智能体勾选、登录都按服务器名记，改名就成了另一台服务器，要先删旧的。
+- **同名服务器**：一个服务器名只能由一个插件提供，另一个插件已经提供了就拒装。`mcp.json` 里同名、不是插件装的条目（如旧版内置预设加的）直接换掉；智能体的勾选按名字记，换完照旧有效。
+- **卸载**：就是在能力库删这台服务器（`pi.mcp.remove`）。顺序是先清智能体勾选，再删插件目录，最后删条目；中途失败时服务器还在列表里，再删一次即可。删目录时先整个挪进隐藏的临时目录再删，不会留下删到一半、还被当成装着的目录。
+- **命令行**：`smelt mcp install <包>`，公开版没有市场，用它手动装。
+
 ## 内置预设迁过去
 
 2026-12-22 在 macOS arm64 上实测，用 App 自带的 smelt-agent（Bun 1.4.5）。包放在附近没有 `node_modules` 的目录里，HOME 换成干净的临时目录，加 `--no-install` 跑。四个都完成 MCP 握手并列出工具，跑完 Bun 的安装缓存是空的。
@@ -119,7 +131,5 @@ server/            服务器代码，run 指向这里面
 
 ## 还没定
 
-- **安装：** 装到哪台机器，远程机器怎么拿到包；包在那台机器上放在哪；怎么认出 `mcp.json` 里哪条是哪个插件装的；卸载和更新时保不保留用户改过的启停。
-- **市场：** MCP 插件原样打包，按 `mcp` 字段走装到运行时的流程。
-- **删内置：** 预设表和预设文案、`pi.mcp.add_preset`、启动时升版本、SDK 的 `piMcpPresets`、`smelt mcp presets`；smelt-agent 去掉 Agent360 和 Playwright。
-- **Bun 版本：** 插件里的服务器跑在 App 自带的 Bun 上。自带 Bun 升到 1.5 后，REA 才能升 6.8（它要 Node ≥ 26.12.1，Bun 1.4.5 自报 26.3.0，1.5.0 自报 26.12.1）。到那时市场得知道目标机器的 Bun 版本，不然旧 App 会装上起不来的 REA。等真要发需要新 Bun 的插件时，再在清单里加最低版本。
+- **市场：** MCP 插件原样打包；安装时选装到哪台机器，下载、传过去、调 `pi.mcp.install`，装完提示配套扩展和勾给智能体。
+- **删内置：** 预设表和预设文案、`pi.mcp.add_preset`、`smelt mcp presets` / `add`、启动时升版本、SDK 的 `piMcpPresets`；smelt-agent 去掉 Agent360 和 Playwright（已经加了这两个预设的用户，装插件会换掉旧条目）；`install.sh --with-desktop` 现在用 `smeltd mcp add` 加 Playwright 和 Chrome DevTools 预设，要改成装插件。

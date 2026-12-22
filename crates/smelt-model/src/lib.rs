@@ -31,6 +31,7 @@ pub mod font_config;
 pub mod kitty_graphics;
 pub mod launch_settings;
 pub mod locale;
+pub mod mcp_plugin;
 pub mod memory_settings;
 pub mod new_session;
 pub mod osc;

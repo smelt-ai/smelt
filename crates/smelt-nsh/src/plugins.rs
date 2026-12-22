@@ -1824,11 +1824,7 @@ fn collect_binding_names(pattern: &oxc::ast::ast::BindingPattern<'_>, out: &mut 
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
-    !id.starts_with('.')
-        && !id.is_empty()
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    smelt_paths::is_valid_plugin_id(id)
 }
 
 /// `file` 在 `dir` 里。两边都是规范过的绝对路径，不含 `..`。

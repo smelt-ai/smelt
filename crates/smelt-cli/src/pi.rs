@@ -9,15 +9,15 @@ use clap::Subcommand;
 use clap::builder::PossibleValuesParser;
 use rust_i18n::t;
 use smelt_model::control_api::{
-    PiConfigGet, PiMcpAddPreset, PiMcpRemove, PiMcpSetEnabled, PiModelsSaveDefault,
+    PiConfigGet, PiMcpAddPreset, PiMcpInstall, PiMcpRemove, PiMcpSetEnabled, PiModelsSaveDefault,
     PiModelsSetThinkingLevel, PiPluginsImport, PiPluginsRemove,
 };
 use smelt_model::pi_mcp::{PI_MCP_PRESETS, find_preset};
 use smelt_model::pi_model_settings::{PI_THINKING_LEVELS, PiDefaultModelConfig};
 use smelt_model::pi_plugin_catalog::PiPluginKind;
 use smelt_model::pi_service::{
-    ImportPluginParams, McpEnabledParams, McpPresetParams, McpServerParams, PiConfig,
-    PluginIdParams, SaveDefaultModelParams, ThinkingLevelParams,
+    ImportPluginParams, McpEnabledParams, McpInstallParams, McpPresetParams, McpServerParams,
+    PiConfig, PluginIdParams, SaveDefaultModelParams, ThinkingLevelParams,
 };
 use smelt_runtime_client::protocol::control::EmptyParams;
 
@@ -31,6 +31,11 @@ pub(crate) enum McpCommand {
     Add {
         /// Preset id (see `smelt mcp presets`)
         id: String,
+    },
+    /// Install an MCP plugin package (.tar.gz); reinstalling replaces it
+    Install {
+        /// Path to the package
+        path: String,
     },
     /// Enable an MCP server
     Enable {
@@ -105,6 +110,7 @@ pub(crate) fn run_mcp(command: McpCommand) -> i32 {
         McpCommand::List => respond(config().and_then(mcp_json)),
         McpCommand::Presets => respond(Ok(presets_json())),
         McpCommand::Add { id } => respond(add_preset(&id)),
+        McpCommand::Install { path } => respond(install(&path)),
         McpCommand::Enable { name } => respond(
             control::<PiMcpSetEnabled>(McpEnabledParams {
                 name,
@@ -160,6 +166,16 @@ fn add_preset(id: &str) -> Result<serde_json::Value, String> {
         result["next"] = t!("mcp.next_extension", url = url).into_owned().into();
     }
     Ok(result)
+}
+
+/// 运行时在本机，相对路径按当前目录补全，同 [`import_params`]。
+fn install(path: &str) -> Result<serde_json::Value, String> {
+    let archive = std::path::absolute(path)
+        .map_err(|error| t!("pi.invalid_path", path = path, error = error).into_owned())?;
+    control::<PiMcpInstall>(McpInstallParams {
+        archive: archive.to_string_lossy().into_owned(),
+    })
+    .and_then(mcp_json)
 }
 
 /// `smelt pi skill|extension …`：Pi 的技能（带 SKILL.md 的目录）和扩展（注册工具、命令的

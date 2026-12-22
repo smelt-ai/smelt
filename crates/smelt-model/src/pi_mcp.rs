@@ -343,6 +343,15 @@ pub struct PiMcpServer {
     /// `mcp-auth.json` 里有这台服务器的令牌。只用于显示：令牌可能已经过期，真正能不能连
     /// 以会话里的连接结果为准，「登录」本身也会先试一次连接。
     pub signed_in: bool,
+    /// 由哪个 MCP 插件装的；用户自己写的是 `None`。旧运行时不发这一项。
+    #[serde(default)]
+    pub plugin: Option<PiMcpServerPlugin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PiMcpServerPlugin {
+    pub id: String,
+    pub version: String,
 }
 
 impl PiMcpServer {}

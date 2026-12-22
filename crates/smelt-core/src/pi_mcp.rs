@@ -26,7 +26,18 @@ fn pi_mcp_auth_path_at(agent_dir: &Path) -> PathBuf {
 }
 
 pub fn load_pi_mcp_servers() -> Result<Vec<PiMcpServer>, String> {
-    load_pi_mcp_servers_at(&pi_agent_dir())
+    let mut servers = load_pi_mcp_servers_at(&pi_agent_dir())?;
+    let plugins = crate::mcp_plugins::installed();
+    for server in &mut servers {
+        server.plugin = plugins
+            .iter()
+            .find(|plugin| plugin.mcp.server == server.name)
+            .map(|plugin| PiMcpServerPlugin {
+                id: plugin.id.clone(),
+                version: plugin.version.clone(),
+            });
+    }
+    Ok(servers)
 }
 
 pub fn load_pi_mcp_servers_at(agent_dir: &Path) -> Result<Vec<PiMcpServer>, String> {
@@ -85,6 +96,7 @@ fn parse_servers(doc: &Value, signed_in: &HashSet<String>) -> Vec<PiMcpServer> {
                 enabled: entry.get("enabled").and_then(Value::as_bool) != Some(false),
                 description: text("description"),
                 signed_in,
+                plugin: None,
             }
         })
         .collect()
@@ -382,6 +394,26 @@ pub fn remove_pi_mcp_server_at(agent_dir: &Path, name: &str) -> Result<(), Strin
             .remove(name)
             .map(|_| ())
             .ok_or_else(|| format!("mcp.json has no server {name}"))
+    })
+}
+
+/// 写入一台服务器，同名的整条换掉，只留下用户的停用：换掉前是 `enabled: false` 的，换完还是。
+pub(crate) fn put_pi_mcp_server_at(
+    agent_dir: &Path,
+    name: &str,
+    mut entry: Map<String, Value>,
+) -> Result<(), String> {
+    edit_servers(agent_dir, |servers| {
+        let disabled = servers
+            .get(name)
+            .and_then(|old| old.get("enabled"))
+            .and_then(Value::as_bool)
+            == Some(false);
+        if disabled {
+            entry.insert("enabled".into(), Value::Bool(false));
+        }
+        servers.insert(name.into(), Value::Object(entry));
+        Ok(())
     })
 }
 
