@@ -11,7 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-gpui = { package = "gpui-fast", version = "=0.1.23" }
+gpui = { package = "gpui-fast", version = "=0.1.24" }
 smelt-ui = { path = "../smelt-ui" }
 smelt-desktop = { path = "../smelt-desktop" }
 smelt-terminal = { path = "../smelt-terminal" }
@@ -27,7 +27,7 @@ nsh-js = { version = "=0.10.0", default-features = false }
 nsh-engine = { version = "=0.10.0", default-features = false, features = ["js-core"] }
 nsh-base = { version = "=0.10.0", default-features = false, features = ["editor", "highlight"] }
 # NSH 带进 gpui-fast-platform；和 smelt 一样开 runtime_shaders，单独编这个 crate 时也不用装完整 Xcode。
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.23", default-features = false, features = ["runtime_shaders"] }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", default-features = false, features = ["runtime_shaders"] }
 # 运行时打包插件（`src/plugins.rs`）：用户装、改插件不用重编 App。
 nsh-bundler = { version = "=0.10.0", features = ["bundle"] }
 # 只读校验打包产物里剩下的外部 import 与未声明自由标识符（`src/plugins.rs`），不做改写；和 nsh-bundler 用同一版解析器。
@@ -65,7 +65,7 @@ nsh-base = { version = "=0.10.0", default-features = false }
 
 [dev-dependencies]
 # tests/*.rs：在测试平台的窗口里跑真引擎；`profiler` 给 `examples/bench/` 采集逐帧与分阶段耗时。
-gpui = { package = "gpui-fast", version = "=0.1.23", features = ["test-support", "profiler"] }
+gpui = { package = "gpui-fast", version = "=0.1.24", features = ["test-support", "profiler"] }
 # examples/bench/：量 CPU 时间、接 NSH 的帧统计日志。
 libc = "0.2"
 log = "0.4"
