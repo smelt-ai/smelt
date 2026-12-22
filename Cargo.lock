@@ -3909,8 +3909,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3979,8 +3979,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-apple"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "anyhow",
  "async-task",
@@ -4017,8 +4017,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-d3d11"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "anyhow",
  "etagere",
@@ -4034,8 +4034,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-ios"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -4055,8 +4055,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-linux"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -4098,8 +4098,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-macos"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -4137,8 +4137,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-macros"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -4148,8 +4148,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-platform"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -4163,8 +4163,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-scheduler"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "async-task",
  "backtrace",
@@ -4178,8 +4178,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-web"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4208,8 +4208,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-wgpu"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4236,8 +4236,8 @@ dependencies = [
 
 [[package]]
 name = "gpui-fast-windows"
-version = "0.1.23"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=d6d3667162fbf47a4e95ac3244625425a1983899#d6d3667162fbf47a4e95ac3244625425a1983899"
+version = "0.1.24"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -15317,24 +15317,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
 
 [[package]]
-name = "xim-ctext"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ac61a7062c40f3c37b6e82eeeef835d5cc7824b632a72784a89b3963c33284c"
-dependencies = [
- "encoding_rs",
-]
-
-[[package]]
-name = "xim-parser"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dcee45f89572d5a65180af3a84e7ddb24f5ea690a6d3aa9de231281544dd7b7"
-dependencies = [
- "bitflags 2.13.2",
-]
-
-[[package]]
 name = "xkbcommon"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15628,16 +15610,34 @@ dependencies = [
 
 [[package]]
 name = "zed-xim"
-version = "0.4.0-zed"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c0b46ed118eba34d9ba53d94ddc0b665e0e06a2cf874cfa2dd5dec278148642"
+checksum = "3dc92e83160e7754e56e465c4859734da70b01b4f47f33339ada5fa2f27af0cf"
 dependencies = [
  "ahash",
  "hashbrown 0.14.5",
  "log",
  "x11rb",
- "xim-ctext",
- "xim-parser",
+ "zed-xim-ctext",
+ "zed-xim-parser",
+]
+
+[[package]]
+name = "zed-xim-ctext"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b072c7a07c47f1c1867d654ae92de34089343f8f59627c083a8e9313fdebeb93"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
+name = "zed-xim-parser"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b566e80ae6f9f91310138a094e57664ad37915c165f8bff497dbd30cb22539d"
+dependencies = [
+ "bitflags 2.13.2",
 ]
 
 [[package]]
