@@ -3910,7 +3910,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3980,7 +3980,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-apple"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "anyhow",
  "async-task",
@@ -4018,7 +4018,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-d3d11"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "anyhow",
  "etagere",
@@ -4035,7 +4035,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-ios"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -4056,7 +4056,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-linux"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -4099,7 +4099,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-macos"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -4138,7 +4138,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-macros"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -4149,7 +4149,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-platform"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -4164,7 +4164,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-scheduler"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "async-task",
  "backtrace",
@@ -4179,7 +4179,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-web"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4209,7 +4209,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4237,7 +4237,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-windows"
 version = "0.1.24"
-source = "git+https://github.com/smelt-ai/gpui-fast?rev=b3bde0673ce80d53577edcabe2fe0f669023f6b7#b3bde0673ce80d53577edcabe2fe0f669023f6b7"
+source = "git+https://github.com/smelt-ai/gpui-fast?rev=3ea293f1f32057d8eeab458751046bda991b26c4#3ea293f1f32057d8eeab458751046bda991b26c4"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -7031,7 +7031,7 @@ dependencies = [
 [[package]]
 name = "nsh-base"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "chrono",
  "html5ever 0.27.0",
@@ -7058,7 +7058,7 @@ dependencies = [
 [[package]]
 name = "nsh-bundler"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "anyhow",
  "dunce",
@@ -7089,7 +7089,7 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -7124,7 +7124,7 @@ dependencies = [
 [[package]]
 name = "nsh-engine"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "crossbeam-channel",
  "env_filter 2.1.0",
@@ -7146,7 +7146,7 @@ dependencies = [
 [[package]]
 name = "nsh-i18n"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "jiff-tzdb 1.0.0",
  "rust-i18n-support",
@@ -7156,7 +7156,7 @@ dependencies = [
 [[package]]
 name = "nsh-js"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "getrandom 0.4.3",
  "icu_normalizer",
@@ -7178,7 +7178,7 @@ dependencies = [
 [[package]]
 name = "nsh-macros"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "imagesize 0.15.0",
  "proc-macro2",
@@ -7191,7 +7191,7 @@ dependencies = [
 [[package]]
 name = "nsh-package"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -7205,7 +7205,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-apple"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "block2 0.6.2",
  "cc",
@@ -7231,7 +7231,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-gpui"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -7274,7 +7274,7 @@ dependencies = [
 [[package]]
 name = "nsh-updater"
 version = "0.10.1"
-source = "git+https://github.com/smelt-ai/nsh?rev=530b25a9aad73c6fe6f1224953bb4160040b2f4a#530b25a9aad73c6fe6f1224953bb4160040b2f4a"
+source = "git+https://github.com/smelt-ai/nsh?rev=3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba#3830bae3ee56d5e5d2a4aa2a81429d4bd97ab2ba"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

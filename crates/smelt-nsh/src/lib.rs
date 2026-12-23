@@ -131,4 +131,12 @@ pub mod testing {
     pub fn theme_state(rem: f32) -> serde_json::Value {
         crate::theme::plugin_theme(rem)
     }
+
+    /// 主壳才会注册原生组件；测试在裸 `AppView` 里挂终端时用。
+    pub fn register_terminal(app: &nsh_platform_gpui::AppView) {
+        app.register_component(
+            crate::terminal::NAME,
+            std::rc::Rc::new(crate::terminal::SmeltTerminal::make),
+        );
+    }
 }
