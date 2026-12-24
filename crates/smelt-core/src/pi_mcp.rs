@@ -205,10 +205,6 @@ pub fn set_pi_mcp_server_enabled_at(
     })
 }
 
-pub fn remove_pi_mcp_server(name: &str) -> Result<(), String> {
-    remove_pi_mcp_server_at(&pi_agent_dir(), name)
-}
-
 pub fn remove_pi_mcp_server_at(agent_dir: &Path, name: &str) -> Result<(), String> {
     edit_servers(agent_dir, |servers| {
         servers

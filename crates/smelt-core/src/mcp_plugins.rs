@@ -6,13 +6,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use smelt_model::mcp_plugin::{MANIFEST_FILE, McpPluginSpec, parse_manifest};
+use smelt_model::mcp_plugin::{MANIFEST_FILE, McpPluginManifest, McpPluginSpec, parse_manifest};
 use tempfile::TempDir;
 
 use crate::pi_model_settings::pi_agent_dir;
 
 /// 查重、换目录、写 `mcp.json` 要一气做完：同时装两个服务器同名的插件，各自查重都会通过。
+/// 删服务器也是一串多步动作，要走同一把锁，见 [`serialize`]。
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
+/// 在 MCP 插件安装/删除的串行边界里做一件事。删服务器要连着清智能体勾选、删插件目录、删
+/// `mcp.json` 条目，中间放一次安装进来，装好的条目就会被随后的删除删掉，只剩没人认领的插件目录。
+pub(crate) fn serialize<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let _guard = INSTALL_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    run()
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstalledMcpPlugin {
@@ -21,7 +29,7 @@ pub struct InstalledMcpPlugin {
     pub mcp: McpPluginSpec,
 }
 
-fn root() -> Result<PathBuf, String> {
+pub(crate) fn root() -> Result<PathBuf, String> {
     smelt_paths::smelt_home()
         .map(|home| home.join("mcp"))
         .ok_or_else(|| "Couldn't find the home directory".to_string())
@@ -75,30 +83,58 @@ fn install_at(
     fs::write(staging.path().join(MANIFEST_FILE), manifest_text)
         .map_err(|error| format!("Couldn't write {MANIFEST_FILE}: {error}"))?;
 
-    let _guard = INSTALL_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    serialize(|| replace_plugin(root, agent_dir, &manifest, staging.path(), remote_desktop))?;
+    Ok(InstalledMcpPlugin {
+        id: manifest.id,
+        version: manifest.version,
+        mcp: manifest.mcp,
+    })
+}
+
+/// 持锁执行：查重、把新清单换进插件目录、写 `mcp.json`。中途失败时把目录恢复成原样，
+/// 清单和生效的服务器配置不能一半新一半旧。
+fn replace_plugin(
+    root: &Path,
+    agent_dir: &Path,
+    manifest: &McpPluginManifest,
+    staging: &Path,
+    remote_desktop: bool,
+) -> Result<(), String> {
     let server = &manifest.mcp.server;
+    let dir = root.join(&manifest.id);
     for other in installed_at(root) {
-        if other.id != manifest.id && other.mcp.server == *server {
+        // 智能体勾选、登录都按服务器名记，改了名就成了另一台服务器，旧名下的条目也会失效。
+        if other.id == manifest.id {
+            if other.mcp.server != *server {
+                return Err(format!(
+                    "This version renames the MCP server from {} to {server}; remove {} first",
+                    other.mcp.server, other.mcp.server
+                ));
+            }
+            continue;
+        }
+        // 大小写不敏感的卷（macOS、Windows 默认）上只差大小写的 id 落在同一个目录里，
+        // 按字符串查重看不出来，装上就会把另一插件的清单覆盖掉。
+        if same_directory(&root.join(&other.id), &dir) {
+            return Err(format!(
+                "The plugin {} is already installed in the same directory on this filesystem; remove {} first",
+                other.id, other.id
+            ));
+        }
+        if other.mcp.server == *server {
             return Err(format!(
                 "The plugin {} already provides the MCP server {server}",
                 other.id
             ));
         }
-        // 智能体勾选、登录都按服务器名记，改了名就成了另一台服务器，旧名下的条目也会失效。
-        if other.id == manifest.id && other.mcp.server != *server {
-            return Err(format!(
-                "This version renames the MCP server from {} to {server}; remove {} first",
-                other.mcp.server, other.mcp.server
-            ));
-        }
     }
-    let dir = root.join(&manifest.id);
+
     let old = if dir.exists() {
         Some(set_aside(root, &dir)?)
     } else {
         None
     };
-    if let Err(error) = fs::rename(staging.path(), &dir) {
+    if let Err(error) = fs::rename(staging, &dir) {
         if let Some(old) = &old {
             let _ = fs::rename(old.path().join("old"), &dir);
         }
@@ -107,26 +143,79 @@ fn install_at(
             dir.display()
         ));
     }
-    drop(old);
-    crate::pi_mcp::put_pi_mcp_server_at(
+    if let Err(error) = crate::pi_mcp::put_pi_mcp_server_at(
         agent_dir,
         server,
         manifest.mcp.server_entry(remote_desktop),
-    )?;
-    Ok(InstalledMcpPlugin {
-        id: manifest.id,
-        version: manifest.version,
-        mcp: manifest.mcp,
-    })
+    ) {
+        return Err(roll_back_plugin(root, &dir, old, error));
+    }
+    drop(old);
+    Ok(())
 }
 
-/// 删掉提供 `server` 的插件目录；不是插件装的服务器什么也不做。
-pub fn remove_server_plugin(server: &str) -> Result<(), String> {
-    remove_server_plugin_at(&root()?, server)
+/// 写 `mcp.json` 失败：撤掉刚放进来的新清单，有上一版就放回去（首次安装则什么都不留）。
+/// 返回给用户看的错误；恢复也失败时把两件事都写进错误里，磁盘上留着的那份也说明在哪。
+fn roll_back_plugin(root: &Path, dir: &Path, old: Option<TempDir>, error: String) -> String {
+    // 先落成变量，别让带 Drop 的临时目录留在 `if let` 的条件里活到整个块结束。
+    let removed = set_aside(root, dir);
+    if let Err(undo) = removed {
+        let mut message = format!(
+            "{error}; the new plugin files at {} couldn't be removed: {undo}",
+            dir.display()
+        );
+        // 新清单撤不掉也得留住上一版，不能随 `old` 一起删了。
+        if let Some(old) = old {
+            let kept = old.keep();
+            message.push_str(&format!(
+                "; the previous version is kept at {}",
+                kept.join("old").display()
+            ));
+        }
+        return message;
+    }
+    let Some(old) = old else {
+        return error;
+    };
+    let previous = old.path().join("old");
+    match fs::rename(&previous, dir) {
+        Ok(()) => error,
+        Err(restore) => {
+            let kept = old.keep();
+            format!(
+                "{error}; the previous version couldn't be put back ({restore}), it's kept at {}",
+                kept.join("old").display()
+            )
+        }
+    }
 }
 
-fn remove_server_plugin_at(root: &Path, server: &str) -> Result<(), String> {
-    let _guard = INSTALL_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+/// 两个插件目录在这台机器的文件系统上是不是同一个目录。大小写不敏感的卷上 `demo.alpha` 和
+/// `DEMO.ALPHA` 是同一个目录，路径字符串看不出来，要按文件身份比。
+fn same_directory(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        match (fs::metadata(a), fs::metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows 上 canonicalize 会解析成磁盘上的实际大小写。
+        match (fs::canonicalize(a), fs::canonicalize(b)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// 按 `root` 删掉提供 `server` 的插件目录；不是插件装的服务器什么也不做。
+///
+/// 删服务器还要接着删 `mcp.json` 里的条目，两步要在同一把 [`serialize`] 锁里做完，
+/// 见 `pi_service::remove_mcp_server`。
+pub(crate) fn remove_server_plugin_locked(root: &Path, server: &str) -> Result<(), String> {
     for plugin in installed_at(root) {
         if plugin.mcp.server == server {
             drop(set_aside(root, &root.join(&plugin.id))?);
@@ -285,8 +374,9 @@ mod tests {
             machine.install(&manifest(id, "1.0.0", server)).unwrap();
         }
 
-        remove_server_plugin_at(&machine.root, "a").unwrap();
-        remove_server_plugin_at(&machine.root, "hand-written").unwrap();
+        let remove = |server| serialize(|| remove_server_plugin_locked(&machine.root, server));
+        remove("a").unwrap();
+        remove("hand-written").unwrap();
 
         let ids: Vec<_> = installed_at(&machine.root)
             .into_iter()
@@ -294,5 +384,161 @@ mod tests {
             .collect();
         assert_eq!(ids, ["ai.smelt.mcp.b"]);
         assert_eq!(fs::read_dir(&machine.root).unwrap().count(), 1);
+    }
+
+    /// 写 `mcp.json` 失败时不能留下和配置对不上的清单：升级失败还是原来的版本，修好配置再装能接上。
+    #[test]
+    fn a_failed_config_write_leaves_the_previous_version_in_place() {
+        let machine = Machine::new();
+        let v1 = manifest("ai.smelt.mcp.demo", "1.0.0", "demo");
+        machine.install(&v1).unwrap();
+
+        // 读不了的 `mcp.json` 让写配置那一步失败。
+        fs::write(machine.agent_dir.join("mcp.json"), "{ not json").unwrap();
+        let error = machine
+            .install(&manifest("ai.smelt.mcp.demo", "2.0.0", "demo"))
+            .unwrap_err();
+        assert!(error.contains("couldn't parse"), "{error}");
+
+        let installed = installed_at(&machine.root);
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].version, "1.0.0");
+        assert_eq!(fs::read_dir(&machine.root).unwrap().count(), 1);
+
+        fs::write(machine.agent_dir.join("mcp.json"), "{}").unwrap();
+        assert_eq!(
+            machine
+                .install(&manifest("ai.smelt.mcp.demo", "2.0.0", "demo"))
+                .unwrap()
+                .version,
+            "2.0.0"
+        );
+        assert_eq!(
+            machine.servers()["demo"]["args"],
+            json!(["x", "--bun", "demo-mcp@2.0.0"])
+        );
+    }
+
+    /// 首次安装写配置失败时，刚放进来的清单也要撤掉，不能留下没有服务器条目的孤儿插件。
+    #[test]
+    fn a_failed_first_config_write_leaves_no_plugin_behind() {
+        let machine = Machine::new();
+        fs::create_dir_all(&machine.agent_dir).unwrap();
+        fs::write(machine.agent_dir.join("mcp.json"), "{ not json").unwrap();
+
+        let error = machine
+            .install(&manifest("ai.smelt.mcp.demo", "1.0.0", "demo"))
+            .unwrap_err();
+        assert!(error.contains("couldn't parse"), "{error}");
+
+        assert!(installed_at(&machine.root).is_empty());
+        assert_eq!(fs::read_dir(&machine.root).unwrap().count(), 0);
+    }
+
+    /// 大小写不敏感的卷上，只差大小的两个 id 是同一个目录，后装的不能把先装的清单覆盖掉。
+    /// 区分大小写的卷上两者是不同的插件，可以各自安装。
+    #[test]
+    fn ids_that_only_differ_in_case_dont_overwrite_each_other() {
+        let machine = Machine::new();
+        let first = manifest("ai.smelt.mcp.demo", "1.0.0", "alpha");
+        let second = manifest("AI.SMELT.MCP.DEMO", "1.0.0", "beta");
+        machine.install(&first).unwrap();
+
+        let result = machine.install(&second);
+
+        let shared_dir = same_directory(
+            &machine.root.join("ai.smelt.mcp.demo"),
+            &machine.root.join("AI.SMELT.MCP.DEMO"),
+        );
+        if shared_dir {
+            let error = result.unwrap_err();
+            assert!(error.contains("ai.smelt.mcp.demo"), "{error}");
+            let installed = installed_at(&machine.root);
+            assert_eq!(installed.len(), 1);
+            assert_eq!(installed[0].id, "ai.smelt.mcp.demo");
+            assert_eq!(installed[0].mcp.server, "alpha");
+            assert!(machine.servers().get("beta").is_none());
+            assert_eq!(
+                machine.servers()["alpha"]["args"],
+                json!(["x", "--bun", "alpha-mcp@1.0.0"])
+            );
+        } else {
+            result.unwrap();
+            assert_eq!(installed_at(&machine.root).len(), 2);
+        }
+    }
+
+    /// 删服务器走到一半（插件目录已删、`mcp.json` 条目还在）时，同名的安装要等删完再进来，
+    /// 否则装好的条目会被随后的删除删掉，只剩没人认领的插件目录。
+    #[test]
+    fn installing_the_same_server_waits_for_a_removal_in_progress() {
+        let machine = Machine::new();
+        let text = manifest("ai.smelt.mcp.demo", "1.0.0", "demo");
+        machine.install(&text).unwrap();
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel::<()>();
+        crate::pi_service::set_after_plugin_removed_hook(Some(Box::new(move || {
+            entered_tx.send(()).unwrap();
+            resume_rx.recv().unwrap();
+        })));
+        let remover = {
+            let (root, agent_dir) = (machine.root.clone(), machine.agent_dir.clone());
+            std::thread::spawn(move || {
+                crate::pi_service::remove_mcp_server_with(&root, &agent_dir, "demo", || Ok(()))
+            })
+        };
+        entered_rx.recv().unwrap();
+
+        let (installed_tx, installed_rx) = std::sync::mpsc::channel();
+        let installer = {
+            let (root, agent_dir, text) = (machine.root.clone(), machine.agent_dir.clone(), text);
+            std::thread::spawn(move || {
+                let result = install_at(&root, &agent_dir, &text, false);
+                installed_tx.send(()).unwrap();
+                result
+            })
+        };
+        let install_finished_early = installed_rx
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_ok();
+        resume_tx.send(()).unwrap();
+        remover.join().unwrap().unwrap();
+        installer.join().unwrap().unwrap();
+        assert!(
+            !install_finished_early,
+            "the install finished while the removal was still in progress"
+        );
+
+        // 删完再装：服务器条目和插件清单都在，配套一致。
+        assert_eq!(installed_at(&machine.root).len(), 1);
+        assert_eq!(
+            machine.servers()["demo"]["args"],
+            json!(["x", "--bun", "demo-mcp@1.0.0"])
+        );
+    }
+
+    /// 回滚连新目录都撤不掉时，也不能把保存的上一版随临时目录一起删掉，错误里要写明它在哪。
+    #[test]
+    fn a_rollback_that_cant_remove_the_new_dir_keeps_the_previous_version() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("mcp");
+        fs::create_dir_all(&root).unwrap();
+        let aside = hidden_temp_dir(&root, ".removing-").unwrap();
+        fs::create_dir_all(aside.path().join("old")).unwrap();
+        fs::write(aside.path().join("old").join(MANIFEST_FILE), "{}").unwrap();
+        let previous = aside.path().join("old");
+
+        // 新目录已经不在，`set_aside` 失败，走的是回滚自己也没撤成新清单那条分支。
+        let error = roll_back_plugin(
+            &root,
+            &root.join("ai.smelt.mcp.demo"),
+            Some(aside),
+            "config write failed".into(),
+        );
+
+        assert!(error.contains("couldn't be removed"), "{error}");
+        assert!(error.contains(&previous.display().to_string()), "{error}");
+        assert!(previous.join(MANIFEST_FILE).is_file());
     }
 }
