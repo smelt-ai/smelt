@@ -160,10 +160,19 @@ fn roll_back_plugin(root: &Path, dir: &Path, old: Option<TempDir>, error: String
     // 先落成变量，别让带 Drop 的临时目录留在 `if let` 的条件里活到整个块结束。
     let removed = set_aside(root, dir);
     if let Err(undo) = removed {
-        return format!(
+        let mut message = format!(
             "{error}; the new plugin files at {} couldn't be removed: {undo}",
             dir.display()
         );
+        // 新清单撤不掉也得留住上一版，不能随 `old` 一起删了。
+        if let Some(old) = old {
+            let kept = old.keep();
+            message.push_str(&format!(
+                "; the previous version is kept at {}",
+                kept.join("old").display()
+            ));
+        }
+        return message;
     }
     let Some(old) = old else {
         return error;
@@ -202,13 +211,10 @@ fn same_directory(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// 删掉提供 `server` 的插件目录；不是插件装的服务器什么也不做。
-pub fn remove_server_plugin(server: &str) -> Result<(), String> {
-    serialize(|| remove_server_plugin_locked(&root()?, server))
-}
-
-/// 在已持有 [`serialize`] 的锁里按 `root` 删插件目录。删服务器还要接着删 `mcp.json` 里的
-/// 条目，两步要在同一把锁里做完，见 `pi_service::remove_mcp_server`。
+/// 按 `root` 删掉提供 `server` 的插件目录；不是插件装的服务器什么也不做。
+///
+/// 删服务器还要接着删 `mcp.json` 里的条目，两步要在同一把 [`serialize`] 锁里做完，
+/// 见 `pi_service::remove_mcp_server`。
 pub(crate) fn remove_server_plugin_locked(root: &Path, server: &str) -> Result<(), String> {
     for plugin in installed_at(root) {
         if plugin.mcp.server == server {
@@ -486,11 +492,7 @@ mod tests {
 
         let (installed_tx, installed_rx) = std::sync::mpsc::channel();
         let installer = {
-            let (root, agent_dir, text) = (
-                machine.root.clone(),
-                machine.agent_dir.clone(),
-                text.clone(),
-            );
+            let (root, agent_dir, text) = (machine.root.clone(), machine.agent_dir.clone(), text);
             std::thread::spawn(move || {
                 let result = install_at(&root, &agent_dir, &text, false);
                 installed_tx.send(()).unwrap();
@@ -514,5 +516,29 @@ mod tests {
             machine.servers()["demo"]["args"],
             json!(["x", "--bun", "demo-mcp@1.0.0"])
         );
+    }
+
+    /// 回滚连新目录都撤不掉时，也不能把保存的上一版随临时目录一起删掉，错误里要写明它在哪。
+    #[test]
+    fn a_rollback_that_cant_remove_the_new_dir_keeps_the_previous_version() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("mcp");
+        fs::create_dir_all(&root).unwrap();
+        let aside = hidden_temp_dir(&root, ".removing-").unwrap();
+        fs::create_dir_all(aside.path().join("old")).unwrap();
+        fs::write(aside.path().join("old").join(MANIFEST_FILE), "{}").unwrap();
+        let previous = aside.path().join("old");
+
+        // 新目录已经不在，`set_aside` 失败，走的是回滚自己也没撤成新清单那条分支。
+        let error = roll_back_plugin(
+            &root,
+            &root.join("ai.smelt.mcp.demo"),
+            Some(aside),
+            "config write failed".into(),
+        );
+
+        assert!(error.contains("couldn't be removed"), "{error}");
+        assert!(error.contains(&previous.display().to_string()), "{error}");
+        assert!(previous.join(MANIFEST_FILE).is_file());
     }
 }
