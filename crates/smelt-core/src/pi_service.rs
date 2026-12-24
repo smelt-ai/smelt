@@ -197,12 +197,60 @@ pub fn set_mcp_enabled(params: McpEnabledParams) -> Result<(), String> {
 /// 顺序不能反：先删服务器的话，后面哪步失败，服务器都已经不在列表里，用户没处再删一次，
 /// 残留的勾选会在以后添加同名服务器时自动生效，插件目录也没人认领。服务器留到最后删，
 /// 中途失败时它还在列表里，再删一次就把剩下的做完（前两步都可重入）。
+/// 这三步要在装/删 MCP 插件的同一把锁里做完：中间放进一次同名服务器的安装，
+/// 装好的条目会被最后一步删掉，留下一个没有服务器条目的插件目录。
 pub fn remove_mcp_server(params: McpServerParams) -> Result<(), String> {
-    crate::agent_definition_store::forget_mcp_server(&params.name).map_err(|error| {
-        format!("Couldn't clear the agents' selections, so the server wasn't deleted: {error}")
-    })?;
-    crate::mcp_plugins::remove_server_plugin(&params.name)?;
-    crate::pi_mcp::remove_pi_mcp_server(&params.name)
+    let name = params.name;
+    remove_mcp_server_with(
+        &crate::mcp_plugins::root()?,
+        &crate::pi_model_settings::pi_agent_dir(),
+        &name,
+        || {
+            crate::agent_definition_store::forget_mcp_server(&name).map_err(|error| {
+                format!(
+                    "Couldn't clear the agents' selections, so the server wasn't deleted: {error}"
+                )
+            })
+        },
+    )
+}
+
+pub(crate) fn remove_mcp_server_with(
+    root: &std::path::Path,
+    agent_dir: &std::path::Path,
+    name: &str,
+    forget_selections: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    crate::mcp_plugins::serialize(|| {
+        forget_selections()?;
+        crate::mcp_plugins::remove_server_plugin_locked(root, name)?;
+        #[cfg(test)]
+        after_plugin_removed_hook();
+        crate::pi_mcp::remove_pi_mcp_server_at(agent_dir, name)
+    })
+}
+
+/// 测试用：删掉插件目录之后、删 `mcp.json` 条目前停一下，好在中间插进一次并发的安装。
+#[cfg(test)]
+static AFTER_PLUGIN_REMOVED_HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn after_plugin_removed_hook() {
+    let hook = AFTER_PLUGIN_REMOVED_HOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_after_plugin_removed_hook(hook: Option<Box<dyn FnOnce() + Send>>) {
+    *AFTER_PLUGIN_REMOVED_HOOK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = hook;
 }
 
 pub fn install_mcp_plugin(params: McpInstallParams) -> Result<(), String> {
