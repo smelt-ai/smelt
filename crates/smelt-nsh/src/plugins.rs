@@ -1398,7 +1398,7 @@ fn make_bundle(code: &CompiledCode, policy: Policy) -> Bundle {
 
 impl HostInner {
     fn apply_slot_ops(&mut self, ops: Vec<Value>) -> Vec<(HostChannel, Vec<Value>)> {
-        let mut by_target: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        let mut routed: Vec<(String, Value)> = Vec::new();
         for mut item in ops {
             let Some(op) = item.get("op").and_then(Value::as_str).map(str::to_owned) else {
                 continue;
@@ -1442,19 +1442,20 @@ impl HostInner {
                         },
                     ) && prev.plugin != plugin
                     {
-                        by_target
-                            .entry(prev.plugin)
-                            .or_default()
-                            .push(json!({ "op": "unmount", "instance": instance }));
+                        routed.push((
+                            prev.plugin,
+                            json!({ "op": "unmount", "instance": instance }),
+                        ));
                     }
-                    by_target.entry(plugin.clone()).or_default().push(json!({
+                    let op = json!({
                         "op": "mount",
                         "plugin": plugin,
                         "instance": instance,
                         "target": target,
                         "view": view,
                         "args": args,
-                    }));
+                    });
+                    routed.push((plugin, op));
                 }
                 "update" => {
                     let args = item.get_mut("args").map(Value::take).unwrap_or(Value::Null);
@@ -1462,38 +1463,37 @@ impl HostInner {
                         continue;
                     };
                     inst.args = args.clone();
-                    by_target
-                        .entry(inst.plugin.clone())
-                        .or_default()
-                        .push(json!({
+                    routed.push((
+                        inst.plugin.clone(),
+                        json!({
                             "op": "update",
                             "instance": instance,
                             "args": args,
-                        }));
+                        }),
+                    ));
                 }
                 "unmount" => {
                     if let Some(inst) = self.instances.remove(&instance) {
-                        by_target
-                            .entry(inst.plugin)
-                            .or_default()
-                            .push(json!({ "op": "unmount", "instance": instance }));
+                        routed.push((
+                            inst.plugin,
+                            json!({ "op": "unmount", "instance": instance }),
+                        ));
                     }
                 }
                 _ => {}
             }
         }
-        self.resolve_ready_batches(by_target)
+        self.resolve_ready_batches(routed)
     }
 
+    /// 同一个 VM 里的操作必须保持外壳发出的先后：内置插件共用一个 VM、按实例号认挂载，
+    /// 同一实例换插件时，卸载排到挂载后面会把刚挂上的视图卸掉。
     fn resolve_ready_batches(
         &self,
-        by_target: BTreeMap<String, Vec<Value>>,
+        routed: Vec<(String, Value)>,
     ) -> Vec<(HostChannel, Vec<Value>)> {
         let mut by_vm: BTreeMap<String, (HostChannel, Vec<Value>)> = BTreeMap::new();
-        for (target_plugin, mut batch) in by_target {
-            if batch.is_empty() {
-                continue;
-            }
+        for (target_plugin, op) in routed {
             if let Some(vm_id) = self.vm_by_plugin.get(&target_plugin)
                 && let Some(entry) = self.plugins.get(vm_id)
                 && entry.ready_members.contains(&target_plugin)
@@ -1502,7 +1502,7 @@ impl HostInner {
                     .entry(vm_id.clone())
                     .or_insert_with(|| (entry.channel.clone(), Vec::new()))
                     .1
-                    .append(&mut batch);
+                    .push(op);
             }
         }
         by_vm.into_values().collect()

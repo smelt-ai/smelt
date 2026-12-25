@@ -638,5 +638,35 @@ fn main_shell_hover_toggle_and_quota_regressions(cx: &mut TestAppContext) {
         },
     );
 
+    // 6. 设置窗口在两个插件的页面间来回切，每次都要画出内容（曾因卸载旧页排到挂载新页之后而整页空白）。
+    let main_window = cx.update(|window, _| window.window_handle());
+    shell.update(cx, |shell, cx| shell.open_settings_window(cx));
+    for (page, button) in [
+        ("smelt.agents/settings", "Add launch item"),
+        ("smelt.capabilities/models", "Add custom provider…"),
+        ("smelt.agents/settings", "Add launch item"),
+        ("smelt.capabilities/models", "Add custom provider…"),
+    ] {
+        shell.update(cx, |shell, cx| {
+            shell.set_settings_page(Some((page.into(), "Page".into())), cx);
+        });
+        wait_for(cx, &format!("设置窗口画出 {page}"), |cx| {
+            let Some(settings) = cx
+                .update(|_, cx| cx.windows())
+                .into_iter()
+                .find(|window| *window != main_window)
+            else {
+                return false;
+            };
+            let tree = cx
+                .update_window(settings, |_, window, _| {
+                    window.refresh();
+                    window.debug_a11y_tree_json()
+                })
+                .unwrap();
+            tree.is_some_and(|tree| tree.contains(button))
+        });
+    }
+
     shell.update(cx, |shell, cx| shell.shutdown(cx));
 }
