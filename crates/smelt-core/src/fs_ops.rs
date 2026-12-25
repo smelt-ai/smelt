@@ -223,12 +223,55 @@ fn same_entry(from: &Path, to: &Path) -> bool {
     };
     match (identity_of(&source), identity_of(&target)) {
         (Some(source), Some(target)) => source == target,
-        // Windows 拿不到文件身份：比解开后的真实路径，NTFS 上只差大小写的两个名字解出同一个。
-        // 链接不比：canonicalize 会跟过去，把指向来源的链接当成来源本身。
-        _ if source.file_type().is_symlink() || target.file_type().is_symlink() => false,
+        // Windows 拿不到文件身份：链接按不跟随最后一段的条目身份比，大小写别名算同一个条目；
+        // 别的条目比解开后的真实路径，NTFS 上只差大小写的两个名字解出同一个。canonicalize 对
+        // 链接会跟过去，把指向来源的链接当成来源本身，所以链接不走那条路。
+        _ if source.file_type().is_symlink() || target.file_type().is_symlink() => {
+            same_link_entry(from, to)
+        }
         _ => dunce::canonicalize(from)
             .is_ok_and(|source| dunce::canonicalize(to).is_ok_and(|target| source == target)),
     }
+}
+
+/// 没有 inode 的平台（Windows）上比链接：按不跟随最后一段的条目 ID 认，两条各自的链接指向
+/// 同一个目标仍是两个条目。
+#[cfg(windows)]
+fn same_link_entry(from: &Path, to: &Path) -> bool {
+    entry_id(from).is_some_and(|from| entry_id(to) == Some(from))
+}
+
+#[cfg(not(windows))]
+fn same_link_entry(_from: &Path, _to: &Path) -> bool {
+    false
+}
+
+/// 路径本身（不跟随最后一段的链接）在卷上的身份：卷序列号加文件 ID。要带
+/// `FILE_FLAG_OPEN_REPARSE_POINT` 打开句柄，不然拿到的是链接指着的那个文件。
+#[cfg(windows)]
+fn entry_id(path: &Path) -> Option<(u64, [u8; 16])> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FileIdInfo,
+        GetFileInformationByHandleEx,
+    };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: 句柄刚打开还活着，缓冲区是 `FILE_ID_INFO`，大小按它报。
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&mut info as *mut FILE_ID_INFO).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    (ok != 0).then_some((info.VolumeSerialNumber, info.FileId.Identifier))
 }
 
 /// 改名、复制前腾出目标：不存在就好；存在又不许覆盖就报错；许覆盖就删掉。`keep_files` 时
@@ -605,6 +648,25 @@ mod tests {
         }
     }
 
+    fn make_symlink(target: &Path, at: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, at)
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(target, at)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (target, at);
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "symlinks are not supported",
+            ))
+        }
+    }
+
     fn writing(path: &Path, text: &str, mode: FsWriteMode) -> FsWriteParams {
         FsWriteParams {
             path: s(path).into(),
@@ -844,6 +906,55 @@ mod tests {
             Err(FsError::Invalid(_))
         ));
         assert!(!dir.join("inner").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Windows 上 `a` 是文件的链接、`A` 是它的大小写别名：覆盖 `A` 删的就是来源链接自己，
+    /// 要拒绝，链接和它指着的内容都不能少。大小写敏感的目录里没有这个问题。
+    #[cfg(windows)]
+    #[test]
+    fn overwriting_a_case_alias_of_a_link_keeps_the_link() {
+        let root = temp_dir("over-link-case");
+        let target = root.join("target.txt");
+        std::fs::write(&target, "t").unwrap();
+        let link = root.join("a");
+        if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+            // 没开开发者模式、也不是管理员的账户建不了链接，这种机器上测不了。
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+        let alias = root.join("A");
+        if std::fs::symlink_metadata(&alias).is_err() {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+
+        assert_eq!(
+            copy(&moving(&link, &alias, true)),
+            Err(FsError::Exists(s(&alias).into()))
+        );
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "t");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 两条各自建的链接指向同一个文件，是两个条目：覆盖一条只是换掉它自己，另一条不动。
+    #[test]
+    fn two_links_to_the_same_file_are_different_entries() {
+        let root = temp_dir("two-links");
+        let target = root.join("target.txt");
+        std::fs::write(&target, "t").unwrap();
+        let (from, to) = (root.join("from"), root.join("to"));
+        if make_symlink(&target, &from).is_err() || make_symlink(&target, &to).is_err() {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+
+        copy(&moving(&from, &to, true)).unwrap();
+        assert!(std::fs::symlink_metadata(&from).unwrap().is_symlink());
+        assert!(std::fs::symlink_metadata(&to).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "t");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "t");
         let _ = std::fs::remove_dir_all(root);
     }
 
