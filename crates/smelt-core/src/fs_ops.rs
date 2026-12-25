@@ -223,12 +223,55 @@ fn same_entry(from: &Path, to: &Path) -> bool {
     };
     match (identity_of(&source), identity_of(&target)) {
         (Some(source), Some(target)) => source == target,
-        // Windows 拿不到文件身份：比解开后的真实路径，NTFS 上只差大小写的两个名字解出同一个。
-        // 链接不比：canonicalize 会跟过去，把指向来源的链接当成来源本身。
-        _ if source.file_type().is_symlink() || target.file_type().is_symlink() => false,
+        // Windows 拿不到文件身份：链接按不跟随最后一段的条目身份比，大小写别名算同一个条目；
+        // 别的条目比解开后的真实路径，NTFS 上只差大小写的两个名字解出同一个。canonicalize 对
+        // 链接会跟过去，把指向来源的链接当成来源本身，所以链接不走那条路。
+        _ if source.file_type().is_symlink() || target.file_type().is_symlink() => {
+            same_link_entry(from, to)
+        }
         _ => dunce::canonicalize(from)
             .is_ok_and(|source| dunce::canonicalize(to).is_ok_and(|target| source == target)),
     }
+}
+
+/// 没有 inode 的平台（Windows）上比链接：按不跟随最后一段的条目 ID 认，两条各自的链接指向
+/// 同一个目标仍是两个条目。
+#[cfg(windows)]
+fn same_link_entry(from: &Path, to: &Path) -> bool {
+    entry_id(from).is_some_and(|from| entry_id(to) == Some(from))
+}
+
+#[cfg(not(windows))]
+fn same_link_entry(_from: &Path, _to: &Path) -> bool {
+    false
+}
+
+/// 路径本身（不跟随最后一段的链接）在卷上的身份：卷序列号加文件 ID。要带
+/// `FILE_FLAG_OPEN_REPARSE_POINT` 打开句柄，不然拿到的是链接指着的那个文件。
+#[cfg(windows)]
+fn entry_id(path: &Path) -> Option<(u64, [u8; 16])> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FileIdInfo,
+        GetFileInformationByHandleEx,
+    };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: 句柄刚打开还活着，缓冲区是 `FILE_ID_INFO`，大小按它报。
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&mut info as *mut FILE_ID_INFO).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    (ok != 0).then_some((info.VolumeSerialNumber, info.FileId.Identifier))
 }
 
 /// 改名、复制前腾出目标：不存在就好；存在又不许覆盖就报错；许覆盖就删掉。`keep_files` 时
