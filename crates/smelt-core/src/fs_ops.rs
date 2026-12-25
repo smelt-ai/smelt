@@ -857,12 +857,12 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let source = dir.join("a.txt");
         std::fs::write(&source, "a").unwrap();
-        std::fs::write(root.join("b.txt"), "b").unwrap();
         let link = root.join("link");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
 
-        copy(&moving(&root.join("b.txt"), &link, true)).unwrap();
-        assert_eq!(std::fs::read_to_string(&link).unwrap(), "b");
+        copy(&moving(&source, &link, true)).unwrap();
+        assert!(!std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "a");
         assert_eq!(std::fs::read_to_string(&source).unwrap(), "a");
         let _ = std::fs::remove_dir_all(root);
     }
