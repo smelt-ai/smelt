@@ -1182,7 +1182,10 @@ export async function persistEditor(opts: PersistOptions): Promise<boolean> {
   if (inflightSavePromise) {
     await inflightSavePromise;
   }
-  const task = saveLatestDraft(opts);
+  // 接手不了这轮保存就别碰 inflightSavePromise：一起等前一个保存的调用里，先醒的可能已经开了新保存。
+  const first = prepareDraftSave(editor());
+  if (!first) return false;
+  const task = saveLatestDraft(opts, first);
   inflightSavePromise = task;
   // 完成后（成败都算）还是它就清掉。挂在赋值之后：写在 task 自己的 finally 里会在它赋值前读它。
   const clear = () => {
@@ -1192,28 +1195,30 @@ export async function persistEditor(opts: PersistOptions): Promise<boolean> {
   return task;
 }
 
+/** 这轮要保存的草稿和线格式；编辑器关了、别的保存占着、草稿缺必填项或触发器不合法时返回 null。 */
+function prepareDraftSave(ed: EditorState | null) {
+  if (!ed || ed.savingRevision !== null || editorMissingFields(ed).length > 0) return null;
+  const target: AutomationRef = { machine: ed.machine, id: ed.id };
+  const proj = machineAutomationsOn(target.machine);
+  const stored = findAutomation(proj, target.id);
+  const enabled = stored ? stored.enabled !== false : true;
+  const built = buildAutomationWireFromDraft(ed, enabled, t, newSessionId, AUTOMATION_RULES);
+  return built.ok ? { ed, target, built } : null;
+}
+
+type PreparedDraftSave = NonNullable<ReturnType<typeof prepareDraftSave>>;
+
 /**
  * 保存当前草稿；存完发现期间又改过，就接着存最新草稿，直到没有更新的草稿为止。
  * 重试留在同一个保存任务里做：再从 persistEditor 进来会 await 这个在途任务本身，永远等不到。
  */
-async function saveLatestDraft(opts: PersistOptions): Promise<boolean> {
+async function saveLatestDraft(opts: PersistOptions, first: PreparedDraftSave): Promise<boolean> {
   let action = opts.action;
   let flash = opts.flash;
   let regeneratingUid = opts.regeneratingUid;
-  for (;;) {
-    const ed = editor();
-    if (!ed) return false;
-    if (ed.savingRevision !== null) return false;
-    if (editorMissingFields(ed).length > 0) return false;
-
-    const target: AutomationRef = { machine: ed.machine, id: ed.id };
-    const proj = machineAutomationsOn(target.machine);
-    const stored = findAutomation(proj, target.id);
-    const enabled = stored ? stored.enabled !== false : true;
-
-    const built = buildAutomationWireFromDraft(ed, enabled, t, newSessionId, AUTOMATION_RULES);
-    if (!built.ok) return false;
-
+  let prepared: PreparedDraftSave | null = first;
+  while (prepared) {
+    const { ed, target, built } = prepared;
     const createdName = ed.isNew ? built.automation.name : null;
     const instanceId = ed.instanceId;
     const draftRevision = ed.draftRevision;
@@ -1282,7 +1287,9 @@ async function saveLatestDraft(opts: PersistOptions): Promise<boolean> {
     action = action === "flush" ? "flush" : "autosave";
     flash = undefined;
     regeneratingUid = undefined;
+    prepared = prepareDraftSave(editor());
   }
+  return false;
 }
 
 /**

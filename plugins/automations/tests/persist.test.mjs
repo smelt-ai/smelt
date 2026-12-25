@@ -256,3 +256,65 @@ test("运行一次：等在途保存与之后的最新草稿都落盘再运行",
   expect(runOnces[0].automation_id).toBe("auto-1");
   expect(state.editor()?.runningOnce).toBe(false);
 });
+
+test("排队的保存被跳过时不顶掉在途保存，运行一次仍等到最新草稿再运行", async () => {
+  const state = await boot();
+  pushSnapshot([EXISTING]);
+  state.openAutomationEditor({ machine: null, id: "auto-1" });
+  state.setEditorCommand("echo v2");
+
+  const gates = [deferred(), deferred(), deferred(), deferred()];
+  const upserts = [];
+  const runOnces = [];
+  onRequest = (machine, req) => {
+    if (req.op === "automation_command") {
+      if (req.command.command === "upsert") {
+        upserts.push(req.command.automation);
+        return gates[upserts.length - 1].promise;
+      }
+      if (req.command.command === "run_once") {
+        runOnces.push(req.command);
+        return Promise.resolve({});
+      }
+    }
+    return Promise.resolve(null);
+  };
+
+  const saveA = state.persistEditor({ action: "autosave" });
+  await tick();
+  expect(upserts.length).toBe(1);
+
+  // 保存 A 在途时又来了两个保存调用，都在等 A。
+  const saveB = state.persistEditor({ action: "regen" });
+  const saveC = state.persistEditor({ action: "autosave" });
+  state.setEditorCommand("echo v3");
+  gates[0].resolve({ automations: snapshot([]) });
+  await tick();
+  expect(upserts.length).toBe(2);
+  gates[1].resolve({ automations: snapshot([]) });
+  expect(await settleWithin(saveA)).toBe(true);
+  await tick();
+
+  // B 接手保存 echo v3（第三个 upsert 在途）；C 这时看到 savingRevision 非空，跳过且不能清掉 B 的登记。
+  expect(upserts.length).toBe(3);
+  expect(await settleWithin(saveC)).toBe(false);
+
+  state.setEditorCommand("echo v4");
+  const run = state.runOnceFromEditor();
+  await tick();
+  expect(runOnces.length).toBe(0);
+
+  gates[2].resolve({ automations: snapshot([]) });
+  await tick();
+  gates[3].resolve({ automations: snapshot([]) });
+  expect(await settleWithin(saveB)).toBe(true);
+  expect(await settleWithin(run)).not.toBe("timeout");
+
+  expect(upserts.length).toBe(4);
+  expect(upserts[3].action.command).toBe("echo v4");
+  const ed = state.editor();
+  expect(ed.savedRevision).toBe(ed.draftRevision);
+  expect(runOnces.length).toBe(1);
+  expect(runOnces[0].automation_id).toBe("auto-1");
+  expect(ed.runningOnce).toBe(false);
+});
