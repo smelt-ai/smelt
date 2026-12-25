@@ -12,12 +12,13 @@ use tempfile::TempDir;
 use crate::pi_model_settings::pi_agent_dir;
 
 /// 查重、换目录、写 `mcp.json` 要一气做完：同时装两个服务器同名的插件，各自查重都会通过。
-/// 删服务器也是一串多步动作，要走同一把锁，见 [`serialize`]。
+/// 删服务器也是一串多步动作，智能体勾选更新也会写 `mcp_servers`，都要走同一把锁，见 [`serialize`]。
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
-/// 在 MCP 插件安装/删除的串行边界里做一件事。删服务器要连着清智能体勾选、删插件目录、删
-/// `mcp.json` 条目，中间放一次安装进来，装好的条目就会被随后的删除删掉，只剩没人认领的插件目录。
-pub(crate) fn serialize<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+/// 在 MCP 服务器增删与智能体勾选更新的串行边界里做一件事。删服务器要连着清智能体勾选、删插件
+/// 目录、删 `mcp.json` 条目：中间放一次安装进来，装好的条目就会被随后的删除删掉，只剩没人认领的
+/// 插件目录；中间放一次勾选更新进来，刚清掉的勾选又会被写回库，以后装回同名服务器时自动生效。
+pub(crate) fn serialize<T, E>(run: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
     let _guard = INSTALL_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     run()
 }
@@ -540,5 +541,82 @@ mod tests {
         assert!(error.contains("couldn't be removed"), "{error}");
         assert!(error.contains(&previous.display().to_string()), "{error}");
         assert!(previous.join(MANIFEST_FILE).is_file());
+    }
+
+    /// 删服务器先清掉智能体的勾选，另一个客户端随后保存时又把同一台服务器勾了上去：
+    /// 更新要等整个删除做完，已经删掉的服务器不能再回到勾选里。
+    #[test]
+    fn an_agent_update_racing_a_removal_does_not_leave_the_selection_behind() {
+        let machine = Machine::new();
+        machine
+            .install(&manifest("ai.smelt.mcp.demo", "1.0.0", "demo"))
+            .unwrap();
+        let db = tempfile::tempdir().unwrap();
+        let store =
+            smelt_store::Store::open_or_create(db.path().join(smelt_store::DATABASE_FILE_NAME))
+                .unwrap();
+        crate::agent_definition_store::create_agent_definition_on(
+            &store,
+            &machine.agent_dir,
+            crate::agent_definition_store::AgentDefinitionCreate {
+                id: Some("writer".into()),
+                name: "写作".into(),
+                mcp_servers: vec!["demo".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel::<()>();
+        crate::pi_service::set_after_plugin_removed_hook(Some(Box::new(move || {
+            entered_tx.send(()).unwrap();
+            resume_rx.recv().unwrap();
+        })));
+        let (root, agent_dir) = (machine.root, machine.agent_dir);
+        let remover = {
+            let (agent_dir, store) = (agent_dir.clone(), store.clone());
+            std::thread::spawn(move || {
+                crate::pi_service::remove_mcp_server_with(&root, &agent_dir, "demo", || {
+                    crate::agent_definition_store::forget_mcp_server_on(&store, "demo")
+                        .map_err(|error| error.to_string())
+                })
+            })
+        };
+        entered_rx.recv().unwrap();
+
+        let (updated_tx, updated_rx) = std::sync::mpsc::channel();
+        let updater = {
+            let store = store.clone();
+            std::thread::spawn(move || {
+                // 另一个客户端手里还拿着删之前的勾选，保存时把 demo 又写了一遍。
+                let result = crate::agent_definition_store::update_agent_definition_on(
+                    &store,
+                    &agent_dir,
+                    "writer",
+                    crate::agent_definition_store::AgentDefinitionPatch {
+                        mcp_servers: Some(vec!["demo".into()]),
+                        ..Default::default()
+                    },
+                );
+                updated_tx.send(()).unwrap();
+                result
+            })
+        };
+        let update_finished_early = updated_rx
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_ok();
+        resume_tx.send(()).unwrap();
+        remover.join().unwrap().unwrap();
+        let updated = updater.join().unwrap().unwrap();
+        assert!(
+            !update_finished_early,
+            "the agent update finished while the removal was still in progress"
+        );
+
+        assert!(updated.mcp_servers.is_empty(), "{:?}", updated.mcp_servers);
+        let stored =
+            crate::agent_definition_store::get_agent_definition_on(&store, "writer").unwrap();
+        assert!(stored.mcp_servers.is_empty(), "{:?}", stored.mcp_servers);
     }
 }

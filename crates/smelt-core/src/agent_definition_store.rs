@@ -567,86 +567,99 @@ pub fn get_agent_definition_on(
 
 pub fn create_agent_definition_on(
     store: &smelt_store::Store,
+    agent_dir: &Path,
     input: AgentDefinitionCreate,
 ) -> Result<AgentDefinition, AgentDefinitionError> {
-    let engine_kind_id = normalize_engine_kind(input.engine_kind_id.as_deref())?;
-    let id = match input
-        .id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
-        Some(id) => {
-            if list_agent_definitions_on(store)?
-                .iter()
-                .any(|agent| agent.id == id)
-            {
-                return Err(AgentDefinitionError::Conflict(format!(
-                    "The agent already exists: {id}"
-                )));
+    crate::mcp_plugins::serialize(|| {
+        let engine_kind_id = normalize_engine_kind(input.engine_kind_id.as_deref())?;
+        let id = match input
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(id) => {
+                if list_agent_definitions_on(store)?
+                    .iter()
+                    .any(|agent| agent.id == id)
+                {
+                    return Err(AgentDefinitionError::Conflict(format!(
+                        "The agent already exists: {id}"
+                    )));
+                }
+                id.to_string()
             }
-            id.to_string()
-        }
-        None => uuid::Uuid::new_v4().to_string(),
-    };
-    let definition = AgentDefinition {
-        id,
-        name: input.name.trim().to_string(),
-        description: String::new(),
-        engine_kind_id,
-        prompt: input.prompt,
-        plugins: normalize_list(input.plugins),
-        mcp_servers: normalize_list(input.mcp_servers),
-        context_folders: normalize_list(input.context_folders),
-        context_links: normalize_list(input.context_links),
-        model_provider: input.model_provider.unwrap_or_default().trim().to_string(),
-        model_id: input.model_id.unwrap_or_default().trim().to_string(),
-        memory_enabled: input.memory_enabled.unwrap_or(true),
-    };
-    store
-        .insert_agent_definition(&record_from_definition(&definition))
-        .map_err(|error| AgentDefinitionError::Store(error.to_string()))?;
-    Ok(definition)
+            None => uuid::Uuid::new_v4().to_string(),
+        };
+        let definition = AgentDefinition {
+            id,
+            name: input.name.trim().to_string(),
+            description: String::new(),
+            engine_kind_id,
+            prompt: input.prompt,
+            plugins: normalize_list(input.plugins),
+            mcp_servers: keep_existing_mcp_servers(agent_dir, normalize_list(input.mcp_servers))?,
+            context_folders: normalize_list(input.context_folders),
+            context_links: normalize_list(input.context_links),
+            model_provider: input.model_provider.unwrap_or_default().trim().to_string(),
+            model_id: input.model_id.unwrap_or_default().trim().to_string(),
+            memory_enabled: input.memory_enabled.unwrap_or(true),
+        };
+        store
+            .insert_agent_definition(&record_from_definition(&definition))
+            .map_err(|error| AgentDefinitionError::Store(error.to_string()))?;
+        Ok(definition)
+    })
 }
 
 pub fn update_agent_definition_on(
     store: &smelt_store::Store,
+    agent_dir: &Path,
     id: &str,
     patch: AgentDefinitionPatch,
 ) -> Result<AgentDefinition, AgentDefinitionError> {
-    let id = require_id(id)?;
-    modify_agent_definition_on(store, &id, |definition| {
-        if let Some(name) = patch.name {
-            definition.name = name.trim().to_string();
+    crate::mcp_plugins::serialize(|| {
+        let mut patch = patch;
+        if let Some(mcp_servers) = patch.mcp_servers.take() {
+            patch.mcp_servers = Some(keep_existing_mcp_servers(
+                agent_dir,
+                normalize_list(mcp_servers),
+            )?);
         }
-        if let Some(prompt) = patch.prompt {
-            definition.prompt = prompt;
-        }
-        if let Some(engine_kind_id) = patch.engine_kind_id {
-            definition.engine_kind_id = normalize_engine_kind(Some(&engine_kind_id))?;
-        }
-        if let Some(plugins) = patch.plugins {
-            definition.plugins = normalize_list(plugins);
-        }
-        if let Some(mcp_servers) = patch.mcp_servers {
-            definition.mcp_servers = normalize_list(mcp_servers);
-        }
-        if let Some(folders) = patch.context_folders {
-            definition.context_folders = normalize_list(folders);
-        }
-        if let Some(links) = patch.context_links {
-            definition.context_links = normalize_list(links);
-        }
-        if let Some(model_provider) = patch.model_provider {
-            definition.model_provider = model_provider.trim().to_string();
-        }
-        if let Some(model_id) = patch.model_id {
-            definition.model_id = model_id.trim().to_string();
-        }
-        if let Some(memory_enabled) = patch.memory_enabled {
-            definition.memory_enabled = memory_enabled;
-        }
-        Ok(())
+        let id = require_id(id)?;
+        modify_agent_definition_on(store, &id, |definition| {
+            if let Some(name) = patch.name {
+                definition.name = name.trim().to_string();
+            }
+            if let Some(prompt) = patch.prompt {
+                definition.prompt = prompt;
+            }
+            if let Some(engine_kind_id) = patch.engine_kind_id {
+                definition.engine_kind_id = normalize_engine_kind(Some(&engine_kind_id))?;
+            }
+            if let Some(plugins) = patch.plugins {
+                definition.plugins = normalize_list(plugins);
+            }
+            if let Some(mcp_servers) = patch.mcp_servers {
+                definition.mcp_servers = normalize_list(mcp_servers);
+            }
+            if let Some(folders) = patch.context_folders {
+                definition.context_folders = normalize_list(folders);
+            }
+            if let Some(links) = patch.context_links {
+                definition.context_links = normalize_list(links);
+            }
+            if let Some(model_provider) = patch.model_provider {
+                definition.model_provider = model_provider.trim().to_string();
+            }
+            if let Some(model_id) = patch.model_id {
+                definition.model_id = model_id.trim().to_string();
+            }
+            if let Some(memory_enabled) = patch.memory_enabled {
+                definition.memory_enabled = memory_enabled;
+            }
+            Ok(())
+        })
     })
 }
 
@@ -751,33 +764,44 @@ pub fn delete_agent_definition_on(
 /// 改动按字段三方合并，不拿旧副本整行回写；被别人删掉的定义报 NotFound，不会复活。
 pub fn sync_agent_definitions_on(
     store: &smelt_store::Store,
+    agent_dir: &Path,
     before: &[AgentDefinition],
     after: &[AgentDefinition],
 ) -> Result<(), AgentDefinitionError> {
-    for agent in after {
-        let id = require_id(&agent.id)?;
-        match before.iter().find(|item| item.id == id) {
-            None => {
-                store
-                    .insert_agent_definition(&record_from_definition(agent))
-                    .map_err(|error| AgentDefinitionError::Store(error.to_string()))?;
+    crate::mcp_plugins::serialize(|| {
+        for agent in after {
+            let id = require_id(&agent.id)?;
+            match before.iter().find(|item| item.id == id) {
+                None => {
+                    let mut created = agent.clone();
+                    created.mcp_servers =
+                        keep_existing_mcp_servers(agent_dir, created.mcp_servers)?;
+                    store
+                        .insert_agent_definition(&record_from_definition(&created))
+                        .map_err(|error| AgentDefinitionError::Store(error.to_string()))?;
+                }
+                Some(previous) if previous != agent => {
+                    let mut edited = agent.clone();
+                    if previous.mcp_servers != edited.mcp_servers {
+                        edited.mcp_servers =
+                            keep_existing_mcp_servers(agent_dir, edited.mcp_servers)?;
+                    }
+                    modify_agent_definition_on(store, &id, |current| {
+                        take_edited_fields(current, previous, &edited);
+                        Ok(())
+                    })?;
+                }
+                Some(_) => {}
             }
-            Some(previous) if previous != agent => {
-                modify_agent_definition_on(store, &id, |current| {
-                    take_edited_fields(current, previous, agent);
-                    Ok(())
-                })?;
+        }
+        for previous in before {
+            if after.iter().any(|agent| agent.id == previous.id) {
+                continue;
             }
-            Some(_) => {}
+            delete_agent_definition_on(store, &previous.id)?;
         }
-    }
-    for previous in before {
-        if after.iter().any(|agent| agent.id == previous.id) {
-            continue;
-        }
-        delete_agent_definition_on(store, &previous.id)?;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// 插件删掉了：每个勾着它的智能体都去掉这一项。不清的话，以后再导入同 id 的插件，
@@ -824,7 +848,12 @@ pub fn update_agent_definition(
     id: &str,
     patch: AgentDefinitionPatch,
 ) -> Result<AgentDefinition, AgentDefinitionError> {
-    update_agent_definition_on(&default_store()?, id, patch)
+    update_agent_definition_on(
+        &default_store()?,
+        &crate::pi_model_settings::pi_agent_dir(),
+        id,
+        patch,
+    )
 }
 
 pub fn delete_agent_definition(id: &str) -> Result<(), AgentDefinitionError> {
@@ -880,6 +909,24 @@ fn normalize_list(values: Vec<String>) -> Vec<String> {
         out.push(value);
     }
     out
+}
+
+/// 只留下 `mcp.json` 里还存在的服务器名。删服务器会清掉各智能体的勾选，之后才到的保存
+/// 不能把已经不存在的服务器写回勾选表：装回同名服务器时那份旧勾选会自动生效。
+fn keep_existing_mcp_servers(
+    agent_dir: &Path,
+    servers: Vec<String>,
+) -> Result<Vec<String>, AgentDefinitionError> {
+    if servers.is_empty() {
+        return Ok(servers);
+    }
+    let configured = crate::pi_mcp::load_pi_mcp_servers_at(agent_dir).map_err(|error| {
+        AgentDefinitionError::Store(format!("Couldn't read the MCP servers: {error}"))
+    })?;
+    Ok(servers
+        .into_iter()
+        .filter(|name| configured.iter().any(|server| server.name == *name))
+        .collect())
 }
 
 fn record_from_definition(agent: &AgentDefinition) -> smelt_store::AgentDefinitionRecord {
@@ -956,9 +1003,10 @@ mod tests {
     /// GUI 保存只能落下它自己改过的字段，不能用旧副本把 CLI 的修改覆盖回去。
     #[test]
     fn gui_sync_merges_onto_concurrent_daemon_update() {
-        let (_dir, store) = open_store();
+        let (_dir, agent_dir, store) = open_store();
         let created = create_agent_definition_on(
             &store,
+            agent_dir.path(),
             AgentDefinitionCreate {
                 id: Some("writer".into()),
                 name: "旧名字".into(),
@@ -972,6 +1020,7 @@ mod tests {
 
         update_agent_definition_on(
             &store,
+            agent_dir.path(),
             "writer",
             AgentDefinitionPatch {
                 name: Some("CLI 改的名字".into()),
@@ -982,7 +1031,7 @@ mod tests {
 
         let mut gui_after = gui_before.clone();
         gui_after[0].prompt = "GUI 改的 prompt".into();
-        sync_agent_definitions_on(&store, &gui_before, &gui_after).unwrap();
+        sync_agent_definitions_on(&store, agent_dir.path(), &gui_before, &gui_after).unwrap();
 
         let stored = get_agent_definition_on(&store, "writer").unwrap();
         assert_eq!(stored.name, "CLI 改的名字");
@@ -993,9 +1042,10 @@ mod tests {
     /// 让界面重新对齐，不能用旧副本把它悄悄复活。
     #[test]
     fn gui_sync_does_not_resurrect_concurrently_deleted_agent() {
-        let (_dir, store) = open_store();
+        let (_dir, agent_dir, store) = open_store();
         let created = create_agent_definition_on(
             &store,
+            agent_dir.path(),
             AgentDefinitionCreate {
                 id: Some("gone".into()),
                 name: "要被删的".into(),
@@ -1009,7 +1059,8 @@ mod tests {
 
         let mut gui_after = gui_before.clone();
         gui_after[0].prompt = "改一下".into();
-        let error = sync_agent_definitions_on(&store, &gui_before, &gui_after).unwrap_err();
+        let error = sync_agent_definitions_on(&store, agent_dir.path(), &gui_before, &gui_after)
+            .unwrap_err();
 
         assert!(matches!(error, AgentDefinitionError::NotFound(_)));
         assert!(list_agent_definitions_on(&store).unwrap().is_empty());
@@ -1627,9 +1678,9 @@ mod tests {
 
     #[test]
     fn deleting_an_agent_deletes_its_memory_but_keeps_the_user_layer() {
-        let (_dir, store) = open_store();
+        let (_dir, mcp_dir, store) = open_store();
         let id = format!("memory-{}", uuid::Uuid::new_v4());
-        create_sample(&store, &id);
+        create_sample(&store, mcp_dir.path(), &id);
         let agent_dir = agent_memory_dir(&id).unwrap();
         std::fs::create_dir_all(&agent_dir).unwrap();
         std::fs::write(agent_dir.join("MEMORY.md"), "- [a](a.md) — a\n").unwrap();
@@ -1659,17 +1710,37 @@ mod tests {
         )));
     }
 
-    fn open_store() -> (tempfile::TempDir, smelt_store::Store) {
+    fn open_store() -> (tempfile::TempDir, tempfile::TempDir, smelt_store::Store) {
         let dir = tempfile::tempdir().unwrap();
+        let agent_dir = tempfile::tempdir().unwrap();
         let store =
             smelt_store::Store::open_or_create(dir.path().join(smelt_store::DATABASE_FILE_NAME))
                 .unwrap();
-        (dir, store)
+        (dir, agent_dir, store)
     }
 
-    fn create_sample(store: &smelt_store::Store, id: &str) -> AgentDefinition {
+    /// 往这台机器的 `mcp.json` 里放几台手写服务器。
+    fn write_mcp_servers(agent_dir: &Path, names: &[&str]) {
+        let servers: serde_json::Map<String, serde_json::Value> = names
+            .iter()
+            .map(|name| {
+                (
+                    name.to_string(),
+                    serde_json::json!({ "command": "demo-mcp" }),
+                )
+            })
+            .collect();
+        std::fs::write(
+            agent_dir.join("mcp.json"),
+            serde_json::json!({ "mcpServers": servers }).to_string(),
+        )
+        .unwrap();
+    }
+
+    fn create_sample(store: &smelt_store::Store, agent_dir: &Path, id: &str) -> AgentDefinition {
         create_agent_definition_on(
             store,
+            agent_dir,
             AgentDefinitionCreate {
                 id: Some(id.into()),
                 name: "写作助手".into(),
@@ -1682,13 +1753,14 @@ mod tests {
 
     #[test]
     fn create_list_update_and_delete_are_row_level() {
-        let (_dir, store) = open_store();
-        let created = create_sample(&store, "writer");
+        let (_dir, agent_dir, store) = open_store();
+        let created = create_sample(&store, agent_dir.path(), "writer");
         assert_eq!(created.engine_kind_id, ConversationAgentKind::Pi.id());
         assert_eq!(list_agent_definitions_on(&store).unwrap().len(), 1);
 
         let updated = update_agent_definition_on(
             &store,
+            agent_dir.path(),
             "writer",
             AgentDefinitionPatch {
                 prompt: Some("改成先读原文".into()),
@@ -1706,13 +1778,14 @@ mod tests {
 
     #[test]
     fn forget_plugin_unchecks_it_everywhere_and_keeps_the_rest() {
-        let (_dir, store) = open_store();
-        create_sample(&store, "writer");
-        create_sample(&store, "reviewer");
-        create_sample(&store, "idle");
+        let (_dir, agent_dir, store) = open_store();
+        create_sample(&store, agent_dir.path(), "writer");
+        create_sample(&store, agent_dir.path(), "reviewer");
+        create_sample(&store, agent_dir.path(), "idle");
         let check = |id: &str, plugins: &[&str]| {
             update_agent_definition_on(
                 &store,
+                agent_dir.path(),
                 id,
                 AgentDefinitionPatch {
                     plugins: Some(plugins.iter().map(|plugin| plugin.to_string()).collect()),
@@ -1738,12 +1811,14 @@ mod tests {
 
     #[test]
     fn forget_mcp_server_unchecks_it_everywhere_and_keeps_the_rest() {
-        let (_dir, store) = open_store();
-        create_sample(&store, "writer");
-        create_sample(&store, "idle");
+        let (_dir, agent_dir, store) = open_store();
+        write_mcp_servers(agent_dir.path(), &["gone", "kept"]);
+        create_sample(&store, agent_dir.path(), "writer");
+        create_sample(&store, agent_dir.path(), "idle");
         let check = |id: &str, servers: &[&str]| {
             update_agent_definition_on(
                 &store,
+                agent_dir.path(),
                 id,
                 AgentDefinitionPatch {
                     mcp_servers: Some(servers.iter().map(|name| name.to_string()).collect()),
@@ -1765,12 +1840,84 @@ mod tests {
         assert_eq!(agent("writer").plugins, ["gone"]);
     }
 
+    /// 勾选里不在 `mcp.json` 的服务器名不生效，别的服务器照旧。
+    #[test]
+    fn selections_only_keep_servers_that_exist_in_mcp_json() {
+        let (_dir, agent_dir, store) = open_store();
+        write_mcp_servers(agent_dir.path(), &["kept"]);
+        let created = create_agent_definition_on(
+            &store,
+            agent_dir.path(),
+            AgentDefinitionCreate {
+                id: Some("writer".into()),
+                name: "写作".into(),
+                mcp_servers: vec!["kept".into(), "ghost".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(created.mcp_servers, ["kept"]);
+
+        let updated = update_agent_definition_on(
+            &store,
+            agent_dir.path(),
+            "writer",
+            AgentDefinitionPatch {
+                mcp_servers: Some(vec!["ghost".into(), "kept".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.mcp_servers, ["kept"]);
+        assert_eq!(
+            get_agent_definition_on(&store, "writer")
+                .unwrap()
+                .mcp_servers,
+            ["kept"]
+        );
+    }
+
+    /// GUI 面板里还留着删之前的勾选，服务器删完之后又新勾了一台：保存只落下新勾的那台，
+    /// 刚被删掉的服务器不能跟着旧列表写回去。
+    #[test]
+    fn gui_sync_does_not_restore_a_server_deleted_while_the_panel_was_open() {
+        let (_dir, agent_dir, store) = open_store();
+        write_mcp_servers(agent_dir.path(), &["gone", "kept"]);
+        let created = create_agent_definition_on(
+            &store,
+            agent_dir.path(),
+            AgentDefinitionCreate {
+                id: Some("writer".into()),
+                name: "写作助手".into(),
+                mcp_servers: vec!["gone".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let gui_before = vec![created];
+
+        write_mcp_servers(agent_dir.path(), &["kept"]);
+        forget_mcp_server_on(&store, "gone").unwrap();
+
+        let mut gui_after = gui_before.clone();
+        gui_after[0].mcp_servers.push("kept".into());
+        sync_agent_definitions_on(&store, agent_dir.path(), &gui_before, &gui_after).unwrap();
+
+        assert_eq!(
+            get_agent_definition_on(&store, "writer")
+                .unwrap()
+                .mcp_servers,
+            ["kept"]
+        );
+    }
+
     #[test]
     fn create_rejects_duplicate_ids_and_unknown_engines() {
-        let (_dir, store) = open_store();
-        create_sample(&store, "writer");
+        let (_dir, agent_dir, store) = open_store();
+        create_sample(&store, agent_dir.path(), "writer");
         let duplicate = create_agent_definition_on(
             &store,
+            agent_dir.path(),
             AgentDefinitionCreate {
                 id: Some("writer".into()),
                 name: "另一个".into(),
@@ -1781,6 +1928,7 @@ mod tests {
 
         let unknown = create_agent_definition_on(
             &store,
+            agent_dir.path(),
             AgentDefinitionCreate {
                 engine_kind_id: Some("nope".into()),
                 name: "坏的".into(),
@@ -1791,6 +1939,7 @@ mod tests {
 
         let custom = create_agent_definition_on(
             &store,
+            agent_dir.path(),
             AgentDefinitionCreate {
                 engine_kind_id: Some(ConversationAgentKind::Custom.id().into()),
                 name: "通用 ACP".into(),
@@ -1805,8 +1954,8 @@ mod tests {
 
     #[test]
     fn delete_is_blocked_when_an_automation_still_references_the_agent() {
-        let (_dir, store) = open_store();
-        create_sample(&store, "writer");
+        let (_dir, agent_dir, store) = open_store();
+        create_sample(&store, agent_dir.path(), "writer");
         let action = AutomationAction::agent("writer", Some("跑一次".into()));
         store
             .apply_automation_change(&smelt_store::AutomationChange {
@@ -1830,9 +1979,9 @@ mod tests {
 
     #[test]
     fn syncing_definitions_does_not_clobber_rows_the_caller_did_not_touch() {
-        let (_dir, store) = open_store();
-        create_sample(&store, "writer");
-        create_sample(&store, "reviewer");
+        let (_dir, agent_dir, store) = open_store();
+        create_sample(&store, agent_dir.path(), "writer");
+        create_sample(&store, agent_dir.path(), "reviewer");
         let before = vec![AgentDefinition {
             id: "writer".into(),
             name: "写作助手".into(),
@@ -1848,7 +1997,7 @@ mod tests {
             ..Default::default()
         }];
 
-        sync_agent_definitions_on(&store, &before, &after).unwrap();
+        sync_agent_definitions_on(&store, agent_dir.path(), &before, &after).unwrap();
 
         let listed = list_agent_definitions_on(&store).unwrap();
         assert_eq!(listed.len(), 2);

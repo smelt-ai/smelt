@@ -185,19 +185,25 @@ fn load_on(store: &smelt_store::Store) -> Result<AgentHostSettings, String> {
 /// 只写客户端这次真正改了的行，返回写完后的整份配置：别的客户端、CLI、Control API
 /// 同期的修改不会被这次覆盖。
 pub fn apply_edit(edit: &AgentHostEdit) -> Result<AgentHostSettings, String> {
-    apply_edit_on(&store()?, edit)
+    apply_edit_on(&store()?, &crate::pi_model_settings::pi_agent_dir(), edit)
 }
 
 fn apply_edit_on(
     store: &smelt_store::Store,
+    agent_dir: &std::path::Path,
     edit: &AgentHostEdit,
 ) -> Result<AgentHostSettings, String> {
     let (before, after) = (&edit.before, &edit.after);
     store
         .apply_agent_prefs_change(&prefs_change(before, after))
         .map_err(|e| e.to_string())?;
-    crate::agent_definition_store::sync_agent_definitions_on(store, &before.agents, &after.agents)
-        .map_err(|e| e.to_string())?;
+    crate::agent_definition_store::sync_agent_definitions_on(
+        store,
+        agent_dir,
+        &before.agents,
+        &after.agents,
+    )
+    .map_err(|e| e.to_string())?;
     if before.default_conversation_agent != after.default_conversation_agent {
         crate::default_conversation::store_on(store, after.default_conversation_agent.as_deref())?;
     }
@@ -224,8 +230,10 @@ mod tests {
     ) -> AgentHostSettings {
         let mut after = before.clone();
         change(&mut after);
+        let agent_dir = tempfile::tempdir().unwrap();
         apply_edit_on(
             store,
+            agent_dir.path(),
             &AgentHostEdit {
                 before: before.clone(),
                 after,
