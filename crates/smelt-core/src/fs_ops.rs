@@ -276,17 +276,26 @@ fn move_paths(params: &FsMoveParams) -> Result<(&Path, &Path), FsError> {
 }
 
 /// `outer` 是 `inner` 的上级目录。经链接走到 `inner` 的写法也算，所以再按解开链接后的
-/// 真实位置比一次；最后一段不跟，链接本身就是那个条目（删它只删链接）。
+/// 真实位置比一次；最后一段不跟，链接本身就是那个条目（删它只删链接）。大小写不敏感的
+/// 卷上，同一个目录的大小写别名用前缀比不出来，按条目身份看 `outer` 在不在 `inner` 的
+/// 上级里。
 fn holds(outer: &Path, inner: &Path) -> bool {
     fn real_location(path: &Path) -> Option<std::path::PathBuf> {
         let parent = dunce::canonicalize(path.parent()?).ok()?;
         Some(parent.join(path.file_name()?))
     }
     let below = |outer: &Path, inner: &Path| outer != inner && inner.starts_with(outer);
-    below(outer, inner)
-        || real_location(outer)
-            .zip(real_location(inner))
-            .is_some_and(|(outer, inner)| below(&outer, &inner))
+    if below(outer, inner) {
+        return true;
+    }
+    let (Some(outer), Some(inner)) = (real_location(outer), real_location(inner)) else {
+        return false;
+    };
+    below(&outer, &inner)
+        || inner
+            .ancestors()
+            .skip(1)
+            .any(|ancestor| same_entry(ancestor, &outer))
 }
 
 pub fn rename(params: &FsMoveParams) -> Result<(), FsError> {
@@ -788,6 +797,73 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&source).unwrap(), "a");
             assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 大小写不敏感的卷上，目标写的是来源上级目录的大小写别名，也是同一个目录：一样要
+    /// 拒绝，来源和同目录的其他文件都不能少。大小写敏感的卷上没有这个问题。
+    #[test]
+    fn overwriting_a_case_alias_of_the_folder_that_holds_the_source_is_refused() {
+        let root = temp_dir("over-parent-case");
+        let dir = root.join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("a.txt");
+        std::fs::write(&source, "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        let alias = root.join("DIR");
+        if !alias.exists() {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+
+        for result in [
+            copy(&moving(&source, &alias, true)),
+            rename(&moving(&source, &alias, true)),
+        ] {
+            assert!(matches!(result, Err(FsError::Invalid(_))), "{result:?}");
+            assert_eq!(std::fs::read_to_string(&source).unwrap(), "a");
+            assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 反过来，经大小写别名把目录放进它自己里面，也一样要拒绝。
+    #[test]
+    fn a_directory_cant_go_inside_a_case_alias_of_itself() {
+        let root = temp_dir("inside-case");
+        let dir = root.join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        let alias = root.join("DIR");
+        if !alias.exists() {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+        let inner = alias.join("inner");
+        assert!(matches!(
+            rename(&moving(&dir, &inner, false)),
+            Err(FsError::Invalid(_))
+        ));
+        assert!(!dir.join("inner").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 目标最后一段是链接时，覆盖只换掉链接本身，不碰它指着的目录，也不算目标目录
+    /// 装着来源。
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_link_to_the_sources_folder_replaces_only_the_link() {
+        let root = temp_dir("over-parent-link-target");
+        let dir = root.join("dir");
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("a.txt");
+        std::fs::write(&source, "a").unwrap();
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+
+        copy(&moving(&root.join("b.txt"), &link, true)).unwrap();
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "b");
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), "a");
         let _ = std::fs::remove_dir_all(root);
     }
 
