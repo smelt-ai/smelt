@@ -605,6 +605,25 @@ mod tests {
         }
     }
 
+    fn make_symlink(target: &Path, at: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, at)
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(target, at)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (target, at);
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "symlinks are not supported",
+            ))
+        }
+    }
+
     fn writing(path: &Path, text: &str, mode: FsWriteMode) -> FsWriteParams {
         FsWriteParams {
             path: s(path).into(),
@@ -844,6 +863,55 @@ mod tests {
             Err(FsError::Invalid(_))
         ));
         assert!(!dir.join("inner").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Windows 上 `a` 是文件的链接、`A` 是它的大小写别名：覆盖 `A` 删的就是来源链接自己，
+    /// 要拒绝，链接和它指着的内容都不能少。大小写敏感的目录里没有这个问题。
+    #[cfg(windows)]
+    #[test]
+    fn overwriting_a_case_alias_of_a_link_keeps_the_link() {
+        let root = temp_dir("over-link-case");
+        let target = root.join("target.txt");
+        std::fs::write(&target, "t").unwrap();
+        let link = root.join("a");
+        if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+            // 没开开发者模式、也不是管理员的账户建不了链接，这种机器上测不了。
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+        let alias = root.join("A");
+        if std::fs::symlink_metadata(&alias).is_err() {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+
+        assert_eq!(
+            copy(&moving(&link, &alias, true)),
+            Err(FsError::Exists(s(&alias).into()))
+        );
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "t");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// 两条各自建的链接指向同一个文件，是两个条目：覆盖一条只是换掉它自己，另一条不动。
+    #[test]
+    fn two_links_to_the_same_file_are_different_entries() {
+        let root = temp_dir("two-links");
+        let target = root.join("target.txt");
+        std::fs::write(&target, "t").unwrap();
+        let (from, to) = (root.join("from"), root.join("to"));
+        if make_symlink(&target, &from).is_err() || make_symlink(&target, &to).is_err() {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        }
+
+        copy(&moving(&from, &to, true)).unwrap();
+        assert!(std::fs::symlink_metadata(&from).unwrap().is_symlink());
+        assert!(std::fs::symlink_metadata(&to).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "t");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "t");
         let _ = std::fs::remove_dir_all(root);
     }
 
