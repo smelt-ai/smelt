@@ -1182,33 +1182,53 @@ export async function persistEditor(opts: PersistOptions): Promise<boolean> {
   if (inflightSavePromise) {
     await inflightSavePromise;
   }
-  const ed = editor();
-  if (!ed) return false;
-  if (ed.savingRevision !== null) return false;
-  if (editorMissingFields(ed).length > 0) return false;
+  const task = saveLatestDraft(opts);
+  inflightSavePromise = task;
+  // 完成后（成败都算）还是它就清掉。挂在赋值之后：写在 task 自己的 finally 里会在它赋值前读它。
+  const clear = () => {
+    if (inflightSavePromise === task) inflightSavePromise = null;
+  };
+  void task.then(clear, clear);
+  return task;
+}
 
-  const target: AutomationRef = { machine: ed.machine, id: ed.id };
-  const proj = machineAutomationsOn(target.machine);
-  const stored = findAutomation(proj, target.id);
-  const enabled = stored ? stored.enabled !== false : true;
+/**
+ * 保存当前草稿；存完发现期间又改过，就接着存最新草稿，直到没有更新的草稿为止。
+ * 重试留在同一个保存任务里做：再从 persistEditor 进来会 await 这个在途任务本身，永远等不到。
+ */
+async function saveLatestDraft(opts: PersistOptions): Promise<boolean> {
+  let action = opts.action;
+  let flash = opts.flash;
+  let regeneratingUid = opts.regeneratingUid;
+  for (;;) {
+    const ed = editor();
+    if (!ed) return false;
+    if (ed.savingRevision !== null) return false;
+    if (editorMissingFields(ed).length > 0) return false;
 
-  const built = buildAutomationWireFromDraft(ed, enabled, t, newSessionId, AUTOMATION_RULES);
-  if (!built.ok) return false;
+    const target: AutomationRef = { machine: ed.machine, id: ed.id };
+    const proj = machineAutomationsOn(target.machine);
+    const stored = findAutomation(proj, target.id);
+    const enabled = stored ? stored.enabled !== false : true;
 
-  const createdName = ed.isNew ? built.automation.name : null;
-  const instanceId = ed.instanceId;
-  const draftRevision = ed.draftRevision;
+    const built = buildAutomationWireFromDraft(ed, enabled, t, newSessionId, AUTOMATION_RULES);
+    if (!built.ok) return false;
 
-  patchEditor(instanceId, (cur) => ({
-    ...cur,
-    savingRevision: draftRevision,
-    savingAction: opts.action,
-    regeneratingUid: opts.regeneratingUid ?? null,
-    error: null,
-  }));
-  pageError.set(null);
+    const createdName = ed.isNew ? built.automation.name : null;
+    const instanceId = ed.instanceId;
+    const draftRevision = ed.draftRevision;
 
-  const task = (async (): Promise<boolean> => {
+    patchEditor(instanceId, (cur) => ({
+      ...cur,
+      savingRevision: draftRevision,
+      savingAction: action,
+      regeneratingUid: regeneratingUid ?? null,
+      error: null,
+    }));
+    pageError.set(null);
+
+    let shouldRetry = false;
+    let ok = false;
     try {
       const response = await submitAutomationCommand(target.machine, {
         command: "upsert",
@@ -1219,8 +1239,6 @@ export async function persistEditor(opts: PersistOptions): Promise<boolean> {
         ? snapshotIsCurrentStore(machineAutomationsOn(target.machine), snapshot)
         : true;
 
-      let shouldRetry = false;
-      let ok = false;
       patchEditor(instanceId, (cur) => {
         if (!currentStore) {
           return {
@@ -1246,13 +1264,9 @@ export async function persistEditor(opts: PersistOptions): Promise<boolean> {
       if (ok && createdName != null) {
         notifyOnce(t("notify.created", { name: createdName }));
       }
-      if (ok && opts.flash) {
-        flashEditorButton(opts.flash.id, opts.flash.kind);
+      if (ok && flash) {
+        flashEditorButton(flash.id, flash.kind);
       }
-      if (ok && shouldRetry) {
-        return persistEditor({ action: opts.action === "flush" ? "flush" : "autosave" });
-      }
-      return ok;
     } catch (err) {
       patchEditor(instanceId, (cur) => ({
         ...cur,
@@ -1263,15 +1277,12 @@ export async function persistEditor(opts: PersistOptions): Promise<boolean> {
       }));
       return false;
     }
-  })();
+    if (!ok || !shouldRetry) return ok;
 
-  inflightSavePromise = task;
-  // 完成后（成败都算）还是它就清掉。挂在赋值之后：写在 task 自己的 finally 里会在它赋值前读它。
-  const clear = () => {
-    if (inflightSavePromise === task) inflightSavePromise = null;
-  };
-  void task.then(clear, clear);
-  return task;
+    action = action === "flush" ? "flush" : "autosave";
+    flash = undefined;
+    regeneratingUid = undefined;
+  }
 }
 
 /**
