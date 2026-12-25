@@ -1395,8 +1395,12 @@ fn dispatch_control(
                     Err(response) => return response,
                 };
             match definition_store().and_then(|store| {
-                agent_definition_store::create_agent_definition_on(&store, params)
-                    .map_err(control_error_for_definition)
+                agent_definition_store::create_agent_definition_on(
+                    &store,
+                    &smelt_core::pi_model_settings::pi_agent_dir(),
+                    params,
+                )
+                .map_err(control_error_for_definition)
             }) {
                 Ok(agent) => {
                     event_hub.agent_host_changed();
@@ -1416,8 +1420,13 @@ fn dispatch_control(
                     Err(response) => return response,
                 };
             match definition_store().and_then(|store| {
-                agent_definition_store::update_agent_definition_on(&store, &params.id, params.patch)
-                    .map_err(control_error_for_definition)
+                agent_definition_store::update_agent_definition_on(
+                    &store,
+                    &smelt_core::pi_model_settings::pi_agent_dir(),
+                    &params.id,
+                    params.patch,
+                )
+                .map_err(control_error_for_definition)
             }) {
                 Ok(agent) => {
                     event_hub.agent_host_changed();

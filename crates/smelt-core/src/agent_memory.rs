@@ -960,11 +960,13 @@ mod tests {
     fn launch_requests_only_reach_this_launchs_layers() {
         let db = tempfile::tempdir().unwrap();
         let store = temp_store(db.path());
+        let pi_dir = tempfile::tempdir().unwrap();
         let agent_dir = crate::agent_definition_store::agent_memory_dir("writer").unwrap();
         let user_dir = crate::agent_definition_store::user_memory_dir().unwrap();
 
         crate::agent_definition_store::create_agent_definition_on(
             &store,
+            pi_dir.path(),
             crate::agent_definition_store::AgentDefinitionCreate {
                 id: Some("writer".into()),
                 name: "写作".into(),
@@ -1034,6 +1036,7 @@ mod tests {
         // 会话启动后用户关掉记忆：之后拿到的是"已关闭"，不再给任何元数据。
         crate::agent_definition_store::update_agent_definition_on(
             &store,
+            pi_dir.path(),
             "writer",
             crate::agent_definition_store::AgentDefinitionPatch {
                 memory_enabled: Some(false),
