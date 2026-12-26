@@ -21,6 +21,7 @@ import '../../utils/terminal_links.dart';
 import '../../utils/terminal_paste.dart';
 import '../../utils/xterm_input_filter.dart';
 import '../conversation/composer.dart';
+import '../files/file_preview_page.dart';
 import 'terminal_chrome.dart';
 import 'terminal_shortcut_bar.dart';
 import 'terminal_stream.dart';
@@ -93,7 +94,7 @@ class _TerminalPageState extends State<TerminalPage>
   bool _awayFromTail = false;
   bool _hasSelection = false;
 
-  /// 当前选区正好是一个可打开的 http(s) 链接时的目标。随选区变化同步更新，
+  /// 当前选区正好是一个可打开的链接时的目标。随选区变化同步更新，
   /// 选区条的「打开链接」只认这个字段，不在点击时重新取选区。
   String? _selectionOpenTarget;
 
@@ -729,9 +730,11 @@ class _TerminalPageState extends State<TerminalPage>
     if (!mounted) return;
     final selection = _terminalController.selection;
     final hasSelection = selection != null;
-    final openTarget = selection == null
+    final text = selection == null ? null : _terminal.buffer.getText(selection);
+    final target = text == null
         ? null
-        : openableHttpUrl(_terminal.buffer.getText(selection));
+        : openableHttpUrl(text) ?? terminalFileTarget(text);
+    final openTarget = _linkAction(target) == null ? null : target;
     if (hasSelection == _hasSelection && openTarget == _selectionOpenTarget) {
       return;
     }
@@ -746,9 +749,28 @@ class _TerminalPageState extends State<TerminalPage>
   VoidCallback? _claimLinkTap(CellOffset cell) {
     // 有选区时这一点是在取消选区，留给 xterm。
     if (_terminalController.selection != null) return null;
-    final url = _links.targetAt(_terminal, cell);
-    if (url == null) return null;
-    return () => unawaited(_openExternalLink(url));
+    return _linkAction(_links.targetAt(_terminal, cell));
+  }
+
+  VoidCallback? _linkAction(String? target) {
+    if (target == null) return null;
+    final url = openableHttpUrl(target);
+    if (url != null) return () => unawaited(_openExternalLink(url));
+
+    final model = AppScope.of(context);
+    final cwd = model.catalog.session(widget.runtimeId, widget.sessionId)?.cwd;
+    final file = model.backend.resolveFileLink(
+      widget.runtimeId,
+      cwd: cwd,
+      target: target,
+    );
+    if (file == null) return null;
+    return () => openFilePreview(
+      context,
+      runtimeId: widget.runtimeId,
+      path: file.path,
+      line: file.line,
+    );
   }
 
   Future<void> _copyOutput() async {
@@ -958,7 +980,6 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   List<Widget> _buildOverlays(L10n l10n) {
-    final openTarget = _selectionOpenTarget;
     final bottom = <Widget>[
       if (_awayFromTail)
         Align(
@@ -978,9 +999,7 @@ class _TerminalPageState extends State<TerminalPage>
             onCopy: _copyOutput,
             onSelectAll: _selectAll,
             onPaste: _canWrite ? _pasteClipboard : null,
-            onOpen: openTarget == null
-                ? null
-                : () => unawaited(_openExternalLink(openTarget)),
+            onOpen: _linkAction(_selectionOpenTarget),
           ),
         ),
     ];

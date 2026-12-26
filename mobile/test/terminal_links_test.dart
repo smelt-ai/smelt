@@ -119,12 +119,33 @@ void main() {
     expect(_targets(index, terminal), [uri]);
   });
 
-  test('osc 8 that is not http(s) is not opened', () {
+  test('osc 8 file links preserve the hidden target and encoded path', () {
     final index = TerminalLinkIndex();
     final terminal = _terminal(index: index);
-    terminal.write('\x1b]8;;file:///etc/hosts\x07hosts\x1b]8;;\x07');
+    const target = 'file:///tmp/my%20report.md#L3';
+    terminal.write('\x1b]8;;$target\x07report\x1b]8;;\x07');
+
+    expect(index.targetAt(terminal, const CellOffset(0, 0)), target);
+  });
+
+  test('osc 8 with an unsupported scheme is not opened', () {
+    final index = TerminalLinkIndex();
+    final terminal = _terminal(index: index);
+    terminal.write('\x1b]8;;javascript:foo\x07label\x1b]8;;\x07');
 
     expect(index.targetAt(terminal, const CellOffset(0, 0)), isNull);
+  });
+
+  test('a wrapped Windows path includes its line and column suffix', () {
+    final terminal = _terminal(cols: 12);
+    const path = r'C:\work\src\main.rs:42:5';
+    terminal.write('($path),');
+    final index = _index(terminal);
+
+    expect(index.targetAt(terminal, const CellOffset(1, 0)), path);
+    expect(index.targetAt(terminal, const CellOffset(0, 1)), path);
+    expect(index.targetAt(terminal, const CellOffset(0, 0)), isNull);
+    expect(index.targetAt(terminal, const CellOffset(1, 2)), isNull);
   });
 
   test('a new snapshot drops links from the previous buffer', () {
@@ -197,7 +218,7 @@ List<String> _targets(TerminalLinkIndex index, Terminal terminal) {
   final hits = <int, String>{};
   for (var x = 0; x < terminal.viewWidth; x++) {
     final hit = index.hitAt(terminal, CellOffset(x, 0));
-    if (hit != null) hits[hit.start.x] = hit.url;
+    if (hit != null) hits[hit.start.x] = hit.target;
   }
   return hits.values.toList();
 }

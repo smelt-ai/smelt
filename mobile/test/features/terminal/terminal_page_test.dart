@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -12,6 +13,7 @@ import 'package:smelt_mobile/data/models.dart';
 import 'package:smelt_mobile/data/preferences.dart';
 import 'package:smelt_mobile/data/stores.dart';
 import 'package:smelt_mobile/features/conversation/conversation_images.dart';
+import 'package:smelt_mobile/features/files/file_preview_page.dart';
 import 'package:smelt_mobile/features/terminal/terminal_page.dart';
 import 'package:smelt_mobile/features/terminal/terminal_shortcut_bar.dart';
 import 'package:smelt_mobile/features/terminal/terminal_stream.dart';
@@ -1066,6 +1068,40 @@ void main() {
     await _close(tester, model);
   });
 
+  testWidgets('点终端相对路径打开会话机器上的源码预览并定位行号', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.current.data('see (src/main.rs:4:2)\r\n');
+    await tester.pump();
+
+    await _tapCell(tester, const CellOffset(8, 0));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.runtimeId, _runtimeId);
+    expect(preview.path, '/Users/demo/code/smelt/src/main.rs');
+    expect(preview.line, 4);
+    await _close(tester, model);
+  });
+
+  testWidgets('点终端绝对路径打开同一套图片预览', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.current.data('/Users/demo/code/smelt/assets/logo.svg\r\n');
+    await tester.pump();
+
+    await _tapCell(tester, const CellOffset(1, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FilePreviewPage), findsOneWidget);
+    expect(find.byType(SvgPicture), findsOneWidget);
+    await _close(tester, model);
+  });
+
   testWidgets('点链接打开它，不弹键盘', (tester) async {
     final opened = _captureLaunches(tester);
     final backend = _ScriptedBackend();
@@ -1346,10 +1382,7 @@ void main() {
 
     expect(backend.sentSegments, isEmpty);
     expect(backend.sentInput, isEmpty);
-    expect(
-      find.text("Couldn't send images: 运行时不支持这个操作，先升级它"),
-      findsOneWidget,
-    );
+    expect(find.text("Couldn't send images: 运行时不支持这个操作，先升级它"), findsOneWidget);
     expect(find.text('fix this'), findsOneWidget);
     expect(find.byType(ConversationThumbnail), findsOneWidget);
 

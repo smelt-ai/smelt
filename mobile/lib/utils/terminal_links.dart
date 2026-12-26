@@ -14,8 +14,7 @@ String terminalClipboardText(Terminal terminal, BufferRange? selection) {
   return selection == null ? text.trimRight() : text;
 }
 
-/// 只允许在手机上直接打开的链接。桌面路径、`file:`、`javascript:` 都不开：
-/// 前者是那台电脑的磁盘，后者不该从终端输出里被点开。
+/// 只允许 HTTP(S) 交给手机浏览器。文件由会话所在的机器读取。
 String? openableHttpUrl(String raw) {
   final text = raw.trim();
   final lower = text.toLowerCase();
@@ -30,15 +29,38 @@ String? openableHttpUrl(String raw) {
   return text;
 }
 
+bool _isFileUri(String text) => text.toLowerCase().startsWith('file://');
+
+final _pathBoundary = RegExp(r'''[\s"'\x60()\[\]{}<>|，。；！？、：“”‘’「」《》]''');
+final _pathEnd = RegExp(r'[.,;:!?]+$');
+final _windowsDrive = RegExp(r'^[a-zA-Z]:[/\\]');
+final _fileName = RegExp(r'^[^./\\:][^/\\:]*\.[a-zA-Z][a-zA-Z0-9_+-]*$');
+final _lineEnd = RegExp(r':\d+(?::\d+)?$');
+
+/// 终端的裸文本需要像路径才交给文件解析器，否则普通词也会被补成相对路径。
+String? terminalFileTarget(String raw) {
+  final text = raw.trim().replaceFirst(_pathEnd, '');
+  if (_isFileUri(text)) return text;
+  if (_pathBoundary.hasMatch(text) || text.startsWith('-')) return null;
+  final path = text.split('#').first.replaceFirst(_lineEnd, '');
+  if (_windowsDrive.hasMatch(path)) return text;
+  if (path.contains(':') || path.startsWith('~') || path.endsWith('/')) {
+    return null;
+  }
+  if (path.contains('/') || path.contains('\\') || _fileName.hasMatch(path)) {
+    return text;
+  }
+  return null;
+}
+
 class TerminalLinkHit {
   const TerminalLinkHit({
-    required this.url,
+    required this.target,
     required this.start,
     required this.end,
   });
 
-  /// 已经通过 [openableHttpUrl] 的目标。
-  final String url;
+  final String target;
 
   /// 含。
   final CellOffset start;
@@ -50,8 +72,7 @@ class TerminalLinkHit {
 /// 终端里可点的链接。
 ///
 /// 两路来源，和桌面终端一致：先看 OSC 8（可见文字往往只是标题，真正的 URL
-/// 在协议里），没有再按可见文本扫 `http(s)://`。软换行截断的长链接会先拼回
-/// 一整行再扫，避免点出来的是被切断的半截地址。
+/// 在协议里），没有再按可见文本扫网址和文件路径。软换行会先拼回一整行再扫。
 class TerminalLinkIndex {
   final List<_OscLink> _links = [];
   _PendingOsc? _pending;
@@ -81,7 +102,7 @@ class TerminalLinkIndex {
   }
 
   String? targetAt(Terminal terminal, CellOffset cell) =>
-      hitAt(terminal, cell)?.url;
+      hitAt(terminal, cell)?.target;
 
   TerminalLinkHit? hitAt(Terminal terminal, CellOffset cell) {
     _pruneDetached();
@@ -114,7 +135,7 @@ class TerminalLinkIndex {
       }
     }
 
-    return _urlAtCell(terminal, cell);
+    return _visibleLinkAtCell(terminal, cell);
   }
 
   void _end(Terminal terminal) {
@@ -185,6 +206,9 @@ TerminalLinkHit? _oscHit(
   CellOffset end,
   CellOffset cell,
 ) {
+  if (_isFileUri(uri)) {
+    return TerminalLinkHit(target: uri, start: start, end: end);
+  }
   final url = openableHttpUrl(uri);
   if (url == null) return null;
   if (url.runes.any((c) => c > 0x7f)) {
@@ -196,13 +220,13 @@ TerminalLinkHit? _oscHit(
         )
         .toList();
     if (String.fromCharCodes(glyphs.map((glyph) => glyph.cp)) == url) {
-      return _hit(glyphs, 0, _urlEnd(glyphs, 0)!, cell);
+      return _urlHit(glyphs, 0, _urlEnd(glyphs, 0)!, cell);
     }
   }
-  return TerminalLinkHit(url: url, start: start, end: end);
+  return TerminalLinkHit(target: url, start: start, end: end);
 }
 
-TerminalLinkHit? _urlAtCell(Terminal terminal, CellOffset cell) {
+TerminalLinkHit? _visibleLinkAtCell(Terminal terminal, CellOffset cell) {
   final buffer = terminal.buffer;
   if (cell.y < 0 || cell.y >= buffer.lines.length) return null;
 
@@ -218,12 +242,35 @@ TerminalLinkHit? _urlAtCell(Terminal terminal, CellOffset cell) {
       i++;
       continue;
     }
-    final hit = end - i >= 10 ? _hit(glyphs, i, end, cell) : null;
+    final hit = end - i >= 10 ? _urlHit(glyphs, i, end, cell) : null;
     if (hit != null) return hit;
     i = end;
   }
-  return null;
+  final clicked = glyphs.indexWhere((glyph) => glyph.covers(cell));
+  if (clicked < 0 || _isPathBoundary(glyphs[clicked])) return null;
+  var start = clicked;
+  var end = clicked + 1;
+  while (start > 0 && !_isPathBoundary(glyphs[start - 1])) {
+    start--;
+  }
+  while (end < glyphs.length && !_isPathBoundary(glyphs[end])) {
+    end++;
+  }
+  while (end > start &&
+      _pathEnd.hasMatch(String.fromCharCode(glyphs[end - 1].cp))) {
+    end--;
+  }
+  if (clicked >= end) return null;
+  final target = terminalFileTarget(
+    String.fromCharCodes(glyphs.getRange(start, end).map((glyph) => glyph.cp)),
+  );
+  return target == null
+      ? null
+      : _linkHit(target, glyphs[start], glyphs[end - 1]);
 }
+
+bool _isPathBoundary(_Glyph glyph) =>
+    _pathBoundary.hasMatch(String.fromCharCode(glyph.cp));
 
 List<_Glyph> _glyphsIn(Buffer buffer, int first, int last) {
   final glyphs = <_Glyph>[];
@@ -261,36 +308,26 @@ int? _urlEnd(List<_Glyph> glyphs, int start) {
   return null;
 }
 
-TerminalLinkHit? _hit(
+TerminalLinkHit? _urlHit(
   List<_Glyph> glyphs,
   int start,
   int end,
   CellOffset cell,
 ) {
-  _Glyph? first;
-  _Glyph? last;
-  var covers = false;
-  for (var i = start; i < end; i++) {
-    final glyph = glyphs[i];
-    first ??= glyph;
-    last = glyph;
-    if (glyph.row == cell.y &&
-        cell.x >= glyph.startCol &&
-        cell.x < glyph.endCol) {
-      covers = true;
-    }
-  }
-  if (!covers || first == null || last == null) return null;
+  final range = glyphs.getRange(start, end);
+  if (!range.any((glyph) => glyph.covers(cell))) return null;
   final url = openableHttpUrl(
-    String.fromCharCodes(glyphs.sublist(start, end).map((glyph) => glyph.cp)),
+    String.fromCharCodes(range.map((glyph) => glyph.cp)),
   );
-  if (url == null) return null;
-  return TerminalLinkHit(
-    url: url,
-    start: CellOffset(first.startCol, first.row),
-    end: CellOffset(last.endCol, last.row),
-  );
+  return url == null ? null : _linkHit(url, glyphs[start], glyphs[end - 1]);
 }
+
+TerminalLinkHit _linkHit(String target, _Glyph first, _Glyph last) =>
+    TerminalLinkHit(
+      target: target,
+      start: CellOffset(first.startCol, first.row),
+      end: CellOffset(last.endCol, last.row),
+    );
 
 bool _startsScheme(List<_Glyph> glyphs, int index, String scheme) {
   if (index + scheme.length > glyphs.length) return false;
@@ -338,4 +375,7 @@ class _Glyph {
   final int startCol;
   final int endCol;
   final int cp;
+
+  bool covers(CellOffset cell) =>
+      row == cell.y && cell.x >= startCol && cell.x < endCol;
 }
