@@ -54,7 +54,12 @@ pub fn parse_file_link(target: &str, cwd: Option<&str>, style: PathStyle) -> Opt
     } else if raw_path.contains("://") {
         return None;
     } else {
-        raw_path.to_string()
+        match raw_path.strip_prefix(['/', '\\']) {
+            // `/E:/a.md` 是 `file:///E:/a.md` 去掉协议头剩下的，模型常这样写。
+            Some(rest) if style == PathStyle::Windows && is_windows_drive_with_slash(rest) => rest,
+            _ => raw_path,
+        }
+        .to_string()
     };
     if base_path.is_empty() {
         return None;
@@ -283,6 +288,22 @@ mod tests {
         assert_eq!(
             parse_file_link(r"D:\notes.md", Some(r"C:\code"), PathStyle::Windows),
             link(r"D:\notes.md", "")
+        );
+    }
+
+    #[test]
+    fn a_slash_before_the_drive_is_dropped_on_windows_only() {
+        for target in ["/E:/AI/docs/a.md:3", r"\E:\AI\docs\a.md#L3"] {
+            assert_eq!(
+                parse_file_link(target, Some(r"C:\code"), PathStyle::Windows),
+                link(r"E:\AI\docs\a.md", "L3"),
+                "{target}"
+            );
+        }
+        // POSIX 上 `E:` 是合法的目录名。
+        assert_eq!(
+            parse_file_link("/E:/AI/a.md", None, PathStyle::Posix),
+            link("/E:/AI/a.md", "")
         );
     }
 
