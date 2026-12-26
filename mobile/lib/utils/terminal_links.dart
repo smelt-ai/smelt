@@ -31,6 +31,13 @@ String? openableHttpUrl(String raw) {
 
 bool _isFileUri(String text) => text.toLowerCase().startsWith('file://');
 
+/// 带协议头的目标。`a.md:10` 冒号后面是行号，不算。
+final _scheme = RegExp(r'^[a-zA-Z][\w+.-]+:(?!\d+(?::\d+)?(?:#|$))');
+
+/// OSC 8 的目标指向文件：`file://`，或没有协议头的路径。Claude Code 渲染
+/// `[说明](docs/a.md)` 时屏幕上只有「说明」，目标照原文放在 OSC 8 里。
+bool _isOscFile(String uri) => _isFileUri(uri) || !_scheme.hasMatch(uri);
+
 final _pathStops = {...'"\'`<>|{}'.runes, ...fullwidthStops};
 final _pathEnd = RegExp(r'[.,;:!?]+$');
 final _windowsDrive = RegExp(r'^[a-zA-Z]:[/\\]');
@@ -236,7 +243,7 @@ class TerminalLinkIndex {
     _pruneDetached();
     final targets = <String>{
       for (final link in _links)
-        if (_isFileUri(link.uri) &&
+        if (_isOscFile(link.uri) &&
             _onBuffer(terminal, link.start) &&
             _onBuffer(terminal, link.end) &&
             link.start.offset.y <= last &&
@@ -327,7 +334,7 @@ TerminalLinkHit? _oscHit(
   CellOffset end,
   CellOffset cell,
 ) {
-  if (_isFileUri(uri)) {
+  if (_isOscFile(uri)) {
     return TerminalLinkHit(targets: [uri], start: start, end: end);
   }
   final url = openableHttpUrl(uri);

@@ -128,12 +128,37 @@ void main() {
     expect(index.targetAt(terminal, const CellOffset(0, 0)), target);
   });
 
+  test('osc 8 carries markdown link targets as written', () {
+    // Claude Code 渲染 `[说明](docs/a.md)` 时只显示「说明」，目标原样放进 OSC 8。
+    for (final target in [
+      'docs/a.md',
+      'docs/a.md#L10',
+      'a.md:10',
+      '../my docs/a.md',
+      '/tmp/a.md',
+      r'C:\work\a.md',
+    ]) {
+      final index = TerminalLinkIndex();
+      final terminal = _terminal(index: index);
+      terminal.write('\x1b]8;id=1;$target\x07说明\x1b]8;;\x07');
+
+      expect(
+        index.targetAt(terminal, const CellOffset(0, 0)),
+        target,
+        reason: target,
+      );
+      expect(index.fileTargetsInRows(terminal, 0, 0), {target});
+    }
+  });
+
   test('osc 8 with an unsupported scheme is not opened', () {
     final index = TerminalLinkIndex();
     final terminal = _terminal(index: index);
-    terminal.write('\x1b]8;;javascript:foo\x07label\x1b]8;;\x07');
-
-    expect(index.targetAt(terminal, const CellOffset(0, 0)), isNull);
+    for (final uri in ['javascript:foo', 'mailto:a@b.c', 'vscode://file/a']) {
+      terminal.write('\r\x1b]8;;$uri\x07label\x1b]8;;\x07');
+      expect(index.targetAt(terminal, const CellOffset(0, 0)), isNull);
+      expect(index.fileTargetsInRows(terminal, 0, 0), isEmpty);
+    }
   });
 
   test('a wrapped Windows path includes its line and column suffix', () {

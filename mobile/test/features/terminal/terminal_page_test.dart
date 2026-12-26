@@ -1171,6 +1171,26 @@ void main() {
     await _close(tester, model);
   });
 
+  testWidgets('点渲染后的 Markdown 链接文字，打开它指向的文件', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.current.data(
+      '\x1b]8;id=1;src/main.rs#L4\x07entry point\x1b]8;;\x07\r\n',
+    );
+    await tester.pump();
+    await _filesChecked(tester);
+
+    await _tapCell(tester, const CellOffset(2, 0));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.path, '/Users/demo/code/smelt/src/main.rs');
+    await _close(tester, model);
+  });
+
   testWidgets('git diff 头里的路径打开去掉前缀后存在的那个', (tester) async {
     final backend = _ScriptedBackend();
     final model = await _open(tester, backend);
