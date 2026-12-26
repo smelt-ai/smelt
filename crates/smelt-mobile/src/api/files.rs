@@ -293,6 +293,15 @@ pub fn fetch_file_step(
     Ok(to_fetch(&cache, &runtime_id, state))
 }
 
+/// `paths`（那台机器上的绝对路径）里哪些是文件，按原顺序返回。终端认链接用：文件确实在才
+/// 算链接。没问到（断线、超时）报错。
+pub fn existing_files(runtime_id: String, paths: Vec<String>) -> Result<Vec<String>, SmeltError> {
+    crate::fleet::fleet()
+        .node(&runtime_id)?
+        .files
+        .existing(&paths)
+}
+
 /// 对话里一段 diff 的语法高亮，和 `lines` 一一对应，每行一组片段。按 `path` 认语言，
 /// 认不出时每行一段纯文本。
 pub fn highlight_diff(

@@ -9,7 +9,7 @@ import 'error.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `binary`, `empty`, `fetch_cache`, `from_arc`, `image`, `text`, `to_fetch`, `too_large`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `hash`
 
 /// 列一个目录的一层：目录在前，按名字排，不显示 `.git`、`node_modules` 这类。
 Future<List<FileEntry>> listProjectDir({
@@ -61,6 +61,16 @@ Future<FileFetch> fetchFileStep({
   runtimeId: runtimeId,
   fetch: fetch,
   cacheDir: cacheDir,
+);
+
+/// `paths`（那台机器上的绝对路径）里哪些是文件，按原顺序返回。终端认链接用：文件确实在才
+/// 算链接。没问到（断线、超时）报错。
+Future<List<String>> existingFiles({
+  required String runtimeId,
+  required List<String> paths,
+}) => RustLib.instance.api.crateApiFilesExistingFiles(
+  runtimeId: runtimeId,
+  paths: paths,
 );
 
 /// 对话里一段 diff 的语法高亮，和 `lines` 一一对应，每行一组片段。按 `path` 认语言，

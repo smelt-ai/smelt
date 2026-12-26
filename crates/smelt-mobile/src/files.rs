@@ -8,7 +8,7 @@
 mod tests;
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use smelt_runtime_client::protocol::control::{ControlClientError, ControlErrorCo
 use smelt_runtime_client::protocol::files::{
     FileContent, FileOpenCall, FilePathParams, ProjectSearchCall, ProjectSearchParams,
 };
-use smelt_runtime_client::protocol::fs::{FsKind, FsReadDirCall};
+use smelt_runtime_client::protocol::fs::{FsKind, FsReadDirCall, FsStatCall};
 
 use crate::api::error::{SmeltError, SmeltErrorKind, error};
 use crate::api::files::{FileEntry, FilePreview, FileSearch, FileSearchHit, TextDocument};
@@ -32,6 +32,9 @@ const HIDDEN_ENTRIES: [&str; 4] = [".git", "node_modules", "target", ".DS_Store"
 
 /// 这台机器的缓存总字节上限（16 MB），单文件超过上限一半时跳过缓存。
 const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
+
+/// [`Files::existing`] 同时在路上的查询数。一次查询占一条流，经中继时别把流开满。
+const STAT_CONCURRENCY: usize = 8;
 
 #[derive(Clone)]
 enum CachedFile {
@@ -232,6 +235,54 @@ impl Files {
             .collect();
         entries.sort_by_cached_key(|entry| (!entry.is_dir, entry.name.to_lowercase()));
         Ok(entries)
+    }
+
+    /// `paths` 里哪些是文件（或指向文件的符号链接），按原顺序返回。那台机器明确答复查不到的
+    /// 算不是；没问到（断线、超时）整次报错，免得把「不知道」当成「不存在」。
+    pub(crate) fn existing(&self, paths: &[String]) -> Result<Vec<String>, SmeltError> {
+        let client = self.runtime()?.client;
+        let next = AtomicUsize::new(0);
+        let is_file = |path: &str| -> Result<bool, SmeltError> {
+            // 这里的路径来自终端输出，没有经过用户点击：在 Windows 上光是查一下
+            // `\\host\share` 就会带着登录凭据去连那台主机。
+            if path.starts_with("//") || path.starts_with(r"\\") {
+                return Ok(false);
+            }
+            match client.call::<FsStatCall>(&FilePathParams::new(path), self.timing.call_timeout) {
+                Ok(stat) => Ok(stat.kind == FsKind::File || stat.target_kind == Some(FsKind::File)),
+                Err(ControlClientError::Protocol(_)) => Ok(false),
+                Err(err) => Err(control_error(err)),
+            }
+        };
+        let worker = || -> Result<Vec<usize>, SmeltError> {
+            let mut found = Vec::new();
+            loop {
+                let ix = next.fetch_add(1, Ordering::Relaxed);
+                let Some(path) = paths.get(ix) else {
+                    return Ok(found);
+                };
+                match is_file(path) {
+                    Ok(true) => found.push(ix),
+                    Ok(false) => {}
+                    Err(err) => {
+                        next.store(paths.len(), Ordering::Relaxed);
+                        return Err(err);
+                    }
+                }
+            }
+        };
+        let mut found = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..paths.len().min(STAT_CONCURRENCY))
+                .map(|_| scope.spawn(worker))
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("stat worker panicked"))
+                .collect::<Result<Vec<_>, _>>()
+        })?
+        .concat();
+        found.sort_unstable();
+        Ok(found.into_iter().map(|ix| paths[ix].clone()).collect())
     }
 
     pub(crate) fn search(&self, root: &str, query: &str) -> Result<FileSearch, SmeltError> {

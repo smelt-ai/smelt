@@ -65,7 +65,12 @@ impl FakeRuntime {
             .lock()
             .unwrap()
             .push((method.clone(), request["params"].clone()));
-        let response = match self.results.lock().unwrap().get(&method) {
+        let results = self.results.lock().unwrap();
+        // `方法 路径` 登记的结果只给那个路径。
+        let for_path = request["params"]["path"]
+            .as_str()
+            .and_then(|path| results.get(&format!("{method} {path}")));
+        let response = match for_path.or_else(|| results.get(&method)) {
             Some(result) => serde_json::to_value(ControlResponse::ok(id, result.clone())),
             None => serde_json::to_value(ControlResponse::<()>::error(
                 id,
@@ -497,4 +502,58 @@ fn is_svg_matches_windows_and_posix_filenames_only() {
     assert!(is_svg(r"E:\assets\Logo.SVG"));
     assert!(!is_svg(r"E:\dir.svg\readme.txt"));
     assert!(!is_svg(r"E:\dir\.svg"));
+}
+
+#[test]
+fn existing_keeps_files_and_links_to_files_in_order() {
+    let runtime = FakeRuntime::new();
+    let stat = |path: &str, kind: &str, target: Option<&str>| {
+        runtime.result(
+            &format!("fs.stat {path}"),
+            json!({ "kind": kind, "target_kind": target, "size": 0, "allocated": 0,
+                    "modified": null, "identity": null }),
+        );
+    };
+    let mut paths: Vec<String> = (0..20).map(|ix| format!("/p/{ix}.rs")).collect();
+    for path in &paths {
+        stat(path, "file", None);
+    }
+    let files = paths.clone();
+    stat("/p/dir", "dir", None);
+    stat("/p/link", "symlink", Some("file"));
+    stat("/p/dangling", "symlink", None);
+    paths.extend(["/p/dir", "/p/missing", "/p/dangling", "/p/link"].map(String::from));
+
+    let found = connected(&runtime).existing(&paths).unwrap();
+
+    assert_eq!(found, [files, vec!["/p/link".to_string()]].concat());
+}
+
+#[test]
+fn existing_never_asks_about_unc_paths() {
+    let runtime = FakeRuntime::new();
+    let paths = [r"\\evil\share\a.rs", "//evil/share/a.rs"].map(String::from);
+
+    assert_eq!(
+        connected(&runtime).existing(&paths).unwrap(),
+        Vec::<String>::new()
+    );
+    assert!(runtime.params("fs.stat").is_empty());
+}
+
+#[test]
+fn existing_reports_a_dropped_connection_instead_of_missing_files() {
+    let client = RuntimeClient::new(|| Err(std::io::Error::other("gone")));
+    let files = Files::new(
+        Arc::new(FakeSource(Some(CurrentRuntime {
+            generation: 1,
+            endpoint_id: "ep-a".into(),
+            client,
+        }))),
+        FAST,
+    );
+
+    let failure = files.existing(&["/p/a.rs".to_string()]).unwrap_err();
+
+    assert_eq!(failure.kind, SmeltErrorKind::Offline);
 }

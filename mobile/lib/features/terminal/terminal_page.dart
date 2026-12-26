@@ -10,7 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:xterm/xterm.dart';
 
 import '../../data/models.dart'
-    show ImageInput, TerminalGeometry, describeError;
+    show FileLinkTarget, ImageInput, TerminalGeometry, describeError;
 import '../../data/preferences.dart';
 import '../../data/stores.dart';
 import '../../l10n/gen/l10n.dart';
@@ -23,6 +23,7 @@ import '../../utils/xterm_input_filter.dart';
 import '../conversation/composer.dart';
 import '../files/file_preview_page.dart';
 import 'terminal_chrome.dart';
+import 'terminal_file_links.dart';
 import 'terminal_shortcut_bar.dart';
 import 'terminal_stream.dart';
 
@@ -53,6 +54,8 @@ class _TerminalPageState extends State<TerminalPage>
   late Terminal _terminal;
   late final TerminalController _terminalController;
   final TerminalLinkIndex _links = TerminalLinkIndex();
+  late final TerminalFileLinks _files;
+  Timer? _linkCheck;
   late GlobalKey<TerminalViewState> _terminalViewKey;
   late Sink<List<int>> _byteSink;
   late XtermInputFilter _inputFilter;
@@ -104,6 +107,9 @@ class _TerminalPageState extends State<TerminalPage>
     WidgetsBinding.instance.addObserver(this);
     final model = AppScope.of(context);
     _prefs = model.prefs;
+    _files = TerminalFileLinks(
+      (paths) => model.backend.existingFiles(widget.runtimeId, paths),
+    );
     // 通知中心里这段会话的那一组推送都看过了。
     unawaited(model.push.clearSession(widget.runtimeId, widget.sessionId));
     // 偏好在 runApp 之前就读好了，第一帧就是对的字号：附着前行列就能落定。
@@ -268,6 +274,7 @@ class _TerminalPageState extends State<TerminalPage>
         _byteSink.add(bytes);
         // 几何锁着时尾部在缓冲区中间，xterm 的贴底跟随管不到，由这里跟。
         if (_terminalGeometryLocked && !_awayFromTail) _followTailAfterLayout();
+        _scheduleLinkCheck();
       case TerminalReplayCompleteEvent():
         if (mounted) {
           setState(() {
@@ -282,6 +289,7 @@ class _TerminalPageState extends State<TerminalPage>
             _terminalViewKey = GlobalKey<TerminalViewState>();
           });
         }
+        _scheduleLinkCheck();
         final restore = _pendingScrollDistanceFromBottom;
         _pendingScrollDistanceFromBottom = null;
         if (restore != null) {
@@ -316,6 +324,7 @@ class _TerminalPageState extends State<TerminalPage>
 
   void _handleTerminalScroll() {
     _updateAwayFromTail();
+    _scheduleLinkCheck();
     _maybeLoadMoreHistory();
   }
 
@@ -729,12 +738,12 @@ class _TerminalPageState extends State<TerminalPage>
   void _onSelectionChanged() {
     if (!mounted) return;
     final selection = _terminalController.selection;
+    final targets = selection == null
+        ? const <String>[]
+        : _selectionTargets(selection);
+    final openTarget = _openableTarget(targets);
+    if (openTarget == null) unawaited(_checkFiles(targets));
     final hasSelection = selection != null;
-    final text = selection == null ? null : _terminal.buffer.getText(selection);
-    final target = text == null
-        ? null
-        : openableHttpUrl(text) ?? terminalFileTarget(text);
-    final openTarget = _linkAction(target) == null ? null : target;
     if (hasSelection == _hasSelection && openTarget == _selectionOpenTarget) {
       return;
     }
@@ -744,12 +753,48 @@ class _TerminalPageState extends State<TerminalPage>
     });
   }
 
+  List<String> _selectionTargets(BufferRange selection) {
+    final text = _terminal.buffer.getText(selection);
+    final url = openableHttpUrl(text);
+    if (url != null) return [url];
+    final file = terminalFileCandidate(text);
+    return _links.fileTargetsIn(_terminal, selection) ?? [?file];
+  }
+
   /// 按下在链接上就把这次点按认领走：xterm 不再弹键盘、不把它当鼠标点击发给 TUI，
   /// 单击完成才打开；变成长按选词就什么都不做。
   VoidCallback? _claimLinkTap(CellOffset cell) {
     // 有选区时这一点是在取消选区，留给 xterm。
     if (_terminalController.selection != null) return null;
-    return _linkAction(_links.targetAt(_terminal, cell));
+    final targets = _links.hitAt(_terminal, cell)?.targets;
+    if (targets == null) return null;
+    final target = _openableTarget(targets);
+    if (target == null) {
+      for (final file in targets.map(_resolveFile).nonNulls) {
+        _files.forgetMissing(file.path);
+      }
+      _scheduleLinkCheck();
+    }
+    return _linkAction(target);
+  }
+
+  FileLinkTarget? _resolveFile(String target) {
+    final model = AppScope.of(context);
+    return model.backend.resolveFileLink(
+      widget.runtimeId,
+      cwd: model.catalog.session(widget.runtimeId, widget.sessionId)?.cwd,
+      target: target,
+    );
+  }
+
+  /// [targets] 里第一个点得开的：网址，或已经核实存在的文件。
+  String? _openableTarget(List<String> targets) {
+    for (final target in targets) {
+      if (openableHttpUrl(target) != null) return target;
+      final file = _resolveFile(target);
+      if (file != null && _files.isFile(file.path)) return target;
+    }
+    return null;
   }
 
   VoidCallback? _linkAction(String? target) {
@@ -757,13 +802,7 @@ class _TerminalPageState extends State<TerminalPage>
     final url = openableHttpUrl(target);
     if (url != null) return () => unawaited(_openExternalLink(url));
 
-    final model = AppScope.of(context);
-    final cwd = model.catalog.session(widget.runtimeId, widget.sessionId)?.cwd;
-    final file = model.backend.resolveFileLink(
-      widget.runtimeId,
-      cwd: cwd,
-      target: target,
-    );
+    final file = _resolveFile(target);
     if (file == null) return null;
     return () => openFilePreview(
       context,
@@ -771,6 +810,39 @@ class _TerminalPageState extends State<TerminalPage>
       path: file.path,
       line: file.line,
     );
+  }
+
+  /// 输出和滚动都会连着来，攒一小会儿再核实一次；没有动静就没有定时器。
+  void _scheduleLinkCheck() {
+    if (!mounted) return;
+    _linkCheck ??= Timer(const Duration(milliseconds: 300), () {
+      _linkCheck = null;
+      _checkVisibleFiles();
+    });
+  }
+
+  void _checkVisibleFiles() {
+    if (!mounted || _replayGeometryLocked) return;
+    final render = _terminalViewKey.currentState?.renderTerminal;
+    if (render == null || !render.hasSize) return;
+    unawaited(
+      _checkFiles(
+        _links.fileTargetsInRows(
+          _terminal,
+          render.getCellOffset(Offset.zero).y,
+          render.getCellOffset(Offset(0, render.size.height)).y,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _checkFiles(Iterable<String> targets) async {
+    final paths = targets
+        .where((target) => openableHttpUrl(target) == null)
+        .map(_resolveFile)
+        .nonNulls
+        .map((file) => file.path);
+    if (await _files.check(paths) && _hasSelection) _onSelectionChanged();
   }
 
   Future<void> _copyOutput() async {
@@ -1059,6 +1131,7 @@ class _TerminalPageState extends State<TerminalPage>
 
   @override
   void dispose() {
+    _linkCheck?.cancel();
     _prefs.removeListener(_onPrefsChanged);
     _terminalController.removeListener(_onSelectionChanged);
     WidgetsBinding.instance.removeObserver(this);

@@ -626,6 +626,12 @@ class DemoBackend implements Backend {
     required String target,
   }) => demoResolveFileLink(cwd, target);
 
+  @override
+  Future<List<String>> existingFiles(
+    String runtimeId,
+    List<String> paths,
+  ) async => paths.where(demoFileExists).toList();
+
   /// 演示不加载 Rust 库，不上色。
   @override
   Future<List<List<TokenSpan>>> highlightDiff(

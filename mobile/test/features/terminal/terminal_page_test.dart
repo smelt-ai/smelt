@@ -100,6 +100,24 @@ class _ScriptedBackend extends DemoBackend {
   final stagedImages = <ImageInput>[];
   Future<String> Function(ImageInput image)? onStageImage;
 
+  /// 会话那台机器上有的文件。
+  final existing = <String>{
+    '/Users/demo/code/smelt/src/main.rs',
+    '/Users/demo/code/smelt/assets/logo.svg',
+  };
+  final askedFiles = <String>[];
+  bool filesOffline = false;
+
+  @override
+  Future<List<String>> existingFiles(
+    String runtimeId,
+    List<String> paths,
+  ) async {
+    askedFiles.addAll(paths);
+    if (filesOffline) throw StateError('offline');
+    return paths.where(existing.contains).toList();
+  }
+
   _Attach get current => attaches.last;
 
   @override
@@ -216,6 +234,12 @@ Future<void> _ready(WidgetTester tester, _ScriptedBackend backend) async {
     ..ready(cols: 40, rows: 20)
     ..replayComplete();
   await tester.pump();
+  await tester.pump();
+}
+
+/// 输出后等页面把可见的路径核实完。
+Future<void> _filesChecked(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 400));
   await tester.pump();
 }
 
@@ -1074,6 +1098,7 @@ void main() {
     await _ready(tester, backend);
     backend.current.data('see (src/main.rs:4:2)\r\n');
     await tester.pump();
+    await _filesChecked(tester);
 
     await _tapCell(tester, const CellOffset(8, 0));
     await tester.pumpAndSettle();
@@ -1093,12 +1118,129 @@ void main() {
     await _ready(tester, backend);
     backend.current.data('/Users/demo/code/smelt/assets/logo.svg\r\n');
     await tester.pump();
+    await _filesChecked(tester);
 
     await _tapCell(tester, const CellOffset(1, 0));
     await tester.pumpAndSettle();
 
     expect(find.byType(FilePreviewPage), findsOneWidget);
     expect(find.byType(SvgPicture), findsOneWidget);
+    await _close(tester, model);
+  });
+
+  testWidgets('长按路径里括号后面的一段，打开的是整条路径', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.existing.add('/Users/demo/code/smelt/app/[id]/page.tsx');
+    backend.current.data('app/[id]/page.tsx\r\n');
+    await tester.pump();
+    await _filesChecked(tester);
+
+    await tester.longPressAt(
+      await _cellGlobal(tester, const CellOffset(12, 0)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open link'));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.path, '/Users/demo/code/smelt/app/[id]/page.tsx');
+    await _close(tester, model);
+  });
+
+  testWidgets('不存在的路径不抢点按，TUI 照常收到点击', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.current.data('\x1b[?1000h\x1b[?1006hand/or Node.js\r\n');
+    await tester.pump();
+    await _filesChecked(tester);
+
+    backend.sentInput.clear();
+    await _tapCell(tester, const CellOffset(1, 0));
+    // xterm 抬手后挂着双击判定计时器，等它过期。
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+
+    expect(backend.askedFiles, contains('/Users/demo/code/smelt/and/or'));
+    expect(find.byType(FilePreviewPage), findsNothing);
+    expect(backend.sentInput, isNotEmpty);
+    await _close(tester, model);
+  });
+
+  testWidgets('git diff 头里的路径打开去掉前缀后存在的那个', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.current.data('+++ b/src/main.rs\r\n');
+    await tester.pump();
+    await _filesChecked(tester);
+
+    await _tapCell(tester, const CellOffset(8, 0));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.path, '/Users/demo/code/smelt/src/main.rs');
+    await _close(tester, model);
+  });
+
+  testWidgets('点过之后才建出来的文件，再点就能打开', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.current.data('src/new.rs\r\n');
+    await tester.pump();
+    await _filesChecked(tester);
+
+    backend.existing.add('/Users/demo/code/smelt/src/new.rs');
+    await _tapCell(tester, const CellOffset(1, 0));
+    await _filesChecked(tester);
+    expect(find.byType(FilePreviewPage), findsNothing);
+
+    await _tapCell(tester, const CellOffset(1, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(FilePreviewPage), findsOneWidget);
+    await _close(tester, model);
+  });
+
+  testWidgets('没问到不当成不存在，下次有输出时再问', (tester) async {
+    final backend = _ScriptedBackend()..filesOffline = true;
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.current.data('src/main.rs\r\n');
+    await tester.pump();
+    await _filesChecked(tester);
+
+    backend.filesOffline = false;
+    backend.current.data('done\r\n');
+    await tester.pump();
+    await _filesChecked(tester);
+
+    await _tapCell(tester, const CellOffset(1, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(FilePreviewPage), findsOneWidget);
+    await _close(tester, model);
+  });
+
+  testWidgets('核实过的路径重复出现不再问', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    for (var i = 0; i < 3; i++) {
+      backend.current.data('src/main.rs src/gone.rs\r\n');
+      await tester.pump();
+      await _filesChecked(tester);
+    }
+
+    expect(backend.askedFiles, [
+      '/Users/demo/code/smelt/src/main.rs',
+      '/Users/demo/code/smelt/src/gone.rs',
+    ]);
     await _close(tester, model);
   });
 

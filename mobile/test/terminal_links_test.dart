@@ -148,6 +148,108 @@ void main() {
     expect(index.targetAt(terminal, const CellOffset(1, 2)), isNull);
   });
 
+  test('text that cannot be a path is not a candidate', () {
+    for (final line in [
+      '10/20',
+      '1.2.3',
+      '12:30',
+      'word',
+      'host:8080',
+      '--flag=a/b.rs',
+      'src/',
+      'image:a/b',
+    ]) {
+      final terminal = _terminal();
+      terminal.write(line);
+      expect(_targets(_index(terminal), terminal), isEmpty, reason: line);
+    }
+  });
+
+  test('file paths are found in the shapes tools print them', () {
+    for (final (line, expected) in [
+      ('README.md package.json', ['README.md', 'package.json']),
+      ('/etc/hosts src/Makefile:3', ['/etc/hosts', 'src/Makefile:3']),
+      ('./a.b/notes.txt, /etc/app/.env', ['./a.b/notes.txt', '/etc/app/.env']),
+      ('Read(src/main.rs)', ['src/main.rs']),
+      ('[docs](docs/a.md)', ['docs/a.md']),
+      ('src/a.ts(10,5): error', ['src/a.ts']),
+      ('app/[id]/page.tsx', ['app/[id]/page.tsx']),
+      (
+        '(app/(shop)/[[...slug]]/cart.tsx:3)',
+        ['app/(shop)/[[...slug]]/cart.tsx:3'],
+      ),
+      ('[id]/page.tsx', ['[id]/page.tsx']),
+      ('src/main.rs（入口）', ['src/main.rs']),
+      ('【src/main.rs】…', ['src/main.rs']),
+      ('src/main.rs:42:fn main() {', ['src/main.rs:42']),
+      ('src/main.rs:42:5:let x', ['src/main.rs:42:5']),
+      (r'C:\work\main.rs:42:fn', [r'C:\work\main.rs:42']),
+    ]) {
+      final terminal = _terminal();
+      terminal.write(line);
+      expect(_targets(_index(terminal), terminal), expected, reason: line);
+    }
+  });
+
+  test('git diff headers try the path without the a/ b/ prefix first', () {
+    for (final (line, column, expected) in [
+      ('+++ b/src/main.rs', 6, ['src/main.rs', 'b/src/main.rs']),
+      ('--- a/src/main.rs', 6, ['src/main.rs', 'a/src/main.rs']),
+      ('diff --git a/a.rs b/b.rs', 20, ['b.rs', 'b/b.rs']),
+      ('see b/src/main.rs', 6, ['b/src/main.rs']),
+    ]) {
+      final terminal = _terminal();
+      terminal.write(line);
+      expect(
+        _index(terminal).hitAt(terminal, CellOffset(column, 0))?.targets,
+        expected,
+        reason: line,
+      );
+    }
+  });
+
+  test('visible rows yield every file target and no urls', () {
+    final index = TerminalLinkIndex();
+    final terminal = _terminal(cols: 20, index: index);
+    terminal.write(
+      'above.rs\r\n'
+      'src/a/very/long/path.rs:7 https://a.b/c.rs\r\n'
+      '\x1b]8;;file:///tmp/r.md\x07report\x1b]8;;\x07\r\n'
+      'below.rs',
+    );
+
+    // 第 2 行是折行的后半截，整条路径照样认得出。
+    expect(index.fileTargetsInRows(terminal, 2, 4), {
+      'src/a/very/long/path.rs:7',
+      'file:///tmp/r.md',
+    });
+  });
+
+  test('cells skipped by a tab or cursor movement separate links', () {
+    for (final (line, expected) in [
+      ('main.rs\tlib.rs', ['main.rs', 'lib.rs']),
+      ('src/a.rs\x1b[1;20Hsrc/b.rs', ['src/a.rs', 'src/b.rs']),
+      ('https://a.b/c\tnext', ['https://a.b/c']),
+    ]) {
+      final terminal = _terminal();
+      terminal.write(line);
+      expect(_targets(_index(terminal), terminal), expected, reason: line);
+    }
+  });
+
+  test('a wide character wrapped at the edge does not split a path', () {
+    for (final cols in [8, 9]) {
+      final terminal = _terminal(cols: cols);
+      terminal.write('docs/中文说明/a.md');
+      final index = _index(terminal);
+      expect(
+        index.targetAt(terminal, const CellOffset(0, 0)),
+        'docs/中文说明/a.md',
+        reason: '$cols',
+      );
+    }
+  });
+
   test('a new snapshot drops links from the previous buffer', () {
     final index = TerminalLinkIndex();
     final first = _terminal(index: index);
@@ -218,7 +320,12 @@ List<String> _targets(TerminalLinkIndex index, Terminal terminal) {
   final hits = <int, String>{};
   for (var x = 0; x < terminal.viewWidth; x++) {
     final hit = index.hitAt(terminal, CellOffset(x, 0));
-    if (hit != null) hits[hit.start.x] = hit.target;
+    if (hit != null) hits[hit.start.x] = hit.targets.first;
   }
   return hits.values.toList();
+}
+
+extension on TerminalLinkIndex {
+  String? targetAt(Terminal terminal, CellOffset cell) =>
+      hitAt(terminal, cell)?.targets.first;
 }
