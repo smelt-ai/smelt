@@ -106,6 +106,9 @@ FileSearch demoProjectSearch(String root, String query) {
   return FileSearch(hits: hits, truncated: false);
 }
 
+bool demoFileExists(String path) =>
+    _tree.keys.any((file) => path.endsWith('/$file'));
+
 /// 不在树里的路径（对话里提到的别处文件）当成一段说明文字。
 OpenedFile demoOpenFile(String path) {
   final entry = _tree.entries

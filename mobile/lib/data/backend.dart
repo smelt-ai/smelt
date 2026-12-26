@@ -108,6 +108,9 @@ abstract interface class Backend {
     required String target,
   });
 
+  /// [paths]（那台机器上的绝对路径）里哪些是文件。没问到（断线、超时）抛错。
+  Future<List<String>> existingFiles(String runtimeId, List<String> paths);
+
   /// 对话里一段 diff 的语法高亮，和 `lines` 一一对应。按 `path` 认语言，不走网络。
   Future<List<List<TokenSpan>>> highlightDiff(
     String path,
@@ -442,6 +445,10 @@ class FrbBackend implements Backend {
     String? cwd,
     required String target,
   }) => files.resolveFileLink(runtimeId: runtimeId, cwd: cwd, target: target);
+
+  @override
+  Future<List<String>> existingFiles(String runtimeId, List<String> paths) =>
+      files.existingFiles(runtimeId: runtimeId, paths: paths);
 
   @override
   Future<List<List<TokenSpan>>> highlightDiff(

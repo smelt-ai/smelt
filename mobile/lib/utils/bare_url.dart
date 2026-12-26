@@ -1,8 +1,8 @@
 /// 正文里不带标记的网址到哪里为止。终端和对话正文共用。
 library;
 
-/// 网址遇到这些字符一定结束，和桌面 `links.rs` 的 `FULLWIDTH_STOPS` 同一份。
-final _fullwidthStops = '、。｡､，．：；！？‘’“”〈〉《》「」『』【】〔〕（）［］｛｝｢｣｀～…'.runes.toSet();
+/// 网址和文件路径遇到这些字符一定结束，和桌面 `links.rs` 的 `FULLWIDTH_STOPS` 同一份。
+final fullwidthStops = '、。｡､，．：；！？‘’“”〈〉《》「」『』【】〔〕（）［］｛｝｢｣｀～…'.runes.toSet();
 
 final _trailing = ".,;:!?'".runes.toSet();
 
@@ -40,7 +40,7 @@ int bareUrlEnd(List<int> text, int start, int host) {
           when c <= 0x20 ||
               c == 0x7f ||
               _blocked.contains(c) ||
-              _fullwidthStops.contains(c) ||
+              fullwidthStops.contains(c) ||
               (!inPath && c >= _firstCjk):
         break scan;
     }

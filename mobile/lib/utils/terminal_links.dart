@@ -14,8 +14,7 @@ String terminalClipboardText(Terminal terminal, BufferRange? selection) {
   return selection == null ? text.trimRight() : text;
 }
 
-/// 只允许在手机上直接打开的链接。桌面路径、`file:`、`javascript:` 都不开：
-/// 前者是那台电脑的磁盘，后者不该从终端输出里被点开。
+/// 只允许 HTTP(S) 交给手机浏览器。文件由会话所在的机器读取。
 String? openableHttpUrl(String raw) {
   final text = raw.trim();
   final lower = text.toLowerCase();
@@ -30,15 +29,133 @@ String? openableHttpUrl(String raw) {
   return text;
 }
 
+bool _isFileUri(String text) => text.toLowerCase().startsWith('file://');
+
+/// 带协议头的目标。`a.md:10` 冒号后面是行号，不算。
+final _scheme = RegExp(r'^[a-zA-Z][\w+.-]+:(?!\d+(?::\d+)?(?:#|$))');
+
+/// OSC 8 的目标指向文件：`file://`，或没有协议头的路径。Claude Code 渲染
+/// `[说明](docs/a.md)` 时屏幕上只有「说明」，目标照原文放在 OSC 8 里。
+bool _isOscFile(String uri) => _isFileUri(uri) || !_scheme.hasMatch(uri);
+
+final _pathStops = {...'"\'`<>|{}'.runes, ...fullwidthStops};
+final _pathEnd = RegExp(r'[.,;:!?]+$');
+final _windowsDrive = RegExp(r'^[a-zA-Z]:[/\\]');
+final _lineEnd = RegExp(r':\d+(?::\d+)?$');
+final _pathLike = RegExp(r'[/\\]|\.\p{L}', unicode: true);
+final _letter = RegExp(r'\p{L}', unicode: true);
+
+/// 逻辑行超过这么多格就不找路径：压成一行的产物里没有要点的文件，扫一遍却很贵。
+const _maxPathLineCells = 4000;
+
+/// `grep -n` 把命中的正文直接接在行号后面：`src/main.rs:42:fn main() {`。
+final _grepPrefix = RegExp(
+  r'^((?:[a-zA-Z]:[/\\])?[^:]+:\d+(?::\d+(?=:|$))?)(?::|$)',
+);
+
+final _diffHeader = RegExp(r'^\s*(?:diff --git |--- |\+\+\+ |Binary files )');
+
+/// git 加的前缀：默认 `a/` `b/`，`diff.mnemonicPrefix` 用 `c/` `i/` `o/` `w/`。
+final _diffPrefix = RegExp(r'^[abciow]/');
+
+/// [raw] 可能是文件路径就返回要交给解析器的文本。只排除明显不是的；`and/or` 这样的也算
+/// 候选，是不是真有这个文件由会话那台机器说了算。
+String? terminalFileCandidate(String raw) {
+  final text = raw.trim().replaceFirst(_pathEnd, '');
+  if (_isFileUri(text)) return text;
+  final cps = text.runes.toList();
+  if (cps.isEmpty || _pathSpan(cps, 0) != (0, cps.length)) return null;
+  if (text.startsWith('-') || text.endsWith('/')) return null;
+
+  final path = text.split('#').first.replaceFirst(_lineEnd, '');
+  final rest = _windowsDrive.hasMatch(path) ? path.substring(2) : path;
+  if (rest.contains(':') ||
+      !_letter.hasMatch(rest) ||
+      !_pathLike.hasMatch(rest)) {
+    return null;
+  }
+  return text;
+}
+
+/// [at] 所在的路径 token，`[start, end)`；落在边界上返回 null。
+///
+/// 括号默认是边界（`Read(src/a.rs)`、`src/a.ts(10,5)`），只有占着一段路径开头的成对
+/// 括号才是目录名（`app/[id]/page.tsx`）。
+(int, int)? _pathSpan(List<int> cps, int at) {
+  if (_isPathStop(cps[at])) return null;
+  var first = at;
+  var last = at + 1;
+  while (first > 0 && !_isPathStop(cps[first - 1])) {
+    first--;
+  }
+  while (last < cps.length && !_isPathStop(cps[last])) {
+    last++;
+  }
+
+  var start = first;
+  var i = first;
+  while (i < last) {
+    if (!_isBracket(cps[i])) {
+      i++;
+      continue;
+    }
+    final close = _closingBracket(cps, i, last);
+    final opensSegment =
+        close != null &&
+        (i > start
+            ? _isSeparator(cps[i - 1])
+            : close + 1 < last && _isSeparator(cps[close + 1]));
+    if (opensSegment) {
+      i = close + 1;
+      continue;
+    }
+    if (at == i) return null;
+    if (at < i) break;
+    i++;
+    start = i;
+  }
+  // 紧跟在右括号后面的是半截路径，`/page.tsx` 会被当成根目录下的文件。
+  if (start > 0 && const {0x29, 0x5d, 0x7d}.contains(cps[start - 1])) {
+    return null;
+  }
+  return (start, i);
+}
+
+bool _isPathStop(int cp) =>
+    cp <= 0x20 ||
+    cp == 0x7f ||
+    cp == 0xa0 ||
+    cp == 0x3000 ||
+    _pathStops.contains(cp);
+
+bool _isSeparator(int cp) => cp == 0x2f || cp == 0x5c;
+
+bool _isBracket(int cp) => cp == 0x28 || cp == 0x29 || cp == 0x5b || cp == 0x5d;
+
+int? _closingBracket(List<int> cps, int open, int end) {
+  final close = switch (cps[open]) {
+    0x28 => 0x29,
+    0x5b => 0x5d,
+    _ => null,
+  };
+  if (close == null) return null;
+  var depth = 0;
+  for (var i = open; i < end; i++) {
+    if (cps[i] == cps[open]) depth++;
+    if (cps[i] == close && --depth == 0) return i;
+  }
+  return null;
+}
+
 class TerminalLinkHit {
   const TerminalLinkHit({
-    required this.url,
+    required this.targets,
     required this.start,
     required this.end,
   });
 
-  /// 已经通过 [openableHttpUrl] 的目标。
-  final String url;
+  /// 按可能性从高到低。网址只有一个；文件路径还没核实，存在的那个才算数。
+  final List<String> targets;
 
   /// 含。
   final CellOffset start;
@@ -50,8 +167,7 @@ class TerminalLinkHit {
 /// 终端里可点的链接。
 ///
 /// 两路来源，和桌面终端一致：先看 OSC 8（可见文字往往只是标题，真正的 URL
-/// 在协议里），没有再按可见文本扫 `http(s)://`。软换行截断的长链接会先拼回
-/// 一整行再扫，避免点出来的是被切断的半截地址。
+/// 在协议里），没有再按可见文本扫网址和文件路径。软换行会先拼回一整行再扫。
 class TerminalLinkIndex {
   final List<_OscLink> _links = [];
   _PendingOsc? _pending;
@@ -79,9 +195,6 @@ class TerminalLinkIndex {
     if (uri.isEmpty) return;
     _pending = _PendingOsc(uri, terminal.buffer.createAnchorFromCursor());
   }
-
-  String? targetAt(Terminal terminal, CellOffset cell) =>
-      hitAt(terminal, cell)?.url;
 
   TerminalLinkHit? hitAt(Terminal terminal, CellOffset cell) {
     _pruneDetached();
@@ -114,7 +227,43 @@ class TerminalLinkIndex {
       }
     }
 
-    return _urlAtCell(terminal, cell);
+    return _visibleLinkAtCell(terminal, cell);
+  }
+
+  /// 选区落在哪条文件链接里。长按选词会在括号处断开，只看选中的文字会得到半截路径。
+  List<String>? fileTargetsIn(Terminal terminal, BufferRange selection) {
+    final range = selection.normalized;
+    final hit = hitAt(terminal, range.begin);
+    if (hit == null || range.end.isAfter(hit.end)) return null;
+    return openableHttpUrl(hit.targets.first) == null ? hit.targets : null;
+  }
+
+  /// [first] 到 [last] 行（含）里所有待核实的文件目标。
+  Set<String> fileTargetsInRows(Terminal terminal, int first, int last) {
+    _pruneDetached();
+    final targets = <String>{
+      for (final link in _links)
+        if (_isOscFile(link.uri) &&
+            _onBuffer(terminal, link.start) &&
+            _onBuffer(terminal, link.end) &&
+            link.start.offset.y <= last &&
+            link.end.offset.y >= first)
+          link.uri,
+    };
+    final buffer = terminal.buffer;
+    var row = first;
+    while (row <= last && row < buffer.lines.length) {
+      final lineEnd = _wrappedEnd(buffer, row);
+      for (final hit in _fileHits(
+        buffer,
+        _wrappedStart(buffer, row),
+        lineEnd,
+      )) {
+        targets.addAll(hit.targets);
+      }
+      row = lineEnd + 1;
+    }
+    return targets;
   }
 
   void _end(Terminal terminal) {
@@ -185,6 +334,9 @@ TerminalLinkHit? _oscHit(
   CellOffset end,
   CellOffset cell,
 ) {
+  if (_isOscFile(uri)) {
+    return TerminalLinkHit(targets: [uri], start: start, end: end);
+  }
   final url = openableHttpUrl(uri);
   if (url == null) return null;
   if (url.runes.any((c) => c > 0x7f)) {
@@ -196,21 +348,19 @@ TerminalLinkHit? _oscHit(
         )
         .toList();
     if (String.fromCharCodes(glyphs.map((glyph) => glyph.cp)) == url) {
-      return _hit(glyphs, 0, _urlEnd(glyphs, 0)!, cell);
+      return _urlHit(glyphs, 0, _urlEnd(glyphs, 0)!, cell);
     }
   }
-  return TerminalLinkHit(url: url, start: start, end: end);
+  return TerminalLinkHit(targets: [url], start: start, end: end);
 }
 
-TerminalLinkHit? _urlAtCell(Terminal terminal, CellOffset cell) {
+TerminalLinkHit? _visibleLinkAtCell(Terminal terminal, CellOffset cell) {
   final buffer = terminal.buffer;
   if (cell.y < 0 || cell.y >= buffer.lines.length) return null;
 
-  final glyphs = _glyphsIn(
-    buffer,
-    _wrappedStart(buffer, cell.y),
-    _wrappedEnd(buffer, cell.y),
-  );
+  final first = _wrappedStart(buffer, cell.y);
+  final last = _wrappedEnd(buffer, cell.y);
+  final glyphs = _glyphsIn(buffer, first, last);
   var i = 0;
   while (i < glyphs.length) {
     final end = _urlEnd(glyphs, i);
@@ -218,13 +368,48 @@ TerminalLinkHit? _urlAtCell(Terminal terminal, CellOffset cell) {
       i++;
       continue;
     }
-    final hit = end - i >= 10 ? _hit(glyphs, i, end, cell) : null;
+    final hit = end - i >= 10 ? _urlHit(glyphs, i, end, cell) : null;
     if (hit != null) return hit;
     i = end;
+  }
+  for (final hit in _fileHits(buffer, first, last)) {
+    if (_contains(cell, hit.start, hit.end)) return hit;
   }
   return null;
 }
 
+/// 一条逻辑行（[first] 到 [last] 行）里像文件路径的文字。
+Iterable<TerminalLinkHit> _fileHits(Buffer buffer, int first, int last) sync* {
+  if ((last - first + 1) * buffer.viewWidth > _maxPathLineCells) return;
+  final glyphs = _glyphsIn(buffer, first, last);
+  final cps = [for (final glyph in glyphs) glyph.cp];
+  final inDiffHeader = _diffHeader.hasMatch(String.fromCharCodes(cps));
+  var i = 0;
+  while (i < cps.length) {
+    final span = _pathSpan(cps, i);
+    if (span == null) {
+      i++;
+      continue;
+    }
+    final (start, stop) = span;
+    i = stop;
+    var text = String.fromCharCodes(cps, start, stop);
+    text = text.replaceFirst(_pathEnd, '');
+    text = _grepPrefix.firstMatch(text)?[1] ?? text;
+    final target = terminalFileCandidate(text);
+    if (target == null) continue;
+    yield _linkHit(
+      [
+        if (inDiffHeader && _diffPrefix.hasMatch(target)) target.substring(2),
+        target,
+      ],
+      glyphs[start],
+      glyphs[start + text.runes.length - 1],
+    );
+  }
+}
+
+/// 光标跳过、没写过的格子算空格，否则 Tab 或定位隔开的两段文字会连成一段。
 List<_Glyph> _glyphsIn(Buffer buffer, int first, int last) {
   final glyphs = <_Glyph>[];
   for (var row = first; row <= last; row++) {
@@ -238,8 +423,16 @@ List<_Glyph> _glyphsIn(Buffer buffer, int first, int last) {
       var span = line.getWidth(col);
       if (span <= 0) span = 1;
       if (col + span > limit) span = limit - col;
-      if (codePoint != 0) {
-        glyphs.add(_Glyph(row, col, col + span, codePoint));
+      // 宽字符写在最后一列时，它的占位格落在下一行开头。
+      final wideTail =
+          codePoint == 0 &&
+          col == 0 &&
+          row > first &&
+          buffer.lines[row - 1].getWidth(buffer.viewWidth - 1) == 2;
+      if (!wideTail) {
+        glyphs.add(
+          _Glyph(row, col, col + span, codePoint == 0 ? 0x20 : codePoint),
+        );
       }
       col += span;
     }
@@ -261,36 +454,26 @@ int? _urlEnd(List<_Glyph> glyphs, int start) {
   return null;
 }
 
-TerminalLinkHit? _hit(
+TerminalLinkHit? _urlHit(
   List<_Glyph> glyphs,
   int start,
   int end,
   CellOffset cell,
 ) {
-  _Glyph? first;
-  _Glyph? last;
-  var covers = false;
-  for (var i = start; i < end; i++) {
-    final glyph = glyphs[i];
-    first ??= glyph;
-    last = glyph;
-    if (glyph.row == cell.y &&
-        cell.x >= glyph.startCol &&
-        cell.x < glyph.endCol) {
-      covers = true;
-    }
-  }
-  if (!covers || first == null || last == null) return null;
+  final range = glyphs.getRange(start, end);
+  if (!range.any((glyph) => glyph.covers(cell))) return null;
   final url = openableHttpUrl(
-    String.fromCharCodes(glyphs.sublist(start, end).map((glyph) => glyph.cp)),
+    String.fromCharCodes(range.map((glyph) => glyph.cp)),
   );
-  if (url == null) return null;
-  return TerminalLinkHit(
-    url: url,
-    start: CellOffset(first.startCol, first.row),
-    end: CellOffset(last.endCol, last.row),
-  );
+  return url == null ? null : _linkHit([url], glyphs[start], glyphs[end - 1]);
 }
+
+TerminalLinkHit _linkHit(List<String> targets, _Glyph first, _Glyph last) =>
+    TerminalLinkHit(
+      targets: targets,
+      start: CellOffset(first.startCol, first.row),
+      end: CellOffset(last.endCol, last.row),
+    );
 
 bool _startsScheme(List<_Glyph> glyphs, int index, String scheme) {
   if (index + scheme.length > glyphs.length) return false;
@@ -338,4 +521,7 @@ class _Glyph {
   final int startCol;
   final int endCol;
   final int cp;
+
+  bool covers(CellOffset cell) =>
+      row == cell.y && cell.x >= startCol && cell.x < endCol;
 }
