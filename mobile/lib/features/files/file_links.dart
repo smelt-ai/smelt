@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../data/models.dart';
 import '../../data/stores.dart';
 import 'file_preview_page.dart';
 
@@ -34,18 +35,34 @@ class FileLinkScope extends InheritedWidget {
       old.runtimeId != runtimeId || old.cwd != cwd;
 }
 
-/// `target` 是那台机器上的文件就推一页预览，返回 true；不是文件、或外面没有
-/// [FileLinkScope] 返回 false。
-bool openFileLink(BuildContext context, String target) {
+/// Markdown 解析器会把目标里的中文、空格、反斜杠写成 `%XX`，当路径用之前要还原。
+/// 带协议头的不动：`file://` 由内核解码。
+String decodeMarkdownTarget(String target) {
+  if (target.contains('://')) return target;
+  try {
+    return Uri.decodeComponent(target);
+  } catch (_) {
+    // 解不出 UTF-8 的 `%XX` 只能是文件名里本来就有的。
+    return target;
+  }
+}
+
+/// `target` 指向那台机器上的哪个文件；不是文件、或外面没有 [FileLinkScope] 返回 null。
+FileLinkTarget? resolveScopedFile(BuildContext context, String target) {
   final scope = FileLinkScope.maybeOf(context);
-  if (scope == null) return false;
-  final link = AppScope.of(
+  if (scope == null) return null;
+  return AppScope.of(
     context,
   ).backend.resolveFileLink(scope.runtimeId, cwd: scope.cwd, target: target);
+}
+
+/// `target` 是那台机器上的文件就推一页预览，返回 true。
+bool openFileLink(BuildContext context, String target) {
+  final link = resolveScopedFile(context, target);
   if (link == null) return false;
   openFilePreview(
     context,
-    runtimeId: scope.runtimeId,
+    runtimeId: FileLinkScope.maybeOf(context)!.runtimeId,
     path: link.path,
     line: link.line,
   );
@@ -54,7 +71,7 @@ bool openFileLink(BuildContext context, String target) {
 
 /// Markdown 链接被点了：是那台机器上的文件就在 App 里预览，否则交给系统。
 void openMarkdownLink(BuildContext context, String? href) {
-  if (href == null || openFileLink(context, href)) return;
+  if (href == null || openFileLink(context, decodeMarkdownTarget(href))) return;
   final uri = Uri.tryParse(href);
   if (uri != null) {
     unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));

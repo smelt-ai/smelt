@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -72,6 +75,63 @@ class FilesBackend extends DemoBackend {
     return file;
   }
 }
+
+/// 图片直接「下」成手机上的一个真文件；[missing] 里的路径取不到。
+class _ImageBackend extends FilesBackend {
+  _ImageBackend(this.local, {this.size = 68, this.missing = const {}});
+
+  final String local;
+  final int size;
+  final Set<String> missing;
+  final fetched = <String>[];
+  final targets = <String>[];
+
+  @override
+  FileLinkTarget? resolveFileLink(
+    String runtimeId, {
+    String? cwd,
+    required String target,
+  }) {
+    targets.add(target);
+    if (RegExp(r'^[A-Za-z]:|^\\\\|^file:').hasMatch(target)) {
+      return FileLinkTarget(path: target);
+    }
+    return super.resolveFileLink(runtimeId, cwd: cwd, target: target);
+  }
+
+  @override
+  Future<FileDownload> beginDownload(String runtimeId, String path) async {
+    fetched.add(path);
+    if (missing.contains(path)) throw Exception('no such file');
+    return FileDownload(
+      path: path,
+      size: size,
+      fetched: 0,
+      done: false,
+      localPath: local,
+    );
+  }
+
+  @override
+  Future<FileDownload> continueDownload(
+    String runtimeId,
+    FileDownload download,
+  ) async => FileDownload(
+    path: download.path,
+    size: size,
+    fetched: size,
+    done: true,
+    localPath: local,
+  );
+}
+
+Widget _message(String data) => Scaffold(
+  body: FileLinkScope(
+    runtimeId: 'r1',
+    cwd: _root,
+    child: SingleChildScrollView(child: ConversationMarkdown(data: data)),
+  ),
+);
 
 class _TrackedText implements TextSource {
   _TrackedText(this._inner);
@@ -403,6 +463,101 @@ void main() {
       tester.widget<FilePreviewPage>(find.byType(FilePreviewPage)).line,
       5,
     );
+  });
+
+  group('对话里的图片', () {
+    late Directory dir;
+    late String png;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('smelt-image');
+      png = '${dir.path}/a.png';
+      File(png).writeAsBytesSync(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        ),
+      );
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    testWidgets('从那台机器取来直接显示，点了进预览', (tester) async {
+      final backend = _ImageBackend(png);
+      await _pump(
+        tester,
+        backend,
+        _message(
+          '**① 桥头**\n\n![桥头](E:\\荣国府\\v29.png)\n\n'
+          '![溪上](<E:/my art/v28.png>)',
+        ),
+      );
+      expect(backend.fetched, [r'e:\荣国府\v29.png', 'e:/my art/v28.png']);
+      expect(find.byType(Image), findsNWidgets(2));
+      // 读文件和解码是真的异步，要让出真实时间才画得出来。
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pumpAndSettle();
+      final drawn = tester.widgetList<RawImage>(find.byType(RawImage));
+      expect(drawn.every((raw) => raw.image != null), isTrue);
+
+      await tester.tap(find.byType(Image).first);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FilePreviewPage>(find.byType(FilePreviewPage)).path,
+        r'e:\荣国府\v29.png',
+      );
+    });
+
+    testWidgets('同一张图出现两次只取一次', (tester) async {
+      final backend = _ImageBackend(png);
+      await _pump(
+        tester,
+        backend,
+        _message('![a](/x/a.png)\n\n![b](/x/a.png)'),
+      );
+      expect(backend.fetched, ['/x/a.png']);
+      expect(find.byType(Image), findsNWidgets(2));
+    });
+
+    testWidgets('少一条斜杠的 file://E:/ 不丢盘符的冒号', (tester) async {
+      final backend = _ImageBackend(png);
+      await _pump(tester, backend, _message('![a](file://E:/art/a.png)'));
+      expect(backend.targets.toSet(), {'file:///e:/art/a.png'});
+    });
+
+    testWidgets('取不到的留下名字，仍能点开', (tester) async {
+      final backend = _ImageBackend(png, missing: {'/x/gone.png'});
+      await _pump(tester, backend, _message('![桥头看花](/x/gone.png)'));
+      expect(find.byType(Image), findsNothing);
+      await tester.tap(find.text('桥头看花'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FilePreviewPage), findsOneWidget);
+    });
+
+    testWidgets('太大的不自动下完，网络共享上的连问都不问', (tester) async {
+      final backend = _ImageBackend(png, size: 200 * 1024 * 1024);
+      await _pump(
+        tester,
+        backend,
+        _message('![](/x/huge.png)\n\n![share](//host/s/a.png)'),
+      );
+      expect(backend.fetched, ['/x/huge.png']);
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('huge.png'), findsOneWidget);
+      expect(find.text('share'), findsOneWidget);
+    });
+  });
+
+  testWidgets('链接里的中文、空格和反斜杠还原后再解析', (tester) async {
+    final backend = _ImageBackend('');
+    await _pump(tester, backend, _message(r'[图](<E:\荣国府\my 图.png>)'));
+    final body = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
+    body.onTapLink!(
+      '图',
+      'E:%5C%E8%8D%A3%E5%9B%BD%E5%BA%9C%5Cmy%20%E5%9B%BE.png',
+      '',
+    );
+    await tester.pumpAndSettle();
+    expect(backend.targets, [r'E:\荣国府\my 图.png']);
   });
 
   test('文件大小给人看的写法', () {
