@@ -8,6 +8,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../../l10n/gen/l10n.dart';
 import '../files/file_links.dart';
+import '../files/markdown_image.dart';
 
 import '../../theme/galley.dart';
 import '../../utils/bare_url.dart';
@@ -45,6 +46,7 @@ class ConversationMarkdown extends StatelessWidget {
       inlineSyntaxes: [_BareUrlSyntax()],
       // 外面有 [FileLinkScope] 时，指向那台机器上文件的链接在 App 里预览。
       onTapLink: (_, href, _) => openMarkdownLink(context, href),
+      imageBuilder: (uri, _, alt) => MarkdownImage(uri: uri, alt: alt),
       styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
         p: body,
         a: body.copyWith(
