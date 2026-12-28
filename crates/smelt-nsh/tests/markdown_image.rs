@@ -10,7 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PinchEvent, TestAppContext, TouchPhase,
+    VisualTestContext, point, px,
+};
 use nsh_core::element::description::SetDescription;
 use nsh_core::host_channel::{HostAnswer, HostBlob};
 use nsh_platform_gpui::{AppOptions, AppView, Limits};
@@ -292,5 +295,51 @@ fn markdown_images_show_files_of_the_conversations_machine(cx: &mut TestAppConte
         1,
         "显示出来的图不再去打开文件"
     );
+
+    // 窗口 1920×1080，弹窗居中，图片在正中间。
+    let center = point(px(960.), px(560.));
+    let has = |cx: &mut VisualTestContext, text: &str| {
+        cx.update(|window, _| window.debug_a11y_tree_json())
+            .is_some_and(|tree| tree.contains(text))
+    };
+    assert!(!has(cx, "%\""), "刚打开时适应窗口，不显示倍率");
+    for (delta, phase) in [
+        (0., TouchPhase::Started),
+        (1., TouchPhase::Moved),
+        (0., TouchPhase::Ended),
+    ] {
+        cx.simulate_event(PinchEvent {
+            position: center,
+            delta,
+            modifiers: Modifiers::default(),
+            phase,
+        });
+    }
+    wait_until(cx, "双指放大到 200%", &opened, |cx| {
+        has(cx, "\"200%\"")
+    });
+
+    let double_click = |cx: &mut VisualTestContext| {
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                position: center,
+                button: MouseButton::Left,
+                click_count,
+                ..MouseDownEvent::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: center,
+                button: MouseButton::Left,
+                click_count,
+                ..MouseUpEvent::default()
+            });
+        }
+    };
+    double_click(cx);
+    wait_until(cx, "双击还原", &opened, |cx| !has(cx, "%\""));
+    double_click(cx);
+    wait_until(cx, "双击放大到 300%", &opened, |cx| {
+        has(cx, "\"300%\"")
+    });
     assert!(errors.lock().unwrap().is_empty(), "{errors:?}");
 }
