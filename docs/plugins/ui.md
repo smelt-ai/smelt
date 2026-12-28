@@ -181,8 +181,8 @@ const open = signal(false);
 
 | 组件 | 说明 |
 | --- | --- |
-| `SmeltMarkdown` | 渲染 Markdown。`markdown` 是源文；`machine`、`cwd` 用来解析里面的文件链接，点了交给[文件打开者](commands.md#打开文件)；`streaming` 在内容还在往后长时打开；`selectable` 能选中复制。点里面的图片（链接里的除外）打开 `SmeltImagePreview` 看大图 |
-| `SmeltImagePreview` | 看大图的对话框：`image` 返回要看的图（`src`，能复制时给 `copy`，剪贴板只收内存里的图），返回 `null` 就关上；`onClose` 在用户关掉时调用。对话里的附图、`SmeltMarkdown` 里的图、Mermaid 图都用它 |
+| `SmeltMarkdown` | 渲染 Markdown。`markdown` 是源文；`machine`、`cwd` 用来解析里面的文件链接和图片路径，图片从那台机器取来显示（超过 20 MB 的只留名字），`imageThumbnails` 让图片只显示缩略图，链接点了交给[文件打开者](commands.md#打开文件)；`streaming` 在内容还在往后长时打开；`selectable` 能选中复制。点里面的图片（链接里的除外）打开 `SmeltImagePreview` 看大图 |
+| `SmeltImagePreview` | 看大图的对话框，双指或双击缩放：`image` 返回要看的图（`src`，能复制时给 `copy`，剪贴板只收内存里的图），返回 `null` 就关上；`onClose` 在用户关掉时调用。对话里的附图、`SmeltMarkdown` 里的图、Mermaid 图都用它 |
 | `SmeltEditor` | 代码编辑器：`value`/`defaultValue`、`language`、`readOnly`、`lineNumbers`、`softWrap`、`folding`、`onChange({ value })`、`onSelectionChange`、`onContextMenu` 等。`editorRef` 拿到命令式接口 |
 | `SmeltDiffView` | 显示差异：给 `patch`，或给 `oldValue` 和 `newValue`。`layout` 是 `"split"` 或 `"unified"`，`inline` 定行内高亮的粒度，可以在行上加注释（`annotations` + `renderAnnotation`） |
 | `SmeltVector` | 画一段 SVG 源码：`markup`、`width`、`height`。自带图标里没有的图形用它 |

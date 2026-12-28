@@ -102,6 +102,7 @@ export function LinkedMarkdown(props: {
         cwd={props.cwd}
         machine={props.machine}
         streaming={props.streaming}
+        imageThumbnails={true}
         styles={props.styles}
         onFileLinkPress={(link) => pressFileLink(link, props.cwd ?? null, target.set)}
       />
