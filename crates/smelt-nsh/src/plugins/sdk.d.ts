@@ -998,6 +998,8 @@ export declare function SmeltMarkdown(props: {
   machine?: string | null;
   selectable?: boolean;
   streaming?: boolean;
+  /** 图片只显示缩略图，点开看大图。 */
+  imageThumbnails?: boolean;
   style?: StyleProp<ViewStyle>;
   styles?: Record<string, any>;
   onLinkError?: (error: unknown) => void;

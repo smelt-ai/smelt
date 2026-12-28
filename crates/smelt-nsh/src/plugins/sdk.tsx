@@ -2,6 +2,7 @@
 // 封装通用的宿主状态、离散事件、命令双向派发、SQLite 存储、纯同步模型函数，以及原子原生能力组件。
 // 不含任何具体插件逻辑，也不提供插件嵌插件的跨 VM 插槽。
 import type { AccessibilityRole, SubmitBehavior } from "nsh";
+import type { TextViewImage } from "nsh/base";
 import {
   cleanup,
   computed,
@@ -2791,6 +2792,151 @@ export interface FileLinkPress {
   modifiers: { control?: boolean; alt?: boolean; shift?: boolean; platform?: boolean };
 }
 
+/** 没点就自动取的上限，和手机端一样；更大的点开再看。 */
+const AUTO_IMAGE_BYTES = 20 * 1024 * 1024;
+const IMAGE_OPEN_TIMEOUT_MS = 120_000;
+const IMAGE_OPEN_BLOBS: BlobAt[] = [{ at: "/content/data", base64: true, mime_at: "/content/mime" }];
+
+type ImageSize = { width: number; height: number };
+
+const THUMBNAIL_BOX: ImageSize = { width: 240, height: 160 };
+
+/** 正在取的图片。远程的同一个文件同时下两份会写到同一个 `.part` 里。 */
+const markdownImageLoads = new Map<string, Promise<Blob | null>>();
+/** 见过的图片多大：列表滚回来时先占住位置，免得高度塌掉再撑开。 */
+const markdownImageSizes = new Map<string, ImageSize>();
+
+/**
+ * 那台机器上的图片文件，太大不自动取时是 `null`。以 Blob 交给 `<Image>`：插件没有
+ * `fs.read` 权限，直接给它本机路径会被拒。
+ */
+function loadMarkdownImage(key: string, machine: string | null, path: string): Promise<Blob | null> {
+  let pending = markdownImageLoads.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const small = (p: FileFetchProgress) => p.size <= AUTO_IMAGE_BYTES;
+      let within = true;
+      const local = await fetchFile(machine, path, {
+        onProgress: (p) => {
+          within = small(p);
+        },
+        confirm: small,
+      });
+      if (local == null || !within) return null;
+      const outcome = await callDetail(
+        null,
+        "file.open",
+        { path: local },
+        IMAGE_OPEN_TIMEOUT_MS,
+        IMAGE_OPEN_BLOBS,
+      );
+      if (!outcome.ok) throw new Error(outcome.message);
+      const data = outcome.value?.content?.data;
+      if (!(data instanceof Blob)) throw new Error("not an image");
+      return data;
+    })().finally(() => markdownImageLoads.delete(key));
+    markdownImageLoads.set(key, pending);
+  }
+  return pending;
+}
+
+/** Markdown 里的一张图。文件属于对话所在的机器，先取来再显示；取不到、解不开的显示名字。 */
+function MarkdownImage(props: {
+  image: TextViewImage;
+  machine: string | null;
+  /** 那台机器上的路径；网址和 `data:` 是 `null`。 */
+  path: string | null;
+  /** 正文多宽，还没排版是 `null`。 */
+  textWidth: () => number | null;
+  thumbnail: boolean;
+  /** 能显示的地址，点开看大图用；显示不了是 `null`。 */
+  onShown: (src: string | null) => void;
+}) {
+  const { image, machine, path } = props;
+  const key = `${machine ?? ""}\0${path ?? image.src}`;
+  const blob = signal<Blob | null>(null);
+  const fileUrl = blobUrl(blob);
+  const src = () => (path == null ? image.src : (fileUrl() ?? null));
+  const size = signal<ImageSize | null>(markdownImageSizes.get(key) ?? null);
+  const fail = () => {
+    size.set(null);
+    props.onShown(null);
+  };
+  let live = true;
+  cleanup(() => {
+    live = false;
+  });
+  // 图片没经过点击就会去取：在 Windows 上碰一下 `\\host\share` 就会带着登录凭据去连那台主机。
+  if (path != null && /^(\\\\|\/\/)/.test(path)) fail();
+  else if (path != null) {
+    loadMarkdownImage(key, machine, path)
+      .then((data) => {
+        if (!live) return;
+        if (data) blob.set(data);
+        else fail();
+      })
+      .catch((error) => {
+        console.warn("[smelt/sdk] markdown image failed:", path, error);
+        if (live) fail();
+      });
+  }
+
+  const width = () => {
+    const natural = size();
+    if (!natural) return 0;
+    if (props.thumbnail) {
+      const wanted = typeof image.width === "number" ? image.width : natural.width;
+      return Math.min(
+        wanted,
+        THUMBNAIL_BOX.width,
+        THUMBNAIL_BOX.height * aspectRatio(),
+        props.textWidth() ?? wanted,
+      );
+    }
+    if (image.width != null) return image.width;
+    const wanted =
+      typeof image.height === "number"
+        ? (image.height * natural.width) / natural.height
+        : natural.width;
+    // 夹在文字里的图，`maxWidth: 100%` 不按正文宽度算，要自己夹住。
+    return Math.min(wanted, props.textWidth() ?? wanted);
+  };
+  const aspectRatio = () => {
+    if (typeof image.width === "number" && typeof image.height === "number") {
+      return image.width / image.height;
+    }
+    const natural = size();
+    return natural ? natural.width / natural.height : 1;
+  };
+  return (
+    <>
+      {/* 限宽放在外层：图片的高要跟着缩窄之后的宽算。 */}
+      <View style={{ width: width(), maxWidth: "100%" }}>
+        <View style={{ width: "100%", aspectRatio: aspectRatio() }}>
+          <If when={src() != null}>
+            <Image
+              src={src()!}
+              accessibilityLabel={image.alt}
+              style={{ width: "100%", height: "100%", borderRadius: 8, objectFit: "contain" }}
+              onLoad={(event) => {
+                markdownImageSizes.set(key, event.size);
+                size.set(event.size);
+                props.onShown(src());
+              }}
+              onError={fail}
+            />
+          </If>
+        </View>
+      </View>
+      <If when={size() == null}>
+        <Text class="text-muted-foreground">
+          {image.alt?.trim() || (path ?? image.src).split(/[\\/]/).pop()}
+        </Text>
+      </If>
+    </>
+  );
+}
+
 export function SmeltMarkdown(props: {
   /** 二选一：正文，或 blob 里正文的 `blob:` 地址（大文件不进插件的 JS 堆）。 */
   markdown?: string;
@@ -2799,6 +2945,8 @@ export function SmeltMarkdown(props: {
   machine?: string | null;
   selectable?: boolean;
   streaming?: boolean;
+  /** 图片只显示缩略图，点开看大图。 */
+  imageThumbnails?: boolean;
   style?: any;
   styles?: Record<string, any>;
   onLinkError?: (error: unknown) => void;
@@ -2852,6 +3000,31 @@ export function SmeltMarkdown(props: {
   const preview = signal<ImagePreview | null>(null);
   // 点过图才挂预览：多数段落从不点图，不必各挂一个。
   const previewMounted = computed((prev: boolean | undefined) => Boolean(prev) || preview() != null);
+  const fileLink = (url: string) =>
+    parseFileLink(pathStyle(props.machine ?? null), url, props.cwd ?? null);
+  const pressFile = (
+    file: { path: string; line: number | null },
+    modifiers: FileLinkPress["modifiers"],
+  ) => {
+    const machine = props.machine ?? null;
+    if (props.onFileLinkPress) {
+      props.onFileLinkPress({ machine, path: file.path, line: file.line ?? null, modifiers });
+      return;
+    }
+    openFile({ machine, path: file.path, line: file.line }).catch((error) => {
+      if (props.onLinkError) props.onLinkError(error);
+      else console.error("[smelt/sdk] openFile failed:", error);
+    });
+  };
+  const textWidth = signal<number | null>(null);
+  /** 图片在正文里的地址 → 能显示的地址。 */
+  const shownImages = new Map<string, string>();
+  const pressImage = (src: string) => {
+    const shown = shownImages.get(src);
+    const file = shown == null ? fileLink(src) : null;
+    if (file) pressFile(file, {});
+    else preview.set({ src: shown ?? src, copy: src.startsWith("data:") ? { data_uri: src } : null });
+  };
   return (
     <>
       <TextView
@@ -2863,25 +3036,28 @@ export function SmeltMarkdown(props: {
         links="report"
         extensions={MERMAID_EXTENSIONS}
         renderCustom={renderMermaidCustom}
+        renderImage={(image: TextViewImage) => (
+          <MarkdownImage
+            image={image}
+            machine={props.machine ?? null}
+            path={fileLink(image.src)?.path ?? null}
+            textWidth={textWidth}
+            thumbnail={props.imageThumbnails ?? false}
+            onShown={(src) => {
+              if (src) shownImages.set(image.src, src);
+              else shownImages.delete(image.src);
+            }}
+          />
+        )}
         styles={tvStyles()}
         style={rootStyle()}
+        onLayout={({ bounds }: any) => textWidth.set(bounds.size.width)}
         onLinkPress={(event: { url?: string; modifiers?: FileLinkPress["modifiers"] }) => {
           const url = event?.url ?? "";
           if (!url || url.startsWith("#")) return;
-          const machine = props.machine ?? null;
-          const parsed = parseFileLink(pathStyle(machine), url, props.cwd ?? null);
-          if (parsed && props.onFileLinkPress) {
-            props.onFileLinkPress({
-              machine,
-              path: parsed.path,
-              line: parsed.line ?? null,
-              modifiers: event?.modifiers ?? {},
-            });
-          } else if (parsed) {
-            openFile({ machine, path: parsed.path, line: parsed.line }).catch((error) => {
-              if (props.onLinkError) props.onLinkError(error);
-              else console.error("[smelt/sdk] openFile failed:", error);
-            });
+          const parsed = fileLink(url);
+          if (parsed) {
+            pressFile(parsed, event?.modifiers ?? {});
           } else {
             openUrl(url).catch((error) => {
               if (props.onLinkError) props.onLinkError(error);
@@ -2891,7 +3067,7 @@ export function SmeltMarkdown(props: {
         }}
         onImagePress={(event: { image?: { src?: string } }) => {
           const src = event?.image?.src ?? "";
-          if (src) preview.set({ src, copy: src.startsWith("data:") ? { data_uri: src } : null });
+          if (src) pressImage(src);
         }}
       />
       <If when={previewMounted()}>
