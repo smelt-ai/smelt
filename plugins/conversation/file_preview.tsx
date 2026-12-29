@@ -1,11 +1,12 @@
 // 对话里的文件链接：单击预览（本机的视频、PDF 这类直接交给系统快速查看，其余在弹窗里只读看），
 // ⌘ 单击（其它系统 Ctrl）在文件视图里定位。弹窗挂在每段 Markdown 自己身上，同一时刻只开一个。
-import { cleanup, computed, Image, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
 import {
   blobUrl,
   callDetail,
   DIALOG_SURFACE_CLASS,
   fetchFile,
+  imageZoom,
   localOs,
   openFile,
   openPath,
@@ -18,6 +19,8 @@ import {
   SmeltEditor,
   SmeltIcon,
   SmeltMarkdown,
+  SmeltZoomBadge,
+  SmeltZoomImage,
   theme,
 } from "smelt/sdk";
 import type { BlobAt, FileLinkPress } from "smelt/sdk";
@@ -270,6 +273,7 @@ function FilePreviewBody(props: {
   });
   const textUrl = blobUrl(textBlob);
   const imageUrl = blobUrl(imageBlob);
+  const zoom = imageZoom();
   const title = relativePathToCwd(target.path, target.cwd) + (target.line != null ? `:${target.line}` : "");
 
   const attempt = (action: () => Promise<void>, close = false) => {
@@ -318,6 +322,7 @@ function FilePreviewBody(props: {
             onPress={() => showSource.set(!showSource())}
           />
         </If>
+        <SmeltZoomBadge zoom={zoom} />
         <If when={isMac}>
           <SmeltButton
             variant="quiet"
@@ -416,8 +421,8 @@ function FilePreviewBody(props: {
           </Centered>
         </If>
         <If when={imageBlob() != null}>
-          <View style={{ flex: 1, padding: 16, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-            <Image src={imageUrl() ?? ""} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+          <View style={{ flex: 1, minHeight: 0, padding: 16 }}>
+            <SmeltZoomImage src={imageUrl() ?? ""} zoom={zoom} />
           </View>
         </If>
         <If when={textBlob() != null && showSource()}>

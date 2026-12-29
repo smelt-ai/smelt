@@ -11,7 +11,8 @@ use std::{
 };
 
 use gpui::{
-    AnyWindowHandle, App, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+    AnyWindowHandle, App, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
 use nsh_core::element::description::SetDescription;
 use nsh_core::host_channel::{HostAnswer, HostBlob};
@@ -159,9 +160,12 @@ fn cmd_click_on_a_file_link_opens_the_conversation_preview(cx: &mut TestAppConte
     fs::create_dir_all(cwd.join("out")).unwrap();
     let file = cwd.join("out").join("notes.txt");
     fs::write(&file, "hello").unwrap();
+    fs::write(cwd.join("out/garden.png"), "").unwrap();
 
     let session = Arc::new(Session {
-        replay: "\x1b]8;id=a;out/notes.txt:3\x07Overview of the garden\x1b]8;;\x07\r\n".repeat(20),
+        replay: "\x1b]8;id=a;out/notes.txt:3\x07Overview of the garden\x1b]8;;\x07\r\n".repeat(10)
+            + &"\x1b]8;id=b;out/garden.png\x07Whole garden, seen from above\x1b]8;;\x07\r\n"
+                .repeat(10),
     });
     cx.update(|cx| {
         smelt_ui::init(cx);
@@ -194,6 +198,20 @@ fn cmd_click_on_a_file_link_opens_the_conversation_preview(cx: &mut TestAppConte
                 .lock()
                 .unwrap()
                 .push(json!([data["machine"], data["method"], data["params"]]));
+            let image = data["params"]["path"]
+                .as_str()
+                .is_some_and(|path| path.ends_with(".png"));
+            if image {
+                call.answer(HostAnswer {
+                    value: json!({"ok": true, "value": {"content": {"kind": "image", "mime": "image/png", "data": null}}}),
+                    blobs: vec![HostBlob {
+                        at: "/value/content/data".into(),
+                        bytes: include_bytes!("../../../assets/icon-1024.png").to_vec().into(),
+                        mime: "image/png".into(),
+                    }],
+                });
+                return;
+            }
             call.answer(HostAnswer {
                 value: json!({"ok": true, "value": {"content": {"kind": "text", "text": null}}}),
                 blobs: vec![HostBlob {
@@ -312,5 +330,57 @@ fn cmd_click_on_a_file_link_opens_the_conversation_preview(cx: &mut TestAppConte
         tree(cx).contains(title.trim_matches('"')),
         "松手把预览关掉了"
     );
+
+    // 图片能双击放大，和看大图一样。
+    let until = |cx: &mut VisualTestContext, what: &str, shown: bool| {
+        let begin = Instant::now();
+        while tree(cx).contains(what) != shown {
+            assert!(
+                begin.elapsed() < Duration::from_secs(10),
+                "{what} 应该{}；errors={:?}；{}",
+                if shown { "出现" } else { "消失" },
+                errors.lock().unwrap(),
+                tree(cx),
+            );
+            settle(cx);
+        }
+    };
+    cx.simulate_keystrokes("escape");
+    until(cx, title.trim_matches('"'), false);
+    cx.simulate_click(point(px(60.), px(280.)), Modifiers::command());
+    until(cx, "garden.png", true);
+    let center = cx.update(|window, _| {
+        let size = window.viewport_size();
+        point(size.width / 2., size.height / 2.)
+    });
+    // 图片什么时候排好版没有事件可等：双击直到倍率出来。
+    let begin = Instant::now();
+    while !tree(cx).contains("\"300%\"") {
+        assert!(
+            begin.elapsed() < Duration::from_secs(10),
+            "双击没放大；{}",
+            tree(cx)
+        );
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                position: center,
+                button: MouseButton::Left,
+                click_count,
+                ..MouseDownEvent::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: center,
+                button: MouseButton::Left,
+                click_count,
+                ..MouseUpEvent::default()
+            });
+        }
+        for _ in 0..60 {
+            if tree(cx).contains("\"300%\"") {
+                break;
+            }
+            settle(cx);
+        }
+    }
     assert!(errors.lock().unwrap().is_empty(), "{errors:?}");
 }

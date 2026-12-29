@@ -137,6 +137,7 @@
 | `SmeltDisclosure`、`SmeltDisclosureChevron` | 展开收起 |
 | `SmeltMarkdown` | Markdown |
 | `SmeltImagePreview`、`ImagePreview` | 看大图 |
+| `SmeltZoomImage`、`SmeltZoomBadge`、`imageZoom`、`ImageZoom` | 能双指、双击缩放的图片和它的倍率按钮 |
 | `SmeltEditor` | 代码编辑器 |
 | `SmeltDiffView` | 差异 |
 | `SmeltWindowBar` | 自己画顶栏时让出红绿灯 |

@@ -7,7 +7,8 @@
 //! 4. Git 改动树（同样使用 `ContextMenu`）能渲染改动文件行；
 //! 5. 打开的正文以 Blob 交给编辑器，存盘时宿主收到的就是编辑器里的正文；
 //! 6. 右键「新建文件…」在树里就地起名，回车后只新建、不覆盖，并打开它；
-//! 7. 右键「复制」再「粘贴」到原处：重名时按访达的规矩另起名，不覆盖。
+//! 7. 右键「复制」再「粘贴」到原处：重名时按访达的规矩另起名，不覆盖；
+//! 8. 打开的图片能双击放大。
 
 use std::{
     io::{BufRead as _, BufReader, Write as _},
@@ -42,6 +43,9 @@ use smelt_plugin_api::{
         workspace_directory::WorkspaceDirectory,
     },
 };
+
+/// 1×1 的图。
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 /// 离线时发出的请求先挂住，测试放行后以断线失败。用来固定「失败晚于重连事件到达」这个先后：
 /// 机器慢时就是这样，插件若把这种失败记下来，重连后目录会永远停在 Loading…。
@@ -184,7 +188,8 @@ impl Host for FilesTestHost {
                             "/work/smelt" => json!({
                                 "entries": [
                                     { "name": "crates", "kind": "dir" },
-                                    { "name": "Cargo.toml", "kind": "file" }
+                                    { "name": "Cargo.toml", "kind": "file" },
+                                    { "name": "shot.png", "kind": "file" }
                                 ]
                             }),
                             "/work/smelt/crates" => json!({
@@ -197,14 +202,19 @@ impl Host for FilesTestHost {
                     }
                     "file.open" => {
                         let path = params["path"].as_str().unwrap_or("").to_owned();
+                        let image = path.ends_with(".png");
                         opened_files.lock().unwrap().push(path);
-                        json!({
-                            "content": {
-                                "kind": "text",
-                                "text": "[workspace]\nmembers = []\n",
-                                "version": "v1"
-                            }
-                        })
+                        if image {
+                            json!({ "content": { "kind": "image", "mime": "image/png", "data": PNG } })
+                        } else {
+                            json!({
+                                "content": {
+                                    "kind": "text",
+                                    "text": "[workspace]\nmembers = []\n",
+                                    "version": "v1"
+                                }
+                            })
+                        }
                     }
                     "file.save" => {
                         saved_texts.lock().unwrap().push(params["text"].clone());
@@ -802,6 +812,52 @@ fn files_tree_renders_and_interacts_after_async_load(cx: &mut TestAppContext) {
             ),
         ],
     );
+
+    wait_for(cx, "粘贴后菜单关上", |cx| {
+        !has_a11y_text(cx, "Copy file path")
+    });
+    // shot.png 就在 Cargo.toml 下面一行。
+    let shot = row2_after_breadcrumb + point(px(0.), px(24.));
+    cx.simulate_mouse_move(shot, None, Modifiers::default());
+    cx.simulate_click(shot, Modifiers::default());
+    wait_for(cx, "打开 shot.png", |_| {
+        opened_files
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p == "/work/smelt/shot.png")
+    });
+    // 右侧面板里文件树左边那一条。
+    let image = point(px(935.), px(450.));
+    // 图片什么时候排好版没有事件可等：双击直到倍率出来。
+    wait_for(cx, "双击图片放大", |cx| {
+        if has_a11y_text(cx, "300%") {
+            return true;
+        }
+        for click_count in [1, 2] {
+            cx.simulate_event(gpui::MouseDownEvent {
+                position: image,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                position: image,
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            });
+        }
+        for _ in 0..60 {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+            if has_a11y_text(cx, "300%") {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    });
 
     shell.update(cx, |shell, cx| shell.shutdown(cx));
 }

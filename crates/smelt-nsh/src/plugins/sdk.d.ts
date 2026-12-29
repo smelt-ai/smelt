@@ -1,5 +1,5 @@
 import type { Signal } from "../nsh/index";
-import type { AccessibilityRole, Bounds, InputRef, JSX, StyleProp, SubmitBehavior, TextStyle, ViewStyle } from "../nsh/types";
+import type { AccessibilityRole, Bounds, InputRef, JSX, ScrollRef, StyleProp, SubmitBehavior, TextStyle, ViewStyle } from "../nsh/types";
 import type { Collapsible, ContextMenu, Dialog, Menu, Popover, Select, Tooltip } from "../nsh/base";
 
 export type LocalizedText = string | Record<string, string>;
@@ -1021,6 +1021,24 @@ export declare function SmeltImagePreview(props: {
   image: () => ImagePreview | null;
   onClose: () => void;
 }): JSX.Element;
+
+/** 一张图的缩放：`<SmeltZoomImage>` 改它，`<SmeltZoomBadge>` 显示它，两个可以放在不同的地方。 */
+export interface ImageZoom {
+  scale: () => number;
+  /** 回到适应显示框。 */
+  fit(): void;
+  /** 由 `<SmeltZoomImage>` 接管。 */
+  attach(scroll: ScrollRef | undefined): void;
+  report(scale: number): void;
+}
+
+export declare function imageZoom(): ImageZoom;
+
+/** 适应显示框的一张图，双指或双击缩放。换了 `src` 从头适应。 */
+export declare function SmeltZoomImage(props: { src: string; zoom: ImageZoom }): JSX.Element;
+
+/** 放大后显示倍率，点一下还原；没放大时不占地方。 */
+export declare function SmeltZoomBadge(props: { zoom: ImageZoom }): JSX.Element;
 
 export declare function SmeltEditor(props: {
   editorRef?: (api: any) => void;
