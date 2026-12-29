@@ -11,6 +11,7 @@ import {
   currentTheme,
   machineMetaEntry,
   MENU_ITEM_CLASS,
+  openPath,
   run,
   SmeltButton,
   SmeltContextMenu,
@@ -22,6 +23,8 @@ import {
   stableMemo,
   t,
 } from "smelt/sdk";
+import { FilePreview, pressFileLink } from "smelt/conversation";
+import type { FilePreviewTarget } from "smelt/conversation";
 import { terminalPaneKey, terminalWriteErrorKey } from "./model.js";
 
 const TERMINAL_MENU = "smelt.terminal/menu";
@@ -216,6 +219,7 @@ function TerminalSession(props: {
   const clipboardText = signal<string | null>(null);
   const contributedItems = signal<ContributedMenuItem[]>([]);
   const menuFailure = signal<string | null>(null);
+  const previewTarget = signal<FilePreviewTarget | null>(null);
 
   const effectiveFocusSeq = computed(() => (props.focusSeq ?? 0) + localFocusSeq());
 
@@ -240,6 +244,21 @@ function TerminalSession(props: {
   const stepSearch = (backward: boolean) => {
     const q = searchQuery();
     searchStepProp.set({ seq: ++nextSearchStepSeq, query: q, backward });
+  };
+
+  const pressFile = (link: { path: string; line: number | null; is_dir: boolean }) => {
+    if (link.is_dir) {
+      void openPath(link.path).catch((error) => {
+        void run(NOTIFY_CMD, { subtitle: t("error.title"), body: errText(error) }).catch(() => {});
+      });
+      return;
+    }
+    // 终端里 ⌘ 是「点链接」本身，不是「在文件视图里定位」，所以不往下传。
+    pressFileLink(
+      { machine, path: link.path, line: link.line, modifiers: {} },
+      props.spec?.cwd ?? null,
+      previewTarget.set,
+    );
   };
 
   const loadContextMenu = async () => {
@@ -323,6 +342,7 @@ function TerminalSession(props: {
               onSelectionChange={(ev: { text?: string | null }) => {
                 selection.set(typeof ev?.text === "string" && ev.text.length > 0 ? ev.text : null);
               }}
+              onFileLinkPress={pressFile}
               style={{ flex: 1, width: "100%", height: "100%" }}
             />
           </View>
@@ -351,6 +371,8 @@ function TerminalSession(props: {
           <ContributedEntries items={contributedItems()} onRun={runContributed} />
         </If>
       </SmeltContextMenu>
+
+      <FilePreview target={previewTarget} onChange={previewTarget.set} />
 
       {/* Cmd+F 终端内搜索条：叠在右上角，不抢网格布局 */}
       <If when={searchOpen()}>

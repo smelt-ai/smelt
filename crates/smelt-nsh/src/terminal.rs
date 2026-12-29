@@ -16,6 +16,7 @@
 //! - `searchOpen`: `{}`
 //! - `searchStatus`: `{ current: number, total: number }`
 //! - `selectionChange`: `{ text: string | null }`
+//! - `fileLinkPress`: `{ path: string, line: number | null, is_dir: boolean }`（Cmd+点击文件链接；网址由画布直接打开）
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -95,6 +96,12 @@ fn event_handler(cx: ComponentContext) -> TerminalEventHandler {
         }
         TerminalCanvasEvent::SelectionChanged(text) => {
             cx.emit("selectionChange", json!({ "text": text }));
+        }
+        TerminalCanvasEvent::FileLinkPress { path, line, is_dir } => {
+            cx.emit(
+                "fileLinkPress",
+                json!({ "path": path, "line": line, "is_dir": is_dir }),
+            );
         }
     })
 }

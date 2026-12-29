@@ -90,6 +90,13 @@ pub enum TerminalCanvasEvent {
         total: usize,
     },
     SelectionChanged(Option<String>),
+    FileLinkPress {
+        path: String,
+        /// 1 基行号。
+        line: Option<u32>,
+        /// 远程机器上的查不到，总是 false。
+        is_dir: bool,
+    },
 }
 
 pub type TerminalEventHandler = Rc<dyn Fn(TerminalCanvasEvent)>;

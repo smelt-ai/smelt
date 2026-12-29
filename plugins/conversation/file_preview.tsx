@@ -90,10 +90,6 @@ export function LinkedMarkdown(props: {
   styles?: Record<string, any>;
 }) {
   const target = signal<FilePreviewTarget | null>(null);
-  // 开过一次才挂弹窗：多数消息从不点链接，不必各挂一个；关上时留着上一次的，淡出途中不变样。
-  const shown = computed(
-    (prev: FilePreviewTarget | null | undefined) => target() ?? prev ?? null,
-  );
   return (
     <>
       <SmeltMarkdown
@@ -106,14 +102,28 @@ export function LinkedMarkdown(props: {
         styles={props.styles}
         onFileLinkPress={(link) => pressFileLink(link, props.cwd ?? null, target.set)}
       />
-      <If when={shown() != null}>
-        <FilePreviewDialog
-          target={target}
-          onNavigate={(next) => target.set(next)}
-          onClose={() => target.set(null)}
-        />
-      </If>
+      <FilePreview target={target} onChange={target.set} />
     </>
+  );
+}
+
+/** 文件预览弹窗：`target` 有值就开着，配合 `pressFileLink` 用。 */
+export function FilePreview(props: {
+  target: () => FilePreviewTarget | null;
+  onChange: (target: FilePreviewTarget | null) => void;
+}) {
+  // 开过一次才挂弹窗：多数地方从不点链接，不必各挂一个；关上时留着上一次的，淡出途中不变样。
+  const shown = computed(
+    (prev: FilePreviewTarget | null | undefined) => props.target() ?? prev ?? null,
+  );
+  return (
+    <If when={shown() != null}>
+      <FilePreviewDialog
+        target={props.target}
+        onNavigate={(next) => props.onChange(next)}
+        onClose={() => props.onChange(null)}
+      />
+    </If>
   );
 }
 

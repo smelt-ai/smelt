@@ -7,6 +7,27 @@ use smelt_model::runtime_path::PathStyle;
 
 use crate::terminal::Cell;
 
+/// 链接点开是什么。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LinkTarget {
+    Url(String),
+    /// 会话所在机器上的绝对路径，和 1 基行号。
+    File {
+        path: String,
+        line: Option<u32>,
+    },
+}
+
+/// 会话所在的机器和目录，解析文件链接用。
+#[derive(Clone, Copy)]
+pub(crate) struct LinkContext<'a> {
+    /// 本机才能查文件在不在。
+    pub local: bool,
+    pub path_style: PathStyle,
+    /// 会话启动时的目录。
+    pub cwd: Option<&'a str>,
+}
+
 /// 网址遇到这些字符一定结束。取自 VS Code 的 `linkComputer.ts`，补了它没列的 `！？“”【】《》`；
 /// 手机端 `bare_url.dart` 有同一份。
 const FULLWIDTH_STOPS: &str = "、。｡､，．：；！？‘’“”〈〉《》「」『』【】〔〕（）［］｛｝｢｣｀～…";
@@ -121,26 +142,39 @@ fn spelled_len(cells: &[Cell], text: &str) -> Option<usize> {
     rest.is_empty().then_some(cells.len())
 }
 
-/// OSC 8 的目标能打开什么：本机存在的文件给绝对路径，网址原样返回，其余不可点。
+/// OSC 8 的目标点开是什么；本机不存在的文件和认不出的写法不可点。
 ///
 /// 协议要求目标是完整 URI，但 Claude Code 会把 Markdown 里的相对路径原样写进来，
 /// 所以按对话里文件链接的同一套规则补全。
-pub(crate) fn osc8_target(uri: &str, local_files: bool, cwd: Option<&str>) -> Option<String> {
-    if let Some(file) = parse_file_link(uri, cwd, PathStyle::LOCAL) {
-        return (local_files && std::path::Path::new(&file.path).exists()).then_some(file.path);
+pub(crate) fn osc8_target(uri: &str, at: LinkContext) -> Option<LinkTarget> {
+    if let Some(file) = parse_file_link(uri, at.cwd, at.path_style) {
+        let line = file.line();
+        return (!at.local || std::path::Path::new(&file.path).exists()).then_some(
+            LinkTarget::File {
+                path: file.path,
+                line,
+            },
+        );
     }
     let is_url = uri.starts_with("mailto:")
         || uri
             .split_once("://")
             .is_some_and(|(scheme, _)| !scheme.eq_ignore_ascii_case("file"));
-    is_url.then(|| uri.to_string())
+    is_url.then(|| LinkTarget::Url(uri.to_string()))
 }
 
 /// 合并 URL + 本地文件路径的可点链接，供悬停高亮和点击共用。
-pub(crate) fn find_links(row: &[Cell]) -> Vec<(usize, usize, String)> {
-    let mut out = find_urls(row);
-    out.extend(find_paths(row));
-    out
+///
+/// 路径只在本机终端里认：正文里带斜杠的不一定是路径，远程的又没法查在不在。
+pub(crate) fn find_links(row: &[Cell], local: bool) -> Vec<(usize, usize, LinkTarget)> {
+    let urls = find_urls(row)
+        .into_iter()
+        .map(|(a, b, url)| (a, b, LinkTarget::Url(url)));
+    let paths = if local { find_paths(row) } else { Vec::new() };
+    let files = paths
+        .into_iter()
+        .map(|(a, b, path)| (a, b, LinkTarget::File { path, line: None }));
+    urls.chain(files).collect()
 }
 
 /// 在一行里找出所有本地文件路径（绝对路径 / `~/` 开头），返回 (起列, 止列含, 展开后的

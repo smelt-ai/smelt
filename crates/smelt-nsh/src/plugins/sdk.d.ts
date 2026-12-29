@@ -186,6 +186,7 @@ export declare const SmeltNativeTerminal: (props: {
   onSearchOpen?: (event: unknown) => void;
   onSearchStatus?: (event: { current?: number; total?: number }) => void;
   onSelectionChange?: (event: { text?: string | null }) => void;
+  onFileLinkPress?: (event: { path: string; line: number | null; is_dir: boolean }) => void;
 }) => JSX.Element;
 
 export declare const nativeApi: typeof import("./host").Smelt;

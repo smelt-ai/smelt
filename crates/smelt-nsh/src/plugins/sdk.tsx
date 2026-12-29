@@ -93,6 +93,7 @@ export const SmeltNativeTerminal = nativeComponent("smelt.terminal", {
     "searchOpen",
     "searchStatus",
     "selectionChange",
+    "fileLinkPress",
   ],
 }) as any;
 

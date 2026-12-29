@@ -13,7 +13,7 @@ use smelt_plugin_api::RuntimeKey;
 use smelt_plugin_api::model::daemon_state::RuntimePresence;
 use smol::Timer;
 
-use crate::links::{find_links, find_urls, osc8_target};
+use crate::links::{LinkContext, LinkTarget, find_links, osc8_target};
 use crate::terminal::{self, Terminal};
 use crate::{TerminalCanvasEvent, TerminalEventHandler};
 use smelt_plugin_api::model::kitty_graphics::{MILLI_CELLS, source_size};
@@ -130,7 +130,7 @@ pub(crate) struct TerminalView {
     /// 上一帧的焦点状态，用来把「焦点变了」这件事上报给应用（DEC 1004，见 report_focus）。
     was_focused: bool,
     /// 上一帧的网格快照，渲染和命中测试共用（Zed 同样把 last_content 缓存在 model 上）。
-    /// snapshot() 会把整个网格连同颜色/属性 clone 一遍，而 url_at / link_range_at /
+    /// snapshot() 会把整个网格连同颜色/属性 clone 一遍，而 link_target_at / link_range_at /
     /// char_steps_between 都是鼠标事件里调的——按住 Cmd 划过屏幕时每个 move 事件都全量
     /// clone 一次实在太浪费。鼠标事件必然发生在刚渲染过的终端上，用上一帧足够。
     last_frame: Option<Rc<terminal::Frame>>,
@@ -748,33 +748,31 @@ impl TerminalView {
             .count()
     }
 
-    /// 点击单元处若落在某个链接上，返回该目标：网址，或本机文件的绝对路径。软换行截断的
+    fn link_context(&self, cx: &App) -> LinkContext<'_> {
+        LinkContext {
+            local: self.machine == RuntimeKey::Local,
+            path_style: smelt_plugin_api::host(cx).path_style(&self.machine, cx),
+            cwd: self.cwd.as_deref(),
+        }
+    }
+
+    /// 点击单元处若落在某个链接上，返回该目标。软换行截断的
     /// 长链接会被自动跨行拼起来（见 [`link_at`]），不会因为正好卡在断行处就点出被截断的
     /// 错误地址（#21）。
-    fn url_at(&self, (r, c): (usize, usize)) -> Option<String> {
+    fn link_target_at(&self, (r, c): (usize, usize), cx: &App) -> Option<LinkTarget> {
         let frame = self.last_frame.as_ref()?;
-        link_at(
-            frame,
-            r,
-            c,
-            self.machine == RuntimeKey::Local,
-            self.cwd.as_deref(),
-        )
-        .map(|(_, url)| url)
+        link_at(frame, r, c, self.link_context(cx)).map(|(_, target)| target)
     }
 
     /// 单元处链接跨越的所有物理行区间 [(行, 起列, 止列), ...]，用于悬停高亮——软换行的
     /// 链接可能横跨好几行，每行各给一段列区间。
-    fn link_range_at(&self, (r, c): (usize, usize)) -> Option<Vec<(usize, usize, usize)>> {
+    fn link_range_at(
+        &self,
+        (r, c): (usize, usize),
+        cx: &App,
+    ) -> Option<Vec<(usize, usize, usize)>> {
         let frame = self.last_frame.as_ref()?;
-        link_at(
-            frame,
-            r,
-            c,
-            self.machine == RuntimeKey::Local,
-            self.cwd.as_deref(),
-        )
-        .map(|(segs, _)| segs)
+        link_at(frame, r, c, self.link_context(cx)).map(|(segs, _)| segs)
     }
 }
 
@@ -795,7 +793,7 @@ fn wrapped_line_range(frame: &terminal::Frame, r: usize) -> (usize, usize) {
     (first, last)
 }
 
-/// 单元处的链接：命中的物理行区间列表 + 目标 URL/路径。
+/// 单元处的链接：命中的物理行区间列表 + 目标。
 ///
 /// **先看 OSC 8**（`Cell::link`，终端协议层的链接）：`eza` / `gh` / `cargo` 这类输出里，
 /// 可见文本往往只是标题、真正的 URL 藏在协议里，正则扫可见文本根本找不到。没有 OSC 8
@@ -805,18 +803,9 @@ fn wrapped_line_range(frame: &terminal::Frame, r: usize) -> (usize, usize) {
 /// 链接，最后把命中的缓冲区下标切回各物理行的列区间——否则打印的长链接卡在换行处就
 /// 会被从中间切断，点出来的是被截断的错误地址（#21）。
 type LinkRowRange = (usize, usize, usize);
-type TerminalLink = (Vec<LinkRowRange>, String);
+type TerminalLink = (Vec<LinkRowRange>, LinkTarget);
 
-/// `local_files`：终端的 shell 是不是在本机。远程终端里的路径和 `file:` 链接指向
-/// 另一台机器，本机既判断不了存不存在，打开的也是本机同路径的文件，所以只认网址。
-/// `cwd`：会话启动时的目录，用来补全 OSC 8 里的相对路径。
-fn link_at(
-    frame: &terminal::Frame,
-    r: usize,
-    c: usize,
-    local_files: bool,
-    cwd: Option<&str>,
-) -> Option<TerminalLink> {
+fn link_at(frame: &terminal::Frame, r: usize, c: usize, at: LinkContext) -> Option<TerminalLink> {
     let (first, last) = wrapped_line_range(frame, r);
     let mut buf: Vec<terminal::Cell> = Vec::new();
     let mut starts: Vec<usize> = Vec::with_capacity(last - first + 2);
@@ -833,7 +822,7 @@ fn link_at(
         return None;
     }
 
-    let (a, b, url) = if let Some(uri) = buf.get(idx).and_then(|cell| cell.link.clone()) {
+    let (a, b, target) = if let Some(uri) = buf.get(idx).and_then(|cell| cell.link.clone()) {
         // 同一个链接铺在连续若干格上（可能跨行），向两侧扩到 uri 变化为止。
         let same = |i: usize| buf.get(i).and_then(|x| x.link.as_deref()) == Some(&*uri);
         let mut a = idx;
@@ -844,15 +833,11 @@ fn link_at(
         while b + 1 < buf.len() && same(b + 1) {
             b += 1;
         }
-        (a, b, osc8_target(&uri, local_files, cwd)?)
+        (a, b, osc8_target(&uri, at)?)
     } else {
-        let links = if local_files {
-            find_links(&buf)
-        } else {
-            find_urls(&buf)
-        };
-        let (a, b, url) = links.into_iter().find(|&(a, b, _)| idx >= a && idx <= b)?;
-        (a, b, url)
+        find_links(&buf, at.local)
+            .into_iter()
+            .find(|&(a, b, _)| idx >= a && idx <= b)?
     };
 
     // 把缓冲区下标区间 [a, b] 切回各物理行的列区间，供悬停高亮逐行绘制。
@@ -869,7 +854,7 @@ fn link_at(
             segs.push((row_idx, lo - row_start, hi - row_start));
         }
     }
-    Some((segs, url))
+    Some((segs, target))
 }
 
 /// 输入法（IME）支持：中文等需要合成的输入走这里，最终提交的文字通过
@@ -1066,7 +1051,7 @@ impl Render for TerminalView {
             }
         }
 
-        // 这一帧的网格：渲染和命中测试（url_at / link_range_at / char_steps_between）共用，
+        // 这一帧的网格：渲染和命中测试（link_target_at / link_range_at / char_steps_between）共用，
         // 见 last_frame 字段注释。
         let frame = Rc::new(self.terminal.snapshot());
         self.last_frame = Some(frame.clone());
@@ -1269,12 +1254,18 @@ impl Render for TerminalView {
                     };
                     // Cmd+点击打开链接
                     if ev.modifiers.platform
-                        && let Some(url) = this.url_at(cell) {
-                            let path = std::path::Path::new(&url);
-                            if path.is_absolute() {
-                                cx.open_with_system(path);
-                            } else {
-                                cx.open_url(&url);
+                        && let Some(target) = this.link_target_at(cell, cx) {
+                            match target {
+                                LinkTarget::Url(url) => cx.open_url(&url),
+                                LinkTarget::File { path, line } => {
+                                    let is_dir = this.machine == RuntimeKey::Local
+                                        && std::path::Path::new(&path).is_dir();
+                                    this.emit_event(TerminalCanvasEvent::FileLinkPress { path, line, is_dir });
+                                }
+                            }
+                            // 点开的窗口会拿走焦点，之后松开 Cmd 这里收不到。
+                            if this.hover_url.take().is_some() {
+                                cx.notify();
                             }
                             return;
                         }
@@ -1369,7 +1360,7 @@ impl Render for TerminalView {
                     }
                     // 按住 Cmd 悬停链接：记录链接范围（用于高亮 + 手型）
                     let hl = if ev.modifiers.platform {
-                        this.link_range_at(cell)
+                        this.link_range_at(cell, cx)
                     } else {
                         None
                     };
@@ -1385,7 +1376,7 @@ impl Render for TerminalView {
             .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, window, cx| {
                 let hl = if ev.modifiers.platform {
                     this.cell_in_grid(window.mouse_position(), window)
-                        .and_then(|cell| this.link_range_at(cell))
+                        .and_then(|cell| this.link_range_at(cell, cx))
                 } else {
                     None
                 };
@@ -2445,10 +2436,35 @@ mod tests {
         CellStyle, SCROLLBAR_THUMB_MIN, bg_spans, keystroke_to_bytes, link_at, scrollbar_thumb,
         terminal_event_needs_redraw, text_batches, visible_end,
     };
-    use crate::links::{cells_to_token, expand_existing_path, trim_autolinks};
+    use crate::links::{
+        LinkContext, LinkTarget, cells_to_token, expand_existing_path, trim_autolinks,
+    };
     use crate::terminal;
     use crate::terminal::Cell;
     use gpui::{Keystroke, Modifiers};
+    use smelt_plugin_api::model::runtime_path::PathStyle;
+
+    const LOCAL: LinkContext<'static> = LinkContext {
+        local: true,
+        path_style: PathStyle::LOCAL,
+        cwd: None,
+    };
+    const REMOTE: LinkContext<'static> = LinkContext {
+        local: false,
+        path_style: PathStyle::Posix,
+        cwd: Some("/srv/app"),
+    };
+
+    fn url(url: &str) -> LinkTarget {
+        LinkTarget::Url(url.into())
+    }
+
+    fn file(path: &str, line: Option<u32>) -> LinkTarget {
+        LinkTarget::File {
+            path: path.into(),
+            line,
+        }
+    }
 
     /// 默认样式：bg = None 表示「终端默认底色」（不画底色矩形）。
     const PLAIN: CellStyle = CellStyle {
@@ -2622,96 +2638,93 @@ mod tests {
         let frame = single_row_frame(cells);
 
         assert_eq!(
-            link_at(&frame, 0, 3, true, None),
-            Some((vec![(0, 3, 4)], "https://example.com/notes".to_string())),
+            link_at(&frame, 0, 3, LOCAL),
+            Some((vec![(0, 3, 4)], url("https://example.com/notes"))),
             "命中 OSC 8：范围覆盖挂着同一 URI 的连续格子"
         );
         assert_eq!(
-            link_at(&frame, 0, 4, true, None),
-            link_at(&frame, 0, 3, true, None),
+            link_at(&frame, 0, 4, LOCAL),
+            link_at(&frame, 0, 3, LOCAL),
             "同一链接内任意一格结果相同"
         );
         assert_eq!(
-            link_at(&frame, 0, 0, true, None),
+            link_at(&frame, 0, 0, LOCAL),
             None,
             "没挂链接、可见文本也不是 URL 的格子：没有链接"
         );
     }
 
-    /// 远程终端：路径和 `file:` 链接在另一台机器上，不能当本机文件打开；网址照常。
+    /// 远程终端：正文里的路径没法查在不在，不可点；网址照常。
     ///
     /// 路径写成 `~/`：展开后是当前用户主目录，测试机上该目录存在，本机终端才认它可点。
     #[test]
-    fn remote_terminals_only_link_urls() {
-        use std::sync::Arc;
+    fn remote_terminals_do_not_guess_paths_in_text() {
         let path = "~/";
-        let url = "https://a.b/c";
-        let mut cells = row(&format!("{path} {url} x"));
-        // 「x」挂着远程 `eza` 这类程序给的文件超链接。
-        let last = cells.len() - 1;
-        cells[last].link = Some(Arc::from("file://gs-wynn/etc/hosts"));
-        let frame = single_row_frame(cells);
+        let address = "https://a.b/c";
+        let frame = single_row_frame(row(&format!("{path} {address}")));
         let path_col = path.chars().count() - 1;
         let url_col = path.chars().count() + 1;
         let expected = expand_existing_path(path).expect("主目录存在，~/ 应可展开");
+        let target = |c, at| link_at(&frame, 0, c, at).map(|(_, target)| target);
 
-        assert_eq!(
-            link_at(&frame, 0, path_col, true, None).map(|(_, got)| got),
-            Some(expected),
-            "本机终端：存在的路径可点"
-        );
-        assert_eq!(
-            link_at(&frame, 0, path_col, false, None),
-            None,
-            "远程终端：路径不可点"
-        );
-        assert_eq!(
-            link_at(&frame, 0, url_col, false, None).map(|(_, got)| got),
-            Some(url.to_string()),
-            "远程终端：网址照常可点"
-        );
-        assert_eq!(
-            link_at(&frame, 0, last, false, None),
-            None,
-            "远程终端：file 超链接不可点"
-        );
+        assert_eq!(target(path_col, LOCAL), Some(file(&expected, None)));
+        assert_eq!(target(path_col, REMOTE), None);
+        assert_eq!(target(url_col, REMOTE), Some(url(address)));
+    }
+
+    fn osc8(uri: &str, at: LinkContext) -> Option<LinkTarget> {
+        let frame = single_row_frame(linked("俯看", uri));
+        link_at(&frame, 0, 0, at).map(|(_, target)| target)
     }
 
     /// Claude Code 把 Markdown 链接的目标原样放进 OSC 8（常是相对路径），重绘时又会换成
-    /// `file://`；两种写法都要落到同一个本机文件。
+    /// `file://`；两种写法都要落到同一个文件。
     #[test]
     fn osc8_file_targets_resolve_to_the_local_file() {
         let dir = std::env::temp_dir().join(format!("smelt-osc8-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("out")).unwrap();
-        let file = dir.join("out").join("a b.png");
-        std::fs::write(&file, "").unwrap();
-        let cwd = dir.to_str().unwrap();
-        let target = |uri: &str, local: bool| {
-            let frame = single_row_frame(linked("俯看", uri));
-            link_at(&frame, 0, 0, local, Some(cwd)).map(|(_, target)| target)
+        let png = dir.join("out").join("a b.png");
+        std::fs::write(&png, "").unwrap();
+        let at = LinkContext {
+            cwd: dir.to_str(),
+            ..LOCAL
         };
-        let slashed = file.to_str().unwrap().replace('\\', "/");
+        let png = png.to_str().unwrap();
+        let slashed = png.replace('\\', "/");
         let file_uri = format!(
             "file:///{}",
             slashed.trim_start_matches('/').replace(' ', "%20")
         );
-        let expected = Some(file.to_str().unwrap().to_string());
 
-        let relative = target("out/a b.png", true);
-        let absolute = target(&file_uri, true);
-        let missing = target("out/missing.png", true);
-        let remote = target("out/a b.png", false);
+        let relative = osc8("out/a b.png", at);
+        let absolute = osc8(&file_uri, at);
+        let with_line = osc8("out/a b.png:12", at);
+        let missing = osc8("out/missing.png", at);
         std::fs::remove_dir_all(&dir).unwrap();
 
-        assert_eq!(relative, expected, "相对路径按会话目录补全");
-        assert_eq!(absolute, expected, "file:// 还原成路径");
+        assert_eq!(relative, Some(file(png, None)), "相对路径按会话目录补全");
+        assert_eq!(absolute, Some(file(png, None)), "file:// 还原成路径");
+        assert_eq!(with_line, Some(file(png, Some(12))), "带上行号");
         assert_eq!(missing, None, "不存在的文件不可点");
-        assert_eq!(remote, None, "远程终端的相对路径不可点");
+    }
+
+    #[test]
+    fn osc8_targets_on_a_remote_machine_use_its_paths() {
         assert_eq!(
-            target("mailto:a@b.c", true).as_deref(),
-            Some("mailto:a@b.c"),
-            "不是文件的地址原样交给系统"
+            osc8("out/a.png", REMOTE),
+            Some(file("/srv/app/out/a.png", None))
         );
+        let windows = LinkContext {
+            path_style: PathStyle::Windows,
+            cwd: Some(r"C:\code"),
+            ..REMOTE
+        };
+        assert_eq!(
+            osc8("src/a.rs#L3", windows),
+            Some(file(r"C:\code\src\a.rs", Some(3)))
+        );
+        assert_eq!(osc8("file://elsewhere/etc/hosts", REMOTE), None);
+        assert_eq!(osc8("mailto:a@b.c", REMOTE), Some(url("mailto:a@b.c")));
     }
 
     /// #21 的回归测试：长链接被终端软换行截成两截，`wrapped[0] == true` 表示第 0 行
@@ -2731,10 +2744,10 @@ mod tests {
             images: Vec::new(),
         };
 
-        let full = "https://a.b/c123".to_string();
+        let full = url("https://a.b/c123");
         // 点在第 0 行最后一格（断行前）
-        let (segs, url) = link_at(&frame, 0, 7, true, None).expect("软换行前半截也应命中链接");
-        assert_eq!(url, full, "拼接后应是完整 URL，而不是被换行切断的前半截");
+        let (segs, target) = link_at(&frame, 0, 7, LOCAL).expect("软换行前半截也应命中链接");
+        assert_eq!(target, full, "拼接后应是完整 URL，而不是被换行切断的前半截");
         assert_eq!(
             segs,
             vec![(0, 0, 7), (1, 0, 7)],
@@ -2742,7 +2755,7 @@ mod tests {
         );
 
         // 点在第 1 行开头（断行后）结果应完全一致
-        assert_eq!(link_at(&frame, 1, 0, true, None), Some((segs, full)));
+        assert_eq!(link_at(&frame, 1, 0, LOCAL), Some((segs, full)));
     }
 
     /// 一行里逐格点过去，依次认出的链接目标。
@@ -2750,10 +2763,13 @@ mod tests {
         let frame = single_row_frame(row(line));
         let mut out: Vec<String> = Vec::new();
         for c in 0..frame.rows[0].len() {
-            if let Some((segs, url)) = link_at(&frame, 0, c, true, None)
+            if let Some((segs, target)) = link_at(&frame, 0, c, LOCAL)
                 && segs[0].1 == c
             {
-                out.push(url);
+                out.push(match target {
+                    LinkTarget::Url(url) => url,
+                    LinkTarget::File { path, .. } => path,
+                });
             }
         }
         out
