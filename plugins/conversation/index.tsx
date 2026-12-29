@@ -60,6 +60,8 @@ import { PromptRail, type PromptRailItem } from "./prompt_rail.tsx";
 import { SubagentDrawer } from "./subagents.tsx";
 
 export { forgetConversation } from "./conversation_model.ts";
+export { FilePreview, pressFileLink } from "./file_preview.tsx";
+export type { FilePreviewTarget } from "./file_preview.tsx";
 export type { SmeltConversationSpec, SmeltConversationStart } from "./conversation_model.ts";
 
 /** `<SmeltConversation>` 的命令式接口（`conversationRef` 给出）。 */

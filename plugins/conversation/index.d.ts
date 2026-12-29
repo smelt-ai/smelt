@@ -1,4 +1,5 @@
 import type { JSX, StyleProp, ViewStyle } from "../nsh/types";
+import type { FileLinkPress } from "./sdk";
 
 export interface SmeltConversationStart {
   fork?: {
@@ -61,5 +62,29 @@ export interface SmeltConversationProps {
  * 机器移除）时由嵌入方调用，丢掉这些状态。
  */
 export declare function forgetConversation(machine: string | null, sessionId: string): void;
+
+export interface FilePreviewTarget {
+  machine: string | null;
+  path: string;
+  line: number | null;
+  /** 显示相对路径用的目录。 */
+  cwd: string | null;
+}
+
+/**
+ * 处理一次文件链接点按：按住 ⌘（其它系统 Ctrl）在文件视图里定位，本机的视频、PDF 这类交给系统
+ * 快速查看，其余交给 `show`。
+ */
+export declare function pressFileLink(
+  link: FileLinkPress,
+  cwd: string | null,
+  show: (target: FilePreviewTarget) => void,
+): void;
+
+/** 文件预览弹窗：`target` 有值就开着。 */
+export declare function FilePreview(props: {
+  target: () => FilePreviewTarget | null;
+  onChange: (target: FilePreviewTarget | null) => void;
+}): JSX.Element;
 
 export declare function SmeltConversation(props: SmeltConversationProps): JSX.Element;

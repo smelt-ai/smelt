@@ -1,11 +1,12 @@
 // 对话里的文件链接：单击预览（本机的视频、PDF 这类直接交给系统快速查看，其余在弹窗里只读看），
 // ⌘ 单击（其它系统 Ctrl）在文件视图里定位。弹窗挂在每段 Markdown 自己身上，同一时刻只开一个。
-import { cleanup, computed, Image, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
 import {
   blobUrl,
   callDetail,
   DIALOG_SURFACE_CLASS,
   fetchFile,
+  imageZoom,
   localOs,
   openFile,
   openPath,
@@ -18,6 +19,8 @@ import {
   SmeltEditor,
   SmeltIcon,
   SmeltMarkdown,
+  SmeltZoomBadge,
+  SmeltZoomImage,
   theme,
 } from "smelt/sdk";
 import type { BlobAt, FileLinkPress } from "smelt/sdk";
@@ -90,10 +93,6 @@ export function LinkedMarkdown(props: {
   styles?: Record<string, any>;
 }) {
   const target = signal<FilePreviewTarget | null>(null);
-  // 开过一次才挂弹窗：多数消息从不点链接，不必各挂一个；关上时留着上一次的，淡出途中不变样。
-  const shown = computed(
-    (prev: FilePreviewTarget | null | undefined) => target() ?? prev ?? null,
-  );
   return (
     <>
       <SmeltMarkdown
@@ -106,14 +105,28 @@ export function LinkedMarkdown(props: {
         styles={props.styles}
         onFileLinkPress={(link) => pressFileLink(link, props.cwd ?? null, target.set)}
       />
-      <If when={shown() != null}>
-        <FilePreviewDialog
-          target={target}
-          onNavigate={(next) => target.set(next)}
-          onClose={() => target.set(null)}
-        />
-      </If>
+      <FilePreview target={target} onChange={target.set} />
     </>
+  );
+}
+
+/** 文件预览弹窗：`target` 有值就开着，配合 `pressFileLink` 用。 */
+export function FilePreview(props: {
+  target: () => FilePreviewTarget | null;
+  onChange: (target: FilePreviewTarget | null) => void;
+}) {
+  // 开过一次才挂弹窗：多数地方从不点链接，不必各挂一个；关上时留着上一次的，淡出途中不变样。
+  const shown = computed(
+    (prev: FilePreviewTarget | null | undefined) => props.target() ?? prev ?? null,
+  );
+  return (
+    <If when={shown() != null}>
+      <FilePreviewDialog
+        target={props.target}
+        onNavigate={(next) => props.onChange(next)}
+        onClose={() => props.onChange(null)}
+      />
+    </If>
   );
 }
 
@@ -260,6 +273,7 @@ function FilePreviewBody(props: {
   });
   const textUrl = blobUrl(textBlob);
   const imageUrl = blobUrl(imageBlob);
+  const zoom = imageZoom();
   const title = relativePathToCwd(target.path, target.cwd) + (target.line != null ? `:${target.line}` : "");
 
   const attempt = (action: () => Promise<void>, close = false) => {
@@ -308,6 +322,7 @@ function FilePreviewBody(props: {
             onPress={() => showSource.set(!showSource())}
           />
         </If>
+        <SmeltZoomBadge zoom={zoom} />
         <If when={isMac}>
           <SmeltButton
             variant="quiet"
@@ -406,8 +421,8 @@ function FilePreviewBody(props: {
           </Centered>
         </If>
         <If when={imageBlob() != null}>
-          <View style={{ flex: 1, padding: 16, alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-            <Image src={imageUrl() ?? ""} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+          <View style={{ flex: 1, minHeight: 0, padding: 16 }}>
+            <SmeltZoomImage src={imageUrl() ?? ""} zoom={zoom} />
           </View>
         </If>
         <If when={textBlob() != null && showSource()}>

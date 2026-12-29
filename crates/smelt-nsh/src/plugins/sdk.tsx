@@ -93,6 +93,7 @@ export const SmeltNativeTerminal = nativeComponent("smelt.terminal", {
     "searchOpen",
     "searchStatus",
     "selectionChange",
+    "fileLinkPress",
   ],
 }) as any;
 
@@ -3122,6 +3123,85 @@ const PREVIEW_IMAGE_STYLE = {
   objectFit: "contain" as const,
 };
 
+/** 一张图的缩放：`<SmeltZoomImage>` 改它，`<SmeltZoomBadge>` 显示它，两个可以放在不同的地方。 */
+export interface ImageZoom {
+  scale: () => number;
+  /** 回到适应显示框。 */
+  fit(): void;
+  /** 由 `<SmeltZoomImage>` 接管。 */
+  attach(scroll: ScrollRef | undefined): void;
+  report(scale: number): void;
+}
+
+export function imageZoom(): ImageZoom {
+  const scale = signal(1);
+  let scroll: ScrollRef | undefined;
+  return {
+    scale,
+    fit: () => scroll?.zoomTo({ scale: 1 }),
+    attach: (next) => {
+      scroll = next;
+    },
+    report: scale.set,
+  };
+}
+
+/** 适应显示框的一张图，双指或双击缩放。应用里能看大图的地方都用它；换了 `src` 从头适应。 */
+export function SmeltZoomImage(props: { src: string; zoom: ImageZoom }) {
+  const zoom = props.zoom;
+  let scroll: ScrollRef | undefined;
+  const viewport = signal<ImageSize>({ width: 0, height: 0 });
+  effect(() => {
+    props.src;
+    zoom.report(1);
+    scroll?.zoomTo({ scale: 1, animated: false });
+  });
+  cleanup(() => {
+    zoom.attach(undefined);
+    zoom.report(1);
+  });
+  const toggleZoom = (event: PressEvent) => {
+    if (event.clickCount !== 2) return;
+    if (zoom.scale() > 1.01) zoom.fit();
+    else scroll?.zoomTo({ scale: PREVIEW_DOUBLE_CLICK_ZOOM, ...event.position });
+  };
+  return (
+    <View
+      style={{ flex: 1, width: "100%", minWidth: 0, minHeight: 0 }}
+      onLayout={({ bounds }) => viewport.set(bounds.size)}
+    >
+      <Scroll
+        ref={(el: ScrollRef) => {
+          scroll = el;
+          zoom.attach(el);
+        }}
+        maximumZoomScale={PREVIEW_MAX_ZOOM}
+        style={{ flex: 1 }}
+        onScroll={(event) => zoom.report(event.zoomScale)}
+      >
+        <View style={{ ...viewport(), overflow: "hidden" }} onPress={toggleZoom}>
+          <Image src={props.src} style={PREVIEW_IMAGE_STYLE} />
+        </View>
+      </Scroll>
+    </View>
+  );
+}
+
+/** 放大后显示倍率，点一下还原；没放大时不占地方。 */
+export function SmeltZoomBadge(props: { zoom: ImageZoom }) {
+  return (
+    <If when={props.zoom.scale() > 1.01}>
+      <SmeltButton
+        variant="quiet"
+        size="sm"
+        label={`${Math.round(props.zoom.scale() * 100)}%`}
+        tooltip={sdkText("image.fit")}
+        onPress={() => props.zoom.fit()}
+      />
+    </If>
+  );
+}
+
 /** 点开一张图看大图，双指或双击缩放。对话附图、Markdown 里的图、Mermaid 图都用它，点哪儿都一个样。 */
 export function SmeltImagePreview(props: {
   image: () => ImagePreview | null;
@@ -3139,20 +3219,11 @@ export function SmeltImagePreview(props: {
     copied.set(false);
   };
   cleanup(clearCopied);
-  let scroll: ScrollRef | undefined;
-  const zoom = signal(1);
-  const viewport = signal<ImageSize>({ width: 0, height: 0 });
+  const zoom = imageZoom();
   effect(() => {
     props.image();
     clearCopied();
-    zoom.set(1);
-    scroll?.zoomTo({ scale: 1, animated: false });
   });
-  const toggleZoom = (event: PressEvent) => {
-    if (event.clickCount !== 2) return;
-    if (zoom() > 1.01) scroll?.zoomTo({ scale: 1 });
-    else scroll?.zoomTo({ scale: PREVIEW_DOUBLE_CLICK_ZOOM, ...event.position });
-  };
   const copy = () => {
     const payload = shown()?.copy;
     if (!payload) return;
@@ -3182,15 +3253,7 @@ export function SmeltImagePreview(props: {
             {sdkText("image.preview")}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <If when={zoom() > 1.01}>
-              <SmeltButton
-                variant="quiet"
-                size="sm"
-                label={`${Math.round(zoom() * 100)}%`}
-                tooltip={sdkText("image.fit")}
-                onPress={() => scroll?.zoomTo({ scale: 1 })}
-              />
-            </If>
+            <SmeltZoomBadge zoom={zoom} />
             <If when={shown()?.copy != null}>
               <SmeltButton
                 variant="quiet"
@@ -3209,25 +3272,9 @@ export function SmeltImagePreview(props: {
             />
           </View>
         </View>
-        <View
-          style={{ flex: 1, minHeight: 0 }}
-          onLayout={({ bounds }) => viewport.set(bounds.size)}
-        >
-          <If when={Boolean(shown()?.src)}>
-            <Scroll
-              ref={(el: ScrollRef) => {
-                scroll = el;
-              }}
-              maximumZoomScale={PREVIEW_MAX_ZOOM}
-              style={{ flex: 1 }}
-              onScroll={(event) => zoom.set(event.zoomScale)}
-            >
-              <View style={{ ...viewport(), overflow: "hidden" }} onPress={toggleZoom}>
-                <Image src={shown()!.src} style={PREVIEW_IMAGE_STYLE} />
-              </View>
-            </Scroll>
-          </If>
-        </View>
+        <If when={Boolean(shown()?.src)}>
+          <SmeltZoomImage src={shown()!.src} zoom={zoom} />
+        </If>
       </View>
     </SmeltDialog>
   );

@@ -22,6 +22,7 @@ import {
   onEvent,
   onSlices,
   fetchFile,
+  imageZoom,
   openPath,
   openUrl,
   pathFileName,
@@ -49,6 +50,8 @@ import {
   SmeltMenuSeparator,
   SmeltRow,
   SmeltTooltip,
+  SmeltZoomBadge,
+  SmeltZoomImage,
   stableMemo,
   store,
   t,
@@ -56,7 +59,7 @@ import {
   viewShown,
   windowActive,
 } from "smelt/sdk";
-import type { BlobAt } from "smelt/sdk";
+import type { BlobAt, ImageZoom } from "smelt/sdk";
 
 import {
   ancestorsUnderRoot,
@@ -1800,9 +1803,9 @@ function FilePreview(props: { cwd: string | null; machine: string | null }) {
   return <SmeltMarkdown markdownUrl={url()} cwd={props.cwd} machine={props.machine} />;
 }
 
-function FileImage() {
+function FileImage(props: { zoom: ImageZoom }) {
   const url = blobUrl(() => openFile()?.image ?? null);
-  return <Image src={url() ?? ""} style={{ width: "100%", height: "100%", objectFit: "contain" }} />;
+  return <SmeltZoomImage src={url() ?? ""} zoom={props.zoom} />;
 }
 
 /** 读不出来：居中说明，传输或运行时出错时给重试。 */
@@ -1995,6 +1998,7 @@ export function Main() {
     return of != null && (!isInsideProject(of.machine, of.path) || breadcrumbs().length === 1);
   });
 
+  const zoom = imageZoom();
   const openFileReady = computed(() => openFile()?.status.kind === "ready");
 
   const canPreviewMarkdown = computed(() => {
@@ -2195,6 +2199,7 @@ export function Main() {
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 0 }}>
+            <SmeltZoomBadge zoom={zoom} />
             <If when={canOpenInBrowser()}>
               <SmeltButton
                 variant="quiet"
@@ -2286,12 +2291,9 @@ export function Main() {
                           width: "100%",
                           height: "100%",
                           padding: 16,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          overflow: "hidden",
                         }}
                       >
-                        <FileImage />
+                        <FileImage zoom={zoom} />
                       </View>
                     </If>
                   </If>
