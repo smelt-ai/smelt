@@ -35,18 +35,6 @@ class FileLinkScope extends InheritedWidget {
       old.runtimeId != runtimeId || old.cwd != cwd;
 }
 
-/// Markdown 解析器会把目标里的中文、空格、反斜杠写成 `%XX`，当路径用之前要还原。
-/// 带协议头的不动：`file://` 由内核解码。
-String decodeMarkdownTarget(String target) {
-  if (target.contains('://')) return target;
-  try {
-    return Uri.decodeComponent(target);
-  } catch (_) {
-    // 解不出 UTF-8 的 `%XX` 只能是文件名里本来就有的。
-    return target;
-  }
-}
-
 /// `target` 指向那台机器上的哪个文件；不是文件、或外面没有 [FileLinkScope] 返回 null。
 FileLinkTarget? resolveScopedFile(BuildContext context, String target) {
   final scope = FileLinkScope.maybeOf(context);
@@ -55,6 +43,12 @@ FileLinkTarget? resolveScopedFile(BuildContext context, String target) {
     context,
   ).backend.resolveFileLink(scope.runtimeId, cwd: scope.cwd, target: target);
 }
+
+/// 把真实文件路径转成可以交给内核的目标。
+///
+/// 内核把无协议头目标当 URI 目标：先在没解码的串上拆 `#` 片段和 `:行号`，再解开 `%XX`。
+/// 真实路径里本来就有的 `%` 要先转成 `%25`，解码一遍后才还原成原路径。
+String literalFileTarget(String path) => path.replaceAll('%', '%25');
 
 /// `target` 是那台机器上的文件就推一页预览，返回 true。
 bool openFileLink(BuildContext context, String target) {
@@ -70,8 +64,11 @@ bool openFileLink(BuildContext context, String target) {
 }
 
 /// Markdown 链接被点了：是那台机器上的文件就在 App 里预览，否则交给系统。
+///
+/// href 原样交给内核：它先在没解码的字符串上拆 `#` 片段和 `:行号` 再解码路径，这里提前
+/// 解码会把文件名里的 `%23`、`%3A` 拆成片段和行号。
 void openMarkdownLink(BuildContext context, String? href) {
-  if (href == null || openFileLink(context, decodeMarkdownTarget(href))) return;
+  if (href == null || openFileLink(context, href)) return;
   final uri = Uri.tryParse(href);
   if (uri != null) {
     unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));

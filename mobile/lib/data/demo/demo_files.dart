@@ -182,7 +182,9 @@ class _DemoRustSource extends PlainTextSource {
   }
 }
 
-/// 演示里的链接解析：只认绝对路径和相对 `cwd` 的路径，`:行号` 结尾的拆出行号。
+/// 演示里的链接解析，和内核 `smelt_model::file_link` 同一套规则：先在没解码的字符串上拆
+/// `#` 片段和末尾的 `:行号`，再只解码路径。文件名里的 `#`、冒号写成 `%23`、`%3A`，先解码
+/// 就会被拆成片段和行号。
 FileLinkTarget? demoResolveFileLink(String? cwd, String target) {
   final t = target.trim();
   if (t.isEmpty ||
@@ -191,12 +193,37 @@ FileLinkTarget? demoResolveFileLink(String? cwd, String target) {
       t.startsWith('~')) {
     return null;
   }
-  final match = RegExp(
-    r'^(.*?)(?::(\d+))?(?::\d+)?$',
-  ).firstMatch(t.split('#').first);
-  final path = match?.group(1) ?? t;
-  final line = int.tryParse(match?.group(2) ?? '');
-  if (path.startsWith('/')) return FileLinkTarget(path: path, line: line);
+  final hash = t.indexOf('#');
+  final fragment = hash < 0 ? '' : t.substring(hash + 1);
+  var raw = hash < 0 ? t : t.substring(0, hash);
+  var line = _fragmentLine(fragment);
+  if (fragment.isEmpty) {
+    final match = RegExp(r'^(.*?)(?::(\d+))?(?::\d+)?$').firstMatch(raw);
+    raw = match?.group(1) ?? raw;
+    line = int.tryParse(match?.group(2) ?? '');
+  }
+  final path = _decodePath(raw);
+  if (path.startsWith('/') || _windowsDrive.hasMatch(path)) {
+    return FileLinkTarget(path: path, line: line);
+  }
   if (cwd == null) return null;
   return FileLinkTarget(path: '$cwd/$path', line: line);
+}
+
+final _windowsDrive = RegExp(r'^[A-Za-z]:[/\\]');
+
+/// `#L12`、`#L12-L20` 取起始行；别的片段没有行号。
+int? _fragmentLine(String fragment) {
+  final digits = RegExp(r'^L(\d+)').firstMatch(fragment)?.group(1);
+  final line = digits == null ? null : int.tryParse(digits);
+  return line != null && line > 0 ? line : null;
+}
+
+/// 解开路径里的 `%XX`；解不出的只能是文件名里本来就有的，原样留着。
+String _decodePath(String raw) {
+  try {
+    return Uri.decodeComponent(raw);
+  } catch (_) {
+    return raw;
+  }
 }

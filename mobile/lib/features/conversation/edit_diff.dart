@@ -208,7 +208,8 @@ class _EditDiffPageState extends State<EditDiffPage> {
             IconButton(
               tooltip: l10n.conversationOpenFile,
               icon: const Icon(LucideIcons.fileText),
-              onPressed: () => openFileLink(context, file.path),
+              onPressed: () =>
+                  openFileLink(context, literalFileTarget(file.path)),
             ),
         ],
       ),

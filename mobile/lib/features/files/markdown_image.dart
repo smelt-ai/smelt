@@ -79,7 +79,9 @@ class MarkdownImage extends StatelessWidget {
         ? null
         : resolveScopedFile(context, _target(uri))?.path;
     if (scope == null || path == null) {
-      return _ImageName(name: label.isEmpty ? _fileName(_target(uri)) : label);
+      return _ImageName(
+        name: label.isEmpty ? _fileName(_displayTarget(_target(uri))) : label,
+      );
     }
     return _RemoteImage(
       key: ValueKey((scope.runtimeId, path)),
@@ -90,11 +92,20 @@ class MarkdownImage extends StatelessWidget {
   }
 
   /// [Uri] 把少一条斜杠的 `file://E:/a.png` 当成主机 `e` 加空端口，冒号就丢了。
-  static String _target(Uri uri) => decodeMarkdownTarget(
-    uri.scheme == 'file' && uri.host.length == 1
-        ? 'file:///${uri.host}:${uri.path}'
-        : uri.toString(),
-  );
+  /// 目标原样交给内核解码：文件名里的 `%23`、`%3A` 得先拆完片段和行号再解。
+  static String _target(Uri uri) => uri.scheme == 'file' && uri.host.length == 1
+      ? 'file:///${uri.host}:${uri.path}'
+      : uri.toString();
+}
+
+/// 显示不了的图片留下的名字只是一眼看的：把 URI 目标里的 `%XX` 还原成人看的样子，
+/// 解不出的原样留着。真正打开用的路径仍走未解码的 [_target]。
+String _displayTarget(String target) {
+  try {
+    return Uri.decodeComponent(target);
+  } catch (_) {
+    return target;
+  }
 }
 
 String _fileName(String path) => path.split(RegExp(r'[/\\]')).last;

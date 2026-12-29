@@ -1112,6 +1112,28 @@ void main() {
     await _close(tester, model);
   });
 
+  testWidgets('点终端 OSC8 链接里含 %XX 的真实路径，不被再解码一次', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.existing.add('/Users/demo/code/smelt/src/a%20b.rs');
+    backend.current.data(
+      '\x1b]8;id=1;src/a%20b.rs\x07entry point\x1b]8;;\x07\r\n',
+    );
+    await tester.pump();
+    await _filesChecked(tester);
+
+    await _tapCell(tester, const CellOffset(2, 0));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.runtimeId, _runtimeId);
+    expect(preview.path, '/Users/demo/code/smelt/src/a%20b.rs');
+    await _close(tester, model);
+  });
+
   testWidgets('点终端绝对路径打开同一套图片预览', (tester) async {
     final backend = _ScriptedBackend();
     final model = await _open(tester, backend);
