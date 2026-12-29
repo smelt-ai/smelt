@@ -93,7 +93,8 @@ class _ImageBackend extends FilesBackend {
     required String target,
   }) {
     targets.add(target);
-    if (RegExp(r'^[A-Za-z]:|^\\\\|^file:').hasMatch(target)) {
+    // 演示替身不认 `file://`，这里原样当路径；盘符和相对路径走 demoResolveFileLink。
+    if (target.startsWith('file:')) {
       return FileLinkTarget(path: target);
     }
     return super.resolveFileLink(runtimeId, cwd: cwd, target: target);
@@ -465,6 +466,38 @@ void main() {
     );
   });
 
+  testWidgets('链接目标里的 %23、%3A 是文件名的一部分，#L12 才是行号', (tester) async {
+    final backend = FilesBackend();
+    await _pump(
+      tester,
+      backend,
+      _message('[x](a%23b.md#L12) [y](a%3A5) [z](src/main.rs#L12)'),
+    );
+    // href 是 markdown 解析器实际给出的形式：`%23`、`%3A` 原样保留，中文、空格、反斜杠
+    // 写成 `%XX`。
+    _tapLink(tester, 'a%23b.md#L12');
+    await tester.pumpAndSettle();
+    var preview = tester.widget<FilePreviewPage>(find.byType(FilePreviewPage));
+    expect(preview.path, '$_root/a#b.md');
+    expect(preview.line, 12);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    _tapLink(tester, 'a%3A5');
+    await tester.pumpAndSettle();
+    preview = tester.widget<FilePreviewPage>(find.byType(FilePreviewPage));
+    expect(preview.path, '$_root/a:5');
+    expect(preview.line, isNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    _tapLink(tester, 'src/main.rs#L12');
+    await tester.pumpAndSettle();
+    preview = tester.widget<FilePreviewPage>(find.byType(FilePreviewPage));
+    expect(preview.path, '$_root/src/main.rs');
+    expect(preview.line, 12);
+  });
+
   group('对话里的图片', () {
     late Directory dir;
     late String png;
@@ -507,6 +540,12 @@ void main() {
       );
     });
 
+    testWidgets('图片目标里的 %23 是文件名的一部分', (tester) async {
+      final backend = _ImageBackend(png);
+      await _pump(tester, backend, _message('![x](a%23b.png)'));
+      expect(backend.fetched, ['$_root/a#b.png']);
+    });
+
     testWidgets('同一张图出现两次只取一次', (tester) async {
       final backend = _ImageBackend(png);
       await _pump(
@@ -522,6 +561,12 @@ void main() {
       final backend = _ImageBackend(png);
       await _pump(tester, backend, _message('![a](file://E:/art/a.png)'));
       expect(backend.targets.toSet(), {'file:///e:/art/a.png'});
+    });
+
+    testWidgets('显示不了的图片，留下的名字还原成看的样子', (tester) async {
+      final backend = _ImageBackend(png);
+      await _pump(tester, backend, _message('![](~/截图.png)'));
+      expect(find.text('截图.png'), findsOneWidget);
     });
 
     testWidgets('取不到的留下名字，仍能点开', (tester) async {
@@ -548,16 +593,15 @@ void main() {
   });
 
   testWidgets('链接里的中文、空格和反斜杠还原后再解析', (tester) async {
-    final backend = _ImageBackend('');
+    final backend = FilesBackend();
     await _pump(tester, backend, _message(r'[图](<E:\荣国府\my 图.png>)'));
-    final body = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
-    body.onTapLink!(
-      '图',
-      'E:%5C%E8%8D%A3%E5%9B%BD%E5%BA%9C%5Cmy%20%E5%9B%BE.png',
-      '',
-    );
+    // markdown 解析器给出的 href：中文、空格、反斜杠写成 `%XX`。
+    _tapLink(tester, 'E:%5C%E8%8D%A3%E5%9B%BD%E5%BA%9C%5Cmy%20%E5%9B%BE.png');
     await tester.pumpAndSettle();
-    expect(backend.targets, [r'E:\荣国府\my 图.png']);
+    expect(
+      tester.widget<FilePreviewPage>(find.byType(FilePreviewPage)).path,
+      r'E:\荣国府\my 图.png',
+    );
   });
 
   test('文件大小给人看的写法', () {

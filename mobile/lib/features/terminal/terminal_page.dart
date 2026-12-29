@@ -21,6 +21,7 @@ import '../../utils/terminal_links.dart';
 import '../../utils/terminal_paste.dart';
 import '../../utils/xterm_input_filter.dart';
 import '../conversation/composer.dart';
+import '../files/file_links.dart' show literalFileTarget;
 import '../files/file_preview_page.dart';
 import 'terminal_chrome.dart';
 import 'terminal_file_links.dart';
@@ -783,7 +784,7 @@ class _TerminalPageState extends State<TerminalPage>
     return model.backend.resolveFileLink(
       widget.runtimeId,
       cwd: model.catalog.session(widget.runtimeId, widget.sessionId)?.cwd,
-      target: target,
+      target: literalFileTarget(target),
     );
   }
 

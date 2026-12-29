@@ -54,12 +54,18 @@ pub fn parse_file_link(target: &str, cwd: Option<&str>, style: PathStyle) -> Opt
     } else if raw_path.contains("://") {
         return None;
     } else {
-        match raw_path.strip_prefix(['/', '\\']) {
+        // 裸路径同样是 URI 目标，Markdown 解析器会把中文、空格、反斜杠写成 `%XX`，文件名
+        // 里的 `#` 和冒号写成 `%23`、`%3A`。所以和 `file://` 一样先在没解码的字符串上拆完
+        // `#` 和 `:行号` 再解码，不然 `a%23b.png` 会拆成路径 `a` 加片段 `b.png`，`a%3A5`
+        // 会拆成 `a` 的第 5 行。解不出 UTF-8 的 `%XX` 只能是文件名里本来就有的，原样留着。
+        let decoded = percent_decode(raw_path).unwrap_or_else(|| raw_path.to_string());
+        match decoded.strip_prefix(['/', '\\']) {
             // `/E:/a.md` 是 `file:///E:/a.md` 去掉协议头剩下的，模型常这样写。
-            Some(rest) if style == PathStyle::Windows && is_windows_drive_with_slash(rest) => rest,
-            _ => raw_path,
+            Some(rest) if style == PathStyle::Windows && is_windows_drive_with_slash(rest) => {
+                rest.to_string()
+            }
+            _ => decoded,
         }
-        .to_string()
     };
     if base_path.is_empty() {
         return None;
@@ -277,6 +283,70 @@ mod tests {
                 .and_then(|link| link.line()),
             None
         );
+    }
+
+    #[test]
+    fn escaped_hash_and_colon_stay_part_of_the_file_name() {
+        let cwd = Some("/p");
+        assert_eq!(
+            parse_file_link("a%23b.png", cwd, PathStyle::Posix),
+            link("/p/a#b.png", "")
+        );
+        assert_eq!(
+            parse_file_link("a%23b.md#L12", cwd, PathStyle::Posix),
+            link("/p/a#b.md", "L12")
+        );
+        assert_eq!(
+            parse_file_link("a%23b.md#L12", cwd, PathStyle::Posix).and_then(|link| link.line()),
+            Some(12)
+        );
+        // `%3A` 是文件名里的冒号，不是行号。
+        assert_eq!(
+            parse_file_link("a%3A5", cwd, PathStyle::Posix),
+            link("/p/a:5", "")
+        );
+        assert_eq!(
+            parse_file_link("a%3A5", cwd, PathStyle::Posix).and_then(|link| link.line()),
+            None
+        );
+        assert_eq!(
+            parse_file_link("report%3A12.md", cwd, PathStyle::Posix),
+            link("/p/report:12.md", "")
+        );
+    }
+
+    #[test]
+    fn escaped_relative_links_are_decoded() {
+        assert_eq!(
+            parse_file_link("docs/%E4%B8%AD%E6%96%87.md", Some("/p"), PathStyle::Posix),
+            link("/p/docs/中文.md", "")
+        );
+        assert_eq!(
+            parse_file_link("my%20docs/a.md", Some("/p"), PathStyle::Posix),
+            link("/p/my docs/a.md", "")
+        );
+        let win = || {
+            parse_file_link(
+                r"docs%5Cmain.rs:3",
+                Some(r"C:\code\app"),
+                PathStyle::Windows,
+            )
+        };
+        assert_eq!(win(), link(r"C:\code\app\docs\main.rs", "L3"));
+        assert_eq!(win().and_then(|link| link.line()), Some(3));
+    }
+
+    #[test]
+    fn non_utf8_escape_stays_part_of_the_file_name() {
+        let parsed = parse_file_link("%D6%D0.md", Some("/p"), PathStyle::Posix).unwrap();
+        assert_eq!(
+            parsed,
+            FileLink {
+                path: "/p/%D6%D0.md".into(),
+                fragment: "".into()
+            }
+        );
+        assert_eq!(parsed.line(), None);
     }
 
     #[test]
