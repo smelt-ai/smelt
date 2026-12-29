@@ -12211,6 +12211,7 @@ dependencies = [
  "image",
  "libc",
  "serde_json",
+ "smelt-model",
  "smelt-plugin-api",
  "smol",
 ]

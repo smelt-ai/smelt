@@ -13,7 +13,7 @@ use smelt_plugin_api::RuntimeKey;
 use smelt_plugin_api::model::daemon_state::RuntimePresence;
 use smol::Timer;
 
-use crate::links::{find_links, find_urls};
+use crate::links::{find_links, find_urls, osc8_target};
 use crate::terminal::{self, Terminal};
 use crate::{TerminalCanvasEvent, TerminalEventHandler};
 use smelt_plugin_api::model::kitty_graphics::{MILLI_CELLS, source_size};
@@ -748,19 +748,33 @@ impl TerminalView {
             .count()
     }
 
-    /// 点击单元处若落在某个链接上，返回该目标（未做 file:// 转换，打开前还要经
-    /// [`open_target`]）。软换行截断的长链接会被自动跨行拼起来（见 [`link_at`]），不会
-    /// 因为正好卡在断行处就点出被截断的错误地址（#21）。
+    /// 点击单元处若落在某个链接上，返回该目标：网址，或本机文件的绝对路径。软换行截断的
+    /// 长链接会被自动跨行拼起来（见 [`link_at`]），不会因为正好卡在断行处就点出被截断的
+    /// 错误地址（#21）。
     fn url_at(&self, (r, c): (usize, usize)) -> Option<String> {
         let frame = self.last_frame.as_ref()?;
-        link_at(frame, r, c, self.machine == RuntimeKey::Local).map(|(_, url)| url)
+        link_at(
+            frame,
+            r,
+            c,
+            self.machine == RuntimeKey::Local,
+            self.cwd.as_deref(),
+        )
+        .map(|(_, url)| url)
     }
 
     /// 单元处链接跨越的所有物理行区间 [(行, 起列, 止列), ...]，用于悬停高亮——软换行的
     /// 链接可能横跨好几行，每行各给一段列区间。
     fn link_range_at(&self, (r, c): (usize, usize)) -> Option<Vec<(usize, usize, usize)>> {
         let frame = self.last_frame.as_ref()?;
-        link_at(frame, r, c, self.machine == RuntimeKey::Local).map(|(segs, _)| segs)
+        link_at(
+            frame,
+            r,
+            c,
+            self.machine == RuntimeKey::Local,
+            self.cwd.as_deref(),
+        )
+        .map(|(segs, _)| segs)
     }
 }
 
@@ -795,7 +809,14 @@ type TerminalLink = (Vec<LinkRowRange>, String);
 
 /// `local_files`：终端的 shell 是不是在本机。远程终端里的路径和 `file:` 链接指向
 /// 另一台机器，本机既判断不了存不存在，打开的也是本机同路径的文件，所以只认网址。
-fn link_at(frame: &terminal::Frame, r: usize, c: usize, local_files: bool) -> Option<TerminalLink> {
+/// `cwd`：会话启动时的目录，用来补全 OSC 8 里的相对路径。
+fn link_at(
+    frame: &terminal::Frame,
+    r: usize,
+    c: usize,
+    local_files: bool,
+    cwd: Option<&str>,
+) -> Option<TerminalLink> {
     let (first, last) = wrapped_line_range(frame, r);
     let mut buf: Vec<terminal::Cell> = Vec::new();
     let mut starts: Vec<usize> = Vec::with_capacity(last - first + 2);
@@ -823,7 +844,7 @@ fn link_at(frame: &terminal::Frame, r: usize, c: usize, local_files: bool) -> Op
         while b + 1 < buf.len() && same(b + 1) {
             b += 1;
         }
-        (a, b, uri.to_string())
+        (a, b, osc8_target(&uri, local_files, cwd)?)
     } else {
         let links = if local_files {
             find_links(&buf)
@@ -833,9 +854,6 @@ fn link_at(frame: &terminal::Frame, r: usize, c: usize, local_files: bool) -> Op
         let (a, b, url) = links.into_iter().find(|&(a, b, _)| idx >= a && idx <= b)?;
         (a, b, url)
     };
-    if !local_files && url.starts_with("file:") {
-        return None;
-    }
 
     // 把缓冲区下标区间 [a, b] 切回各物理行的列区间，供悬停高亮逐行绘制。
     let mut segs = Vec::new();
@@ -1252,7 +1270,12 @@ impl Render for TerminalView {
                     // Cmd+点击打开链接
                     if ev.modifiers.platform
                         && let Some(url) = this.url_at(cell) {
-                            cx.open_url(&open_target(&url));
+                            let path = std::path::Path::new(&url);
+                            if path.is_absolute() {
+                                cx.open_with_system(path);
+                            } else {
+                                cx.open_url(&url);
+                            }
                             return;
                         }
                     // Option+点击：模拟 iTerm2/Terminal.app 的「点击移动光标」——只在
@@ -2175,25 +2198,6 @@ fn text_batches(
     out
 }
 
-/// 把 [`TerminalView::url_at`] 返回的目标转成 `cx.open_url` 能吃的字符串：http(s)
-/// 链接原样返回；本地路径转成 `file://` URL 并 percent-encode 每个非常规字节——
-/// `NSURL::initWithString:` 对未编码的 UTF-8（中文路径）很挑剔，不编码直接建不出 NSURL。
-fn open_target(target: &str) -> String {
-    if target.starts_with("http://") || target.starts_with("https://") {
-        return target.to_string();
-    }
-    let mut out = String::from("file://");
-    for b in target.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
-                out.push(b as char);
-            }
-            _ => out.push_str(&format!("%{:02X}", b)),
-        }
-    }
-    out
-}
-
 /// 把一次「非文本按键」转成写给 PTY 的字节：特殊键和 Ctrl 组合。
 /// 可打印字符与空格走 IME 的 replace_text_in_range，不在这里处理。
 ///
@@ -2618,17 +2622,17 @@ mod tests {
         let frame = single_row_frame(cells);
 
         assert_eq!(
-            link_at(&frame, 0, 3, true),
+            link_at(&frame, 0, 3, true, None),
             Some((vec![(0, 3, 4)], "https://example.com/notes".to_string())),
             "命中 OSC 8：范围覆盖挂着同一 URI 的连续格子"
         );
         assert_eq!(
-            link_at(&frame, 0, 4, true),
-            link_at(&frame, 0, 3, true),
+            link_at(&frame, 0, 4, true, None),
+            link_at(&frame, 0, 3, true, None),
             "同一链接内任意一格结果相同"
         );
         assert_eq!(
-            link_at(&frame, 0, 0, true),
+            link_at(&frame, 0, 0, true, None),
             None,
             "没挂链接、可见文本也不是 URL 的格子：没有链接"
         );
@@ -2652,24 +2656,61 @@ mod tests {
         let expected = expand_existing_path(path).expect("主目录存在，~/ 应可展开");
 
         assert_eq!(
-            link_at(&frame, 0, path_col, true).map(|(_, got)| got),
+            link_at(&frame, 0, path_col, true, None).map(|(_, got)| got),
             Some(expected),
             "本机终端：存在的路径可点"
         );
         assert_eq!(
-            link_at(&frame, 0, path_col, false),
+            link_at(&frame, 0, path_col, false, None),
             None,
             "远程终端：路径不可点"
         );
         assert_eq!(
-            link_at(&frame, 0, url_col, false).map(|(_, got)| got),
+            link_at(&frame, 0, url_col, false, None).map(|(_, got)| got),
             Some(url.to_string()),
             "远程终端：网址照常可点"
         );
         assert_eq!(
-            link_at(&frame, 0, last, false),
+            link_at(&frame, 0, last, false, None),
             None,
             "远程终端：file 超链接不可点"
+        );
+    }
+
+    /// Claude Code 把 Markdown 链接的目标原样放进 OSC 8（常是相对路径），重绘时又会换成
+    /// `file://`；两种写法都要落到同一个本机文件。
+    #[test]
+    fn osc8_file_targets_resolve_to_the_local_file() {
+        let dir = std::env::temp_dir().join(format!("smelt-osc8-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let file = dir.join("out").join("a b.png");
+        std::fs::write(&file, "").unwrap();
+        let cwd = dir.to_str().unwrap();
+        let target = |uri: &str, local: bool| {
+            let frame = single_row_frame(linked("俯看", uri));
+            link_at(&frame, 0, 0, local, Some(cwd)).map(|(_, target)| target)
+        };
+        let slashed = file.to_str().unwrap().replace('\\', "/");
+        let file_uri = format!(
+            "file:///{}",
+            slashed.trim_start_matches('/').replace(' ', "%20")
+        );
+        let expected = Some(file.to_str().unwrap().to_string());
+
+        let relative = target("out/a b.png", true);
+        let absolute = target(&file_uri, true);
+        let missing = target("out/missing.png", true);
+        let remote = target("out/a b.png", false);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(relative, expected, "相对路径按会话目录补全");
+        assert_eq!(absolute, expected, "file:// 还原成路径");
+        assert_eq!(missing, None, "不存在的文件不可点");
+        assert_eq!(remote, None, "远程终端的相对路径不可点");
+        assert_eq!(
+            target("mailto:a@b.c", true).as_deref(),
+            Some("mailto:a@b.c"),
+            "不是文件的地址原样交给系统"
         );
     }
 
@@ -2692,7 +2733,7 @@ mod tests {
 
         let full = "https://a.b/c123".to_string();
         // 点在第 0 行最后一格（断行前）
-        let (segs, url) = link_at(&frame, 0, 7, true).expect("软换行前半截也应命中链接");
+        let (segs, url) = link_at(&frame, 0, 7, true, None).expect("软换行前半截也应命中链接");
         assert_eq!(url, full, "拼接后应是完整 URL，而不是被换行切断的前半截");
         assert_eq!(
             segs,
@@ -2701,7 +2742,7 @@ mod tests {
         );
 
         // 点在第 1 行开头（断行后）结果应完全一致
-        assert_eq!(link_at(&frame, 1, 0, true), Some((segs, full)));
+        assert_eq!(link_at(&frame, 1, 0, true, None), Some((segs, full)));
     }
 
     /// 一行里逐格点过去，依次认出的链接目标。
@@ -2709,7 +2750,7 @@ mod tests {
         let frame = single_row_frame(row(line));
         let mut out: Vec<String> = Vec::new();
         for c in 0..frame.rows[0].len() {
-            if let Some((segs, url)) = link_at(&frame, 0, c, true)
+            if let Some((segs, url)) = link_at(&frame, 0, c, true, None)
                 && segs[0].1 == c
             {
                 out.push(url);

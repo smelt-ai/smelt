@@ -13,6 +13,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+smelt-model = { path = "../smelt-model" }
 smelt-plugin-api = { path = "../smelt-plugin-api" }
 gpui = { package = "gpui-fast", version = "=0.1.24" }
 # 终端网格的状态机；PTY 子进程在 smeltd 里。

@@ -2,6 +2,9 @@
 
 use std::sync::Arc;
 
+use smelt_model::file_link::parse_file_link;
+use smelt_model::runtime_path::PathStyle;
+
 use crate::terminal::Cell;
 
 /// 网址遇到这些字符一定结束。取自 VS Code 的 `linkComputer.ts`，补了它没列的 `！？“”【】《》`；
@@ -116,6 +119,21 @@ fn spelled_len(cells: &[Cell], text: &str) -> Option<usize> {
         }
     }
     rest.is_empty().then_some(cells.len())
+}
+
+/// OSC 8 的目标能打开什么：本机存在的文件给绝对路径，网址原样返回，其余不可点。
+///
+/// 协议要求目标是完整 URI，但 Claude Code 会把 Markdown 里的相对路径原样写进来，
+/// 所以按对话里文件链接的同一套规则补全。
+pub(crate) fn osc8_target(uri: &str, local_files: bool, cwd: Option<&str>) -> Option<String> {
+    if let Some(file) = parse_file_link(uri, cwd, PathStyle::LOCAL) {
+        return (local_files && std::path::Path::new(&file.path).exists()).then_some(file.path);
+    }
+    let is_url = uri.starts_with("mailto:")
+        || uri
+            .split_once("://")
+            .is_some_and(|(scheme, _)| !scheme.eq_ignore_ascii_case("file"));
+    is_url.then(|| uri.to_string())
 }
 
 /// 合并 URL + 本地文件路径的可点链接，供悬停高亮和点击共用。
