@@ -118,6 +118,38 @@ class _ScriptedBackend extends DemoBackend {
     return paths.where(existing.contains).toList();
   }
 
+  /// 演示后端（`demoResolveFileLink`）不认 `file://`，这里照内核 `parse_file_uri` 的 POSIX
+  /// 规则补一个替身：先在未解码的串上按第一个 `#` 拆片段、`#L4` 取行号，再对路径解一次
+  /// `%XX`（解不出原样）。
+  @override
+  FileLinkTarget? resolveFileLink(
+    String runtimeId, {
+    String? cwd,
+    required String target,
+  }) {
+    final t = target.trim();
+    if (!t.toLowerCase().startsWith('file://')) {
+      return super.resolveFileLink(runtimeId, cwd: cwd, target: target);
+    }
+    final uri = t.substring('file://'.length);
+    final hash = uri.indexOf('#');
+    final fragment = hash < 0 ? '' : uri.substring(hash + 1);
+    var raw = hash < 0 ? uri : uri.substring(0, hash);
+    if (!raw.startsWith('/')) {
+      // POSIX 上只有 localhost 主机是本机，别的 authority 指向另一台机器。
+      if (!raw.toLowerCase().startsWith('localhost/')) return null;
+      raw = raw.substring('localhost'.length);
+    }
+    final path = _decodeOnce(raw);
+    if (path.isEmpty) return null;
+    final digits = RegExp(r'^L(\d+)').firstMatch(fragment)?.group(1);
+    final line = int.tryParse(digits ?? '');
+    return FileLinkTarget(
+      path: path,
+      line: line != null && line > 0 ? line : null,
+    );
+  }
+
   _Attach get current => attaches.last;
 
   @override
@@ -169,6 +201,15 @@ class _ScriptedBackend extends DemoBackend {
     if (attaches.isEmpty) return;
     final controller = attaches.last.controller;
     if (!controller.isClosed) unawaited(controller.close());
+  }
+}
+
+/// 解开路径里的 `%XX`；解不出的原样留着。
+String _decodeOnce(String raw) {
+  try {
+    return Uri.decodeComponent(raw);
+  } catch (_) {
+    return raw;
   }
 }
 
@@ -1131,6 +1172,31 @@ void main() {
     );
     expect(preview.runtimeId, _runtimeId);
     expect(preview.path, '/Users/demo/code/smelt/src/a%20b.rs');
+    await _close(tester, model);
+  });
+
+  testWidgets('点终端 file:// 链接里含 %XX 的路径，按 URI 解一次而不是再转义一次', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    backend.existing.addAll([
+      '/Users/demo/code/smelt/src/my report.rs',
+      '/Users/demo/code/smelt/src/my%20report.rs',
+    ]);
+    backend.current.data(
+      '\x1b]8;id=1;file:///Users/demo/code/smelt/src/my%20report.rs#L4\x07entry point\x1b]8;;\x07\r\n',
+    );
+    await tester.pump();
+    await _filesChecked(tester);
+
+    await _tapCell(tester, const CellOffset(2, 0));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.path, '/Users/demo/code/smelt/src/my report.rs');
+    expect(preview.line, 4);
     await _close(tester, model);
   });
 
