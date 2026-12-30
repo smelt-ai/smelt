@@ -1335,20 +1335,52 @@ void main() {
     await _close(tester, model);
   });
 
-  testWidgets('核实过的路径重复出现不再问', (tester) async {
+  testWidgets('核实过的文件路径在新输出时重新核实', (tester) async {
     final backend = _ScriptedBackend();
     final model = await _open(tester, backend);
     await _ready(tester, backend);
+    const mainPath = '/Users/demo/code/smelt/src/main.rs';
+    const gonePath = '/Users/demo/code/smelt/src/gone.rs';
+
     for (var i = 0; i < 3; i++) {
       backend.current.data('src/main.rs src/gone.rs\r\n');
       await tester.pump();
       await _filesChecked(tester);
     }
 
-    expect(backend.askedFiles, [
-      '/Users/demo/code/smelt/src/main.rs',
-      '/Users/demo/code/smelt/src/gone.rs',
-    ]);
+    expect(backend.askedFiles.where((path) => path == mainPath), hasLength(3));
+    expect(backend.askedFiles.where((path) => path == gonePath), hasLength(1));
+    await _close(tester, model);
+  });
+
+  testWidgets('文件删除后重新核实，点它交给 TUI', (tester) async {
+    final backend = _ScriptedBackend();
+    final model = await _open(tester, backend);
+    await _ready(tester, backend);
+    const path = '/Users/demo/code/smelt/src/main.rs';
+
+    backend.current.data('\x1b[?1000h\x1b[?1006hsrc/main.rs\r\n');
+    await tester.pump();
+    await _filesChecked(tester);
+    expect(backend.askedFiles, contains(path));
+
+    backend.existing.remove(path);
+    backend.current.data('done\r\n');
+    await tester.pump();
+    await _filesChecked(tester);
+
+    expect(
+      backend.askedFiles.where((asked) => asked == path).length,
+      greaterThan(1),
+    );
+
+    backend.sentInput.clear();
+    await _tapCell(tester, const CellOffset(1, 0));
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FilePreviewPage), findsNothing);
+    expect(backend.sentInput, isNotEmpty);
     await _close(tester, model);
   });
 
