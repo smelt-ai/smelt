@@ -55,8 +55,15 @@ String literalFileTarget(String path) => Uri.encodeComponent(path);
 /// 把终端里点到的链接目标转成可以交给内核的目标。
 ///
 /// 终端目标可能是 `path:行号` 或带 `#L4` 片段的文本，`#` 和 `:` 仍交给内核按 URI 规则拆；
-/// 只把文件名里本来就有的 `%` 转成 `%25`，免得被再解码一次。
-String terminalFileTarget(String target) => target.replaceAll('%', '%25');
+/// 无协议头的目标里文件名本来就有的 `%` 转成 `%25`，免得被再解码一次。
+///
+/// `file://` 目标不能一律转义：它的 `%20` 是 URI 转义，内核解一遍才得到真实路径；再转义成
+/// `%2520` 的话，内核解一遍后路径里留下的是字面的 `%20`，打不开，或者恰好有这个名字的
+/// 文件时打开了错文件。
+String terminalFileTarget(String target) {
+  if (target.trim().toLowerCase().startsWith('file://')) return target;
+  return target.replaceAll('%', '%25');
+}
 
 /// `target` 是那台机器上的文件就推一页预览，返回 true。
 bool openFileLink(BuildContext context, String target) {
