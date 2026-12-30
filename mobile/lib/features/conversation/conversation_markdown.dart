@@ -43,7 +43,7 @@ class ConversationMarkdown extends StatelessWidget {
       data: data,
       selectable: true,
       builders: {'pre': _CodeBlockBuilder(codeStyle: blockCode)},
-      inlineSyntaxes: [_BareUrlSyntax()],
+      inlineSyntaxes: [_BareUrlSyntax(), MarkdownImageSyntax()],
       // 外面有 [FileLinkScope] 时，指向那台机器上文件的链接在 App 里预览。
       onTapLink: (_, href, _) => openMarkdownLink(context, href),
       imageBuilder: (uri, _, alt) => MarkdownImage(uri: uri, alt: alt),
