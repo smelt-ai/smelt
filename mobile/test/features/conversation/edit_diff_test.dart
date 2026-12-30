@@ -60,4 +60,73 @@ void main() {
       path,
     );
   });
+
+  testWidgets('打开文件按钮不把真实路径里的 # 当成片段', (tester) async {
+    const path = '$_root/docs/a#b.md';
+    final file = EditedFile(path)
+      ..diffs.add(const DiffView(path: path, newFile: false, lines: []));
+    await _pump(
+      tester,
+      FileLinkScope(
+        runtimeId: 'r1',
+        cwd: _root,
+        child: EditDiffPage(files: [file], initial: 0, cwd: _root),
+      ),
+    );
+
+    await tester.tap(find.byIcon(LucideIcons.fileText));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.path, path);
+    expect(preview.line, isNull);
+  });
+
+  testWidgets('打开文件按钮不把真实路径里的冒号数字当成行号', (tester) async {
+    const path = '$_root/docs/report:12.md';
+    final file = EditedFile(path)
+      ..diffs.add(const DiffView(path: path, newFile: false, lines: []));
+    await _pump(
+      tester,
+      FileLinkScope(
+        runtimeId: 'r1',
+        cwd: _root,
+        child: EditDiffPage(files: [file], initial: 0, cwd: _root),
+      ),
+    );
+
+    await tester.tap(find.byIcon(LucideIcons.fileText));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.path, path);
+    expect(preview.line, isNull);
+  });
+
+  testWidgets('打开文件按钮不把真实路径末尾的 :行号 当成行号', (tester) async {
+    const path = '$_root/docs/report:12';
+    final file = EditedFile(path)
+      ..diffs.add(const DiffView(path: path, newFile: false, lines: []));
+    await _pump(
+      tester,
+      FileLinkScope(
+        runtimeId: 'r1',
+        cwd: _root,
+        child: EditDiffPage(files: [file], initial: 0, cwd: _root),
+      ),
+    );
+
+    await tester.tap(find.byIcon(LucideIcons.fileText));
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<FilePreviewPage>(
+      find.byType(FilePreviewPage),
+    );
+    expect(preview.path, path);
+    expect(preview.line, isNull);
+  });
 }
