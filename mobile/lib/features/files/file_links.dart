@@ -44,11 +44,19 @@ FileLinkTarget? resolveScopedFile(BuildContext context, String target) {
   ).backend.resolveFileLink(scope.runtimeId, cwd: scope.cwd, target: target);
 }
 
-/// 把真实文件路径转成可以交给内核的目标。
+/// 把一条纯真实文件路径转成可以交给内核的目标：只用在手里只有路径、没有行号和片段可拆
+/// 的场合（改动详情里「打开文件」）。终端里带 `:行号`、`#L4` 的目标用 [terminalFileTarget]。
 ///
 /// 内核把无协议头目标当 URI 目标：先在没解码的串上拆 `#` 片段和 `:行号`，再解开 `%XX`。
-/// 真实路径里本来就有的 `%` 要先转成 `%25`，解码一遍后才还原成原路径。
-String literalFileTarget(String path) => path.replaceAll('%', '%25');
+/// 整条路径按字面量编码（文件名里的 `%`、`#`、`:` 都编码），内核就拆不出片段和行号，
+/// 解码一遍后正好还原成原路径。
+String literalFileTarget(String path) => Uri.encodeComponent(path);
+
+/// 把终端里点到的链接目标转成可以交给内核的目标。
+///
+/// 终端目标可能是 `path:行号` 或带 `#L4` 片段的文本，`#` 和 `:` 仍交给内核按 URI 规则拆；
+/// 只把文件名里本来就有的 `%` 转成 `%25`，免得被再解码一次。
+String terminalFileTarget(String target) => target.replaceAll('%', '%25');
 
 /// `target` 是那台机器上的文件就推一页预览，返回 true。
 bool openFileLink(BuildContext context, String target) {
