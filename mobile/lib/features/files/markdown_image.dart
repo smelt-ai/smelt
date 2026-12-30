@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:markdown/markdown.dart' as md;
 
 import '../../data/backend.dart';
 import '../../data/stores.dart';
@@ -44,6 +45,31 @@ Future<String?> _fetch(_FileKey key) => _inflight[key] ??= () async {
   }
 }();
 
+/// 手机内核按对话所在那台机器的规则解析图片目标（`smelt_model::file_link`）。
+/// 少打一条斜杠的 Windows 盘符 `file://E:/a.png` 在 Dart 的 [Uri] 里会变成主机 `e` 加
+/// 空端口，冒号丢掉，和真正的单字符共享主机 `file://x/share/a.png` 分不出来，所以要在
+/// 解析成 [Uri] 之前把盘符写法补成 `file:///E:/a.png`；内核两种都认。
+class MarkdownImageSyntax extends md.ImageSyntax {
+  @override
+  md.Element createNode(
+    String destination,
+    String? title, {
+    required List<md.Node> Function() getChildren,
+  }) {
+    final node = super.createNode(destination, title, getChildren: getChildren);
+    final src = node.attributes['src'];
+    if (src != null) node.attributes['src'] = _tripleSlashDrive(src);
+    return node;
+  }
+}
+
+final _shortDriveUri = RegExp(r'^file://([A-Za-z]):/', caseSensitive: false);
+
+String _tripleSlashDrive(String src) {
+  final m = _shortDriveUri.matchAsPrefix(src);
+  return m == null ? src : 'file:///${src.substring(7)}';
+}
+
 class MarkdownImage extends StatelessWidget {
   const MarkdownImage({super.key, required this.uri, this.alt});
 
@@ -74,13 +100,15 @@ class MarkdownImage extends StatelessWidget {
           ),
         );
     }
+    // 目标原样交给内核解码：文件名里的 `%23`、`%3A` 得先拆完片段和行号再解。
+    final target = uri.toString();
     final scope = FileLinkScope.maybeOf(context);
     final path = scope == null
         ? null
-        : resolveScopedFile(context, _target(uri))?.path;
+        : resolveScopedFile(context, target)?.path;
     if (scope == null || path == null) {
       return _ImageName(
-        name: label.isEmpty ? _fileName(_displayTarget(_target(uri))) : label,
+        name: label.isEmpty ? _fileName(_displayTarget(target)) : label,
       );
     }
     return _RemoteImage(
@@ -90,16 +118,10 @@ class MarkdownImage extends StatelessWidget {
       name: label.isEmpty ? _fileName(path) : label,
     );
   }
-
-  /// [Uri] 把少一条斜杠的 `file://E:/a.png` 当成主机 `e` 加空端口，冒号就丢了。
-  /// 目标原样交给内核解码：文件名里的 `%23`、`%3A` 得先拆完片段和行号再解。
-  static String _target(Uri uri) => uri.scheme == 'file' && uri.host.length == 1
-      ? 'file:///${uri.host}:${uri.path}'
-      : uri.toString();
 }
 
 /// 显示不了的图片留下的名字只是一眼看的：把 URI 目标里的 `%XX` 还原成人看的样子，
-/// 解不出的原样留着。真正打开用的路径仍走未解码的 [_target]。
+/// 解不出的原样留着。真正打开用的路径仍走未解码的目标。
 String _displayTarget(String target) {
   try {
     return Uri.decodeComponent(target);

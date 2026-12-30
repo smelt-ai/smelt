@@ -17,6 +17,9 @@ import 'package:smelt_mobile/theme/theme.dart';
 
 const _root = '/Users/demo/code/smelt';
 
+const _pngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
 /// 演示后端，记下文件相关的调用；打开的文本记下是否被释放。
 class FilesBackend extends DemoBackend {
   FilesBackend() : super(now: DateTime(2025, 6, 1, 14));
@@ -93,9 +96,26 @@ class _ImageBackend extends FilesBackend {
     required String target,
   }) {
     targets.add(target);
-    // 演示替身不认 `file://`，这里原样当路径；盘符和相对路径走 demoResolveFileLink。
+    // 演示替身不认 `file://`，这里照内核 `parse_file_uri` 的 Windows 规则还原成路径：
+    // `file:///E:/...` 是本地盘符（少一条斜杠的写法解析前已补成三条），带主机的
+    // `file://x/...` 是网络共享。盘符和相对路径走 demoResolveFileLink。
     if (target.startsWith('file:')) {
-      return FileLinkTarget(path: target);
+      final drive = RegExp(
+        r'^file:///?([A-Za-z]):[/\\](.*)$',
+      ).firstMatch(target);
+      if (drive != null) {
+        return FileLinkTarget(
+          path:
+              '${drive[1]!.toLowerCase()}:\\${drive[2]!.replaceAll('/', r'\')}',
+        );
+      }
+      final share = RegExp(r'^file://([^/]+)/(.+)$').firstMatch(target);
+      if (share != null) {
+        return FileLinkTarget(
+          path: '\\\\${share[1]!}\\${share[2]!.replaceAll('/', r'\')}',
+        );
+      }
+      return null;
     }
     return super.resolveFileLink(runtimeId, cwd: cwd, target: target);
   }
@@ -504,11 +524,7 @@ void main() {
     setUp(() {
       dir = Directory.systemTemp.createTempSync('smelt-image');
       png = '${dir.path}/a.png';
-      File(png).writeAsBytesSync(
-        base64Decode(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-        ),
-      );
+      File(png).writeAsBytesSync(base64Decode(_pngBase64));
     });
     tearDown(() => dir.deleteSync(recursive: true));
 
@@ -557,10 +573,40 @@ void main() {
       expect(find.byType(Image), findsNWidgets(2));
     });
 
-    testWidgets('少一条斜杠的 file://E:/ 不丢盘符的冒号', (tester) async {
+    testWidgets('缺斜杠的 file:// 盘符补成三斜杠，单字符主机照旧是共享主机', (tester) async {
       final backend = _ImageBackend(png);
-      await _pump(tester, backend, _message('![a](file://E:/art/a.png)'));
-      expect(backend.targets.toSet(), {'file:///e:/art/a.png'});
+      await _pump(
+        tester,
+        backend,
+        _message(
+          '![drive](file://E:/art/a.png)\n\n![share](file://x/share/a.png)',
+        ),
+      );
+      expect(backend.targets, ['file:///E:/art/a.png', 'file://x/share/a.png']);
+      // 缺斜杠的盘符照旧自动下载；单字符共享主机那张不去取，只留下名字。
+      expect(backend.fetched, [r'e:\art\a.png']);
+      expect(find.text('share'), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+    });
+
+    testWidgets('嵌在链接里的图片点了还是打开链接', (tester) async {
+      final backend = _ImageBackend(png);
+      await _pump(
+        tester,
+        backend,
+        _message('[![pic](data:image/png;base64,$_pngBase64)](README.md)'),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      await tester.tap(find.byType(Image), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FilePreviewPage>(find.byType(FilePreviewPage)).path,
+        '$_root/README.md',
+      );
     });
 
     testWidgets('显示不了的图片，留下的名字还原成看的样子', (tester) async {
