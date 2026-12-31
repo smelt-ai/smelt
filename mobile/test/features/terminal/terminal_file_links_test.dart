@@ -14,7 +14,6 @@ class _PendingQuery {
 class _ControlledExisting {
   final queries = <_PendingQuery>[];
   final existing = <String>{};
-  bool autoRespond = false;
 
   Future<List<String>> call(List<String> paths) {
     final query = _PendingQuery(
@@ -22,7 +21,6 @@ class _ControlledExisting {
       List<String>.unmodifiable(existing),
     );
     queries.add(query);
-    if (autoRespond) respond(queries.length - 1);
     return query.completer.future;
   }
 
@@ -60,8 +58,11 @@ void main() {
     exists = false;
     final b = links.check([path]);
 
-    final results = await Future.wait([a, b]);
-    expect(results, [isTrue, isFalse]);
+    // 补查在后台：两个 check 都只等自己那批（a 那批的旧答复还是「在」）。
+    expect(await Future.wait([a, b]), [isFalse, isFalse]);
+    expect(links.isFile(path), isTrue);
+
+    await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(links.isFile(path), isFalse);
 
     exists = true;
@@ -90,11 +91,68 @@ void main() {
     expect(await second, isTrue);
     expect(links.isFile(other), isTrue);
 
-    backend.autoRespond = true;
+    // first 那批的旧答复还说着「在」；它一返回，在途期间被问过的 path 由后台补查。
     backend.respond(1);
-    expect(await first, isTrue);
+    expect(await first, isFalse);
+    expect(links.isFile(path), isTrue);
+    expect(backend.queries, hasLength(4));
+    expect(backend.queries.last.paths, [path]);
+
+    backend.respond(3);
+    await Future<void>.delayed(Duration.zero);
     expect(links.isFile(path), isFalse);
     expect(links.isFile(other), isTrue);
+  });
+
+  test('持续输出时 check 只等自己那批，补查在后台接着排', () async {
+    final backend = _ControlledExisting();
+    backend.existing.add(path);
+    final links = TerminalFileLinks(backend.call);
+
+    var firstDone = false;
+    final first = links.check([path]).whenComplete(() => firstDone = true);
+    for (var i = 0; i < 3; i++) {
+      links.check([path]);
+    }
+
+    // 文件删了，旧答复还说着「在」。
+    backend.existing.remove(path);
+    backend.respond(0);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(firstDone, isTrue, reason: '第一个 check 不该等后台补查');
+    expect(await first, isTrue);
+    expect(links.isFile(path), isTrue);
+    expect(backend.queries, hasLength(2));
+
+    // 补查在途时输出还在继续：再排下一轮。
+    links.check([path]);
+    backend.respond(1);
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.queries, hasLength(3));
+
+    backend.respond(2);
+    await Future<void>.delayed(Duration.zero);
+    expect(links.isFile(path), isFalse);
+  });
+
+  test('在途期间被问过的路径，本批答复不存在也照样补查', () async {
+    final backend = _ControlledExisting();
+    final links = TerminalFileLinks(backend.call);
+
+    final first = links.check([path]);
+    links.check([path]);
+    // 文件在途期间建好了，本批的旧答复还是「没有」。
+    backend.existing.add(path);
+    backend.respond(0);
+
+    expect(await first, isFalse);
+    expect(links.isFile(path), isFalse);
+    expect(backend.queries, hasLength(2));
+
+    backend.respond(1);
+    await Future<void>.delayed(Duration.zero);
+    expect(links.isFile(path), isTrue);
   });
 
   test('核实抛错时不改记录、不反复重试，恢复后还能再查', () async {

@@ -4,6 +4,8 @@
 /// 点的时候只看这里记下的结果。
 library;
 
+import 'dart:async';
+
 class TerminalFileLinks {
   TerminalFileLinks(this._existing);
 
@@ -25,48 +27,54 @@ class TerminalFileLinks {
   void forgetMissing(String path) => _missing.remove(path);
 
   /// 重新核实传入的路径（最近核实过不存在的除外）；文件核实结果有变化时返回 true。
-  Future<bool> check(Iterable<String> paths) async {
+  ///
+  /// 只等自己这一批。输出不停、网络又慢时，在途期间又来问的路径一轮接一轮，
+  /// 等它们全查完调用方就永远拿不到结果，所以补查放到后台。
+  Future<bool> check(Iterable<String> paths) => _check(paths, force: false);
+
+  Future<bool> _check(Iterable<String> paths, {required bool force}) async {
     final now = DateTime.now();
-    final toCheck = <String>{};
+    final batch = <String>{};
     for (final path in paths) {
       if (_asking.contains(path)) {
         _reask.add(path);
-      } else if (!_recentlyMissing(path, now)) {
-        toCheck.add(path);
+      } else if (force || !_recentlyMissing(path, now)) {
+        batch.add(path);
       }
     }
+    if (batch.isEmpty) return false;
 
+    _asking.addAll(batch);
     var changed = false;
-    var batch = toCheck;
-    while (batch.isNotEmpty) {
-      _asking.addAll(batch);
-      try {
-        final found = (await _existing(batch.toList())).toSet();
-        if (_files.length + _missing.length > _maxRemembered) {
-          _files.clear();
-          _missing.clear();
-        }
-        for (final path in found) {
-          if (_files.add(path)) changed = true;
-          _missing.remove(path);
-        }
-        final checked = DateTime.now();
-        for (final path in batch.difference(found)) {
-          if (_files.remove(path)) changed = true;
-          _missing[path] = checked;
-        }
-      } catch (_) {
-        // 没问到不等于不存在，什么都不记，下次有输出或滚动时再问。
-        _reask.removeAll(batch);
-        return changed;
-      } finally {
-        _asking.removeAll(batch);
+    try {
+      final found = (await _existing(batch.toList())).toSet();
+      if (_files.length + _missing.length > _maxRemembered) {
+        _files.clear();
+        _missing.clear();
       }
+      for (final path in found) {
+        if (_files.add(path)) changed = true;
+        _missing.remove(path);
+      }
+      final checked = DateTime.now();
+      for (final path in batch.difference(found)) {
+        if (_files.remove(path)) changed = true;
+        _missing[path] = checked;
+      }
+    } catch (_) {
+      // 没问到不等于不存在，什么都不记，下次有输出或滚动时再问。
+      _reask.removeAll(batch);
+      return false;
+    } finally {
+      _asking.removeAll(batch);
+    }
 
-      // 在途期间又收到的核实要求，可能知道比本轮结果更新的事实，补查一轮再返回。
-      final reask = batch.intersection(_reask);
+    // 在途期间又收到的核实要求，可能知道比本批结果更新的事实：后台补查，不回头等。
+    // 冷却挡不住它：调用方在途期间又明确问了一次。
+    final reask = batch.intersection(_reask);
+    if (reask.isNotEmpty) {
       _reask.removeAll(reask);
-      batch = reask;
+      unawaited(_check(reask, force: true));
     }
     return changed;
   }
